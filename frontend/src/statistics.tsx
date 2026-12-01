@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import type { Mark } from "./history-mark";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
-import { formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
+import { formatPing, formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
 
 const metrics = {
   xp_percent_per_hour: "xpPercentHour",
@@ -16,10 +16,17 @@ const metrics = {
   drops: "drops",
   rare_drops: "rareDrops",
   deaths: "deaths",
+  ping_ms: "ping",
 } as const;
 type Metric = keyof typeof metrics;
 const keys = Object.keys(metrics) as Metric[];
-type Bucket = Record<Metric, number | null> & { at: number; samples: number };
+type Bucket = Record<Exclude<Metric, "ping_ms">, number | null> & {
+  at: number;
+  samples: number;
+  ping_ms?: number | null;
+  ping_max_ms?: number | null;
+  ping_samples?: number;
+};
 type Result = {
   start: number;
   end: number;
@@ -37,10 +44,12 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
   const locale = useLocale();
   const t = copyFor(statisticsCopy, locale);
   const { number, percent } = formatStatistics(locale);
-  const format = metric === "xp_percent_per_hour" ? percent : number;
-  const values = buckets.flatMap((b) =>
-    b[metric] === null ? [] : [b[metric]],
-  );
+  const ping = metric === "ping_ms";
+  const format = ping ? (value: unknown) => formatPing(value, locale) : metric === "xp_percent_per_hour" ? percent : number;
+  const values = buckets.flatMap((bucket) => {
+    const value = bucket[metric];
+    return value == null ? [] : [value];
+  });
   const name = t(metrics[metric]);
   if (!values.length)
     return (
@@ -60,13 +69,14 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
   let previous = false;
   for (const [index, bucket] of buckets.entries()) {
     const value = bucket[metric];
-    if (value !== null)
+    if (value != null)
       path += (previous ? " L" : " M") + x(index) + " " + y(value);
-    previous = value !== null;
+    previous = value != null;
   }
   return (
     <figure className="statistics-chart">
       <figcaption>{name}</figcaption>
+      {ping && <p>{t("gameHostRoundTrip")}</p>}
       <svg
         role="img"
         aria-label={t("chartExtent", { metric: name, ...extent })}
@@ -78,22 +88,18 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
           stroke="currentColor"
           strokeWidth="2"
         />
-        {buckets.map(
-          (bucket, index) =>
-            bucket[metric] !== null && (
-              <circle
-                key={bucket.at}
-                cx={x(index)}
-                cy={y(bucket[metric])}
-                r="2"
-                fill="currentColor"
-              >
-                <title>
-                  {new Date(bucket.at * 1000).toLocaleString(locale)} · {format(bucket[metric])}
-                </title>
-              </circle>
-            ),
-        )}
+        {buckets.map((bucket, index) => {
+          const value = bucket[metric];
+          return value == null ? null : (
+            <circle key={bucket.at} cx={x(index)} cy={y(value)} r="2" fill="currentColor">
+              <title>
+                {new Date(bucket.at * 1000).toLocaleString(locale)} · {format(value)}
+                {ping && bucket.ping_max_ms != null &&
+                  ` · ${t("pingCoverage", { peak: format(bucket.ping_max_ms), count: number(bucket.ping_samples) })}`}
+              </title>
+            </circle>
+          );
+        })}
       </svg>
       <small>
         {t("extremes", extent)}
@@ -237,7 +243,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
                       <td><time dateTime={new Date(b.at * 1000).toISOString()}>{moment(b.at)}</time></td>
                       <td>{number(b.samples)}</td>
                       {keys.map((k) => (
-                        <td key={k}>{k === "xp_percent_per_hour" ? percent(b[k]) : number(b[k])}</td>
+                        <td key={k}>{k === "ping_ms" ? formatPing(b[k], locale) : k === "xp_percent_per_hour" ? percent(b[k]) : number(b[k])}</td>
                       ))}
                     </tr>
                   ))}

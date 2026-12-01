@@ -4292,6 +4292,141 @@ class AvatarInventory:
 avatar_inventory = AvatarInventory()
 
 
+GAME_LOGIN_REPLY = 0xA102
+GAME_PING_TIMEOUT_MS = 1000
+TCP_OWNER_ROW = struct.Struct("<6I")
+
+
+def vsro_agent_address(data):
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 9 or data[0] != 1:
+        return None
+    length = int.from_bytes(data[5:7], "little")
+    if not 7 <= length <= 15 or len(data) != 9 + length:
+        return None
+    try:
+        address = ipaddress.IPv4Address(data[7:7 + length].decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    port = int.from_bytes(data[-2:], "little")
+    if (not port or address.is_unspecified or address.is_loopback or address.is_multicast
+            or address.is_link_local or address.is_reserved):
+        return None
+    return int.from_bytes(address.packed, "little"), port
+
+
+def game_tcp_source(rows, pid, destination):
+    address, port = destination
+    sources = [local for state, local, _, remote, remote_port, owner in rows
+               if state == 5 and owner == pid and local and remote == address
+               and socket.ntohs(remote_port & 0xffff) == port]
+    return sources[0] if len(sources) == 1 else None
+
+
+@lru_cache(maxsize=1)
+def windows_game_network():
+    import ctypes
+    from ctypes import wintypes
+
+    ip = ctypes.WinDLL("iphlpapi")
+    pointer = ctypes.c_void_p
+    dword = wintypes.DWORD
+    ip.GetExtendedTcpTable.argtypes = [pointer, ctypes.POINTER(dword), wintypes.BOOL, dword, ctypes.c_int, dword]
+    ip.GetExtendedTcpTable.restype = dword
+    ip.IcmpCreateFile.argtypes = []
+    ip.IcmpCreateFile.restype = wintypes.HANDLE
+    ip.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
+    ip.IcmpCloseHandle.restype = wintypes.BOOL
+    ip.IcmpSendEcho2Ex.argtypes = [wintypes.HANDLE, wintypes.HANDLE, pointer, pointer, dword, dword,
+                                 pointer, wintypes.WORD, pointer, pointer, dword, dword]
+    ip.IcmpSendEcho2Ex.restype = dword
+    return ctypes, dword, ip
+
+
+def windows_game_ping(destination):
+    if os.name != "nt":
+        return None
+    try:
+        ctypes, dword, ip = windows_game_network()
+        size = dword()
+        # AF_INET and TCP_TABLE_OWNER_PID_CONNECTIONS. Read the owning process's
+        # socket tuple before sending any echo and use the socket's local address.
+        def query_table(buffer):
+            return ip.GetExtendedTcpTable(buffer, ctypes.byref(size), False, socket.AF_INET, 4, 0)
+
+        status = query_table(None)
+        for _ in range(2):
+            if status != 122 or not 4 <= size.value <= 1024 * 1024:
+                return None
+            table = ctypes.create_string_buffer(size.value)
+            status = query_table(table)
+            if status == 0:
+                break
+        else:
+            return None
+        count = struct.unpack_from("<I", table)[0]
+        end = 4 + count * TCP_OWNER_ROW.size
+        if end > len(table):
+            return None
+        local = game_tcp_source(TCP_OWNER_ROW.iter_unpack(memoryview(table)[4:end]), os.getpid(), destination)
+        if local is None:
+            return None
+        handle = ip.IcmpCreateFile()
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            return None
+        try:
+            address = destination[0]
+            request_data = ctypes.create_string_buffer(b"\x00", 1)
+            reply = ctypes.create_string_buffer(256)
+            replies = ip.IcmpSendEcho2Ex(handle, None, None, None, local, address,
+                                        request_data, 1, None, reply, len(reply), GAME_PING_TIMEOUT_MS)
+            if replies == 1:
+                host, status, millis = struct.unpack_from("<III", reply)
+                if host == address and status == 0 and millis <= GAME_PING_TIMEOUT_MS:
+                    return millis
+        finally:
+            ip.IcmpCloseHandle(handle)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+class GamePing:
+    def __init__(self):
+        self.pending = None
+        self.target = None
+
+    def capture_login(self, data):
+        self.pending = None
+        address = vsro_agent_address(data)
+        if address is None or optional_read("get_locale") != VSRO:
+            return
+        try:
+            config = read_config()
+            if config and config.get("game_ping_characters"):
+                # Keep the address for the Gateway → Agent handoff and discard
+                # the login token and the rest of the packet.
+                self.pending = address, time.monotonic() + 90
+        except (OSError, ValueError):
+            pass
+
+    def joined(self):
+        pending, self.pending = self.pending, None
+        self.target = (game_epoch, pending[0]) if pending and time.monotonic() <= pending[1] else None
+
+    def measure(self, config, report, scope):
+        target = self.target
+        if (target is None or target[0] != game_epoch or scope[2] is None
+                or active_game_frame != (scope, report["at"])
+                or not matches(config.get("game_ping_characters"), report)):
+            return None
+        millis = windows_game_ping(target[1])
+        if (millis is not None and self.target == target and game_epoch == target[0]
+                and active_game_frame == (scope, report["at"])):
+            return {"ms": millis, "source": "game_host_icmp"}
+
+
+game_ping = GamePing()
+
+
 def stall_listing_rows(data):
     # vSRO stall lists use full item records, followed by bag slot, count
     # and whole-stack gold. Resolve record types against the live phBot catalog.
@@ -4657,6 +4792,9 @@ def handle_silkroad(opcode, data):
 
 
 def handle_joymax(opcode, data):
+    if opcode == GAME_LOGIN_REPLY:
+        game_ping.capture_login(data)
+        return True
     if opcode in (CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END):
         avatar_inventory.capture_login(opcode, data)
         return True
@@ -4798,6 +4936,7 @@ def disconnected():
     game_loading = True
     chat_capture.reset()
     avatar_inventory.reset()
+    game_ping.target = None
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -4813,6 +4952,7 @@ def connected():
     game_loading = True
     chat_capture.reset()
     avatar_inventory.reset()
+    game_ping.target = None
     active_game_frame = None
 
 
@@ -4823,6 +4963,7 @@ def joined_game():
     game_epoch += 1
     chat_capture.reset()
     avatar_inventory.reset()
+    game_ping.joined()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -5368,6 +5509,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["attack_lure_member_edit"] = True
                 data["attack_nearby_buff_member_edit"] = True
         frames[panel] = (values, revision)
+    ping = game_ping.measure(config, data, scope)
+    if ping is not None:
+        data["ping"] = ping
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None

@@ -10,7 +10,7 @@ import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
 import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
-import { formatStatistics } from "./lib/statistics-format";
+import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 
 const DashboardConsole = lazy(() => import("./dashboard-console"));
@@ -69,6 +69,7 @@ function Live({ character }: { character: Character }) {
     ["goldPerLoop", goldAmount(character.gold_per_loop, locale)],
     ["gameTime", duration(gains?.in_game_time)],
     ["status", status],
+    ["ping", character.ping ? <span title={t("gameHostRoundTrip")}>{formatPing(character.ping.ms, locale)}</span> : "—"],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
     ["spMinute", skillPointReading(nativeSp?.per_minute, typeof spRate === "number" ? spRate / 60 : undefined)],
     ["spHour", skillPointReading(nativeSp?.per_hour, spRate)],

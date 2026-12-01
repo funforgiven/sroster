@@ -144,6 +144,7 @@ async fn clock(app: db::App) {
             if app
                 .db(move |db| {
                     gold::prune(db, now)?;
+                    history::ping::prune(db, now)?;
                     map::events::prune(db, now)?;
                     map::monsters::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;

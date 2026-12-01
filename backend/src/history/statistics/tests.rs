@@ -6,6 +6,70 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_sample() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", crate::auth::random());
+    let digest = crate::auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |delta, sample: Value| {
+        api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":at+delta,
+                "game_account_id":17,"game_session":"a".repeat(32),"ping":sample}).to_string()))
+            .unwrap()).await.unwrap().status()
+    };
+    let read = async |path: &str, session: &str| {
+        let reply = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let body = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 100_000).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let sample = |ms| json!({"ms":ms,"source":"game_host_icmp"});
+    let character = "/api/characters/1";
+    let stats = "/api/characters/1/statistics?range=24h";
+    assert_eq!(send(0, sample(0)).await, 204);
+    assert_eq!(read(character, &friend).await.1["character"]["ping"], sample(0));
+    assert_eq!(send(1, sample(250)).await, 204);
+    assert_eq!(send(1, sample(850)).await, 204); // Same report timestamp remains idempotent.
+    assert_eq!(read(character, &friend).await.1["character"]["ping"], sample(250));
+    for (delta, value) in [(2, Value::Null), (3, sample(1001)),
+        (4, json!({"ms":25,"source":"publisher_rtt"})), (5, json!({"ms":25,"source":"game_host_icmp","host":"private"}))]
+    {
+        assert_eq!(send(delta, value).await, 204);
+        assert!(read(character, &friend).await.1["character"].get("ping").is_none());
+    }
+    let result = read(stats, &friend).await.1;
+    let buckets = result["buckets"].as_array().unwrap();
+    assert_eq!(buckets[0]["ping_ms"], Value::Null);
+    assert_eq!(buckets[0]["ping_samples"], 0);
+    let measured = buckets.last().unwrap();
+    assert_eq!(measured["ping_ms"], 125.0);
+    assert_eq!(measured["ping_max_ms"], 250);
+    assert_eq!(measured["ping_samples"], 2);
+    assert_eq!(send(6, sample(90)).await, 204);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-100 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read(character, &friend).await.1["character"].get("ping").is_none());
+    assert_eq!(read(stats, "").await.0, 401);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(stats, &friend).await.0, 404);
+}
+
 #[test]
 fn live_window_uses_local_midnight_and_hourly_buckets_across_clock_changes() {
     let now = "2026-11-01T02:45:00-05:00".parse::<chrono::DateTime<chrono::FixedOffset>>().unwrap()
@@ -33,6 +97,9 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
             (1,10,?1+2,?1-59,50,3.0,1000,101),(1,10,?1+22,?1-10,50,1.0,12,13),
             (1,10,?1+90,?1+30,51,0.05,10,3),(1,11,?1+91,?1+30,100,2.0,1000,100)",[at])?;
         db.execute("INSERT INTO gold_samples VALUES(1,10,?1+40,400)",[at])?;
+        db.execute("INSERT INTO game_ping_samples VALUES
+            (1,10,?1+2,30,'game_host_icmp'),(1,10,?1+22,68,'game_host_icmp'),
+            (1,11,?1+23,440,'game_host_icmp')",[at])?;
         db.execute("INSERT INTO character_events(character,account,event_key,at,kind) VALUES
             (1,10,'same',?1,'rare_drop'),(1,10,'old',?1+10,'death'),(1,11,'foreign',?1+20,'death')",[at])?;
         db.execute("INSERT INTO history_mark_existing SELECT ?1,id FROM character_events WHERE event_key='old'",[mark])?;
@@ -66,6 +133,9 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
     assert_eq!(status, 200);
     assert_eq!(data["bucket_seconds"], 60);
     let buckets = data["buckets"].as_array().unwrap();
+    assert_eq!(buckets[0]["ping_ms"], 68.0);
+    assert_eq!(buckets[0]["ping_max_ms"], 68);
+    assert_eq!(buckets[0]["ping_samples"], 1);
     assert_eq!(buckets[0]["samples"], 1);
     assert_eq!(buckets[0]["gold"], 400);
     assert_eq!(buckets[0]["sp_per_hour"], Value::Null);

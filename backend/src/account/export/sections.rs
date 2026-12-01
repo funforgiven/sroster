@@ -115,6 +115,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE p.event IN events ORDER BY p.event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
+    ("game_ping", "SELECT character,account,at,ms,source FROM game_ping_samples WHERE character IN (SELECT id FROM owned)
+        AND account IN accounts ORDER BY character,at", &[]),
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_stall_credits", "SELECT character,account,from_at,opening,at,balance,amount FROM gold_stall_credits

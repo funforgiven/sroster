@@ -14,7 +14,8 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups | Premium;
+  | ProfileBackups | Premium | Ping;
+export type Ping = { ms: number; source: "game_host_icmp" };
 export type Premium = {
   model: number;
   name: string | null;
@@ -72,6 +73,7 @@ export interface Character {
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   premium?: Premium;
+  ping?: Ping;
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];
   [field: string]: Measurement | undefined;

@@ -1,4 +1,5 @@
 pub mod marks;
+pub mod ping;
 pub mod statistics;
 use crate::{
     auth,

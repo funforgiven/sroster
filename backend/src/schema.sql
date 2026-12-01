@@ -1088,6 +1088,17 @@ CREATE TABLE IF NOT EXISTS gold_samples (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS gold_sample_bucket ON gold_samples(character,ifnull(account,0),at/300);
 CREATE INDEX IF NOT EXISTS gold_samples_by_time ON gold_samples(at);
+
+CREATE TABLE IF NOT EXISTS game_ping_samples (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    ms INTEGER NOT NULL CHECK(ms BETWEEN 0 AND 1000),
+    source TEXT NOT NULL CHECK(source='game_host_icmp'),
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS game_ping_samples_by_time ON game_ping_samples(at);
+
 CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
     WHERE kind='storage_deposit';
 

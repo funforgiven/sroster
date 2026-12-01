@@ -128,6 +128,10 @@ For a vSRO server with a verified loot notice, put the party’s telemetry-selec
 
 For a vSRO server with a verified character-data layout, add each telemetry-selected character’s exact `server` and `name` to `avatar_characters` in `Config/Sroster.json`. **Character → Inventory → Avatar** shows the native slots after the publisher observes the character entering the game. The same private items are available in search and item cards. A plugin loaded after login shows unavailable until it sees a fresh login. [Avatar inventory contract](docs/api.md#avatar-inventory)
 
+### Enable game-host Ping
+
+On Windows with a direct IPv4 vSRO connection, add each telemetry-selected character’s exact `server` and `name` to `game_ping_characters` in `Config/Sroster.json`. After a fresh login, **Statistics → Live** shows the round-trip time to the connected game host, and **Statistics → History** graphs the measured samples. Enable the optional **Ping** column to see it in the roster. Servers that block ICMP echo show an unavailable reading. [Ping contract](docs/api.md#game-host-ping)
+
 ### Enable encrypted incoming chat
 
 Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.

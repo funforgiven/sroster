@@ -1076,6 +1076,52 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_game_ping_uses_only_the_current_native_agent_and_unique_process_socket(self):
+        plugin = self.plugin
+        config = dict(self.config, game_ping_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        host, port = b"192.0.2.47", 15884
+        packet = struct.pack("<BIH", 1, 115, len(host)) + host + struct.pack("<H", port)
+        destination = plugin.vsro_agent_address(packet)
+        self.assertEqual(destination, (int.from_bytes(bytes((192, 0, 2, 47)), "little"), port))
+        for invalid in (b"\x02\x05", packet + b"\x00", packet[:-1], packet[:-2] + b"\x00\x00"):
+            self.assertIsNone(plugin.vsro_agent_address(invalid))
+        local, alternate, pid = 9, 10, 41
+        remote_port = socket.htons(port)
+        rows = [(4, local, 1, destination[0], remote_port, pid),         # Connecting
+                (5, alternate, 2, destination[0], remote_port, pid + 1), # Different process
+                (5, local, 3, destination[0], remote_port - 1, pid),    # Different endpoint
+                (5, alternate, 4, destination[0] + 1, remote_port, pid)]
+        self.assertIsNone(plugin.game_tcp_source(iter(rows), pid, destination))
+        matching = (5, local, 5, destination[0], remote_port, pid)
+        self.assertEqual(plugin.game_tcp_source(iter(rows + [matching]), pid, destination), local)
+        self.assertIsNone(plugin.game_tcp_source(iter(rows + [matching, matching]), pid, destination))
+
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        report = {"server": "Legion", "name": "Blade", "at": int(time.time())}
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin, "windows_game_ping", return_value=0) as ping:
+            plugin.connected()
+            self.assertTrue(plugin.handle_joymax(0xA102, packet))
+            # Changing from the gateway to the agent can include both callbacks.
+            plugin.disconnected()
+            plugin.connected()
+            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, report["at"])
+            self.assertIsNone(plugin.game_ping.measure(self.config, report, scope))
+            self.assertIsNone(plugin.game_ping.measure(config, {**report, "at": report["at"] - 1}, scope))
+            ping.assert_not_called()
+            self.assertEqual(plugin.game_ping.measure(config, report, scope),
+                             {"ms": 0, "source": "game_host_icmp"})
+            ping.assert_called_once_with(destination)
+            ping.side_effect = lambda _: plugin.disconnected() or 78
+            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, report["at"])
+            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
+            self.assertEqual(ping.call_count, 2)
+
     def test_avatar_login_and_inventory_moves_remain_scoped_to_the_observed_character(self):
         plugin = self.plugin
         config = dict(self.config, avatar_characters=self.config["characters"])

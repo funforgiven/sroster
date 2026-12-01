@@ -59,6 +59,9 @@ struct Bucket {
     drops: Option<i64>,
     rare_drops: Option<i64>,
     deaths: Option<i64>,
+    ping_ms: Option<f64>,
+    ping_max_ms: Option<u16>,
+    ping_samples: u32,
 }
 
 pub async fn series(
@@ -161,6 +164,16 @@ fn read_series(
     ])?;
     while let Some(row) = rows.next()? {
         buckets[row.get::<_, u32>(0)? as usize].gold = Some(row.get(1)?);
+    }
+    let mut pings = tx.prepare("SELECT (at-?2)/?4 AS bucket,avg(ms),max(ms),count(*)
+        FROM game_ping_samples WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7
+        AND (?5 OR account IS ?6) GROUP BY bucket")?;
+    let mut rows = pings.query(params![character,start,now,step,all_accounts,account,last_report])?;
+    while let Some(row) = rows.next()? {
+        let bucket = &mut buckets[row.get::<_, u32>(0)? as usize];
+        bucket.ping_ms = row.get(1)?;
+        bucket.ping_max_ms = row.get(2)?;
+        bucket.ping_samples = row.get(3)?;
     }
     let mut counts=tx.prepare("SELECT (at-?2)/?4 AS bucket,sum(kind IN ('drop','rare_drop')),sum(kind='rare_drop'),sum(kind='death')
             FROM character_events e WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND (?5 OR account IS ?6)

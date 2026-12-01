@@ -7,6 +7,7 @@ import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./l
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
 import { PremiumTimer } from "./premium-timer";
+import { formatPing } from "./lib/statistics-format";
 
 const path = "/api/roster/columns";
 const key = ["roster-columns"];
@@ -34,6 +35,7 @@ const names: Record<string, string> = {
   job: "Job",
   job_goods: "Job goods",
   premium: "Premium",
+  ping: "Ping",
   inventory: "Inventory",
 };
 export const initialColumns = [
@@ -248,6 +250,8 @@ export function columnCell(key: string, m: Character, now: number) {
     }
     case "premium":
       return m.premium ? <PremiumTimer premium={m.premium} now={now} /> : "—";
+    case "ping":
+      return formatPing(m.ping?.ms);
     default:
       return display(typeof n === "number" ? Math.round(n) : n);
   }

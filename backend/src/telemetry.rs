@@ -645,6 +645,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     if let Some(premium) = premium.as_ref() {
         measurements.insert("premium".into(), premium.view());
     }
+    let ping = crate::history::ping::read(&report, account, session);
+    if let Some(ping) = ping.as_ref() {
+        measurements.insert("ping".into(), json!(ping));
+    }
     let same_run = previous_state.filter(|old| session.is_some() && old.game_session.as_deref() == session
         && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
     if session.is_some() {
@@ -674,6 +678,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;
     if let Some(premium) = premium {
         premium.record(&tx, target, now)?;
+    }
+    if let Some((ping, account)) = ping.zip(account) {
+        ping.record(&tx, target, account, report.at)?;
     }
     crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
     crate::console::native_log::record(&tx, target, owner, install, account, report.at,

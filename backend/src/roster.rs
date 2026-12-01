@@ -35,6 +35,9 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
     record["online"] = json!(now - seen <= ONLINE_SECONDS);
+    if record["online"] == false && let Some(fields) = record.as_object_mut() {
+        fields.remove("ping");
+    }
     record["permissions"] = serde_json::from_str(&row.get::<_, String>(6)?)
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error)))?;
     let xp = record["xp"].as_f64();
