@@ -228,7 +228,7 @@ SROSTER_TEST_API=backend/target/debug/sroster-api python3 -m unittest discover -
 
 ## Plugin reports
 
-An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). Send every 20 seconds. A successful or duplicate report returns HTTP 204. An older report returns 409.
+An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). The plugin sends a full report every 10 seconds by default. Set `report_interval_seconds` in `Sroster.json` to an integer between 5 and 60 to tune that interval. Each phBot instance waits for the previous report worker before starting another. Position, vitals, carried items and native Console lines also have independent update paths. A successful or duplicate report returns HTTP 204. An older report returns 409.
 
 The owner's authenticated `GET /api/party` returns the recent roster and server time. Reports become stale after 90 seconds. The current roster includes characters seen during the last 24 hours. Revoking a credential stops further reports from that installation.
 
@@ -245,7 +245,7 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 }
 ```
 
-Reload the plugin list in the Blade's phBot and enable Sroster. Check that its first report appears in the signed-in roster and changes the PC's status under **Installations** to **Reporting**. Use **Copy credential** when you create or rotate a credential and save it to the private `token_file` on that PC. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
+Reload the plugin list in the Blade's phBot and enable Sroster. Check that its first report appears in the signed-in roster and changes the PC's status under **Installations** to **Reporting**. Use **Copy credential** when you create or rotate a credential and save it to the private `token_file` on that PC. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file before its scheduled full reports.
 
 ### Choose what enrolled characters report
 

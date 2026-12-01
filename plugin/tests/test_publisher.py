@@ -79,6 +79,15 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
+        interval = self.plugin.report_interval_seconds
+        self.assertEqual(interval(None), 10)
+        self.assertEqual(interval(self.config), 10)
+        for configured in (5, 20, 60):
+            self.assertEqual(interval({**self.config, "report_interval_seconds": configured}), configured)
+        for malformed in (True, "5", 4, 61):
+            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 10)
+
     def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
         plugin = self.plugin
         me = plugin.get_character_data()

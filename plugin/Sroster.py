@@ -75,6 +75,7 @@ from phBot import (
 )
 
 CONFIG = Path(get_config_dir()) / "Sroster.json"
+DEFAULT_REPORT_INTERVAL_SECONDS = 10
 next_report = 0
 worker = None
 outcome = None
@@ -8367,6 +8368,11 @@ def read_config():
     return cfg
 
 
+def report_interval_seconds(config):
+    interval = (config or {}).get("report_interval_seconds")
+    return interval if type(interval) is int and 5 <= interval <= 60 else DEFAULT_REPORT_INTERVAL_SECONDS
+
+
 def poll_command(config, target, session):
     try:
         response = post(config, target, "commands/next", expected_credential=session[0][-1])
@@ -10921,12 +10927,13 @@ def event_loop():
     chat_capture.dispatch_send()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
-        next_report = now + 20
+        next_report = now + DEFAULT_REPORT_INTERVAL_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: report unavailable (" + outcome + ")")
             last_message = now
         try:
             active_config = read_config()
+            next_report = now + report_interval_seconds(active_config)
             if active_config:
                 me = {} if game_loading else get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
