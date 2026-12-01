@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, ApiError, type Character, type Item } from "./lib/api";
-import { inventoryCopy } from "./lib/inventory-copy";
+import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
@@ -55,29 +55,7 @@ export function Inventory({ items }: { items?: Item[] | null }) {
   );
 }
 
-export const containerNames = {
-  carried: "Carried bag",
-  equipment: "Equipped items",
-  avatar: "Avatar",
-  job_equipment: "Job equipment",
-  job_pouch: "Job pouch",
-  pickup_pet: "Pickup pet",
-  transport: "Transport",
-  storage: "Personal storage",
-  guild: "Guild storage",
-};
-type Kind = keyof typeof containerNames;
-const inventoryTabs: Record<Kind, string> = {
-  carried: "Inventory",
-  equipment: "Equipment",
-  avatar: "Avatar",
-  job_equipment: "Job",
-  job_pouch: "Job Pouch",
-  pickup_pet: "Pet",
-  transport: "Transport",
-  storage: "Storage",
-  guild: "Guild",
-};
+type Kind = keyof typeof containerCopy;
 const inventoryTabIcons: Record<Kind, LucideIcon> = {
   carried: Backpack,
   equipment: Shield,
@@ -89,7 +67,7 @@ const inventoryTabIcons: Record<Kind, LucideIcon> = {
   storage: Archive,
   guild: Building2,
 };
-const inventoryKinds = Object.keys(inventoryTabs) as Kind[];
+const inventoryKinds = Object.keys(containerTabCopy) as Kind[];
 interface Snapshot {
   at: number;
   changed_at?: number;
@@ -114,6 +92,8 @@ export function useCharacterContainers(id: string, enabled = true, carriedAndWor
 }
 
 function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
+  const t = useCopy(inventoryCopy);
+  const container = useCopy(containerCopy);
   const client = useQueryClient();
   const refresh = useMutation({
     mutationFn: async () => {
@@ -138,11 +118,11 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
         onClick={() => refresh.mutate()}
         disabled={refresh.isPending}
       >
-        {refresh.isPending ? "Refreshing…" : "Refresh"}
+        {t(refresh.isPending ? "refreshing" : "refresh")}
       </Button>
       {refresh.isSuccess && (
         <span role="status">
-          Fetched the latest report for {containerNames[kind].toLowerCase()}.
+          {t("refreshed", { container: container(kind) })}
         </span>
       )}
       {refresh.isError && <span role="alert">{refresh.error.message}</span>}
@@ -156,6 +136,7 @@ export function CharacterInventory({
   id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean; canEditPickRules: boolean;
 }) {
   const t = useCopy(inventoryCopy);
+  const tab = useCopy(containerTabCopy);
   const locale = useLocale();
   const [kind, setKind] = useState<Kind | "exchange">("carried");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -190,17 +171,18 @@ export function CharacterInventory({
     ? Math.max(96, bag.reduce((max, item) => Math.max(max, item.slot - FIRST_CARRIED_SLOT + 1), 0),
       freeSlots != null ? bag.length + freeSlots : 96)
     : sample?.contents?.size ?? 0;
+  const visibleCapacity = job ? undefined : carried ? bagCapacity : sample?.contents?.size;
 
   let content;
   if (query.isError && (!carried || accessLost)) {
     content = <p role="alert">{query.error.message}</p>;
   } else if (kind === "equipment" && viewMode === "grid") {
     content = items == null && query.isPending ? (
-      <p role="status">Loading inventory…</p>
+      <p role="status">{t("loadingInventory")}</p>
     ) : items == null && sample ? (
-      <p>This container is unavailable in phBot.</p>
+      <p>{t("containerUnavailable")}</p>
     ) : items == null ? (
-      <p>Waiting for an inventory report.</p>
+      <p>{t("bagUnavailable")}</p>
     ) : (
       <div className="sro-inventory-workspace">
         <div className="panel sro-inventory-stage">
@@ -215,7 +197,7 @@ export function CharacterInventory({
           {items.length ? (
             <ItemTable items={items} target={{ character: characterId, source: "equipment" }} />
           ) : (
-            <section className="panel empty"><p>No equipment reported.</p></section>
+            <section className="panel empty"><p>{t("noEquipment")}</p></section>
           )}
         </div>
       </div>
@@ -243,7 +225,7 @@ export function CharacterInventory({
     );
   } else if (items && viewMode === "grid" && kind !== "exchange") {
     content = items.length === 0 && job ? (
-      <section className="panel empty"><p>No job equipment is worn.</p></section>
+      <section className="panel empty"><p>{t("noJobEquipment")}</p></section>
     ) : (
       <div className="sro-inventory-workspace">
         <div className="panel sro-inventory-stage">
@@ -271,30 +253,22 @@ export function CharacterInventory({
     content = (
       <section className="panel empty">
         <p>
-          {job
-            ? "No job equipment is worn."
-            : avatar
-            ? t("avatarEmpty")
-            : kind === "guild"
-            ? "The latest publisher read contained no guild items."
-            : "This container is empty."}
+          {t(job ? "noJobEquipment" : avatar ? "avatarEmpty" : kind === "guild" ? "noGuildItems" : "containerEmpty")}
         </p>
       </section>
     );
   } else if (!carried && query.isPending) {
-    content = <p role="status">Loading inventory…</p>;
+    content = <p role="status">{t("loadingInventory")}</p>;
   } else if (avatar) {
     content = <p>{t("avatarUnavailable")}</p>;
   } else if (sample) {
     content = (
       <p>
-        {job
-          ? "Job equipment is unavailable in this phBot report."
-          : "This container is unavailable in phBot."}
+        {t(job ? "jobEquipmentUnavailable" : "containerUnavailable")}
       </p>
     );
   } else {
-    content = <p>Waiting for an inventory report.</p>;
+    content = <p>{t("bagUnavailable")}</p>;
   }
 
   return (
@@ -303,19 +277,19 @@ export function CharacterInventory({
         item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
         returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
       <Tabs.Root value={kind} onValueChange={setKind} className="stack">
-        <Tabs.List className="segmented inventory-tabs" aria-label="Inventory containers">
+        <Tabs.List className="segmented inventory-tabs" aria-label={t("containers")}>
           {inventoryKinds.map((value) => {
             const Icon = inventoryTabIcons[value];
             return (
               <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
                 <Icon aria-hidden="true" />
-                {value === "avatar" ? t("avatar") : inventoryTabs[value]}
+                {tab(value)}
               </Tabs.Tab>
             );
           })}
           <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>
             <ArrowLeftRight aria-hidden="true" />
-            Exchange
+            {t("exchange")}
           </Tabs.Tab>
         </Tabs.List>
         {inventoryKinds.map((value) => (
@@ -325,8 +299,8 @@ export function CharacterInventory({
                 <div className="actions">
                   {items && (
                     <span className="summary">
-                      Item count: <strong>{items.length.toLocaleString(locale)}</strong>
-                      {!job && (carried ? bagCapacity : sample?.contents?.size) ? `/${(carried ? bagCapacity : sample?.contents?.size ?? 0).toLocaleString(locale)}` : ""}
+                      {t("itemCount", { count: items.length.toLocaleString(locale) +
+                        (visibleCapacity ? `/${visibleCapacity.toLocaleString(locale)}` : "") })}
                     </span>
                   )}
                   {carried && typeof character.gold === "number" && (
@@ -337,20 +311,20 @@ export function CharacterInventory({
                   )}
                   {carried && bag && (
                     <small className="muted">
-                      Last reported {new Date(receivedAt * 1000).toLocaleString(locale)}
+                      {t("reportedAt", { time: new Date(receivedAt * 1000).toLocaleString(locale) })}
                     </small>
                   )}
                   {!carried && sample && !query.isError && (
                     <small className="muted">
                       {sample.changed_at !== undefined && (
-                        <>Changed {new Date(sample.changed_at * 1000).toLocaleString(locale)} · </>
+                        <>{t("changedAt", { time: new Date(sample.changed_at * 1000).toLocaleString(locale) })} · </>
                       )}
-                      Last reported {new Date(sample.at * 1000).toLocaleString(locale)}
+                      {t("reportedAt", { time: new Date(sample.at * 1000).toLocaleString(locale) })}
                     </small>
                   )}
                 </div>
                 <div className="actions">
-                  <div className="segmented" role="group" aria-label="Inventory layout">
+                  <div className="segmented" role="group" aria-label={t("inventoryLayout")}>
                     <Button
                       type="button"
                       size="sm"
@@ -359,7 +333,7 @@ export function CharacterInventory({
                       onClick={() => setViewMode("grid")}
                     >
                       <LayoutGrid aria-hidden="true" />
-                      Grid
+                      {t("grid")}
                     </Button>
                     <Button
                       type="button"
@@ -369,7 +343,7 @@ export function CharacterInventory({
                       onClick={() => setViewMode("list")}
                     >
                       <List aria-hidden="true" />
-                      List
+                      {t("list")}
                     </Button>
                   </div>
                   {value === "carried" && canSort && <InventorySort character={id} />}
@@ -385,7 +359,7 @@ export function CharacterInventory({
           </Tabs.Panel>
         ))}
         <Tabs.Panel value="exchange" keepMounted className="stack">
-          {kind === "exchange" && <p className="muted">Use phBot to send, confirm, or approve exchanges.</p>}
+          {kind === "exchange" && <p className="muted">{t("exchangeHelp")}</p>}
           <SavedProfileSettings key={`${id}:${canEditExchange}`} id={id} character={character} csrf={csrf} canWrite={canEditExchange}
             panel="exchange" section="Exchange" visible={kind === "exchange"} />
         </Tabs.Panel>

@@ -18,7 +18,10 @@ import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferen
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
-import { inventoryCopy } from "../src/lib/inventory-copy.ts";
+import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inventory-copy.ts";
+import { equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
+import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
+import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
 import { installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
@@ -59,6 +62,26 @@ test("roster, character navigation and appearance keep five translations and sta
     "6 karakterden 3 tanesi çevrimiçi");
   assert.equal(copyFor(characterCopy, "de")("lastReport", { time: "2.12.2026, 14:03:12" }),
     "Letzter Bericht: 2.12.2026, 14:03:12");
+});
+
+test("inventory and item search localize containers, results, accessibility and sort receipts", () => {
+  for (const dictionary of [containerCopy, containerTabCopy, equipmentSlotCopy, inventorySortCopy, itemSearchCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.deepEqual(Object.keys(containerTabCopy), Object.keys(containerCopy));
+  const results = copyFor(itemSearchCopy, "de");
+  assert.equal(results("totals", {
+    items: results("manyItems", { count: "1.028" }),
+    places: results("singlePlace", { count: "1" }),
+  }), "1.028 Gegenstände an 1 Fundstelle");
+  assert.equal(copyFor(equipmentSlotCopy, "es")("emptySlot", { slot: "Espacio 0" }), "Espacio 0: vacío");
+  assert.equal(copyFor(inventorySortCopy, "tr")("failed"), "phBot düzenlemeyi reddetti.");
 });
 
 test("each account translation keeps the same placeholders and confirmation word", () => {

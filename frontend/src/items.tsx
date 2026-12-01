@@ -3,21 +3,30 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Item } from "./lib/api";
-import { containerNames, display } from "./measurements";
+import { containerCopy } from "./lib/inventory-copy";
+import { itemSearchCopy } from "./lib/item-search-copy";
+import { useCopy, useLocale } from "./lib/locale";
+import { display } from "./measurements";
 import { ItemCard } from "./item-card";
 
-const sourceNames = { ...containerNames, stall: "Stall" };
+const sourceCopy = { ...containerCopy, stall: itemSearchCopy.stall };
+const sourceIds = Object.keys(sourceCopy) as (keyof typeof sourceCopy)[];
+const quickScopes = ["all", "on_character", "storage", "guild", "stall"] as const;
+const columns = ["item", "quantity", "character", "container", "slot", "reported"] as const;
 
 interface Match {
   character_id: number;
   server: string;
   character: string;
-  source: keyof typeof sourceNames;
+  source: keyof typeof sourceCopy;
   at: number;
   item: Item;
 }
 
 export function ItemSearch() {
+  const t = useCopy(itemSearchCopy);
+  const sourceLabel = useCopy(sourceCopy);
+  const locale = useLocale();
   const [text, setText] = useState("");
   const [term, setTerm] = useState<string | null>(null);
   const [source, setSource] = useState("all");
@@ -59,35 +68,28 @@ export function ItemSearch() {
     if (text.trim() === term && offset === 0) void query.refetch();
   }
   const results = query.data;
-  const quickScopes = [
-    ["all", "Everywhere"],
-    ["on_character", "Carried"],
-    ["storage", "Storage"],
-    ["guild", "Guild"],
-    ["stall", "Stall"],
-  ] as const;
   return (
     <>
       <div className="page-header">
         <div>
-          <h1>Items</h1>
-          <p>Find an item across every character’s bags, storage, or stall.</p>
+          <h1>{t("title")}</h1>
+          <p>{t("intro")}</p>
         </div>
       </div>
       <form className="filter-bar" onSubmit={search}>
         <div className="filter-search">
           <input
             type="search"
-            aria-label="Item name"
-            placeholder="Search by item name…"
+            aria-label={t("itemName")}
+            placeholder={t("placeholder")}
             maxLength={120}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
         </div>
-        <Button type="submit">Search</Button>
-        <div className="segmented" role="group" aria-label="Quick container scope">
-          {quickScopes.map(([value, label]) => (
+        <Button type="submit">{t("search")}</Button>
+        <div className="segmented" role="group" aria-label={t("quickScope")}>
+          {quickScopes.map((value) => (
             <Button
               key={value}
               type="button"
@@ -98,12 +100,12 @@ export function ItemSearch() {
                 setOffset(0);
               }}
             >
-              {label}
+              {t(value)}
             </Button>
           ))}
         </div>
         <label>
-          Container{" "}
+          {t("container")}{" "}
           <select
             value={source}
             onChange={(e) => {
@@ -111,11 +113,11 @@ export function ItemSearch() {
               setOffset(0);
             }}
           >
-            <option value="all">Everywhere</option>
-            <option value="on_character">Carried by character</option>
-            {Object.entries(sourceNames).map(([value, label]) => (
+            <option value="all">{t("all")}</option>
+            <option value="on_character">{t("onCharacterDetail")}</option>
+            {sourceIds.map((value) => (
               <option key={value} value={value}>
-                {label}
+                {sourceLabel(value)}
               </option>
             ))}
           </select>
@@ -123,26 +125,29 @@ export function ItemSearch() {
       </form>
       {Array.from(text.trim()).length < 2 ? (
         <p role="status">
-          Enter at least two characters. Search words can appear in any order.
+          {t("instructions")}
         </p>
       ) : term !== text.trim() ? (
-        <p role="status">Searching inventory…</p>
+        <p role="status">{t("searching")}</p>
       ) : query.isError ? (
         <p role="alert">{query.error.message}</p>
       ) : query.isPending ? (
-        <p role="status">Searching inventory…</p>
+        <p role="status">{t("searching")}</p>
       ) : results && results.items.length > 0 ? (
         <section className="data-card">
           {results.quantity_total != null && (
             <div className="data-card-toolbar">
               <p role="status">
-                {BigInt(results.quantity_total).toLocaleString()}{" "}
-                {results.unknown_quantity_places ? "counted " : ""}
-                {results.quantity_total === "1" ? "item" : "items"} in{" "}
-                {results.places.toLocaleString()}{" "}
-                {results.places === 1 ? "place" : "places"}
-                {results.unknown_quantity_places > 0 &&
-                  ` · Quantity unavailable in ${results.unknown_quantity_places} ${results.unknown_quantity_places === 1 ? "place" : "places"}`}
+                {t("totals", {
+                  items: t(results.quantity_total === "1" ? "singleItem" : "manyItems",
+                    { count: BigInt(results.quantity_total).toLocaleString(locale) }),
+                  places: t(results.places === 1 ? "singlePlace" : "manyPlaces",
+                    { count: results.places.toLocaleString(locale) }),
+                })}
+                {results.unknown_quantity_places > 0 && <> · {
+                  t(results.unknown_quantity_places === 1 ? "missingQuantityOne" : "missingQuantityMany",
+                    { count: results.unknown_quantity_places.toLocaleString(locale) })
+                }</>}
               </p>
             </div>
           )}
@@ -150,15 +155,8 @@ export function ItemSearch() {
             <table>
               <thead>
                 <tr>
-                  {[
-                    "Item",
-                    "Quantity",
-                    "Character",
-                    "Container",
-                    "Slot",
-                    "Last reported",
-                  ].map((h) => (
-                    <th key={h}>{h}</th>
+                  {columns.map((column) => (
+                    <th key={column}>{t(column)}</th>
                   ))}
                 </tr>
               </thead>
@@ -177,7 +175,7 @@ export function ItemSearch() {
                           label={item.name + (item.plus ? ` +${item.plus}` : "")}
                         />
                       </td>
-                      <td>{display(item.quantity)}</td>
+                      <td>{display(item.quantity, locale)}</td>
                       <td>
                         <Link
                           to="/characters/$id"
@@ -188,9 +186,9 @@ export function ItemSearch() {
                         <br />
                         <small>{server}</small>
                       </td>
-                      <td>{sourceNames[source]}</td>
+                      <td>{sourceLabel(source)}</td>
                       <td>{item.slot}</td>
-                      <td>{new Date(at * 1000).toLocaleString()}</td>
+                      <td>{new Date(at * 1000).toLocaleString(locale)}</td>
                     </tr>
                   ),
                 )}
@@ -199,18 +197,18 @@ export function ItemSearch() {
           </div>
         </section>
       ) : (
-        <p>No matching items.</p>
+        <p>{t("noMatches")}</p>
       )}
       {term !== null &&
         term === text.trim() &&
         (offset > 0 || query.data?.next_offset != null) && (
-          <nav aria-label="Result pages" className="actions">
+          <nav aria-label={t("pages")} className="actions">
             <Button
               variant="outline"
               disabled={!offset}
               onClick={() => setOffset(Math.max(0, offset - 50))}
             >
-              Previous
+              {t("previous")}
             </Button>
             <Button
               variant="outline"
@@ -220,7 +218,7 @@ export function ItemSearch() {
                   setOffset(query.data.next_offset);
               }}
             >
-              Next
+              {t("next")}
             </Button>
           </nav>
         )}

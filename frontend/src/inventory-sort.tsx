@@ -2,20 +2,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
+import { inventorySortCopy } from "./lib/inventory-sort-copy";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 
-const messages: Record<string, string> = {
-  queued: "Waiting for phBot to pick up the sort.",
-  dispatched: "Waiting for phBot to acknowledge the sort.",
-  done: "phBot accepted the sort. Watch the reported slots for changes.",
-  failed: "phBot declined the sort.",
-  cancelled: "The sort was cancelled before dispatch.",
-  expired: "The sort expired before phBot picked it up.",
-  unconfirmed:
-    "phBot did not acknowledge the sort. Check the bag before retrying.",
-};
-
 export function InventorySort({ character }: { character: string }) {
+  const t = useCopy(inventorySortCopy);
   const session = useSession();
   const cache = useQueryClient();
   const [attempt, setAttempt] = useState<string | null>(null);
@@ -70,24 +62,22 @@ export function InventorySort({ character }: { character: string }) {
           send.mutate(request);
         }}
       >
-        Sort
+        {t("sort")}
       </Button>
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipt.isError && (
         <p role="alert">
           {receipt.error.message}{" "}
           <button type="button" onClick={() => void receipt.refetch()}>
-            Retry receipt
+            {t("retry")}
           </button>
         </p>
       )}
       {id && !receipt.isError && (
         <p role="status">
-          {status
-            ? (messages[status] ?? status)
-            : receipt.isPending
-              ? "Checking sort receipt…"
-              : "Sort receipt unavailable."}
+          {t(status && Object.hasOwn(inventorySortCopy, status)
+            ? status as keyof typeof inventorySortCopy
+            : receipt.isPending ? "checking" : "unavailable")}
         </p>
       )}
     </div>

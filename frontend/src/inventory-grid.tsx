@@ -2,45 +2,36 @@ import { useMemo, useState } from "react";
 import { ItemCard, ItemIcon, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import type { Item } from "./lib/api";
+import { equipmentSlotCopy } from "./lib/equipment-slot-copy";
+import type { containerCopy } from "./lib/inventory-copy";
 import { inventoryPickCopy } from "./lib/inventory-pick-copy";
 import { hasInventoryRuleModel } from "./lib/inventory-pick-rules";
 import { useCopy, useLocale } from "./lib/locale";
 
-export type GridContainerKind =
-  | "carried"
-  | "equipment"
-  | "avatar"
-  | "job_equipment"
-  | "job_pouch"
-  | "pickup_pet"
-  | "transport"
-  | "storage"
-  | "guild";
+export type GridContainerKind = keyof typeof containerCopy;
 
 export const FIRST_CARRIED_SLOT = 13;
 
 const equipmentTopSlots = [
-  { slot: 6, label: "Weapon", short: "Wpn" },
-  { slot: 7, label: "Shield", short: "Shd" },
+  { slot: 6, label: "weapon", short: "weaponShort" },
+  { slot: 7, label: "shield", short: "shieldShort" },
 ] as const;
 
 const equipmentLeftSlots = [
-  { slot: 0, label: "Head", short: "Head" },
-  { slot: 1, label: "Chest", short: "Chest" },
-  { slot: 4, label: "Legs", short: "Legs" },
-  { slot: 9, label: "Earrings", short: "Ear" },
-  { slot: 11, label: "Ring (left)", short: "Ring" },
+  { slot: 0, label: "head", short: "head" },
+  { slot: 1, label: "chest", short: "chest" },
+  { slot: 4, label: "legs", short: "legs" },
+  { slot: 9, label: "earrings", short: "earringsShort" },
+  { slot: 11, label: "leftRing", short: "ringShort" },
 ] as const;
 
 const equipmentRightSlots = [
-  { slot: 2, label: "Shoulders", short: "Shld" },
-  { slot: 3, label: "Hands", short: "Hand" },
-  { slot: 5, label: "Feet", short: "Feet" },
-  { slot: 10, label: "Necklace", short: "Neck" },
-  { slot: 12, label: "Ring (right)", short: "Ring" },
+  { slot: 2, label: "shoulders", short: "shouldersShort" },
+  { slot: 3, label: "hands", short: "hands" },
+  { slot: 5, label: "feet", short: "feet" },
+  { slot: 10, label: "necklace", short: "necklaceShort" },
+  { slot: 12, label: "rightRing", short: "ringShort" },
 ] as const;
-
-const avatarLabels = { hat: "Hat", dress: "Dress", attachment: "Attachment", flag: "Flag", spirit: "Spirit" };
 
 function SlotTile({
   item,
@@ -59,15 +50,17 @@ function SlotTile({
 }) {
   const locale = useLocale();
   const rules = useCopy(inventoryPickCopy);
+  const t = useCopy(equipmentSlotCopy);
   if (locked) {
     return <span className="sro-slot sro-slot-locked" aria-hidden="true" />;
   }
   if (!item) {
+    const label = emptyLabel ? t("emptySlot", { slot: emptyLabel }) : undefined;
     return (
       <span
         className="sro-slot sro-slot-empty"
-        title={emptyLabel ? `${emptyLabel} (empty)` : undefined}
-        aria-label={emptyLabel ? `${emptyLabel}: empty` : undefined}
+        title={label}
+        aria-label={label}
       >
         {emptyShort && <span className="sro-slot-placeholder" aria-hidden="true">{emptyShort}</span>}
       </span>
@@ -127,6 +120,7 @@ export function EquipmentPaperdoll({
   jobEquipment?: Item[] | null;
   avatar?: Item[] | null;
 }) {
+  const t = useCopy(equipmentSlotCopy);
   const bySlot = useMemo(() => {
     const map = new Map<number, Item>();
     for (const item of equipment ?? []) map.set(item.slot, item);
@@ -138,15 +132,15 @@ export function EquipmentPaperdoll({
   const equipTarget = { character: characterId, source: "equipment" };
 
   return (
-    <div className="sro-paperdoll" aria-label="Equipped gear">
+    <div className="sro-paperdoll" aria-label={t("equippedGear")}>
       <div className="sro-paperdoll-top">
         {equipmentTopSlots.map(({ slot, label, short }) => (
           <SlotTile
             key={slot}
             item={bySlot.get(slot)}
             target={equipTarget}
-            emptyLabel={label}
-            emptyShort={short}
+            emptyLabel={t(label)}
+            emptyShort={t(short)}
           />
         ))}
       </div>
@@ -157,8 +151,8 @@ export function EquipmentPaperdoll({
               key={slot}
               item={bySlot.get(slot)}
               target={equipTarget}
-              emptyLabel={label}
-              emptyShort={short}
+              emptyLabel={t(label)}
+              emptyShort={t(short)}
             />
           ))}
         </div>
@@ -174,8 +168,8 @@ export function EquipmentPaperdoll({
               key={slot}
               item={bySlot.get(slot)}
               target={equipTarget}
-              emptyLabel={label}
-              emptyShort={short}
+              emptyLabel={t(label)}
+              emptyShort={t(short)}
             />
           ))}
         </div>
@@ -186,8 +180,8 @@ export function EquipmentPaperdoll({
             <SlotTile
               item={spiritItem}
               target={{ character: characterId, source: "avatar" }}
-              emptyLabel="Spirit"
-              emptyShort="Spr"
+              emptyLabel={t("spirit")}
+              emptyShort={t("spiritShort")}
             />
             <span className="sro-spirit-name" title={spiritItem.name}>{spiritItem.name}</span>
           </div>
@@ -195,15 +189,15 @@ export function EquipmentPaperdoll({
           <SlotTile
             item={undefined}
             target={{ character: characterId, source: "avatar" }}
-            emptyLabel="Spirit"
-            emptyShort="Spr"
+            emptyLabel={t("spirit")}
+            emptyShort={t("spiritShort")}
           />
         )}
         <SlotTile
           item={jobItem}
           target={{ character: characterId, source: jobSource }}
-          emptyLabel="Job suit"
-          emptyShort="Job"
+          emptyLabel={t("jobSuit")}
+          emptyShort={t("jobShort")}
         />
       </div>
     </div>
@@ -245,6 +239,8 @@ export function SlotGrid({
   characterId: number;
   onPickRules?: (item: Item & { model: number }, origin: HTMLButtonElement) => void;
 }) {
+  const t = useCopy(equipmentSlotCopy);
+  const locale = useLocale();
   const [page, setPage] = useState(0);
   const { cols, rows, offset } = gridGeometry(kind, size);
   const pageSize = cols * rows;
@@ -263,7 +259,7 @@ export function SlotGrid({
   return (
     <div className="sro-bag-frame">
       {pageCount > 1 && (
-        <div className="segmented sro-bag-pages" role="group" aria-label="Container pages">
+        <div className="segmented sro-bag-pages" role="group" aria-label={t("containerPages")}>
           {Array.from({ length: pageCount }, (_, index) => (
             <Button
               key={index}
@@ -273,7 +269,7 @@ export function SlotGrid({
               aria-pressed={safePage === index}
               onClick={() => setPage(index)}
             >
-              Page {index + 1}
+              {t("page", { number: (index + 1).toLocaleString(locale) })}
             </Button>
           ))}
         </div>
@@ -287,22 +283,23 @@ export function SlotGrid({
           const slot = offset + relative;
           const locked = relative >= capacity;
           const item = locked ? undefined : bySlot.get(slot);
-          const avatarName = kind === "avatar" && item?.avatar_kind ? avatarLabels[item.avatar_kind] : undefined;
+          const avatarName = kind === "avatar" && item?.avatar_kind ? t(item.avatar_kind) : undefined;
+          const jobSuit = kind === "job_equipment" && relative === 0;
           return (
             <SlotTile
               key={slot}
               item={item}
               target={target}
               locked={locked}
-              emptyLabel={avatarName ?? (kind === "job_equipment" && relative === 0 ? "Job suit" : `Slot ${slot}`)}
-              emptyShort={kind === "job_equipment" && relative === 0 ? "Job" : undefined}
+              emptyLabel={avatarName ?? (jobSuit ? t("jobSuit") : t("slot", { number: String(slot) }))}
+              emptyShort={jobSuit ? t("jobShort") : undefined}
               onPickRules={onPickRules}
             />
           );
         })}
       </div>
       <div className="sro-bag-footer">
-        {items.length.toLocaleString()} / {capacity.toLocaleString()}
+        {items.length.toLocaleString(locale)} / {capacity.toLocaleString(locale)}
       </div>
     </div>
   );
@@ -318,6 +315,7 @@ export function ItemCountSummary({
   source: string;
 }) {
   const locale = useLocale();
+  const t = useCopy(equipmentSlotCopy);
   const grouped = useMemo(() => {
     const map = new Map<string, { item: Item; total: number; slots: number }>();
     for (const item of items) {
@@ -336,10 +334,10 @@ export function ItemCountSummary({
 
   return (
     <div className="sro-count-wrap">
-      <div className="card-label">Count</div>
+      <div className="card-label">{t("count")}</div>
       {grouped.length === 0 ? (
         <section className="panel empty">
-          <p>No items in this container.</p>
+          <p>{t("noItems")}</p>
         </section>
       ) : (
         <section className="panel sro-count-card">
