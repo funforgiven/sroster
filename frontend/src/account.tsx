@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { accountCopy } from "./lib/account-copy";
 import { api } from "./lib/api";
 import { useCopy } from "./lib/locale";
@@ -52,7 +51,6 @@ export function Account() {
           <h1>{shell("account")}</h1>
         </div>
       </div>
-      <PageTour tour="account" />
       <section className="panel">
         <h2>{t("nickname")}</h2>
         {profile.data && (

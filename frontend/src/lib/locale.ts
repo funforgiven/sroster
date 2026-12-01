@@ -1,7 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 
 export type Locale = "en" | "tr" | "de" | "es" | "pt-BR";
-export type LocaleSearch = { locale?: string };
 
 export const localeNames: Record<Locale, string> = {
   en: "English", tr: "Türkçe", de: "Deutsch", es: "Español", "pt-BR": "Português (Brasil)",
@@ -34,9 +33,8 @@ export function useBrowserLocale(): Locale {
 
 export const LocaleContext = createContext<Locale>("en");
 
-export function useLocale(explicit?: string): Locale {
-  const preferred = useContext(LocaleContext);
-  return explicit ? supportedLocale(explicit) ?? "en" : preferred;
+export function useLocale(): Locale {
+  return useContext(LocaleContext);
 }
 
 export function copyFor<Key extends string>(messages: Record<Key, Translation>, locale: Locale) {
@@ -49,10 +47,4 @@ export function copyFor<Key extends string>(messages: Record<Key, Translation>, 
 
 export function useCopy<Key extends string>(messages: Record<Key, Translation>) {
   return copyFor(messages, useLocale());
-}
-
-export function localeSearch(search: Record<string, unknown>): LocaleSearch {
-  return typeof search.locale === "string" && search.locale.length <= 35
-    && /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i.test(search.locale)
-    ? { locale: search.locale } : {};
 }

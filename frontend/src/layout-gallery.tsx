@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { LayoutPreview } from "./layout-preview";
 import { api } from "./lib/api";
 import {
@@ -78,7 +77,6 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
           {!session.data?.user && <> <a href="/auth/login">Sign in</a> to use or like a layout.</>}</p>
       </div>
     </div>
-    <PageTour tour="layouts" />
     <div className="filter-bar" aria-label="Layout filters" role="group">
       <div className="segmented" role="group" aria-label="Page">
         {(Object.entries(surfaceNames) as [Surface, string][]).map(([value, name]) => (

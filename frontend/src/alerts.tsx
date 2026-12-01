@@ -8,7 +8,6 @@ import { api, post } from "./lib/api";
 import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, type AlertPosition } from "./lib/alert-copy";
 import { describeStallSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
@@ -160,7 +159,6 @@ export function Alerts({ csrf }: { csrf: string }) {
           <p>{t("delivery")}</p>
         </div>
       </div>
-      <PageTour tour="alerts" />
       {settings.error && <p role="alert" lang="en">{settings.error.message}</p>}
       {save.error && (
         <p role="alert">

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 110;
+const SCHEMA_VERSION: i64 = 111;
 
 #[derive(Clone)]
 pub struct App {
@@ -319,6 +319,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     commands::restore(&tx, staged)?;
     grants::restore(&tx, staged_grants)?;
+    if version < 111 {
+        tx.execute_batch("DROP TABLE IF EXISTS tour_preferences;")?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -380,6 +383,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_110_removes_only_obsolete_guide_progress() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            CREATE TABLE tour_preferences (
+                player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+                generation INTEGER NOT NULL, completed TEXT NOT NULL);
+            INSERT INTO tour_preferences VALUES(1,4,'[\"roster\"]');
+            INSERT INTO roster_next_steps_dismissals VALUES(1,13);
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style)
+                VALUES(1,7,'simple','color_badge');
+            PRAGMA user_version=110;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tour_preferences'")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM roster_next_steps_dismissals WHERE player=1 AND dismissed_at=13")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM appearance_preferences WHERE player=1 AND revision=7
+            AND character_page='simple' AND icon_style='color_badge'").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_109_retains_reverse_receipts_without_inventing_arrival() {
@@ -1179,19 +1205,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
     }
 
     #[test]
-    fn version_49_adds_roster_dismissals_without_changing_tour_progress() {
+    fn version_49_adds_roster_dismissals() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
         db.execute_batch("DROP TABLE roster_next_steps_dismissals;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
-            INSERT INTO tour_preferences VALUES(1,4,'[\"roster\"]');
             PRAGMA user_version=49;").unwrap();
         initialize(&mut db).unwrap();
-        let progress: (i64, String) = db.query_row(
-            "SELECT generation,completed FROM tour_preferences WHERE player=1",
-            [], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).unwrap();
-        assert_eq!(progress, (4, "[\"roster\"]".to_owned()));
         assert!(!db.prepare("SELECT 1 FROM roster_next_steps_dismissals").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
@@ -1373,12 +1393,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
     }
 
     #[test]
-    fn version_30_adds_tours_and_keeps_saved_appearance() {
+    fn version_30_keeps_saved_appearance() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
         db.execute_batch(
-            "DROP TABLE tour_preferences;
-             INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
+            "INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
              INSERT INTO appearance_preferences(player,revision,character_page,icon_style)
              VALUES(1,7,'simple','color_badge');
              PRAGMA user_version=30;",
@@ -1390,7 +1409,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).unwrap();
         assert_eq!(saved, (7, String::from("simple"), String::from("color_badge")));
-        assert!(!db.prepare("SELECT 1 FROM tour_preferences").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 

@@ -594,12 +594,6 @@ CREATE TABLE IF NOT EXISTS expiry_warning_preferences (
     style TEXT NOT NULL CHECK(style IN ('color','pulsing'))
 );
 
-CREATE TABLE IF NOT EXISTS tour_preferences (
-    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
-    generation INTEGER NOT NULL CHECK(generation>=0),
-    completed TEXT NOT NULL CHECK(json_valid(completed) AND json_type(completed)='array')
-);
-
 CREATE TABLE IF NOT EXISTS roster_next_steps_dismissals (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     dismissed_at INTEGER NOT NULL

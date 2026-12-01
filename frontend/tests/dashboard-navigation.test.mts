@@ -24,7 +24,6 @@ test("nested pages highlight their destination and isolate the selected reporter
   assert.equal(dashboardCharacterId("/characters/420"), "420");
   assert.equal(dashboardCharacterId("/characters/42/chat"), undefined);
   assert.equal(dashboardCharacterId("/characters/invalid"), undefined);
-  assert.equal(currentDashboardPage("/news/first-update"), "/news");
   assert.equal(currentDashboardPage("/layouts/preview"), "/layouts");
   assert.equal(currentDashboardPage("/history/"), "/history");
   assert.equal(currentDashboardPage("/account"), "/account");
@@ -35,8 +34,8 @@ test("nested pages highlight their destination and isolate the selected reporter
   assert.equal(isPrimaryPage("/account"), false);
 });
 
-test("public profile and OBS routes have no private navigation destination", () => {
-  for (const path of ["/shared", "/stream", "/marketplace", "/newsroom", "/accounting"]) {
+test("public profile, OBS and retired routes have no private navigation destination", () => {
+  for (const path of ["/shared", "/stream", "/marketplace", "/news", "/news/first-update", "/changelog", "/accounting"]) {
     assert.equal(currentDashboardPage(path), null);
     assert.equal(isPrimaryPage(currentDashboardPage(path)), false);
   }

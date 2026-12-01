@@ -1,5 +1,4 @@
 import { publicRead, usePublicToken } from "./lib/public";
-import { PageTour } from "./guided-tours";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
 const ReceivedGrants = lazy(() => import("./received-grants"));
@@ -194,7 +193,6 @@ export function Installations({ csrf }: { csrf: string }) {
           <p>Manage connected phBot PCs, rotate credentials and review new characters.</p>
         </div>
       </div>
-      <PageTour tour="installations" />
       <div className="workspace-main-side">
         <div className="stack">
           <section className="panel">
@@ -711,7 +709,6 @@ export function Friends({
           <p>Share characters or accounts with friends and review access shared with you.</p>
         </div>
       </div>
-      <PageTour tour="sharing" />
       <div className="columns">
         <section className="panel">
           <h2>Your friend code</h2>

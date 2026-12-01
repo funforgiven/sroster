@@ -159,7 +159,6 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM appearance_preferences WHERE player=?1", &["alchemy_show_all_items"]),
     ("expiry_warning_preferences", "SELECT revision,days,style FROM expiry_warning_preferences WHERE player=?1", &[]),
     ("feedback", "SELECT id,created,category,page,message,contact FROM feedback WHERE author=?1 ORDER BY created,id", &[]),
-    ("tour_preferences", "SELECT generation,completed FROM tour_preferences WHERE player=?1", &["completed"]),
     ("roster_next_steps", "SELECT dismissed_at FROM roster_next_steps_dismissals WHERE player=?1", &[]),
     ("gold_preferences", "SELECT revision,aggregation,components,(SELECT json_group_array(e.value) FROM json_each(p.excluded) e
         WHERE e.value IN (SELECT id FROM owned)) AS excluded FROM gold_preferences p WHERE p.player=?1", &["components","excluded"]),

@@ -35,6 +35,29 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, App, String) {
 }
 
 #[tokio::test]
+async fn news_changelog_and_guide_endpoints_are_retired() {
+    let (_temp, app, viewer) = fixture().await;
+    let api = router(app);
+    for (method, path) in [
+        ("GET", "/api/public/news"),
+        ("GET", "/api/public/news/choose-what-you-share"),
+        ("GET", "/api/public/news/media/sharing-ledger"),
+        ("GET", "/api/public/changelog"),
+        ("GET", "/api/preferences/tours"),
+        ("POST", "/api/preferences/tours/complete"),
+        ("POST", "/api/preferences/tours/reset"),
+    ] {
+        let response = api.clone().oneshot(Request::builder()
+            .method(method).uri(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from("{}")).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+}
+
+#[tokio::test]
 async fn private_session_events_preserve_zero_and_clear_missing_or_invalid_observations() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

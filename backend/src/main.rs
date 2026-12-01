@@ -9,7 +9,6 @@ mod appearance;
 mod admissions;
 mod alerts;
 mod auth;
-mod changelog;
 mod chat;
 mod commands;
 mod console;
@@ -30,7 +29,6 @@ mod locale;
 mod map;
 mod native_assets;
 mod market;
-mod news;
 mod notes;
 mod onboarding;
 mod organization;
@@ -44,7 +42,6 @@ mod schedules;
 mod sharing;
 mod social;
 mod telemetry;
-mod tours;
 use axum::{
     Json, Router,
     body::Body,
@@ -254,10 +251,6 @@ fn router(state: db::App) -> Router {
             axum::routing::put(sharing::set_link_section),
         )
         .route("/api/public/profile", get(sharing::public_profile))
-        .route("/api/public/news", get(news::list))
-        .route("/api/public/changelog", get(changelog::list))
-        .route("/api/public/news/{slug}", get(news::article))
-        .route("/api/public/news/media/{id}", get(news::media))
         .merge(publisher_routes())
         .route(
             "/api/alerts/settings",
@@ -359,9 +352,6 @@ fn router(state: db::App) -> Router {
             get(appearance::get).put(appearance::save),
         )
         .route("/api/preferences/expiry-warnings", get(expiry_warnings::get).put(expiry_warnings::save))
-        .route("/api/preferences/tours", get(tours::get))
-        .route("/api/preferences/tours/complete", post(tours::complete))
-        .route("/api/preferences/tours/reset", post(tours::reset))
         .route("/api/preferences/next-steps", get(onboarding::get))
         .route("/api/preferences/next-steps/dismiss", post(onboarding::dismiss))
         .route(

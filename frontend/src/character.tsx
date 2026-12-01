@@ -7,7 +7,6 @@ import {
   Package, PawPrint, ScrollText, Settings, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
-import { PageTour } from "./guided-tours";
 import { api, type Character, type CharacterDetails } from "./lib/api";
 import { PremiumSummary, VipSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
@@ -371,7 +370,6 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>Share</Link>}
         </div>
       </div>
-      <PageTour tour="character" />
       <CharacterNavigation id={id} active={active} owner={owner}
         style={appearance.data?.character_page ?? "full"}
         iconStyle={appearance.data?.icon_style ?? "standard"} />

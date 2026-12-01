@@ -23,8 +23,6 @@ export const shellCopy = {
   overlay: ["Stream overlay", "Yayın katmanı", "Stream-Overlay", "Superposición de emisión", "Sobreposição da transmissão"],
   preferences: ["Preferences", "Tercihler", "Einstellungen", "Preferencias", "Preferências"],
   displaySettings: ["Theme and language", "Tema ve dil", "Design und Sprache", "Tema e idioma", "Tema e idioma"],
-  changelog: ["Changelog", "Değişiklik geçmişi", "Änderungsprotokoll", "Registro de cambios", "Histórico de alterações"],
-  news: ["News", "Haberler", "Neuigkeiten", "Noticias", "Notícias"],
   account: ["Account", "Hesap", "Konto", "Cuenta", "Conta"],
   more: ["More", "Diğer", "Mehr", "Más", "Mais"],
   morePages: ["More pages", "Diğer sayfalar", "Weitere Seiten", "Más páginas", "Mais páginas"],

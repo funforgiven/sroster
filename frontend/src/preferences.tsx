@@ -3,7 +3,6 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
-import { TourPreferences } from "./guided-tours";
 import { ExpiryWarningSettings } from "./expiry-warning-settings";
 import { GoldSettings } from "./gold-settings";
 import { useSession } from "./lib/session";
@@ -49,7 +48,6 @@ export function Preferences() {
         <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
           <DashboardLayoutPreferences />
         </Suspense>
-        <TourPreferences />
       </div> : <div className="workspace-main-side">
         <GoldSettings key={session?.cache_scope} />
         <ExpiryWarningSettings key={session?.cache_scope} />

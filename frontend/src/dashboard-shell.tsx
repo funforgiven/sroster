@@ -2,8 +2,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  ArrowLeft, Bell, CalendarDays, Ellipsis, History, LayoutTemplate, ListChecks, Map,
-  Newspaper, NotebookPen, Package, PanelLeftClose, PanelLeftOpen, Plug, Settings, Share2,
+  ArrowLeft, Bell, CalendarDays, Ellipsis, History, LayoutTemplate, Map,
+  NotebookPen, Package, PanelLeftClose, PanelLeftOpen, Plug, Settings, Share2,
   ShieldAlert, Store, Tv, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
@@ -40,8 +40,6 @@ const entries = {
   "/sharing": ["sharing", Share2, "lilac"],
   "/overlay": ["overlay", Tv, "lilac"],
   "/preferences": ["preferences", Settings, "sky"],
-  "/changelog": ["changelog", ListChecks, "sky"],
-  "/news": ["news", Newspaper, "gold"],
 } satisfies Record<DashboardPage, readonly [keyof typeof shellCopy, LucideIcon, NavigationTone]>;
 
 const desktopQuery = "(min-width: 1024px)";

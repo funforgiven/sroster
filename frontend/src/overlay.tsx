@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 import { copyFor, useCopy, useLocale, type Translation } from "./lib/locale";
 import { publicOptions, publicRead, usePublicToken } from "./lib/public";
@@ -515,7 +514,6 @@ export function Overlay({ csrf }: { csrf: string }) {
           <p>Configure OBS browser sources for live character vitals and drop cards.</p>
         </div>
       </div>
-      <PageTour tour="overlay" />
       <div className="overlay-columns">
         <SettingsForm
           key={s.revision}

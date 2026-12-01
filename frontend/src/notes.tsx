@@ -3,7 +3,6 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { api, ApiError } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
@@ -164,7 +163,6 @@ export function Notes({ csrf }: { csrf: string }) {
           <p>{t("introduction")}</p>
         </div>
       </div>
-      <PageTour tour="notes" />
       <div className="stack">
         <form className="notes-composer" onSubmit={submitNote}>
           <input

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
@@ -217,7 +216,6 @@ export function Notifications({ csrf }: { csrf: string }) {
           </span>
         )}
       </div>
-      <PageTour tour="notifications" />
       {read.error && <p role="alert" lang="en">{read.error.message}</p>}
       {query.isError ? (
         <p role="alert" lang="en">{query.error.message}</p>

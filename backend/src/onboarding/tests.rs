@@ -36,7 +36,7 @@ async fn request(
 }
 
 #[tokio::test]
-async fn next_steps_dismissal_is_private_retry_safe_and_independent_of_tours() {
+async fn next_steps_dismissal_is_private_and_retry_safe() {
     let (_temp, app, first) = fixture().await;
     let second = auth::random();
     let owner = auth::random();
@@ -67,9 +67,6 @@ async fn next_steps_dismissal_is_private_retry_safe_and_independent_of_tours() {
     );
     assert_eq!(one, dismissed);
     assert_eq!(two, dismissed);
-    let reset = request(&api, "POST", "/api/preferences/tours/reset", Some(&first), csrf,
-        json!({"generation":0})).await;
-    assert_eq!(reset.0, StatusCode::OK);
     assert_eq!(request(&api, "GET", PATH, Some(&owner), "", Value::Null).await, active);
 
     let reopened = App::new(app.path.as_ref().clone(), app.origin.to_string()).await.unwrap();

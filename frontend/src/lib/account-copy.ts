@@ -136,18 +136,4 @@ export const accountCopy = {
     "Los permisos de toda la cuenta se aplican si regresan los personajes. Las copias de seguridad pueden conservarlos hasta que caduquen.",
     "As permissões para a conta inteira valem se os personagens voltarem. Backups podem conter cópias até expirarem.",
   ],
-  pageGuide: ["Page guide", "Sayfa rehberi", "Seitenführung", "Guía de la página", "Guia da página"],
-  guideStep: ["Step {current} of {total}", "Adım {current}/{total}", "Schritt {current} von {total}", "Paso {current} de {total}", "Etapa {current} de {total}"],
-  guideProfile: ["Manage your Sroster profile", "Sroster profilini yönet", "Dein Sroster-Profil verwalten", "Gestiona tu perfil de Sroster", "Gerencie seu perfil do Sroster"],
-  guideProfileHelp: [
-    "Set a nickname and review your browser sessions. Look under Preferences for appearance and page layouts.", "Bir takma ad belirle ve tarayıcı oturumlarına göz at. Görünüm ve sayfa düzenleri için Tercihler’e bak.", "Wähle einen Anzeigenamen und prüfe deine Browsersitzungen. Design und Layouts findest du in den Einstellungen.", "Elige un apodo y revisa las sesiones del navegador. La apariencia y los diseños están en Preferencias.", "Escolha um apelido e revise suas sessões do navegador. A aparência e os layouts ficam em Preferências.",
-  ],
-  guideExport: ["Download your account data", "Hesap verilerini indir", "Deine Kontodaten herunterladen", "Descarga los datos de tu cuenta", "Baixe os dados da sua conta"],
-  guideExportHelp: [
-    "Use Download my data to save your settings, notes, sharing records and character data as JSON.", "Ayarlarını, notlarını, paylaşım kayıtlarını ve karakter verilerini JSON olarak kaydetmek için Verilerimi indir’i kullan.", "Wähle Meine Daten herunterladen, um Einstellungen, Notizen, Freigaben und Charakterdaten als JSON zu speichern.", "Usa Descargar mis datos para guardar tus ajustes, notas, registros de acceso y datos de personajes en JSON.", "Use Baixar meus dados para salvar configurações, notas, registros de compartilhamento e dados dos personagens em JSON.",
-  ],
-  previous: ["Previous", "Geri", "Zurück", "Anterior", "Voltar"],
-  next: ["Next", "İleri", "Weiter", "Siguiente", "Avançar"],
-  done: ["Done", "Bitti", "Fertig", "Listo", "Concluir"],
-  skipTour: ["Skip tour", "Rehberi atla", "Führung überspringen", "Omitir guía", "Pular guia"],
 } satisfies Record<string, Translation>;

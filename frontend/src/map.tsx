@@ -6,7 +6,6 @@ import { Link } from "@tanstack/react-router";
 import { api, type Character } from "./lib/api";
 import { useParty } from "./lib/party";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
@@ -1165,7 +1164,6 @@ function FleetMap({
             <h1>{t("worldMap")}</h1>
           </div>
         </div>
-        <PageTour tour="world_map" />
       </>}
       <div className="panel" {...viewer.activity}>
         <MapViewerSettings viewer={viewer} />

@@ -5,7 +5,6 @@ import { useParty } from "./lib/party";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
-import { PageTour } from "./guided-tours";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
@@ -104,7 +103,6 @@ export default function Market() {
           </label>
         </div>
       </div>
-      <PageTour tour="market" />
       <form className="filter-bar" onSubmit={search}>
         <div className="filter-search">
           <input type="search" aria-label={t("item")} placeholder={t("item")} maxLength={120}

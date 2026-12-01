@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
-import { alertAge, alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
+import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
@@ -47,7 +47,6 @@ test("interpolating a character label preserves native names and supports transl
     translate("openCharacter", { name: "Scout $& {server}", server: "Legion $1" }),
     "Legion $1 sunucusundaki Scout $& {server} karakterini aç",
   );
-  assert.equal(translate("guideStep", { total: "10", current: "3" }), "Adım 3/10");
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {
@@ -55,7 +54,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
-    alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
+    alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
     goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy, routeCopy, routeStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {

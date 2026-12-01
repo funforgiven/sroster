@@ -1,6 +1,5 @@
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { PageTour } from "./guided-tours";
 import { useParty } from "./lib/party";
 import { display } from "./measurements";
 import { OrganizedRoster } from "./roster-organization";
@@ -37,7 +36,6 @@ export function PartyView({ csrf }: { csrf: string }) {
           )}
         </div>
       </div>
-      <PageTour tour="roster" />
       {!members.length && (
         <section className="panel empty">
           <h2>Waiting for character reports</h2>

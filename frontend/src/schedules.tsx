@@ -2,7 +2,6 @@ import { botActions } from "./lib/commands";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { PageTour } from "./guided-tours";
 import { api } from "./lib/api";
 
 interface Target {
@@ -209,7 +208,6 @@ export function Schedules({ csrf }: { csrf: string }) {
           <p>Start, stop, or send characters to town at set times.</p>
         </div>
       </div>
-      <PageTour tour="schedules" />
       <div className="workspace-form-list">
         <form onSubmit={submit} className="panel stack">
           <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>

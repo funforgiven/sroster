@@ -99,13 +99,6 @@ export const alertGroupCopy = {
   off: ["Off in general rules", "Genel kurallarda kapalı", "In den allgemeinen Regeln deaktiviert", "Desactivada en las reglas generales", "Desativado nas regras gerais"],
 } satisfies Record<string, Translation>;
 
-export const alertGuideCopy = {
-  rules: ["Pick the events that matter", "Önemli olayları seç", "Wähle wichtige Ereignisse", "Elige los eventos que te importan", "Escolha os eventos que importam"],
-  rulesHelp: ["Enable the alerts you want to receive and check Recent alerts for reports from your characters.", "Almak istediğin uyarıları etkinleştir. Karakterlerinin bildirimleri için Son uyarılar’a bak.", "Aktiviere die gewünschten Warnungen. Unter Letzte Warnungen findest du Meldungen zu deinen Charakteren.", "Activa las alertas que quieras recibir y consulta Alertas recientes para ver los avisos de tus personajes.", "Ative os alertas que deseja receber e confira os avisos dos seus personagens em Alertas recentes."],
-  channels: ["Choose a delivery channel", "Bir teslimat kanalı seç", "Wähle einen Zustellkanal", "Elige un canal de envío", "Escolha um canal de entrega"],
-  channelsHelp: ["Set up browser push or Discord separately. Quiet hours control when external messages are sent.", "Tarayıcı bildirimlerini ve Discord’u ayrı ayrı ayarla. Sessiz saatler dışarıya ne zaman mesaj gönderileceğini belirler.", "Richte Browser-Push und Discord separat ein. Die Ruhezeiten bestimmen, wann externe Nachrichten gesendet werden.", "Configura las notificaciones push del navegador y Discord por separado. Las horas de silencio controlan cuándo se envían los mensajes externos.", "Configure as notificações push do navegador e o Discord separadamente. O horário de silêncio define quando as mensagens externas são enviadas."],
-} satisfies Record<string, Translation>;
-
 export type AlertPosition = { region: number; x: number; y: number; zone?: string };
 
 export function alertKindLabel(kind: string, locale: Locale) {

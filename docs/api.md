@@ -17,24 +17,6 @@ Direct integration tests open an HTTP listener and WebSocket connection, then re
 
 A roster frame with `visibility_updates: true` advertises that the server accepts `{"type":"visibility","visible":false}` and `{"type":"visibility","visible":true}`. A new connection starts in visible mode and receives its initial roster. While hidden, the server checks the same session, access scope and chat versions, and skips telemetry-only roster updates. Access changes still send the current scoped roster immediately. Switching back to visible sends a fresh snapshot even when the members are unchanged. Clients without this exchange receive the regular live stream. Signed-in dashboard tabs use document visibility. Publisher reporting and stand-alone stream overlays keep their own refresh cadence.
 
-## Public news
-
-The News routes serve the same app-authored content to anonymous and signed-in visitors. The signed-out homepage takes its recent announcements from the same archive. Articles and pictures ship with the API release. [Article source and artwork](../backend/assets/news/README.md)
-
-| Method | Route | Response |
-| --- | --- | --- |
-| GET | `/api/public/news` | `{locale, entries}` with the negotiated locale and summaries ordered by date descending, then slug ascending. Each summary has `slug`, ISO date `published`, `locale`, `title` and `summary`. |
-| GET | `/api/public/news/{slug}` | The matching summary plus `body` as plain-text paragraphs and an ordered `pictures` array. Each picture has a `url`, localized `alt` and `caption`, and pixel `width` and `height`. Unknown slugs return 404. |
-| GET | `/api/public/news/media/{id}` | The registered WebP image. Unknown IDs return 404. |
-
-The list and article routes accept `locale` or use the request’s weighted `Accept-Language`. The available locales are `en`, `tr`, `de`, `es` and `pt-BR`. Regional browser preferences match by primary language. With no supported preference or no translation for a particular article, that article uses English. The response has `Content-Language` and `Vary: Accept-Language`. Each summary and article identifies the language of its own content. Article links retain an explicit locale override.
-
-## Public changelog
-
-`GET /api/public/changelog` serves curated records of website and phBot plugin development changes. Optional `kind` accepts `all`, `site` or `plugin`. The default is `all`. Optional `page` starts at 1 and each page contains up to 10 records. Records sort by timestamp from newest to oldest, then by ID for equal timestamps. An invalid kind or page zero returns 400. A page beyond the last one returns 404.
-
-The response has `locale`, `content_locale`, `entries`, `page`, `previous_page` and `next_page`. The adjacent page fields are null when that direction is unavailable. An entry includes `id`, `kind`, ISO timestamp `at`, the `build` label derived from the timestamp in its recorded offset, and `changes` as an array of English notes. Locale negotiation uses the same `locale` and weighted `Accept-Language` inputs as News. The browser translates the controls and formats the publication date in that language. The notes carry their own `content_locale`. The response uses `Content-Language: en` and is identical for anonymous and signed-in requests with the same filters and language. [Curated entries](../backend/assets/changelog.json)
-
 ## Feedback
 
 Signed-in players open Feedback from the footer. The form starts with the route pathname and lets the player edit or clear it. Contact starts blank. Reviewers see the submitted fields, a receipt ID, time, and Discord notice status. Feedback is included in the submitting player's data export and removed when their account is deleted.
@@ -684,7 +666,7 @@ The same endpoint accepts `alchemy_show_all_items` as a Boolean. `GET` includes 
 
 The browser resolves `system` against its own current OS preference. The footer quick toggle sends an explicit `light` or `dark` choice based on the visible palette. Selecting System in the menu resumes following that browser. Signed-out pages use System. OBS sources keep the theme in their separate overlay settings. [CSS color-scheme behavior](https://www.w3.org/TR/css-color-5/#light-dark)
 
-The same appearance read returns `locale` when the player has chosen a language. The update accepts one of `en`, `tr`, `de`, `es` or `pt-BR` and uses the same revision check. Omitting `locale` or sending null keeps the saved selection. A signed-in profile without a saved choice uses English. Signed-out browser views use the first supported browser language and fall back to English. News and Changelog use the current browser view’s language unless the link includes an explicit `locale`. Their public APIs still support direct `locale` and Accept-Language negotiation. The language selection changes the translated view in place. It preserves the current route, selection and drafts. Account exports include the saved value.
+The same appearance read returns `locale` when the player has chosen a language. The update accepts one of `en`, `tr`, `de`, `es` or `pt-BR` and uses the same revision check. Omitting `locale` or sending null keeps the saved selection. A signed-in profile without a saved choice uses English. Signed-out browser views use the first supported browser language and fall back to English. The language selection changes the translated view in place. It preserves the current route, selection and drafts. Account exports include the saved value.
 
 ### Premium and VIP warning preferences
 
@@ -704,17 +686,11 @@ The iSRO adapter applies to enrolled characters on phBot locale 18. Use `vip_log
 
 `POST /v1/report` accepts `vip: {game_session,observed_at,period_ends_at,source:"isro_login_unix"}` under a current game session and linked account. `observed_at` is a positive Unix time no later than the report, and `period_ends_at` is a Unix date or explicit null. The private roster, WebSocket and character detail project `vip: {observed_at,period_ends_at,source}`. Null is inactive and an omitted object is unavailable. The countdown is separate from Premium Gold Time. Public profiles omit the VIP field.
 
-### Guided tours
-
-`GET /api/preferences/tours` returns the current player’s `{generation, completed}`. A new player starts at generation 0 with an empty completed set. `POST /api/preferences/tours/complete` takes `{generation, tour}` and returns the updated set. Finishing and skipping use the same operation. The tour identifiers are `roster`, `character`, `world_map`, `history`, `schedules`, `notes`, `items`, `market`, `overlay`, `layouts`, `alerts`, `notifications`, `installations`, `account` and `sharing`. The `character` tour applies once across all authorized character pages. Repeated completions in one generation are idempotent, and simultaneous completions for different tours are merged.
-
-`POST /api/preferences/tours/reset` takes `{generation}` and returns a new generation with an empty set. Changing generation prevents completion or reset requests from an old page visit from reinstating or clearing newer progress. A stale write returns 409. Both writes require CSRF and an unlocked session. The progress belongs to the viewer across their sessions, is included in their account export and has no effect on character, layout or appearance settings.
-
 ### Roster next steps
 
-`GET /api/preferences/next-steps` returns `{"dismissed":false}` for a signed-in player who has yet to dismiss the roster’s Next steps card. `POST /api/preferences/next-steps/dismiss` requires CSRF and an unlocked session, takes no parameters and returns `{"dismissed":true}`. Retries keep the original dismissal time. All sessions of that player read the same state. Resetting page tours leaves this preference intact. The account export includes the saved dismissal time as Unix seconds and account deletion removes the row.
+`GET /api/preferences/next-steps` returns `{"dismissed":false}` for a signed-in player who has yet to dismiss the roster’s Next steps card. `POST /api/preferences/next-steps/dismiss` requires CSRF and an unlocked session, takes no parameters and returns `{"dismissed":true}`. Retries keep the original dismissal time. All sessions of that player read the same state. The account export includes the saved dismissal time as Unix seconds and account deletion removes the row.
 
-The card appears when the current roster has a character. It links to Alerts and a visible character’s Overview, preferring an online character. The Chat keys shortcut requires an owned character in the current roster. The destination APIs continue to apply their own access checks. The roster’s first-report guide stays available when the roster is empty.
+The card appears when the current roster has a character. It links to Alerts and a visible character’s Overview, preferring an online character. The Chat keys shortcut requires an owned character in the current roster. The destination APIs continue to apply their own access checks. When the roster is empty, its empty state links to Installations.
 
 ### Character Overview layouts
 

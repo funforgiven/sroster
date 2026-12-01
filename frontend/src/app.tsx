@@ -15,7 +15,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { InstallApp } from "./app-install";
 import { buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
@@ -27,9 +27,8 @@ import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
 import { historyDayParam } from "./lib/history-day";
-import { copyFor, localeSearch, LocaleContext } from "./lib/locale";
+import { copyFor, LocaleContext } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
-import { type ChangelogSearch } from "./changelog";
 import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
 import { LanguageMenu, useDashboardLanguage } from "./language";
 import { FeedbackControls } from "./feedback";
@@ -38,7 +37,6 @@ import "./app.css";
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
 });
-const RecentNews = lazyRouteComponent(() => import("./news"), "RecentNews");
 function Layout() {
   const stream = useRouterState({
     select: (s) => s.location.pathname.replace(/\/$/, "") === "/stream",
@@ -51,13 +49,11 @@ function DashboardLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const marketPage = pathname.replace(/\/$/, "") === "/market";
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
-  const newsPage = pathname === "/news" || pathname.startsWith("/news/");
-  const changelogPage = pathname.replace(/\/$/, "") === "/changelog";
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const localizedPage = ["/notes", "/notifications", "/account", "/history"].includes(pathname.replace(/\/$/, ""));
-  const englishPage = marketPage || galleryPage || feedbackReviewPage || publicPage ||
-    (!!user && !localizedPage && !newsPage && !changelogPage);
+  const standalonePage = marketPage || galleryPage || feedbackReviewPage || publicPage;
+  const englishPage = standalonePage || (!!user && !localizedPage);
   const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
@@ -80,7 +76,7 @@ function DashboardLayout() {
     {!publicPage && user?.locked && (
       <p role="status" lang={language.locale}>{copy("locked")}</p>
     )}
-    {publicPage || marketPage || galleryPage || newsPage || changelogPage || feedbackReviewPage ? (
+    {standalonePage ? (
       <Outlet />
     ) : session.isPending ? (
       <p role="status" lang={language.locale}>{copy("opening")}</p>
@@ -88,20 +84,18 @@ function DashboardLayout() {
       <p role="alert" lang="en">{session.error.message}</p>
     ) : user ? (
       <Outlet key={user.locked ? "locked" : "unlocked"} />
-    ) : <>
+    ) : (
       <section className="intro">
         <p className="eyebrow">Silkroad Online</p>
         <h1>{copy("partyRoster")}</h1>
         <div className="actions">
           <Link to="/market">{copy("browseMarket")}</Link>
           <Link to="/layouts">{copy("browseLayouts")}</Link>
-          <Link to="/changelog">{copy("changelog")}</Link>
         </div>
         <p>{copy("signInHelp")}</p>
         <a className={buttonVariants()} href="/auth/login">{copy("signIn")}</a>
       </section>
-      {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
-    </>}
+    )}
   </>;
   const footer = user && <footer className="site-footer" id="dashboard-display" tabIndex={-1}>
     <FeedbackControls key={session.data?.cache_scope} page={pathname} scope={session.data?.cache_scope ?? null}
@@ -260,38 +254,6 @@ const publication = createRoute({
     return <PublishedLayout key={id} id={id} search={publication.useSearch()} />;
   },
 });
-const NewsArchive = lazyRouteComponent(() => import("./news"), "NewsArchive");
-const NewsArticle = lazyRouteComponent(() => import("./news"), "NewsArticle");
-const news = createRoute({
-  getParentRoute: () => root,
-  path: "/news",
-  validateSearch: localeSearch,
-  component: () => <NewsArchive search={news.useSearch()} />,
-});
-const newsArticle = createRoute({
-  getParentRoute: () => root,
-  path: "/news/$slug",
-  validateSearch: localeSearch,
-  component: () => {
-    const { slug } = newsArticle.useParams();
-    return <NewsArticle key={slug} slug={slug} search={newsArticle.useSearch()} />;
-  },
-});
-const Changelog = lazyRouteComponent(() => import("./changelog"), "Changelog");
-const changelog = createRoute({
-  getParentRoute: () => root,
-  path: "/changelog",
-  validateSearch: (search: Record<string, unknown>): ChangelogSearch => {
-    const kind = search.kind === "site" || search.kind === "plugin" ? search.kind : undefined;
-    const page = typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 1
-      ? search.page : undefined;
-    return { ...localeSearch(search), kind, page };
-  },
-  component: () => {
-    const navigate = changelog.useNavigate();
-    return <Changelog search={changelog.useSearch()} select={(search) => void navigate({ search })} />;
-  },
-});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -334,9 +296,6 @@ const router = createRouter({
     market,
     gallery,
     publication,
-    news,
-    newsArticle,
-    changelog,
     feedbackInbox,
     feedbackEntry,
     notes,
