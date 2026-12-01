@@ -22,6 +22,8 @@ pub(crate) const PLAY: &str = "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_cha
 pub(crate) const RECEIPT_STATUS: &str =
     "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
           WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";
+pub(crate) const SHARED_PICK_RECEIPT: &str =
+    "(g.action='edit_pick_rules' AND json_extract(g.parameters,'$.scope') IS 'locale_shared')";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,8 +64,9 @@ pub async fn list(
         let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
             created,completed,parameters FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
-              (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3)) ORDER BY rowid DESC LIMIT 20"))?;
-        let rows=q.query_map(params![id,user.id==owner,account],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
+              (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
+              AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4)) ORDER BY rowid DESC LIMIT 20"))?;
+        let rows=q.query_map(params![id,user.id==owner,account,user.id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
             "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
     }).await?))
@@ -115,7 +118,7 @@ fn enqueue(
         return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
     }
     if age > 90 || !active || !actions::enabled(action, parameters, &latest)
-        || !matches_saved_frame(db, action, character, parameters)?
+        || !matches_saved_frame(db, action, actor, character, parameters)?
     {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -138,12 +141,12 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
     })
 }
 
-fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+fn matches_saved_frame(db: &Connection, action: &str, actor: i64, character: i64, parameters: &Value) -> Result<bool> {
     if action == training_script::ACTION {
         return training_script::Assignment::parse(parameters.clone())?.matches_saved_target(db, character);
     }
     if action == crate::pick_rules::EDIT_ACTION {
-        return crate::pick_rules::matches_saved_edit(db, character, parameters);
+        return crate::pick_rules::matches_saved_edit(db, actor, character, parameters);
     }
     if action == crate::town_buy::EDIT_ACTION {
         return crate::town_buy::matches_saved_edit(db, character, parameters);
@@ -203,7 +206,7 @@ pub async fn next(
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
                 params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
             if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
-                || !matches_saved_frame(&tx, &action, id, &parameters)?
+                || !matches_saved_frame(&tx, &action, actor, id, &parameters)?
             {
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;

@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    commands::RECEIPT_STATUS,
+    commands::{RECEIPT_STATUS, SHARED_PICK_RECEIPT},
     db::{ApiError, App, Result},
     roster::VISIBLE,
 };
@@ -128,6 +128,7 @@ pub async fn list(
         {RECEIPT_STATUS},NULL,NULL,NULL,NULL
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
+          AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400
         UNION ALL
         SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,NULL,n.amount,NULL,NULL,NULL,n.category,n.x,n.y

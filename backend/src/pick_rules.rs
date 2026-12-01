@@ -20,6 +20,26 @@ pub(crate) mod ez;
 mod facets;
 mod sounds;
 
+const SAME_SOURCE: &str = "f.source=CASE json_extract(c.latest,'$.pick_rules_source')
+    WHEN 'locale_shared' THEN 'locale_shared' ELSE 'personal' END";
+const SHARED_OWNER: &str = "(c.owner_id=?1 AND i.owner_id=?1)";
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    #[default]
+    Personal,
+    LocaleShared,
+}
+
+impl Source {
+    fn personal(&self) -> bool { *self == Self::Personal }
+
+    fn name(self) -> &'static str {
+        match self { Self::Personal => "personal", Self::LocaleShared => "locale_shared" }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
@@ -58,12 +78,22 @@ pub struct Frame {
     target: ReportTarget,
     revision: String,
     rows: Vec<Rule>,
+    #[serde(default)]
+    source: Source,
     sound_catalog: Option<sounds::Catalog>,
 }
 
 pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest_source(app, headers, frame, Source::Personal).await
+}
+
+pub async fn ingest_shared(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest_source(app, headers, frame, Source::LocaleShared).await
+}
+
+async fn ingest_source(app: App, headers: HeaderMap, frame: Frame, source: Source) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if !hex_revision(&frame.revision) || frame.rows.len() > MAX_ROWS
+    if frame.source != source || !hex_revision(&frame.revision) || frame.rows.len() > MAX_ROWS
         || frame.sound_catalog.as_ref().is_some_and(|catalog| {
             !catalog.valid() || frame.rows.iter().all(|row| row.has_sound.is_none())
         })
@@ -80,22 +110,25 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter rows."))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
-        let expected: Option<String> = tx.query_row(
-            "SELECT json_extract(latest,'$.pick_rules_revision') FROM sroster_character WHERE id=?1",
-            [character], |row| row.get(0),
+        let (expected, shared): (Option<String>, bool) = tx.query_row(
+            "SELECT json_extract(latest,'$.pick_rules_revision'),
+             coalesce(json_extract(latest,'$.pick_rules_source')='locale_shared',0)
+             FROM sroster_character WHERE id=?1",
+            [character], |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if expected.as_deref() != Some(frame.revision.as_str()) {
-            return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision changed."));
+        if expected.as_deref() != Some(frame.revision.as_str()) || shared != (frame.source == Source::LocaleShared) {
+            return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision or rule source changed."));
         }
         let written = tx.execute(
-            "INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules)
-             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(character) DO UPDATE SET
+            "INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules,source)
+             VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character) DO UPDATE SET
                 installation=excluded.installation,account=excluded.account,at=excluded.at,
-                revision=excluded.revision,rules=excluded.rules
+                revision=excluded.revision,rules=excluded.rules,source=excluded.source
              WHERE pick_rule_frames.installation!=excluded.installation
                 OR pick_rule_frames.account IS NOT excluded.account
-                OR pick_rule_frames.revision!=excluded.revision OR pick_rule_frames.rules=excluded.rules",
-            params![character,installation,account,frame.target.at,frame.revision,rows],
+                OR pick_rule_frames.revision!=excluded.revision
+                OR (pick_rule_frames.rules=excluded.rules AND pick_rule_frames.source=excluded.source)",
+            params![character,installation,account,frame.target.at,frame.revision,rows,frame.source.name()],
         )?;
         if written == 0 {
             return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision already describes different rules."));
@@ -239,6 +272,8 @@ impl Rule {
 pub(crate) struct Edit {
     profile: String,
     expected_revision: String,
+    #[serde(default, skip_serializing_if = "Source::personal")]
+    scope: Source,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_ids: Vec<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -282,6 +317,7 @@ impl Edit {
 
     pub(crate) fn matches(&self, report: &Value) -> bool {
         report["pick_rules_edit"] == true
+            && report["pick_rules_source"].as_str().unwrap_or("personal") == self.scope.name()
             && report["pick_rules_revision"].as_str() == Some(self.expected_revision.as_str())
             && report["profile"].as_str() == Some(self.profile.as_str())
             && (self.item_ids.len() <= LEGACY_EDIT_ITEMS || report["pick_rules_bulk_edit"] == true)
@@ -290,13 +326,15 @@ impl Edit {
     }
 }
 
-pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
+pub(crate) fn matches_saved_edit(db: &Connection, actor: i64, character: i64, parameters: &Value) -> Result<bool> {
     let edit = Edit::parse(parameters.clone())?;
     let raw: Option<String> = db.query_row(
-        "SELECT f.rules FROM pick_rule_frames f JOIN sroster_character c ON c.id=f.character
+        &format!("SELECT f.rules FROM pick_rule_frames f JOIN sroster_character c ON c.id=f.character
          AND c.installation_id=f.installation AND c.account_id IS f.account
-         WHERE c.id=?1 AND f.revision=?2",
-        params![character, edit.expected_revision],
+         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
+         WHERE c.id=?2 AND f.revision=?3 AND f.source=?4 AND {SAME_SOURCE}
+             AND (f.source='personal' OR {SHARED_OWNER})"),
+        params![actor, character, edit.expected_revision, edit.scope.name()],
         |row| row.get(0),
     ).optional()?;
     let Some(raw) = raw else { return Ok(false) };
@@ -351,18 +389,21 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, fresh, edit_profile, grouped, bulk): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool, bool) = db.query_row(
+        let (expected, at, raw, fresh, edit_profile, grouped, bulk, source): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool, bool, Option<String>) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
+                 AND (coalesce(json_extract(c.latest,'$.pick_rules_source'),'personal')<>'locale_shared' OR {SHARED_OWNER})
                  THEN json_extract(c.latest,'$.pick_rules_revision') END,
                  f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
                  CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
                  THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0),
-                 coalesce(json_extract(c.latest,'$.pick_rules_bulk_edit')=1,0)
+                 coalesce(json_extract(c.latest,'$.pick_rules_bulk_edit')=1,0),
+                 CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
+                 AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
              WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )?;
         let edit_profile = edit_profile.filter(|_| fresh && raw.is_some());
         let selection_limit = edit_profile.as_ref().map(|_| if bulk { MAX_ROWS } else { LEGACY_EDIT_ITEMS });
@@ -371,7 +412,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
-            return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
+            return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,"source":source,
                 "edit_profile":null,"selection_limit":null,"sound_choices":null,"facets":null,"total":0,"rows":[],"next_offset":null})));
         };
         if filter.ez_group.is_some() && !grouped {
@@ -418,7 +459,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             Some(profile) => sounds::choices(db, id, profile)?,
             None => None,
         };
-        Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
+        Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"source":source,"total":total,
             "edit_profile":edit_profile,"selection_limit":selection_limit,"sound_choices":sound_choices,"facets":options,
             "rows":page,"next_offset":next_offset})))
     }).await

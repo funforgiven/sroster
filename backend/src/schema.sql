@@ -522,7 +522,8 @@ CREATE TABLE IF NOT EXISTS pick_rule_frames (
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
     revision TEXT NOT NULL,
-    rules TEXT NOT NULL CHECK(json_type(rules)='array')
+    rules TEXT NOT NULL CHECK(json_type(rules)='array'),
+    source TEXT NOT NULL DEFAULT 'personal' CHECK(source IN ('personal','locale_shared'))
 );
 
 CREATE TABLE IF NOT EXISTS pick_rule_sound_catalogs (

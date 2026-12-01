@@ -108,7 +108,8 @@ fn snapshot(db: &mut Connection, player: i64, mut output: impl Write) -> anyhow:
     for &(name, sql, json_fields) in sections::SECTIONS {
         write!(output, ",\"{name}\":[")?;
         let query = format!("{} {sql}", sections::SCOPE)
-            .replace("RECEIPT_STATUS", crate::commands::RECEIPT_STATUS);
+            .replace("RECEIPT_STATUS", crate::commands::RECEIPT_STATUS)
+            .replace("SHARED_PICK_RECEIPT", crate::commands::SHARED_PICK_RECEIPT);
         let mut stmt = tx.prepare(&query)?;
         let names: Vec<_> = stmt.column_names().into_iter().map(str::to_owned).collect();
         let mut rows = stmt.query([player])?;

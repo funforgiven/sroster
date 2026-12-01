@@ -73,6 +73,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert("pick_rules_ez".into(), json!(true));
         }
     }
+    if let Some(source) = input.get("pick_rules_source").and_then(Value::as_str)
+        .filter(|source| matches!(*source, "personal" | "locale_shared" | "unconfirmed"))
+    {
+        out.insert("pick_rules_source".into(), json!(source));
+    }
     if let Some(revision) = input.get("town_buy_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("town_buy_revision".into(), json!(revision));
     }
@@ -221,6 +226,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.contains_key("profile") && out.contains_key("pick_rules_revision")
+        && input.get("pick_rules_source").is_none_or(|source| matches!(source.as_str(), Some("personal" | "locale_shared")))
         && input.get("pick_rules_edit").and_then(Value::as_bool) == Some(true)
     {
         out.insert("pick_rules_edit".into(), json!(true));

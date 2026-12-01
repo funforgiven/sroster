@@ -486,6 +486,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/town-buy", post(town_buy::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/pick_filter", post(profile_settings::ingest_pick_filter))
         .route("/v1/pick-rules", post(pick_rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
+        .route("/v1/pick-rules/shared", post(pick_rules::ingest_shared).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/party", post(profile_settings::ingest_party))
         .route("/v1/training", post(profile_settings::ingest_training).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/trace", post(profile_settings::ingest_trace))

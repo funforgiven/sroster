@@ -4,6 +4,92 @@ use axum::{body::{Body, to_bytes}, http::Request};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn locale_shared_rules_require_both_ownership_and_an_explicit_current_source() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 6;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let personal = "a".repeat(64);
+    let shared = "b".repeat(64);
+    let report = |offset, source, revision: Option<&str>| json!({"version":1,"server":"Legion","name":"Blade","at":at+offset,
+        "level":114,"profile":"Hunt","bot_controls":true,"pick_rules_edit":true,"pick_rules_ez":true,
+        "pick_rules_source":source,"pick_rules_revision":revision});
+    let frame = |offset, source, revision| json!({"server":"Legion","name":"Blade","at":at+offset,"source":source,"revision":revision,
+        "rows":[{"id":17,"ez_group":"weapons","pick":false,"pet_pick":false,"sell":false,"store":false,"store_guild":false}]});
+    let push = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json").body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let get = async |session: &str, path: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let body = to_bytes(response.into_body(), 24_000).await.unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let write = async |session: &str, path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("cookie", format!("sroster_session={session}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json").body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let queue = |edit| json!({"action":EDIT_ACTION,"request_id":uuid::Uuid::new_v4(),"parameters":edit});
+    let edit = json!({"profile":"Hunt","expected_revision":shared,"scope":"locale_shared","item_ids":[17],"changes":{"pick":true}});
+    let preview = json!({"profile":"Hunt","expected_revision":shared,"scope":"locale_shared","groups":{"weapons":["pick"]}});
+    let path = "/api/characters/1/pick-rules";
+    let ez = "/api/characters/1/pick-rules/ez";
+    let commands = "/api/characters/1/commands";
+    let claim_target = json!({"server":"Legion","name":"Blade"});
+
+    assert_eq!(push("/v1/report", report(0,"personal",Some(&personal))).await.status(), 204);
+    assert_eq!(push("/v1/pick-rules", frame(0,"personal",&personal)).await.status(), 204);
+    assert_eq!(get(&friend,path).await["rows"][0]["id"], 17);
+    assert_eq!(push("/v1/report", report(1,"locale_shared",None)).await.status(), 204);
+    let unknown = get(&owner,path).await;
+    assert_eq!(unknown["source"], "locale_shared");
+    assert_eq!(unknown["status"], "unavailable");
+    assert_eq!(unknown["rows"], json!([]));
+
+    assert_eq!(push("/v1/report", report(2,"locale_shared",Some(&shared))).await.status(), 204);
+    assert_eq!(get(&owner,path).await["status"], "waiting");
+    assert_eq!(push("/v1/pick-rules", frame(2,"personal",&shared)).await.status(), 409);
+    assert_eq!(push("/v1/pick-rules", frame(2,"locale_shared",&shared)).await.status(), 400);
+    assert_eq!(push("/v1/pick-rules/shared", frame(2,"locale_shared",&shared)).await.status(), 204);
+    assert_eq!(get(&owner,path).await["edit_profile"], "Hunt");
+    assert_eq!(get(&owner,ez).await["source"], "locale_shared");
+    assert_eq!(get(&friend,path).await["rows"], json!([]));
+    assert_eq!(get(&friend,ez).await["groups"], json!([]));
+    assert_eq!(write(&friend,commands,queue(edit.clone())).await.status(), 409);
+    assert_eq!(write(&friend,ez,preview.clone()).await.status(), 409);
+    assert_eq!(write(&owner,ez,preview).await.status(), 200);
+
+    let mut wrong_scope = edit.clone();
+    wrong_scope.as_object_mut().unwrap().remove("scope");
+    assert_eq!(write(&owner,commands,queue(wrong_scope)).await.status(), 409);
+    let accepted = write(&owner,commands,queue(edit.clone())).await;
+    assert_eq!(accepted.status(), 202);
+    let receipt: Value = serde_json::from_slice(&to_bytes(accepted.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(get(&friend,commands).await["commands"], json!([]));
+    let by_id = format!("/api/commands/receipts?ids={}",receipt["id"].as_str().unwrap());
+    assert_eq!(get(&friend,&by_id).await["commands"], json!([]));
+    let claim = push("/v1/commands/next", claim_target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4000).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["parameters"]["scope"], "locale_shared");
+    assert_eq!(write(&owner,commands,queue(edit)).await.status(), 202);
+    assert_eq!(push("/v1/report", report(3,"personal",Some(&shared))).await.status(), 204);
+    assert_eq!(get(&friend,path).await["rows"], json!([]));
+    assert_eq!(push("/v1/pick-rules", frame(3,"personal",&shared)).await.status(), 409);
+    let claim = push("/v1/commands/next", claim_target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4000).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+}
+
+#[tokio::test]
 async fn sound_choices_are_private_and_rechecked_at_claim() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

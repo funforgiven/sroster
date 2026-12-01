@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 74;
+const SCHEMA_VERSION: i64 = 75;
 
 #[derive(Clone)]
 pub struct App {
@@ -65,6 +65,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('pick_rule_frames') WHERE name='source'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE pick_rule_frames ADD COLUMN source TEXT NOT NULL DEFAULT 'personal'
+            CHECK(source IN ('personal','locale_shared'))")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_admissions') WHERE name='report_after'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_admissions ADD COLUMN report_after INTEGER")?;
     }
@@ -239,6 +243,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_74_keeps_existing_pick_frames_and_receipts_personal() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE pick_rule_frames DROP COLUMN source;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO pick_rule_frames VALUES(1,1,1,12,'personal-revision','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,parameters)
+                VALUES(74,'previous','request',1,1,1,'edit_pick_rules','done',1,60,'{}');
+            PRAGMA user_version=74;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            JOIN pick_rule_frames f ON f.character=g.target AND f.account=a.account
+            WHERE g.rowid=74 AND g.status='done' AND f.revision='personal-revision' AND f.source='personal'")
+            .unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_73_adds_exchange_settings_and_preserves_stall_rule_receipts() {

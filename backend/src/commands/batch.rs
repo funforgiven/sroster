@@ -110,7 +110,8 @@ pub async fn receipts(
         let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{RECEIPT_STATUS}
             FROM gameplay_commands g JOIN sroster_character c ON c.id=g.target
             WHERE {} AND g.id=?2 AND (c.owner_id=?1 OR EXISTS(
-              SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))",crate::roster::VISIBLE))?;
+              SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))
+              AND (NOT {} OR (c.owner_id=?1 AND g.actor=?1))",crate::roster::VISIBLE,super::SHARED_PICK_RECEIPT))?;
         let mut results=Vec::new();
         for id in ids {
             if let Some(receipt)=query.query_row(params![viewer,id],|row|Ok(json!({"id":row.get::<_,String>(0)?,

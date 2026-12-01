@@ -50,10 +50,12 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL ORDER BY f.character", &["rules"]),
     ("pick_filter", "SELECT p.character,p.profile,p.at,p.settings FROM pick_filter_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
-    ("pick_rules", "SELECT p.character,p.at,p.rules FROM pick_rule_frames p
+    ("pick_rules", "SELECT p.character,p.at,p.source,p.rules FROM pick_rule_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account
         JOIN sroster_character live ON live.id=c.id AND p.revision=json_extract(live.latest,'$.pick_rules_revision')
-        JOIN sroster_installation i ON i.id=p.installation AND i.revoked_at IS NULL ORDER BY p.character", &["rules"]),
+        JOIN sroster_installation i ON i.id=p.installation AND i.revoked_at IS NULL
+        WHERE p.source=CASE json_extract(live.latest,'$.pick_rules_source') WHEN 'locale_shared' THEN 'locale_shared' ELSE 'personal' END
+            AND (p.source='personal' OR i.owner_id=?1) ORDER BY p.character", &["rules"]),
     ("party_settings", "SELECT p.character,p.profile,p.at,p.settings FROM party_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions,p.flowers FROM training_frames p
@@ -104,7 +106,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,CASE WHEN c.id IS NOT NULL THEN g.parameters END AS parameters,
         RECEIPT_STATUS AS status,g.created,g.expires,g.completed FROM gameplay_commands g LEFT JOIN owned c ON c.id=g.target
-        WHERE g.actor=?1 OR c.id IS NOT NULL ORDER BY g.rowid", &["parameters"]),
+        WHERE g.actor=?1 OR (c.id IS NOT NULL AND NOT SHARED_PICK_RECEIPT) ORDER BY g.rowid", &["parameters"]),
     ("schedules", "SELECT s.id,CASE WHEN s.character IS NULL THEN 'all_owned' ELSE 'character' END AS scope,c.id AS character,
         s.action,s.minute,s.weekdays,s.timezone,s.enabled,s.revision,s.next_at,s.last_at,s.last_count
         FROM schedules s LEFT JOIN owned c ON c.id=s.character WHERE s.actor=?1 ORDER BY s.id", &[]),

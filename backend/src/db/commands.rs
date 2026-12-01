@@ -247,14 +247,14 @@ mod tests {
         }
         if version == 57 {
             db.execute_batch("INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','area-revision');
-                INSERT INTO pick_rule_frames VALUES(1,1,2,1,'pick-revision','[]');
+                INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules) VALUES(1,1,2,1,'pick-revision','[]');
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(163,'previous-pick-filter','req-39',1,1,1,'set_pick_filter','dispatched',0,60);").unwrap();
         }
         if version == 58 {
             db.execute_batch("INSERT INTO training_frames(character,installation,account,profile,at,settings,conditions,condition_revision)
                 VALUES(1,1,2,'Hunt',1,'{}','[]','condition-revision');
-                INSERT INTO pick_rule_frames VALUES(1,1,2,1,'pick-revision','[]');
+                INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules) VALUES(1,1,2,1,'pick-revision','[]');
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(164,'previous-training-condition','req-41',1,1,1,'edit_training_condition','dispatched',0,60);").unwrap();
         }
