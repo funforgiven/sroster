@@ -99,6 +99,9 @@ static STALL_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static EXCHANGE: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("exchange-fields.json")).expect("valid exchange settings catalog")
 });
+static ACADEMY: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("academy-fields.json")).expect("valid academy settings catalog")
+});
 const LURE_SKILL: &str = "lure.CastSkillName";
 const IMBUE_SKILL: &str = "skills.Imbue";
 const BAD_STATUS_SKILL: &str = "skills.Bad Status";
@@ -142,6 +145,7 @@ pub(crate) enum Panel {
     TradeOptions,
     StallOptions,
     Exchange,
+    Academy,
 }
 
 impl Panel {
@@ -161,6 +165,7 @@ impl Panel {
             Self::TradeOptions => &TRADE_OPTIONS,
             Self::StallOptions => &STALL_OPTIONS,
             Self::Exchange => &EXCHANGE,
+            Self::Academy => &ACADEMY,
         }
     }
 
@@ -184,6 +189,7 @@ impl Panel {
             Self::TradeOptions => ("trade_option_frames", "trade_options_edit_revision", "trade_options_edit_keys"),
             Self::StallOptions => ("stall_option_frames", "stall_options_edit_revision", "stall_options_edit_keys"),
             Self::Exchange => ("exchange_settings_frames", "exchange_edit_revision", "exchange_edit_keys"),
+            Self::Academy => ("academy_settings_frames", "academy_edit_revision", "academy_edit_keys"),
         }
     }
 
@@ -203,6 +209,7 @@ impl Panel {
             "set_trade_options" => Some(Self::TradeOptions),
             "set_stall_options" => Some(Self::StallOptions),
             "set_exchange" => Some(Self::Exchange),
+            "set_academy" => Some(Self::Academy),
             _ => None,
         }
     }
@@ -223,6 +230,7 @@ impl Panel {
             "trade_options" => Some(Self::TradeOptions),
             "stall_options" => Some(Self::StallOptions),
             "exchange" => Some(Self::Exchange),
+            "academy" => Some(Self::Academy),
             _ => None,
         }
     }
@@ -441,10 +449,25 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
             }
         }
     }
-    if matches!(panel, Panel::Party)
-        && changes.get("party.Require Password").and_then(Value::as_bool) == Some(true)
-        && settings.get("party.password_status").and_then(Value::as_str) != Some("configured")
+    let password = match panel {
+        Panel::Party => Some(("party.Require Password", "party.password_status")),
+        Panel::Academy => Some(("academy.Matching Require Password", "academy.password_status")),
+        _ => None,
+    };
+    if password.is_some_and(|(switch, status)| changes.get(switch).and_then(Value::as_bool) == Some(true)
+        && settings.get(status).and_then(Value::as_str) != Some("configured"))
     {
+        return Ok(false);
+    }
+    if matches!(panel, Panel::Academy) && [
+        ("academy.Join By Name", "academy.Matching Player Name"),
+        ("academy.Join By Title", "academy.Matching Join Title"),
+    ].into_iter().any(|(switch, target)| {
+        (changes.contains_key(switch) || changes.contains_key(target))
+            && changes.get(switch).or_else(|| settings.get(switch)).and_then(Value::as_bool) == Some(true)
+            && !changes.get(target).or_else(|| settings.get(target)).and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+    }) {
         return Ok(false);
     }
     let matching_levels = ["party.matchingStartLvl", "party.matchingEndLvl"];
@@ -760,6 +783,10 @@ pub async fn exchange(State(app): State<App>, Path(id): Path<i64>, headers: Head
     get(Panel::Exchange, app, id, headers).await
 }
 
+pub async fn academy(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Academy, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -814,6 +841,10 @@ pub async fn ingest_stall_options(State(app): State<App>, headers: HeaderMap, Js
 
 pub async fn ingest_exchange(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Exchange, app, headers, frame).await
+}
+
+pub async fn ingest_academy(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Academy, app, headers, frame).await
 }
 
 #[cfg(test)]

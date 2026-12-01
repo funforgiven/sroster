@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 84;
+const SCHEMA_VERSION: i64 = 85;
 
 #[derive(Clone)]
 pub struct App {
@@ -268,6 +268,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_84_adds_academy_settings_and_preserves_command_associations() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_academy'", "")).unwrap();
+        db.execute_batch("DROP TABLE academy_settings_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(84,'previous','request',1,1,1,'start_bot','done',1,60);
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('schedule',1,1,'start_bot',480,127,'UTC',1,1,1);
+            INSERT INTO schedule_commands(schedule,command) VALUES('schedule','previous');
+            PRAGMA user_version=84;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            JOIN schedule_commands s ON s.command=g.id
+            WHERE g.id='previous' AND g.rowid=84 AND g.status='done' AND a.account=1 AND s.schedule='schedule'")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM academy_settings_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('academy','request-academy',1,1,1,'set_academy','queued',2,60)", []).unwrap();
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_81_preserves_calculated_routes_when_adding_teleport_fares() {

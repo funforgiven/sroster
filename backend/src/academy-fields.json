@@ -1,0 +1,19 @@
+[
+  {"section":"Options","group":"Invitations","key":"academy.accept_mode","label":"Accept invitations from","unit":"choice","choices":[{"value":"all","label":"Everyone"},{"value":"listed","label":"Accept / Invite list"},{"value":"unset","label":"No native choice selected","read_only":true},{"value":"conflict","label":"Both native choices selected","read_only":true}]},
+  {"section":"Options","group":"Invitations","key":"academy.invite_mode","label":"Invite players from","unit":"choice","choices":[{"value":"all","label":"Everyone"},{"value":"listed","label":"Accept / Invite list"},{"value":"unset","label":"No native choice selected","read_only":true},{"value":"conflict","label":"Both native choices selected","read_only":true}]},
+  {"section":"Options","group":"Invitations","key":"academy.Accept","label":"Accept join invitations","unit":"toggle"},
+  {"section":"Options","group":"Invitations","key":"academy.Invite","label":"Invite players to the academy","unit":"toggle"},
+  {"section":"Options","group":"Invitations","key":"academy.Academy Refuse Invites","label":"Refuse invites from players outside the list","unit":"toggle"},
+  {"section":"Options","group":"Invitations","key":"academy.list_status","label":"Accept / Invite list","unit":"choice","choices":[{"value":"empty","label":"Empty","read_only":true},{"value":"native","label":"View entries in phBot","read_only":true}]},
+  {"section":"Options","group":"Graduation","key":"academy.Auto Graduate","label":"Auto graduate from the academy","unit":"toggle"},
+  {"section":"Options","group":"Graduation","key":"academy.Auto Graduate Level","label":"Graduate level","unit":"level","max":255},
+  {"section":"Options","group":"Password","key":"academy.Matching Require Password","label":"Require academy password","unit":"toggle"},
+  {"section":"Options","group":"Password","key":"academy.password_status","label":"Academy password","unit":"choice","choices":[{"value":"configured","label":"Configured in phBot","read_only":true},{"value":"missing","label":"Set a password in phBot to require one","read_only":true}]},
+  {"section":"Matching","group":"Auto form","key":"academy.Matching Title","label":"Title","unit":"text","max":64},
+  {"section":"Matching","group":"Auto form","key":"academy.Auto Form Matching","label":"Auto form academy matching","unit":"toggle"},
+  {"section":"Matching","group":"Auto form","key":"academy.matching_role","label":"Matching role","unit":"choice","choices":[{"value":"apprentice","label":"Apprentice"},{"value":"assistant","label":"Assistant"},{"value":"unset","label":"No native role selected","read_only":true},{"value":"conflict","label":"Both native roles selected","read_only":true}]},
+  {"section":"Matching","group":"Join by player","key":"academy.Matching Player Name","label":"Player name","unit":"player_name"},
+  {"section":"Matching","group":"Join by player","key":"academy.Join By Name","label":"Join by player name","unit":"toggle"},
+  {"section":"Matching","group":"Join by title","key":"academy.Matching Join Title","label":"Title to join","unit":"text","max":64},
+  {"section":"Matching","group":"Join by title","key":"academy.Join By Title","label":"Join by title","unit":"toggle"}
+]

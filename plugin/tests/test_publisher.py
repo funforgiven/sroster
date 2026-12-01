@@ -2242,6 +2242,71 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.edit_attack(native, observed, updates))
             self.assertEqual(self.plugin.edit_attack(native, observed, {"lure.CastSkillName": ""})[0]["lure.CastSkillName"], "")
 
+    def test_academy_preserves_native_choices_and_keeps_the_password_and_list_local(self):
+        native = {"Academy": {
+            "Accept All Invites": True, "Accept From List": False, "Invite All": True, "Invite From List": False,
+            "Accept": False, "Invite": False, "Academy Refuse Invites": False, "Auto Graduate": False,
+            "Auto Graduate Level": 40, "Matching Require Password": False, "Matching Password": "local-fixture",
+            "Accept/Invite List": ["^ExampleMember$"], "Apprentice": True, "Assistant": False,
+            "Auto Form Matching": False, "Matching Title": "", "Join By Name": False, "Matching Player Name": "",
+            "Join By Title": False, "Matching Join Title": "", "Future Rule": {"legacy": True},
+        }, "Party": {"Leave": True}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["academy"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list
+                         if len(call.args) >= 3 and call.args[2] == "academy")
+        observed = frame["values"]
+        catalog = Path(__file__).resolve().parents[2] / "backend" / "src" / "academy-fields.json"
+        self.assertEqual(set(observed), {field["key"] for field in json.loads(catalog.read_text())})
+        self.assertEqual(report["academy_edit_keys"], sorted(observed))
+        self.assertEqual(frame["revision"], report["academy_edit_revision"])
+        self.assertEqual(observed["academy.accept_mode"], "all")
+        self.assertEqual(observed["academy.invite_mode"], "all")
+        self.assertEqual(observed["academy.matching_role"], "apprentice")
+        self.assertEqual(observed["academy.password_status"], "configured")
+        self.assertEqual(observed["academy.list_status"], "native")
+        self.assertNotIn("local-fixture", json.dumps([report, frame]))
+        self.assertNotIn("ExampleMember", json.dumps(frame))
+
+        changes = {"academy.accept_mode": "listed", "academy.invite_mode": "listed",
+                   "academy.matching_role": "assistant", "academy.Matching Require Password": True,
+                   "academy.Auto Graduate Level": 255, "academy.Join By Title": True,
+                   "academy.Matching Join Title": "Night academy"}
+        command = {"action": "set_academy", "parameters": {
+            "profile": "Hunt", "expected_revision": frame["revision"], "changes": changes,
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**observed, **changes})
+        academy = updated["Academy"]
+        self.assertEqual((academy["Accept All Invites"], academy["Accept From List"]), (False, True))
+        self.assertEqual((academy["Invite All"], academy["Invite From List"]), (False, True))
+        self.assertEqual((academy["Apprentice"], academy["Assistant"]), (False, True))
+        for key in ("Future Rule", "Matching Password", "Accept/Invite List", "Accept", "Invite", "Matching Title"):
+            self.assertEqual(academy[key], native["Academy"][key])
+        self.assertEqual(updated["Party"], native["Party"])
+        for invalid in ({"academy.matching_role": "unset"}, {"academy.list_status": "empty"},
+                        {"academy.Auto Graduate Level": 0}, {"academy.Join By Name": True}):
+            self.assertIsNone(self.plugin.edit_academy(native, observed, invalid))
+        self.assertIsNone(self.plugin.edit_academy(updated, desired, {"academy.Matching Join Title": ""}))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+
+        legacy = {"Academy": {**native["Academy"], "Matching Password": "",
+                              "Accept/Invite List": [], "Assistant": True, "Invite All": 1}}
+        legacy_fields = self.plugin.academy_fields(legacy)
+        self.assertEqual(legacy_fields["academy.matching_role"], "conflict")
+        self.assertEqual(legacy_fields["academy.list_status"], "empty")
+        self.assertNotIn("academy.invite_mode", legacy_fields)
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, legacy))
+        self.assertIsNone(self.plugin.edit_academy(legacy, legacy_fields, {"academy.Matching Require Password": True}))
+
     def test_exchange_projects_only_the_saved_rejection_switch(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "exchange-fields.json"
         field, = json.loads(fields_path.read_text())

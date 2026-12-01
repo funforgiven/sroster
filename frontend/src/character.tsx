@@ -42,7 +42,7 @@ const DashboardConsole = lazy(() => import("./dashboard-console"));
 const PartyRoster = lazy(() => import("./social").then((m) => ({ default: m.PartyRoster })));
 const PlayersRoster = lazy(() => import("./social").then((m) => ({ default: m.PlayersRoster })));
 const GuildRoster = lazy(() => import("./social").then((m) => ({ default: m.GuildRoster })));
-const AcademyRoster = lazy(() => import("./social").then((m) => ({ default: m.AcademyRoster })));
+const CharacterAcademy = lazy(() => import("./character-academy"));
 
 const job = { job_type: "Type", job_name: "Nickname", job_level: "Level", job_xp: "EXP", job_max_xp: "Next level" };
 const equipment = {
@@ -295,7 +295,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <SavedProfileSettings key={id + ":" + canWrite} {...gameplay} panel="trace" section="Options" />
       </div>;
       case "guild": return <GuildRoster id={id} name={typeof character.guild === "string" ? character.guild : undefined} />;
-      case "academy": return <AcademyRoster id={id} />;
+      case "academy": return <CharacterAcademy key={`${id}:${canWrite}`} {...gameplay} />;
       case "guild-storage": return <GuildStorage character={id} />;
       case "sharing": return <>
         {unlocked && <section className="panel">

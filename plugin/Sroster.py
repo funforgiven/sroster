@@ -644,6 +644,27 @@ STALL_OPTION_FIELDS = {"stall": {
 EXCHANGE_SECTIONS = {"inventory": "Inventory"}
 EXCHANGE_FIELDS = {"inventory": {"Reject Exchange Requests": ("toggle", None)}}
 
+ACADEMY_SECTIONS = {"academy": "Academy"}
+ACADEMY_FIELDS = {"academy": {
+    **{name: ("toggle", None) for name in (
+        "Accept", "Invite", "Academy Refuse Invites", "Auto Graduate", "Matching Require Password",
+        "Auto Form Matching", "Join By Name", "Join By Title",
+    )},
+    "Auto Graduate Level": ("level", 255),
+    "Matching Title": ("text", 64),
+    "Matching Join Title": ("text", 64),
+    "Matching Player Name": ("player_name", None),
+}}
+ACADEMY_MODES = {
+    "academy.accept_mode": (("Accept All Invites", "all"), ("Accept From List", "listed")),
+    "academy.invite_mode": (("Invite All", "all"), ("Invite From List", "listed")),
+    "academy.matching_role": (("Apprentice", "apprentice"), ("Assistant", "assistant")),
+}
+ACADEMY_JOIN_TARGETS = (
+    ("academy.Join By Name", "academy.Matching Player Name"),
+    ("academy.Join By Title", "academy.Matching Join Title"),
+)
+
 PET_SECTIONS = {"attack": "Attack Pet", "fellow": "Fellow Pet"}
 PET_FIELDS = {
     "attack": {
@@ -817,17 +838,38 @@ def exchange_fields(profile):
     return read_profile_fields(profile, EXCHANGE_SECTIONS, EXCHANGE_FIELDS)
 
 
+def native_option_modes(native, modes):
+    values = {}
+    for key, ((first_flag, first_value), (second_flag, second_value)) in modes.items():
+        flags = native.get(first_flag), native.get(second_flag)
+        if all(type(flag) is bool for flag in flags):
+            values[key] = {
+                (True, False): first_value, (False, True): second_value,
+                (False, False): "unset", (True, True): "conflict",
+            }[flags]
+    return values
+
+
+def academy_fields(profile):
+    native = profile_section(profile, ACADEMY_SECTIONS["academy"])
+    if not isinstance(native, dict):
+        return None
+    values = read_profile_fields(profile, ACADEMY_SECTIONS, ACADEMY_FIELDS) or {}
+    values.update(native_option_modes(native, ACADEMY_MODES))
+    password = native.get("Matching Password")
+    if "academy.Matching Require Password" in values and isinstance(password, str):
+        values["academy.password_status"] = "configured" if password else "missing"
+    rules = native.get("Accept/Invite List")
+    if isinstance(rules, list):
+        values["academy.list_status"] = "native" if rules else "empty"
+    return values or None
+
+
 def party_fields(profile):
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
     native = profile_section(profile, PARTY_SECTIONS["party"])
     if isinstance(native, dict):
-        for key, ((first_flag, first_value), (second_flag, second_value)) in PARTY_MODES.items():
-            flags = native.get(first_flag), native.get(second_flag)
-            if all(type(flag) is bool for flag in flags):
-                values[key] = {
-                    (True, False): first_value, (False, True): second_value,
-                    (False, False): "unset", (True, True): "conflict",
-                }[flags]
+        values.update(native_option_modes(native, PARTY_MODES))
         password = native.get("Password")
         if "party.Require Password" in values and isinstance(password, str):
             values["party.password_status"] = "configured" if password else "missing"
@@ -890,6 +932,10 @@ def stall_option_revision(session, profile, values):
 
 def exchange_revision(session, profile, values):
     return mastery_revision(session, "exchange:" + profile, values)
+
+
+def academy_revision(session, profile, values):
+    return mastery_revision(session, "academy:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -1045,6 +1091,29 @@ def edit_stall_options(saved, current, changes):
 
 def edit_exchange(saved, current, changes):
     return edit_profile_fields(saved, current, changes, EXCHANGE_SECTIONS, EXCHANGE_FIELDS)
+
+
+def edit_academy(saved, current, changes):
+    if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
+            or {"academy.password_status", "academy.list_status"}.intersection(changes)):
+        return None
+    if changes.get("academy.Matching Require Password") is True and current.get("academy.password_status") != "configured":
+        return None
+    updated = deepcopy(saved)
+    ordinary = {key: value for key, value in changes.items() if key not in ACADEMY_MODES}
+    if not patch_profile_fields(updated, current, ordinary, ACADEMY_SECTIONS, ACADEMY_FIELDS):
+        return None
+    for key, value in changes.items():
+        if key in ACADEMY_MODES:
+            ((first_flag, first_value), (second_flag, second_value)) = ACADEMY_MODES[key]
+            if value not in (first_value, second_value):
+                return None
+            updated["Academy"].update({first_flag: value == first_value, second_flag: value == second_value})
+    result = academy_fields(updated)
+    if any((switch in changes or target in changes) and result.get(switch) is True
+           and not result.get(target, "").strip() for switch, target in ACADEMY_JOIN_TARGETS):
+        return None
+    return (result, updated) if result != current else None
 
 
 def edit_party(saved, current, changes):
@@ -4454,6 +4523,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("quest_options", quest_option_fields, quest_option_revision),
                                         ("trade_options", trade_option_fields, trade_option_revision),
                                         ("stall_options", stall_option_fields, stall_option_revision),
+                                        ("academy", academy_fields, academy_revision),
                                         ("exchange", exchange_fields, exchange_revision)):
         values = reader(profile)
         revision = None
@@ -5619,6 +5689,7 @@ PROFILE_WRITES = {
     "set_trade_options": ("trade_options", "changes"),
     "set_stall_options": ("stall_options", "changes"),
     "set_exchange": ("exchange", "changes"),
+    "set_academy": ("academy", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
@@ -5649,6 +5720,7 @@ PROFILE_FIELD_WRITES = {
     "set_trade_options": (trade_option_fields, trade_option_revision, edit_trade_options),
     "set_stall_options": (stall_option_fields, stall_option_revision, edit_stall_options),
     "set_exchange": (exchange_fields, exchange_revision, edit_exchange),
+    "set_academy": (academy_fields, academy_revision, edit_academy),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
     "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),

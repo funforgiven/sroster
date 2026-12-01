@@ -10,7 +10,8 @@ type PartyBuffRank = { id: number; name: string; level: number | null };
 type Setting = number | boolean | string | string[] | PartyBuffAssignments;
 type Draft = Exclude<Setting, number>;
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
-  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange";
+  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
+  | "academy";
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
@@ -19,7 +20,7 @@ const panelTitles: Record<Panel, string> = {
   pick_filter: "Pick filter",
   training: "Training", trace: "Trace", auto_configure: "Auto configure",
   bot_notifications: "Bot notifications", pet: "Pet", quest_options: "Quest", trade_options: "Trade", stall_options: "Stall",
-  exchange: "Exchange",
+  exchange: "Exchange", academy: "Academy",
 };
 
 type Field = {
@@ -93,6 +94,14 @@ const unitLabel: Record<Field["unit"], string> = {
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const matchingLevelKeys = ["party.matchingStartLvl", "party.matchingEndLvl"];
+const academyJoinTargets = [
+  ["academy.Join By Name", "academy.Matching Player Name"],
+  ["academy.Join By Title", "academy.Matching Join Title"],
+];
+const passwordStatusKeys: Record<string, string> = {
+  "party.Require Password": "party.password_status",
+  "academy.Matching Require Password": "academy.password_status",
+};
 
 function displayValue(field: Field, setting: Setting | undefined) {
   if (setting === undefined) return "Unavailable";
@@ -326,12 +335,15 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     return sameSetting(next, previous) ? [] : [{ field, previous, next }];
   });
   const invalid = edits.some(({ next }) => next === undefined);
-  const [lower, upper] = matchingLevelKeys.map((key) => (
-    edits.find(({ field }) => field.key === key)?.next ?? data.values?.[key]
-  ));
+  const desired = (key: string) => edits.find(({ field }) => field.key === key)?.next ?? data.values?.[key];
+  const [lower, upper] = matchingLevelKeys.map(desired);
   const invalidMatchingLevels = panel === "party" && edits.some(({ field }) => matchingLevelKeys.includes(field.key))
     && (typeof lower !== "number" || typeof upper !== "number" || lower > upper);
-  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels;
+  const invalidAcademyTarget = panel === "academy" && academyJoinTargets.some(([enable, target]) => (
+    edits.some(({ field }) => field.key === enable || field.key === target)
+    && desired(enable) === true && !String(desired(target) ?? "").trim()
+  ));
+  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels && !invalidAcademyTarget;
   function change(key: string, raw: Draft) {
     setDraft((previous) => ({ ...previous, [key]: raw }));
     setReview(false);
@@ -368,8 +380,9 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const raw = draft[field.key];
       const unit = unitLabel[field.unit];
       const readOnly = usesChoices(field) && !field.choices?.some((choice) => !choice.read_only);
-      const needsPassword = field.key === "party.Require Password" && previous === false
-        && data.values?.["party.password_status"] !== "configured";
+      const passwordStatus = passwordStatusKeys[field.key];
+      const needsPassword = passwordStatus !== undefined && previous === false
+        && data.values?.[passwordStatus] !== "configured";
       const inactiveMinimum = field.key === "stall.Count"
         && (draft["stall.Automatic Stall"] ?? data.values?.["stall.Automatic Stall"]) !== true;
       if (isPartyBuffs(previous)) {
@@ -420,6 +433,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     }} />
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
     {invalidMatchingLevels && <p role="alert">Both matching levels must be available, and the minimum must be at most the maximum.</p>}
+    {invalidAcademyTarget && <p role="alert">Enter the player name or title for each enabled academy join option.</p>}
     {review && <section className="stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
       <h3>Review {panelTitles[panel].toLowerCase()} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
@@ -598,7 +612,7 @@ export function SavedProfileSettings({
     pick_filter: "Options",
     auto_configure: "Options",
     bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options", stall_options: "Options",
-    exchange: "Exchange",
+    exchange: "Exchange", academy: "Options",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
