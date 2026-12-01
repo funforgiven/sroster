@@ -78,6 +78,58 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        native = {"region": 25000, "x": 6428.25, "y": 1086.7, "z": 10}
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=native), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            upload = thread.call_args.kwargs["args"][1]
+            self.assertEqual({key: value for key, value in upload.items() if key != "values"}, {
+                "server": "Legion", "name": "Blade", "at": 50,
+                "game_session": plugin.game_session_id(plugin.game_epoch),
+                "sequence": 1, "teleport": 0, "position": native,
+            })
+            self.assertEqual(upload["values"]["hp"], 100)
+            self.assertEqual(upload["values"]["xp"], 20)
+            self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
+            self.assertEqual(upload["values"]["buffs"], ["Shield"])
+            self.assertNotIn("account", upload["values"])
+            publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            native["x"] += 2
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["x"], native["x"])
+            self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 50)
+            thread.return_value.is_alive.return_value = True
+            native["y"] += 2
+            publisher.tick(self.config, 2.5)
+            self.assertEqual(thread.call_count, 2)
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["y"], native["y"])
+            publisher.tick({**self.config, "live_measurement_characters": []}, 7)
+            self.assertEqual(thread.call_count, 3)
+            publisher.tick(self.config, 7)
+            self.assertEqual(thread.call_count, 4)
+            plugin.gold_location_epoch += 1
+            publisher.tick(self.config, 7.5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["teleport"], 1)
+            me["hp"] = 0
+            me["current_exp"] = 24
+            me["botting"] = False
+            me["sp_hour"] = 50
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["hp"], 0)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["xp"], 24)
+            self.assertIs(thread.call_args.kwargs["args"][1]["values"]["botting"], False)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["native_sp"], {"per_hour": 50})
+
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()
         bard = {**blade, "name": "Bard"}

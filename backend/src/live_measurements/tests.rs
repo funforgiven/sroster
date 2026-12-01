@@ -1,0 +1,120 @@
+use super::*;
+use crate::{router, tests::fixture};
+use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn live_positions_require_the_current_report_session_and_character_grant() {
+    let (_temp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let session = "c".repeat(32);
+    let observed_session = session.clone();
+    let at = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&observed_session))?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let push = async |body: Value| api.clone().oneshot(Request::post("/v1/telemetry/live")
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |server: &str| {
+        let result = api.clone().oneshot(Request::get(format!("/api/telemetry?server={server}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(result.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    let point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":2,"teleport":3,"position":{"region":25000,"x":6428.2,"y":1086.7,"z":11.0},
+        "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
+            "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
+    assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
+    let mut invalid = point.clone();
+    invalid["game_session"] = json!("b".repeat(32));
+    assert_eq!(push(invalid).await, StatusCode::CONFLICT);
+    assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("Legion").await, json!([{"id":1,"position":{"motion":format!("{session}:3"),
+        "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
+        "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
+            "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9}}}]));
+    assert_eq!(read("Other").await, json!([]));
+    let mut replay = point.clone();
+    replay["sequence"] = json!(1);
+    replay["position"]["x"] = json!(100.0);
+    assert_eq!(push(replay).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("Legion").await[0]["position"]["x"], 6428.2);
+
+    let terrain = api.clone().oneshot(Request::get("/api/characters/1/map/terrain?left=6300&bottom=1000&right=6500&top=1200")
+        .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(terrain.status(), StatusCode::OK);
+    let terrain: Value = serde_json::from_slice(&to_bytes(terrain.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(terrain["region"], 25000);
+    assert_eq!(terrain["outdoor"], true);
+
+    let anonymous = api.clone().oneshot(Request::get("/api/telemetry")
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    app.db(|db| {
+        crate::social::bind_report(db, 1, 1, None, None, Some(&"d".repeat(32)))?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Legion").await, json!([]));
+    assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
+    let mut next = point;
+    next["sequence"] = json!(1);
+    next["game_session"] = json!("d".repeat(32));
+    next["position"] = Value::Null;
+    assert_eq!(push(next).await, StatusCode::NO_CONTENT);
+    let without_position = read("Legion").await;
+    assert!(without_position[0]["position"].is_null());
+    assert_eq!(without_position[0]["values"]["hp"], 0);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Legion").await, json!([]));
+}
+
+#[tokio::test]
+async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_revoked_access() {
+    let (_temp, app, viewer) = fixture().await;
+    let session = "a".repeat(32);
+    app.db(|db| {
+        crate::social::bind_report(db, 1, 1, None, None, Some(&"a".repeat(32)))?;
+        Ok(())
+    }).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(axum::serve(listener, router(app.clone())).into_future());
+    let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    async fn frame<S>(socket: &mut S, timeout_ms: u64) -> Value
+    where S: futures_util::Stream<Item = std::result::Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Unpin {
+        let message = tokio::time::timeout(Duration::from_millis(timeout_ms), socket.next())
+            .await.unwrap().unwrap().unwrap();
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+    assert_eq!(frame(&mut socket, 1000).await, json!([]));
+    app.live_measurements.record(1, Sample {
+        reporter: Reporter { installation: 1, account: None, session, credential: "test".into() },
+        at: 0, sequence: 1, teleport: 0, received: Instant::now(),
+        point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
+    });
+    let updated = frame(&mut socket, 650).await;
+    assert_eq!(updated[0]["position"]["x"], 8.0);
+    assert_eq!(updated[0]["values"]["hp"], 38);
+    assert_eq!(updated[0]["values"]["xp_percent"], 15.0);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert_eq!(frame(&mut socket, 1500).await, json!([]));
+    server.abort();
+}

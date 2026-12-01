@@ -23,6 +23,7 @@ import { post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
+import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
@@ -55,6 +56,7 @@ function DashboardLayout() {
   const standalonePage = marketPage || galleryPage || feedbackReviewPage || publicPage;
   const englishPage = standalonePage || (!!user && !localizedPage);
   const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
+  const measurements = useLiveMeasurements(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
   const language = useDashboardLanguage(session.data, appearance.data);
@@ -108,6 +110,7 @@ function DashboardLayout() {
   </footer>;
   const contentLanguage = englishPage ? "en" : undefined;
   return (
+    <LiveMeasurementsContext.Provider value={measurements}>
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
         <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
@@ -121,6 +124,7 @@ function DashboardLayout() {
         {footer}
       </>}
     </LocaleContext.Provider>
+    </LiveMeasurementsContext.Provider>
   );
 }
 const root = createRootRoute({ component: Layout });

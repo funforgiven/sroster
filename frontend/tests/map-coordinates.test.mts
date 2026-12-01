@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
+import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
+import { withLiveMeasurements } from "../src/lib/live-measurements.ts";
+
+test("live measurements update zero HP and EXP without changing report freshness or reusing the old level's pace", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
+    hp: 50, xp_percent: 99, xp_rate: 50, level_eta_seconds: 20 };
+  const readings = { id: 1, position: null, values: { hp: 0, xp_percent: 1, level: 115 } };
+  const updated = withLiveMeasurements(reporter, readings);
+  assert.equal(updated.hp, 0);
+  assert.equal(updated.xp_percent, 1);
+  assert.equal(updated.level, 115);
+  assert.equal(updated.received_at, 10);
+  assert.equal(updated.xp_rate, undefined);
+  assert.equal(updated.level_eta_seconds, undefined);
+  assert.strictEqual(withLiveMeasurements(reporter, { ...readings, id: 2 }), reporter);
+  assert.equal(withLiveMeasurements({ ...reporter, online: false }, readings).hp, 50);
+});
+
+test("live map movement interpolates across adjacent outdoor sections and snaps on teleports", () => {
+  const start: LivePosition = { region: 25000, x: 6527, y: 1095, z: 10, motion: "current:0" };
+  const walking = { ...start, region: 25001, x: 6531, y: 1097 };
+  assert.deepEqual(interpolatePosition(start, walking, 0.5), { ...walking, x: 6529, y: 1096 });
+  assert.equal(interpolatePosition(start, walking, 1), walking);
+  for (const stop of [
+    { ...walking, motion: "current:1" },
+    { ...walking, motion: "next:0" },
+    { ...walking, region: 32775 },
+    { ...walking, x: start.x + 100 },
+  ]) {
+    assert.equal(interpolatePosition(start, stop, 0), stop);
+  }
+  assert.equal(interpolatePosition(undefined, walking, 0.5), walking);
+});
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };

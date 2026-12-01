@@ -311,12 +311,19 @@ fn unavailable() -> ApiError {
 
 async fn scope(app: &App, headers: &HeaderMap, id: i64) -> Result<Scope> {
     let viewer = auth::user(app, headers).await?.id;
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
-        let (server, region, x, y, z): (String, Option<u16>, Option<f64>, Option<f64>, Option<f64>) = db.query_row(&format!(
+        let tx = db.transaction()?;
+        let (server, region, x, y, z): (String, Option<u16>, Option<f64>, Option<f64>, Option<f64>) = tx.query_row(&format!(
             "SELECT c.server,c.latest->>'region',c.latest->>'x',c.latest->>'y',c.latest->>'z'
              FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
              WHERE c.id=?2 AND i.revoked_at IS NULL AND {VISIBLE}"),
             params![viewer, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
+        if let Some(point) = measurements.current_position(&tx, id)?
+            && outdoor_region(point.x, point.y) == Some(point.region)
+        {
+            return Ok(Scope { viewer, character: id, server, region: Some(point.region), outdoor: true, z: None });
+        }
         let outdoor = x.zip(y).and_then(|(x, y)| outdoor_region(x, y)).is_some_and(|r| region == Some(r));
         Ok(Scope { viewer, character: id, server, region, outdoor, z: if outdoor { None } else { z } })
     }).await

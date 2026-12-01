@@ -25,6 +25,7 @@ mod installations;
 mod item_cards;
 mod items;
 mod live;
+mod live_measurements;
 mod locale;
 mod map;
 mod native_assets;
@@ -329,7 +330,7 @@ fn router(state: db::App) -> Router {
         .route("/api/schedules/{id}/receipts", get(schedules::receipts))
         .route(
             "/api/schedules/{id}",
-            axum::routing::put(schedules::save).delete(schedules::remove),
+            axum::routing::put(schedules::save).patch(schedules::set_enabled).delete(schedules::remove),
         )
         .route(
             "/api/roster/layouts",
@@ -433,6 +434,8 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/map/terrain", get(map::terrain::list))
         .route("/api/characters/{id}/map/terrain/{tile}", get(map::terrain::image))
         .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
+        .route("/api/telemetry", get(live_measurements::get))
+        .route("/api/telemetry/live", get(live_measurements::upgrade))
         .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))
         .route(
             "/api/map/preferences/{layer}",
@@ -506,6 +509,7 @@ fn publisher_routes() -> Router<db::App> {
             post(containers::ingest).layer(axum::extract::DefaultBodyLimit::max(1_048_576)),
         )
         .route("/v1/map/radar/next", post(map::radar::sampling::next))
+        .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(8192)))
         .route("/v1/map/radar/result",
             post(map::radar::sampling::result).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route(

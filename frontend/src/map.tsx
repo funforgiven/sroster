@@ -18,6 +18,7 @@ import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, rou
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 
@@ -103,8 +104,8 @@ function camp(c: Located, focus: Located) {
 }
 
 function Scene({
-  focus,
-  members,
+  focus: reportedFocus,
+  members: reportedMembers,
   at,
   draft,
   onDraft,
@@ -123,6 +124,19 @@ function Scene({
   viewer: ReturnType<typeof useMapViewer>;
   routePlanner?: RoutePlannerControl;
 }) {
+  const session = useSession();
+  const { preferences, paused, isActive } = viewer;
+  const positions = useMapPositions(reportedFocus.server, session.data?.cache_scope ?? null, !paused);
+  const latestFocus = reportedFocus.online ? positions.targets.get(reportedFocus.id) : undefined;
+  const focus: Located = latestFocus ? {
+    ...reportedFocus,
+    ...latestFocus,
+    zone: inMapArea(reportedFocus, latestFocus) ? reportedFocus.zone : undefined,
+  } : reportedFocus;
+  const terrainFocus = outdoorRegion(focus.x, focus.y) === focus.region ? focus : reportedFocus;
+  const members: Located[] = reportedMembers.map((member) => member.online
+    ? { ...member, ...positions.targets.get(member.id) } : member);
+  const visual = (member: Located) => member.online ? positions.visual(member.id) ?? member : member;
   const locale = useLocale();
   const t = useCopy(mapCopy);
   const coordinatesLabel = mapPointFormatter(locale);
@@ -162,7 +176,6 @@ function Scene({
   const svgRef = useRef<SVGSVGElement>(null);
   const [panning, setPanning] = useState(false);
   const moved = useRef(false);
-  const session = useSession();
   const canInspectRoutes =
     focus.online && !!session.data?.user && !session.data.user.locked &&
     (focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region) && typeof focus.z === "number";
@@ -197,7 +210,6 @@ function Scene({
     (focus.route_walk === true || focus.route_teleports === true || jobFerries);
   const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
-  const { preferences, paused, isActive } = viewer;
   const updateLayer = useMutation({
     mutationFn: ({ layer, visible }: { layer: MapLayer; visible: boolean }) =>
       api<MapPreferences>("/api/map/preferences/" + layer, {
@@ -242,7 +254,8 @@ function Scene({
   const group = radar?.selected ?? "";
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
-    ? members.some((member) => member.online && member.radar_sampling === true && groupMembers.includes(member.id))
+    ? members.some((member) => member.online && member.radar_sampling === true
+      && inMapArea(focus, member) && groupMembers.includes(member.id))
     : focus.online && focus.radar_sampling === true;
   const sampling = !paused && showLive && radar?.sampling === true && canSample;
   const csrf = session.data?.csrf_token;
@@ -290,7 +303,7 @@ function Scene({
     gcTime: 15000,
     retry: false,
   });
-  const visible = members.filter((m) => !hidden.includes(m.id));
+  const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member));
   const areas = visible.flatMap((m) => {
     const a = camp(m, focus);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
@@ -318,8 +331,8 @@ function Scene({
       : (fit === "waypoints" || fit === "route") && points.length
         ? [...points]
       : fit === "party" && visible.length
-        ? [...visible]
-        : fit === "event" && activeEvent ? [activeEvent] : [focus];
+        ? visible.map(visual)
+        : fit === "event" && activeEvent ? [activeEvent] : [visual(focus)];
   if (fit === "party" && rings) {
     for (const a of areas)
       anchors.push(
@@ -670,7 +683,7 @@ function Scene({
               : t("mapLabel", { region: String(focus.region), name: focus.name })}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
-            {!paused && showLive && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
+            {!paused && showLive && <MapTerrain focus={terrainFocus} centerX={cx} centerY={cy} factor={factor}
               projectX={projectX} projectY={projectY} />}
             {!paused && routeTerrain && <MapTerrain {...routeTerrain} centerX={cx} centerY={cy} factor={factor}
               projectX={projectX} projectY={projectY} />}
@@ -782,7 +795,7 @@ function Scene({
               visible.map((m) => (
                 <g
                   key={m.id}
-                  transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
+                  transform={`translate(${projectX(visual(m).x)} ${projectY(visual(m).y)})`}
                   className={
                     m.online ? "map-character" : "map-character offline"
                   }
@@ -1035,13 +1048,13 @@ export function CharacterMap({ member, draft, onDraft }: {
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   if (!located(member)) return <p>{t("noPosition")}</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
-    candidate.id !== member.id && candidate.server === member.server && inMapArea(member, candidate),
+    candidate.id !== member.id && candidate.server === member.server,
   );
   return (
     <div className="panel" {...viewer.activity}>
       <MapViewerSettings viewer={viewer} />
       <div hidden={viewer.paused}>
-        <Scene key={`${member.id}/${member.server}/${member.region}`} focus={member}
+        <Scene key={`${member.id}/${member.server}`} focus={member}
           members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
           draft={draft} onDraft={onDraft} viewer={viewer} />
       </div>
@@ -1225,15 +1238,13 @@ function FleetMap({
           {focus ? (
             <>
               <Scene
-                key={`${focus.id}/${focus.server}/${focus.region}`}
+                key={`${focus.id}/${focus.server}`}
                 focus={focus}
                 draft={drafts[focus.id] ?? ""}
                 onDraft={(value) =>
                   setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
                 }
-                members={positions.filter(
-                  (c) => c.server === focus.server && inMapArea(focus, c),
-                )}
+                members={positions.filter((c) => c.server === focus.server)}
                 at={roster.data.now}
                 worldEvents={!embedded}
                 viewer={viewer}

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { useCallback, useContext } from "react";
 import { api, type Party } from "./api";
 import { useSession } from "./session";
+import { LiveMeasurementsContext, withLiveMeasurements } from "./live-measurements";
 
 export const partyKey = (scope: string | null) => ["party", scope] as const;
 
@@ -10,10 +12,16 @@ export function useParty({ enabled = true, refetchInterval }: {
 } = {}) {
   const session = useSession().data;
   const scope = session?.cache_scope ?? null;
+  const measurements = useContext(LiveMeasurementsContext);
+  const select = useCallback((data: Party) => !measurements.size ? data : {
+    ...data,
+    members: data.members.map((member) => withLiveMeasurements(member, measurements.get(member.id))),
+  }, [measurements]);
   return useQuery({
     queryKey: partyKey(scope),
     queryFn: ({ signal }) => api<Party>("/api/party", { signal }),
     enabled: enabled && !!scope && !!session?.user,
     refetchInterval,
+    select,
   });
 }

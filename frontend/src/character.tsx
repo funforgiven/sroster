@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useContext, useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { api, type Character, type CharacterDetails } from "./lib/api";
+import { LiveMeasurementsContext, withLiveMeasurements } from "./lib/live-measurements";
 import { PremiumSummary, VipSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
@@ -200,6 +201,7 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
 
 export function CharacterView({ id, panel }: { id: string; panel?: CharacterPanel }) {
   const session = useSession();
+  const measurements = useContext(LiveMeasurementsContext);
   const appearance = useAppearance();
   const locale = useLocale();
   const [mapDraft, setMapDraft] = useState("");
@@ -217,7 +219,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
     </>
   );
   if (!result.data) return <p role="status">Loading character…</p>;
-  const { character, access } = result.data;
+  const { access } = result.data;
+  const character = withLiveMeasurements(result.data.character, measurements.get(Number(id)));
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
   const unlocked = !!csrf && !session.data?.user?.locked;

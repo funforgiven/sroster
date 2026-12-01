@@ -9,6 +9,7 @@ Include 3D in feature parity. Audit its behavior with the other features, and st
 - Use Vite, React and TypeScript for the frontend, with TanStack Router and Query and shadcn/ui components built on Base UI. Use Rust with Axum for the backend, with an HTTP API and authenticated WebSockets for live data.
 - Build the frontend and backend as independently runnable and deployable applications. The frontend owns rendering, navigation and presentation. The backend owns authentication, authorization, persistence, the plugin protocol and gameplay operations.
 - Every user-facing read, command, settings change, share and live update must be available through the documented API with the same permissions and results. The frontend consumes those endpoints. Keep business rules and data access in the backend; avoid coupling UI features to backend templates or HTML fragments.
+- Keep changing native observations live at the fastest practical cadence. Prefer native events and small changed snapshots, use the normal heartbeat for history and continuity, and measure the browser’s visible update cadence when comparing the reference.
 - Deliver each feature with its API contract, server-side permission checks and direct API tests. Exercise the same behavior through the frontend in the final verification pass before marking parity complete. Keep the browser session server-managed and protect state changes against CSRF across the deployment boundary.
 
 ## Repository structure and engineering principles

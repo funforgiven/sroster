@@ -3537,6 +3537,49 @@ def nearby_snapshot(me, party, players, monsters, npcs):
     return layers
 
 
+def native_stat_measurements(me):
+    values = {state: me[state] for state in ("botting", "tracing", "trading") if type(me.get(state)) is bool}
+    exp_ratio = me.get("exp_ratio")
+    if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
+        values["exp_ratio"] = exp_ratio
+    gold_per_loop = social_int(me.get("gold_per_loop"), -(2**53 - 1), 2**53 - 1)
+    if gold_per_loop is not None:
+        values["gold_per_loop"] = gold_per_loop
+    native_sp = {}
+    for key, field in (("sp_minute", "per_minute"), ("sp_hour", "per_hour"), ("sp_gained", "gained")):
+        value = me.get(key)
+        if type(value) in (int, float) and abs(value) <= 2**53 - 1:
+            native_sp[field] = value
+    if native_sp:
+        values["native_sp"] = native_sp
+    return values
+
+
+def party_member_names(party):
+    return {name for row in party.values() if isinstance(row, dict)
+            and (name := social_label(row.get("name"))) is not None} if isinstance(party, dict) else set()
+
+
+def active_buff_names(skills):
+    return sorted({name for row in skills.values() if isinstance(row, dict)
+                   and (name := social_label(row.get("name"))) is not None}) if isinstance(skills, dict) else []
+
+
+def carried_supplies(slots, capacity):
+    occupied = sum(1 for item in slots[BAG_START:capacity] if isinstance(item, dict) and item.get("servername"))
+    durability = min((item["durability"] for item in slots[:8] if isinstance(item, dict)
+                      and isinstance(item.get("durability"), (int, float))), default=None)
+    potions = {
+        stat.lower(): sum(
+            social_int(item.get("quantity"), 0, 2**53 - 1) or 0 for item in slots[BAG_START:]
+            if isinstance(item, dict) and isinstance(item.get("servername"), str)
+            and re.match(rf"^ITEM_(ETC_{stat}_POTION|(?:MALL|EVENT)_{stat}_SUPERSET)_", item["servername"])
+        )
+        for stat in ("HP", "MP")
+    }
+    return {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
+
+
 def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
@@ -3558,8 +3601,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if nearby is not None or social is not None:
         native_players, player_source = nearby_player_source(publisher_config, me)
     native_masteries = get_mastery()
-    party = {p["name"].strip() for p in native_party.values()
-             if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip()} if isinstance(native_party, dict) else set()
+    party = party_member_names(native_party)
     if social is not None:
         social.update(social_snapshot(me, native_party, native_players, player_source=player_source))
     data = {
@@ -3586,24 +3628,11 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
             "kill_count",
         )
     }
-    for state in ("botting", "tracing", "trading"):
-        if type(me.get(state)) is bool:
-            data[state] = me[state]
+    data.update(native_stat_measurements(me))
+    if (position := native_position()) is not None:
+        data["region"], data["x"], data["y"], data["z"] = position
     if (locale := native_pick_locale(me)) is not None:
         data["game_locale"] = locale
-    exp_ratio = me.get("exp_ratio")
-    if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
-        data["exp_ratio"] = exp_ratio
-    gold_per_loop = social_int(me.get("gold_per_loop"), -(2**53 - 1), 2**53 - 1)
-    if gold_per_loop is not None:
-        data["gold_per_loop"] = gold_per_loop
-    native_sp = {}
-    for native_key, field in (("sp_minute", "per_minute"), ("sp_hour", "per_hour"), ("sp_gained", "gained")):
-        value = me.get(native_key)
-        if type(value) in (int, float) and abs(value) <= 2**53 - 1:
-            native_sp[field] = value
-    if native_sp:
-        data["native_sp"] = native_sp
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
@@ -3633,9 +3662,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
             for v in (native_masteries or {}).values()
             if v.get("name") and v.get("level")
         },
-        buffs=sorted(
-            {v["name"] for v in (get_active_skills() or {}).values() if v.get("name")}
-        ),
+        buffs=active_buff_names(get_active_skills()),
     )
     mobs = {}
     monsters = get_monsters()
@@ -3661,28 +3688,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
                 if identity is not None and valid_label(identity[1]):
                     row["code"] = identity[1]
                 data["inventory"].append(row)
-        occupied = sum(1 for item in slots[BAG_START:capacity] if item and item.get("servername"))
-        data["free_slots"] = max(0, capacity - BAG_START - occupied)
-        data["durability"] = min(
-            (
-                i["durability"]
-                for i in slots[:8]
-                if i and isinstance(i.get("durability"), (int, float))
-            ),
-            default=None,
-        )
-        data["potions"] = {
-            stat.lower(): sum(
-                i.get("quantity", 0)
-                for i in slots[13:]
-                if i
-                and re.match(
-                    rf"^ITEM_(ETC_{stat}_POTION|(?:MALL|EVENT)_{stat}_SUPERSET)_",
-                    i.get("servername") or "",
-                )
-            )
-            for stat in ("HP", "MP")
-        }
+        data.update(carried_supplies(slots, capacity))
     storage = get_storage() or {}
     if storage.get("size") and storage.get("items"):
         data["bank_gold"] = storage.get("gold")
@@ -3893,7 +3899,7 @@ def post(config, data, route="report", expected_credential=None):
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
-    with client.open(req, timeout=3 if route == "social" else 8) as response:
+    with client.open(req, timeout={"telemetry/live": 2, "social": 3}.get(route, 8)) as response:
         if response.status == 204:
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next", "native-assets/next"):
@@ -6919,8 +6925,9 @@ def joined_game():
 
 
 def teleported():
-    global gold_location_epoch
+    global gold_location_epoch, next_report
     gold_location_epoch += 1
+    next_report = 0
     stall_sales.close()
     stall_purchases.reset()
     drop_pickups.flush(None)
@@ -7935,6 +7942,94 @@ class RadarPublisher:
 radar_publisher = RadarPublisher()
 
 
+class LiveMeasurementPublisher:
+    def __init__(self):
+        self.worker = None
+        self.last = None
+        self.next_refresh = 0
+        self.retry_after = 0
+        self.sequence = 0
+        self.detail_scope = None
+        self.next_detail = 0
+        self.details = {}
+
+    def read_details(self, name):
+        details = {}
+        party = optional_read("get_party")
+        if isinstance(party, dict):
+            details["party_size"] = len(party_member_names(party) | {name})
+        skills = optional_read("get_active_skills")
+        if isinstance(skills, dict):
+            details["buffs"] = active_buff_names(skills)[:32]
+        bag = optional_read("get_inventory")
+        slots = bag.get("items") if isinstance(bag, dict) else None
+        if isinstance(slots, list) and slots:
+            capacity = social_int(bag.get("size"), BAG_START, 256) or len(slots)
+            details.update(carried_supplies(slots, capacity))
+        return details
+
+    def tick(self, config, now):
+        confirmed = last_confirmed_game_frame
+        if (not confirmed or not active_game_frame or active_game_frame[0] != confirmed[0]
+                or now < self.retry_after or (self.worker and self.worker.is_alive())
+                or not any_reporters_allowed(config, "live_measurement_characters")):
+            return
+        scope, report_at = confirmed
+        me = optional_read("get_character_data") or {}
+        account = social_int(me.get("account_id"), 1, 2**63 - 1)
+        target = (me.get("server"), me.get("name"), account, config.get("endpoint"))
+        if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
+            return
+        position = native_position()
+        values = native_stat_measurements(me)
+        for field in ("level", "job_level"):
+            if (value := social_int(me.get(field), 1, 255)) is not None:
+                values[field] = value
+        for field in ("hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "job_xp", "job_max_xp", "gold", "sp", "kill_count"):
+            native = {"xp": "current_exp", "max_xp": "max_exp", "job_xp": "job_current_exp"}.get(field, field)
+            if (value := social_int(me.get(native), 0, 2**53 - 1)) is not None:
+                values[field] = value
+        if type(me.get("dead")) is bool:
+            values["dead"] = me["dead"]
+        session = game_session_id(game_epoch)
+        if self.detail_scope != (scope, session) or now >= self.next_detail:
+            self.detail_scope = scope, session
+            self.next_detail = now + 1
+            self.details = self.read_details(me["name"])
+        values.update(self.details)
+        if session_event_scope == scope and "started_at" in session_events:
+            values["session_events"] = session_events.copy()
+        if position is None and not values:
+            return
+        identity = scope, session, gold_location_epoch, position, values
+        if identity == self.last and now < self.next_refresh:
+            return
+        self.last = identity
+        self.next_refresh = now + 3
+        self.sequence += 1
+        body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
+                "sequence": self.sequence, "teleport": gold_location_epoch, "values": values}
+        if position is not None:
+            body["position"] = dict(zip(("region", "x", "y", "z"), position))
+        self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
+        self.worker.start()
+
+    def send(self, config, body, credential):
+        try:
+            post(config, body, "telemetry/live", credential)
+        except error.HTTPError as exc:
+            retry = {404: 30, 409: 0}.get(exc.code, 2)
+            exc.close()
+            self.retry_after = time.monotonic() + retry
+            self.last = None
+        except (OSError, ValueError):
+            self.retry_after = time.monotonic() + 2
+            self.last = None
+
+
+live_measurements = LiveMeasurementPublisher()
+
+
 def gameplay_writes_enabled(config, me):
     read_only = config.get("read_only_characters", [])
     return (config.get("gameplay_writes", True) is True and isinstance(read_only, list)
@@ -8167,7 +8262,7 @@ def reverse_options(config, me):
     return reverse_frame(config, me)[0]
 
 
-def reverse_position():
+def native_position():
     native = optional_read("get_position")
     if not isinstance(native, dict) or not (region := social_region(native.get("region"))):
         return None
@@ -8204,7 +8299,7 @@ def use_reverse(config, me, cmd):
     if target_key is not None and target not in current.get(target_key, []):
         return False
     point = points.get(target) if mode == "place" else None
-    origin = reverse_position() if point is not None else None
+    origin = native_position() if point is not None else None
     teleport_epoch = gold_location_epoch
     now = time.monotonic()
     # An accepted or uncertain native call can spend a scroll before inventory catches up.
@@ -8250,7 +8345,7 @@ def check_reverse_arrival():
     if scope != waiting.session[0]:
         reverse_arrival = None
         return
-    arrived = (not expired and teleports == 1 and at_reverse_destination(reverse_position(), waiting.point)
+    arrived = (not expired and teleports == 1 and at_reverse_destination(native_position(), waiting.point)
                and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
     if arrived or expired or teleports > 1:
         reverse_arrival = None
@@ -10209,6 +10304,8 @@ def event_loop():
         radar_publisher.tick(active_config, now)
     except (OSError, ValueError, TypeError, RuntimeError):
         pass
+    # Native reads stay on the phBot thread. Live uploads use their own worker.
+    live_measurements.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()))

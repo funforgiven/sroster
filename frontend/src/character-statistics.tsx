@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
 import { Activity, ChartNoAxesCombined, History, Package } from "lucide-react";
@@ -9,6 +9,7 @@ import type { Character, CharacterDetails } from "./lib/api";
 import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
+import { LiveMeasurementsContext } from "./lib/live-measurements";
 import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
@@ -38,6 +39,8 @@ function activity(character: Character) {
 
 function Live({ character }: { character: Character }) {
   const locale = useLocale();
+  const frame = useContext(LiveMeasurementsContext).get(character.id);
+  const position = (character.online && frame?.position) || character;
   const t = copyFor(statisticsCopy, locale);
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";
@@ -82,8 +85,8 @@ function Live({ character }: { character: Character }) {
     ["job", typeof character.job_type === "string" ? character.job_type : "—"],
     ["jobXp", <StatMeter kind="job" percent={jobPercent} label={percent(jobPercent)} />],
     ["carriedGold", number(character.gold)],
-    ["position", typeof character.x === "number" && typeof character.y === "number"
-      ? `X ${number(character.x)} · Y ${number(character.y)}` : "—"],
+    ["position", typeof position.x === "number" && typeof position.y === "number"
+      ? `X ${number(position.x)} · Y ${number(position.y)}` : "—"],
     ["goldPerLoop", goldAmount(character.gold_per_loop, locale)],
     ["gameTime", duration(gains?.in_game_time)],
     ["vip", character.vip ? <VipTimer vip={character.vip} now={now} /> : "—"],

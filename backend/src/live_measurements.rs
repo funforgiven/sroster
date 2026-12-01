@@ -1,0 +1,296 @@
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::{ONLINE_SECONDS, VISIBLE},
+    social::valid_session,
+    telemetry::{ReportTarget, installation_hash, label},
+};
+use axum::{
+    Json,
+    extract::{
+        Query, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+const MAX_AGE: Duration = Duration::from_secs(6);
+
+#[derive(Default)]
+pub(crate) struct Measurements {
+    latest: Mutex<HashMap<i64, Sample>>,
+    changes: watch::Sender<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct Upload {
+    #[serde(flatten)]
+    target: ReportTarget,
+    game_session: String,
+    sequence: u64,
+    teleport: u64,
+    position: Option<Point>,
+    #[serde(default)]
+    values: Map<String, Value>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
+pub(crate) struct Point {
+    pub(crate) region: u16,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    z: f64,
+}
+
+#[derive(PartialEq)]
+struct Reporter {
+    installation: i64,
+    account: Option<i64>,
+    session: String,
+    credential: String,
+}
+
+struct Sample {
+    reporter: Reporter,
+    at: i64,
+    sequence: u64,
+    teleport: u64,
+    received: Instant,
+    point: Option<Point>,
+    values: Map<String, Value>,
+}
+
+#[derive(PartialEq, Serialize)]
+struct Position {
+    motion: String,
+    #[serde(flatten)]
+    point: Point,
+}
+
+#[derive(PartialEq, Serialize)]
+struct Frame {
+    id: i64,
+    position: Option<Position>,
+    values: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+pub struct Scope {
+    server: Option<String>,
+}
+
+impl Measurements {
+    // The caller has already authorized the character in this database snapshot.
+    pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
+        let reporter = db.query_row(&format!(
+            "SELECT c.installation_id,c.account_id,f.session,i.credential_digest
+             FROM sroster_character c
+             JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+             JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+             WHERE c.id=?1 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"
+        ), [id], |row| Ok(Reporter {
+            installation: row.get(0)?, account: row.get(1)?, session: row.get(2)?, credential: row.get(3)?,
+        })).optional()?;
+        let latest = self.latest.lock().unwrap();
+        Ok(latest.get(&id).filter(|sample| {
+            reporter.as_ref() == Some(&sample.reporter) && sample.received.elapsed() < MAX_AGE
+        }).and_then(|sample| sample.point))
+    }
+
+    fn record(&self, id: i64, sample: Sample) {
+        let mut latest = self.latest.lock().unwrap();
+        latest.retain(|_, previous| previous.received.elapsed() < MAX_AGE);
+        if latest.get(&id).is_some_and(|previous| {
+            previous.at > sample.at
+                || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
+        }) {
+            return;
+        }
+        let changed = latest.get(&id).is_none_or(|previous| {
+            previous.reporter != sample.reporter
+                || previous.teleport != sample.teleport
+                || previous.point != sample.point
+                || previous.values != sample.values
+        });
+        latest.insert(id, sample);
+        if changed {
+            self.changes.send_modify(|version| *version = version.wrapping_add(1));
+        }
+    }
+
+    fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
+        let mut query = db.prepare(&format!(
+            "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest
+             FROM sroster_character c
+             JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+             JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+             WHERE {VISIBLE} AND (?2 IS NULL OR c.server=?2) AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+             ORDER BY c.id"
+        ))?;
+        let rows = query.query_map(params![viewer, server], |row| Ok((
+            row.get::<_, i64>(0)?,
+            Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? }
+        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let latest = self.latest.lock().unwrap();
+        Ok(rows.into_iter().filter_map(|(id, reporter)| {
+            let sample = latest.get(&id)?;
+            (reporter == sample.reporter && sample.received.elapsed() < MAX_AGE).then(|| Frame {
+                id, values: sample.values.clone(),
+                position: sample.point.map(|point| Position {
+                    point, motion: format!("{}:{}", reporter.session, sample.teleport),
+                }),
+            })
+        }).collect())
+    }
+}
+
+fn values(mut values: Map<String, Value>) -> Map<String, Value> {
+    let details = ["botting", "tracing", "trading", "exp_ratio", "gold_per_loop", "native_sp",
+        "party_size", "buffs", "free_slots", "durability", "potions", "session_events"];
+    let input = details.into_iter().filter_map(|key| values.remove(key).map(|value| (key.to_owned(), value)))
+        .collect::<Map<_, _>>();
+    values.retain(|key, value| match key.as_str() {
+        "level" | "job_level" => value.as_u64().is_some_and(|n| (1..=255).contains(&n)),
+        "hp" | "hp_max" | "mp" | "mp_max" | "xp" | "max_xp" | "job_xp" | "job_max_xp"
+        | "gold" | "sp" | "kill_count" => value.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991),
+        "dead" => value.is_boolean(),
+        _ => false,
+    });
+    if !input.is_empty() {
+        values.extend(crate::telemetry::clean(1, &input).into_iter()
+            .filter(|(key, _)| details.contains(&key.as_str())));
+    }
+    if let (Some(xp), Some(total)) = (values.get("xp").and_then(Value::as_f64),
+        values.get("max_xp").and_then(Value::as_f64)) && total > 0.0
+    {
+        values.insert("xp_percent".into(), json!(100.0 * xp / total));
+    }
+    values
+}
+
+pub async fn ingest(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(upload): Json<Upload>,
+) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    let point = upload.position;
+    let values = values(upload.values);
+    if !valid_session(&upload.game_session) || (point.is_none() && values.is_empty())
+        || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
+    }
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
+        if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
+            AND account IS ?3 AND session=?4")?.exists(params![id, installation, account, upload.game_session])?
+        {
+            return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
+        }
+        measurements.record(id, Sample {
+            reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
+            at: upload.target.at, sequence: upload.sequence, teleport: upload.teleport,
+            received: Instant::now(), point, values,
+        });
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn validate_scope(scope: &Scope) -> Result<()> {
+    if scope.server.as_ref().is_some_and(|server| !label(server, 120)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map server."));
+    }
+    Ok(())
+}
+
+pub async fn get(State(app): State<App>, headers: HeaderMap, Query(scope): Query<Scope>) -> Result<Response> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    validate_scope(&scope)?;
+    let measurements = app.live_measurements.clone();
+    let frame = app.db(move |db| measurements.snapshot(db, viewer, scope.server.as_deref())).await?;
+    Ok(Json(frame).into_response())
+}
+
+pub async fn upgrade(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(scope): Query<Scope>,
+    ws: WebSocketUpgrade,
+) -> Result<Response> {
+    if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
+    }
+    let viewer = auth::user(&app, &headers).await?;
+    validate_scope(&scope)?;
+    Ok(ws.max_message_size(1024).max_frame_size(1024)
+        .on_upgrade(move |socket| stream(socket, app, viewer, scope.server)).into_response())
+}
+
+async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, server: Option<String>) {
+    let mut measurements_changed = app.live_measurements.changes.subscribe();
+    let mut roster_changed = app.changes.subscribe();
+    let mut ticker = tokio::time::interval(Duration::from_millis(150));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = None;
+    let mut last_check = Instant::now();
+    let mut last_ping = Instant::now();
+    loop {
+        let scope_changed = tokio::select! {
+            _ = ticker.tick() => false,
+            _ = roster_changed.changed() => true,
+            message = socket.recv() => match message {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                _ => return,
+            },
+        };
+        let sample_changed = measurements_changed.has_changed().unwrap_or(false);
+        // Idle viewers still see expiry and revocation without waiting for movement.
+        if last.is_some() && !sample_changed && !scope_changed && last_check.elapsed() < Duration::from_secs(1) {
+            continue;
+        }
+        measurements_changed.borrow_and_update();
+        last_check = Instant::now();
+        let measurements = app.live_measurements.clone();
+        let session = viewer.session_digest().to_owned();
+        let server = server.clone();
+        let viewer = viewer.id;
+        let Ok(frame) = app.db(move |db| {
+            let tx = db.transaction()?;
+            let active: Option<i64> = tx.query_row(
+                "SELECT player FROM web_sessions WHERE digest=?1 AND player=?2 AND expires>unixepoch()",
+                params![session, viewer], |row| row.get(0),
+            ).optional()?;
+            active.map(|user| measurements.snapshot(&tx, user, server.as_deref())).transpose()
+        }).await else { return };
+        let Some(frame) = frame else {
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        };
+        if last_ping.elapsed() >= Duration::from_secs(15) {
+            if socket.send(Message::Ping(Default::default())).await.is_err() { return; }
+            last_ping = Instant::now();
+        }
+        if last.as_ref() != Some(&frame) {
+            let Ok(body) = serde_json::to_string(&frame) else { return };
+            if socket.send(Message::Text(body.into())).await.is_err() { return; }
+            last = Some(frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -357,6 +357,18 @@ World map, the character map and the roster Live panel share a saved 5, 15, 30 o
 
 In the final pass, change the interval in one signed-in browser and reload the second. Verify the v83 upgrade, CSRF and lock rules, a foreground deadline, a browser returning after the deadline, and tabbing to Continue. Compare map requests and native radar demand across pause and resume, and revoke a friend grant while paused. Reuse the saved preference for the 3D viewer when that phase begins.
 
+#### Continuous character telemetry — 2026-12-02
+
+Sroster previously moved character pins and refreshed vitals only when the twenty-second report arrived. The separate live feed reads phBot’s native position and character values on its 500 ms event loop. It streams changes for current owner and friend access, keeps history and rates on the regular report, and renders movement over a short transition. Gorgonzola’s SROverseer enrollment was through phBot’s Embedded marketplace entry. A read-only check of the running installation’s ordinary Plugins tree found no SROverseer source file. The implementation uses phBot’s documented APIs. [Live measurements API](docs/api.md#live-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)
+
+On the signed-in SROverseer Blade with plugin 1.1.9, Statistics → Live showed position, Premium and SP/hour changing together six times over 12.8 seconds. Several adjacent changes were about 2.2 seconds apart. MP, status, EXP gained and SP gained changed on some of those same updates. Overview showed two EXP meter changes about 2.3 seconds apart. These are visible update intervals from the browser, with no estimate for fields that stayed constant. The live Sroster projection includes native status, EXP ratio, gold per loop, SP rates, active buffs, party size, equipment durability, bag space, potion counts and native event counters alongside basic vitals and position.
+
+Local verification passed 149 publisher tests with three integration cases skipped, eight backend live and terrain tests, the frontend build, and the map and navigation test suites. The browser fixture held its roster report fixed while the map rendered intermediate positions and Live Statistics showed changing HP, MP and EXP from the WebSocket.
+
+For the Blade canary, walk across an outdoor boundary and briefly watch combat. Compare native and browser position, HP, MP and EXP between two consecutive roster reports. Check a teleport, stale fallback, a background tab, a different server and a revoked friend while the map is open. Use the normal radar cadence to compare untracked nearby actors separately.
+
+The remaining live update checks are full inventory and equipment changes, individual party and nearby actors, native console lines and derived session totals. Measure each independently against the reference and use scoped native change signals where available. Reference Statistics also lists Fatigue, Traffic counter and DPS. Qualify their native sources before wiring them to the feed.
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)
