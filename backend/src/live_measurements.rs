@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     roster::{ONLINE_SECONDS, VISIBLE},
     social::valid_session,
-    telemetry::{ReportTarget, installation_hash, label},
+    telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
     Json,
@@ -25,6 +25,8 @@ use std::{
 use tokio::sync::watch;
 
 const MAX_AGE: Duration = Duration::from_secs(6);
+// An accepted report timestamp can be ahead of the receiver's clock on upload.
+const SEQUENCE_AGE: Duration = Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64);
 
 #[derive(Default)]
 pub(crate) struct Measurements {
@@ -70,6 +72,21 @@ struct Sample {
     values: Map<String, Value>,
 }
 
+impl Sample {
+    fn current(&self, reporter: &Reporter, report_at: i64) -> bool {
+        &self.reporter == reporter && self.at == report_at && self.received.elapsed() < MAX_AGE
+    }
+
+    fn retain_sequence(&mut self) -> bool {
+        let age = self.received.elapsed();
+        if age >= MAX_AGE {
+            self.point = None;
+            self.values.clear();
+        }
+        age < SEQUENCE_AGE
+    }
+}
+
 #[derive(PartialEq, Serialize)]
 struct Position {
     motion: String,
@@ -93,23 +110,22 @@ impl Measurements {
     // The caller has already authorized the character in this database snapshot.
     pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
         let reporter = db.query_row(&format!(
-            "SELECT c.installation_id,c.account_id,f.session,i.credential_digest
+            "SELECT c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
              WHERE c.id=?1 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"
-        ), [id], |row| Ok(Reporter {
+        ), [id], |row| Ok((Reporter {
             installation: row.get(0)?, account: row.get(1)?, session: row.get(2)?, credential: row.get(3)?,
-        })).optional()?;
+        }, row.get::<_, i64>(4)?))).optional()?;
+        let Some((reporter, at)) = reporter else { return Ok(None) };
         let latest = self.latest.lock().unwrap();
-        Ok(latest.get(&id).filter(|sample| {
-            reporter.as_ref() == Some(&sample.reporter) && sample.received.elapsed() < MAX_AGE
-        }).and_then(|sample| sample.point))
+        Ok(latest.get(&id).filter(|sample| sample.current(&reporter, at)).and_then(|sample| sample.point))
     }
 
     fn record(&self, id: i64, sample: Sample) {
         let mut latest = self.latest.lock().unwrap();
-        latest.retain(|_, previous| previous.received.elapsed() < MAX_AGE);
+        latest.retain(|_, previous| previous.retain_sequence());
         if latest.get(&id).is_some_and(|previous| {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
@@ -117,7 +133,7 @@ impl Measurements {
             return;
         }
         let changed = latest.get(&id).is_none_or(|previous| {
-            previous.reporter != sample.reporter
+            !previous.current(&sample.reporter, sample.at)
                 || previous.teleport != sample.teleport
                 || previous.point != sample.point
                 || previous.values != sample.values
@@ -130,7 +146,7 @@ impl Measurements {
 
     fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
         let mut query = db.prepare(&format!(
-            "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest
+            "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -139,12 +155,14 @@ impl Measurements {
         ))?;
         let rows = query.query_map(params![viewer, server], |row| Ok((
             row.get::<_, i64>(0)?,
-            Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? }
+            Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
+            row.get::<_, i64>(5)?,
         )))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let latest = self.latest.lock().unwrap();
-        Ok(rows.into_iter().filter_map(|(id, reporter)| {
+        let mut latest = self.latest.lock().unwrap();
+        latest.retain(|_, sample| sample.retain_sequence());
+        Ok(rows.into_iter().filter_map(|(id, reporter, at)| {
             let sample = latest.get(&id)?;
-            (reporter == sample.reporter && sample.received.elapsed() < MAX_AGE).then(|| Frame {
+            sample.current(&reporter, at).then(|| Frame {
                 id, values: sample.values.clone(),
                 position: sample.point.map(|point| Position {
                     point, motion: format!("{}:{}", reporter.session, sample.teleport),

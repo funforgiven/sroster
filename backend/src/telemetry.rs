@@ -45,6 +45,7 @@ fn number(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.abs() <= 1e16)
 }
 type Sample = (i64, i64, f64, Option<f64>, f64);
+pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
 #[derive(Deserialize)]
 pub struct Report {
@@ -571,7 +572,7 @@ pub struct Previous {
 
 pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<bool> {
     if report.version != 1
-        || report.at.abs_diff(now) > 75
+        || report.at.abs_diff(now) > REPORT_CLOCK_SKEW as u64
         || !(1..=255).contains(&report.level)
         || !label(&report.name, 120)
         || !label(&report.server, 120)
@@ -802,7 +803,7 @@ pub struct ReportTarget {
 impl ReportTarget {
     /// Resolve auxiliary telemetry only against the report that established its scope.
     pub fn resolve(&self, db: &Connection, hash: &str) -> Result<(i64, i64, Option<i64>)> {
-        self.resolve_with_age(db, hash, 75)
+        self.resolve_with_age(db, hash, REPORT_CLOCK_SKEW)
     }
 
     pub fn resolve_with_age(
@@ -812,7 +813,7 @@ impl ReportTarget {
         max_age: i64,
     ) -> Result<(i64, i64, Option<i64>)> {
         let now = Utc::now().timestamp();
-        if !(now - max_age..=now + 75).contains(&self.at)
+        if !(now - max_age..=now + REPORT_CLOCK_SKEW).contains(&self.at)
             || !label(&self.server, 120)
             || !label(&self.name, 120)
         {

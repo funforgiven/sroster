@@ -129,6 +129,14 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["xp"], 24)
             self.assertIs(thread.call_args.kwargs["args"][1]["values"]["botting"], False)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["native_sp"], {"per_hour": 50})
+            current_calls = thread.call_count
+            plugin.active_game_frame = (scope, 51)
+            publisher.tick(self.config, 8.5)
+            self.assertEqual(thread.call_count, current_calls)
+            plugin.last_confirmed_game_frame = (scope, 51)
+            publisher.tick(self.config, 9)
+            self.assertEqual(thread.call_count, current_calls + 1)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 51)
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

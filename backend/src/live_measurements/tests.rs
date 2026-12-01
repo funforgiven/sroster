@@ -6,6 +6,33 @@ use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
+#[test]
+fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
+    let measurements = Measurements::default();
+    let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
+    let sample = |sequence, received| Sample {
+        reporter: reporter(), at: 25, sequence, teleport: 0, received,
+        point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        values: values(json!({"hp":38}).as_object().unwrap().clone()),
+    };
+    measurements.record(1, sample(2, Instant::now() - MAX_AGE));
+    let mut changes = measurements.changes.subscribe();
+    for sequence in [1, 2] {
+        measurements.record(1, sample(sequence, Instant::now()));
+    }
+    assert!(!changes.has_changed().unwrap());
+    {
+        let latest = measurements.latest.lock().unwrap();
+        assert_eq!(latest[&1].sequence, 2);
+        assert!(!latest[&1].current(&reporter(), 25));
+        assert!(latest[&1].point.is_none() && latest[&1].values.is_empty());
+    }
+    measurements.record(1, sample(3, Instant::now()));
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    assert!(measurements.latest.lock().unwrap()[&1].current(&reporter(), 25));
+}
+
 #[tokio::test]
 async fn live_positions_require_the_current_report_session_and_character_grant() {
     let (_temp, app, viewer) = fixture().await;
@@ -30,7 +57,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         assert_eq!(result.status(), StatusCode::OK);
         serde_json::from_slice::<Value>(&to_bytes(result.into_body(), 4096).await.unwrap()).unwrap()
     };
-    let point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+    let mut point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":2,"teleport":3,"position":{"region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
             "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
@@ -56,6 +83,20 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     let terrain: Value = serde_json::from_slice(&to_bytes(terrain.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(terrain["region"], 25000);
     assert_eq!(terrain["outdoor"], true);
+
+    let position = app.live_measurements.clone();
+    app.db(move |db| {
+        assert!(position.current_position(db, 1)?.is_some());
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        assert!(position.current_position(db, 1)?.is_none());
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Legion").await, json!([]));
+    assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
+    point["at"] = json!(at + 1);
+    point["sequence"] = json!(3);
+    assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("Legion").await[0]["values"]["hp"], 0);
 
     let anonymous = api.clone().oneshot(Request::get("/api/telemetry")
         .body(Body::empty()).unwrap()).await.unwrap();
@@ -85,7 +126,9 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
 async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_revoked_access() {
     let (_temp, app, viewer) = fixture().await;
     let session = "a".repeat(32);
-    app.db(|db| {
+    let at = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
         crate::social::bind_report(db, 1, 1, None, None, Some(&"a".repeat(32)))?;
         Ok(())
     }).await.unwrap();
@@ -105,7 +148,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
     app.live_measurements.record(1, Sample {
         reporter: Reporter { installation: 1, account: None, session, credential: "test".into() },
-        at: 0, sequence: 1, teleport: 0, received: Instant::now(),
+        at, sequence: 1, teleport: 0, received: Instant::now(),
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     });

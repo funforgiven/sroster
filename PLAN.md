@@ -369,6 +369,10 @@ For the Blade canary, walk across an outdoor boundary and briefly watch combat. 
 
 The remaining live update checks are full inventory and equipment changes, individual party and nearby actors, native console lines and derived session totals. Measure each independently against the reference and use scoped native change signals where available. Reference Statistics also lists Fatigue, Traffic counter and DPS. Qualify their native sources before wiring them to the feed.
 
+#### Live sample ordering at full reports — 2026-12-02
+
+The live HTTP and WebSocket views and the terrain position lookup now require the sample’s exact accepted full-report timestamp. Visible measurements expire after six seconds. The receiver keeps the last accepted sequence for the report’s possible clock-skew window so late or repeated samples cannot revive an expired reading. The phBot publisher sends a new sample when the next full report is confirmed, including an unchanged position and vitals. In the final pass, hold a full report in flight, observe fallback, then confirm a new sample as soon as the publisher resumes. Simulate an expired sample followed by an older sequence, a repeated sequence, and a valid newer sample. Repeat while crossing a terrain boundary and during a publisher or account change. Receiver and adapter regression cases are written. [Live measurements API](docs/api.md#live-measurements)
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)

@@ -7970,7 +7970,7 @@ class LiveMeasurementPublisher:
 
     def tick(self, config, now):
         confirmed = last_confirmed_game_frame
-        if (not confirmed or not active_game_frame or active_game_frame[0] != confirmed[0]
+        if (not confirmed or active_game_frame != confirmed
                 or now < self.retry_after or (self.worker and self.worker.is_alive())
                 or not any_reporters_allowed(config, "live_measurement_characters")):
             return
@@ -8001,7 +8001,7 @@ class LiveMeasurementPublisher:
             values["session_events"] = session_events.copy()
         if position is None and not values:
             return
-        identity = scope, session, gold_location_epoch, position, values
+        identity = confirmed, session, gold_location_epoch, position, values
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
