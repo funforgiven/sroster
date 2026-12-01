@@ -57,9 +57,9 @@ impl Destination {
     fn cave_region(&self) -> Option<u16> { (self.region >= 0x8000).then_some(self.region) }
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Itinerary {
+pub(super) struct Itinerary {
     start: Option<Destination>,
     #[serde(default)]
     stops: Vec<Destination>,
@@ -148,6 +148,38 @@ pub async fn queue(
     Json(input): Json<Calculate>,
 ) -> Result<(StatusCode,Json<Value>)> {
     let actor = auth::csrf_user(&app,&headers).await?.id;
+    let planner = app.job_routes.clone();
+    let receipt = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let receipt = enqueue(&tx, planner.as_deref(), actor, character, input)?;
+        tx.commit()?;
+        Ok(receipt)
+    }).await?;
+    Ok((StatusCode::ACCEPTED,Json(receipt)))
+}
+
+pub(super) fn enqueue_reverse(
+    db: &Connection, planner: Option<&job::Planner>, actor: i64, character: i64,
+    request_id: Uuid, preview: &routes::Preview, itinerary: Option<Itinerary>,
+) -> Result<Value> {
+    let [destination, start] = preview.endpoints().ok_or(ApiError(
+        StatusCode::CONFLICT, "The recorded route needs native coordinates at both ends to calculate a return route.",
+    ))?;
+    let as_destination = |(region, [x, y], z)| Destination { region, x, y, z: Some(z) };
+    let mut itinerary = itinerary.unwrap_or_default();
+    itinerary.start = Some(as_destination(start));
+    itinerary.stops.reverse();
+    enqueue(db, planner, actor, character, Calculate {
+        request_id,
+        mode: Mode::AllowTeleports,
+        destination: as_destination(destination),
+        itinerary: Some(itinerary),
+    })
+}
+
+fn enqueue(
+    db: &Connection, planner: Option<&job::Planner>, actor: i64, character: i64, input: Calculate,
+) -> Result<Value> {
     let local = input.mode == Mode::JobFerries || input.itinerary.is_some();
     if !input.destination.valid_coordinates() || !local && input.destination.z.is_none()
     {
@@ -159,46 +191,40 @@ pub async fn queue(
         }
     }
     let request = input.request_id.to_string();
-    let planner = app.job_routes.clone();
-    let receipt = app.db(move |db| {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
-        let mode = input.mode.label();
-        let destination = json!(input.destination).to_string();
-        let itinerary = input.itinerary.as_ref().map(|plan| json!(plan).to_string());
-        let now = Utc::now().timestamp();
-        tx.execute("DELETE FROM native_route_requests WHERE expires<=?1",[now-RESULT_LIFETIME])?;
-        let prior: Option<(i64,i64,i64,Option<i64>,String,String,Option<String>)> = tx.query_row(
-            "SELECT actor,character,installation,account,mode,destination,itinerary FROM native_route_requests WHERE id=?1",
-            [&request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
-        ).optional()?;
-        if let Some(prior) = prior {
-            if prior == (actor,character,scope.installation,scope.account,mode.into(),destination,itinerary) {
-                return Ok(json!({"id":request}));
-            }
-            return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
+    let scope = scope(db,actor,character)?.ok_or_else(unavailable)?;
+    let mode = input.mode.label();
+    let destination = json!(input.destination).to_string();
+    let itinerary = input.itinerary.as_ref().map(|plan| json!(plan).to_string());
+    let now = Utc::now().timestamp();
+    db.execute("DELETE FROM native_route_requests WHERE expires<=?1",[now-RESULT_LIFETIME])?;
+    let prior: Option<(i64,i64,i64,Option<i64>,String,String,Option<String>)> = db.query_row(
+        "SELECT actor,character,installation,account,mode,destination,itinerary FROM native_route_requests WHERE id=?1",
+        [&request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
+    ).optional()?;
+    if let Some(prior) = prior {
+        if prior == (actor,character,scope.installation,scope.account,mode.into(),destination,itinerary) {
+            return Ok(json!({"id":request}));
         }
-        if local {
-            if !planner.is_some_and(|planner| planner.supports(&scope, mode, &input.destination, input.itinerary.as_ref())) {
-                return Err(ApiError(StatusCode::CONFLICT, "Waypoint routing is unavailable for this character, mode or region."));
-            }
-        } else if !scope.supports(mode, &input.destination) {
-            return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
+        return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
+    }
+    if local {
+        if !planner.is_some_and(|planner| planner.supports(&scope, mode, &input.destination, input.itinerary.as_ref())) {
+            return Err(ApiError(StatusCode::CONFLICT, "Waypoint routing is unavailable for this character, mode or region."));
         }
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM native_route_requests WHERE character=?1 AND installation=?2 AND account IS ?3
-             AND expires>?4 AND (status IN ('queued','running') OR coalesce(dispatched,created)>?4-5))",
-            params![character,scope.installation,scope.account,now], |r|r.get::<_,bool>(0),
-        )? {
-            return Err(ApiError(StatusCode::TOO_MANY_REQUESTS,"Wait for the character’s current calculation or try again in five seconds."));
-        }
-        tx.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires,itinerary)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,'queued',?8,?9,?10)",
-            params![request,actor,character,scope.installation,scope.account,destination,mode,now,now+REQUEST_LIFETIME,itinerary])?;
-        tx.commit()?;
-        Ok(json!({"id":request}))
-    }).await?;
-    Ok((StatusCode::ACCEPTED,Json(receipt)))
+    } else if !scope.supports(mode, &input.destination) {
+        return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
+    }
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM native_route_requests WHERE character=?1 AND installation=?2 AND account IS ?3
+         AND expires>?4 AND (status IN ('queued','running') OR coalesce(dispatched,created)>?4-5))",
+        params![character,scope.installation,scope.account,now], |r|r.get::<_,bool>(0),
+    )? {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS,"Wait for the character’s current calculation or try again in five seconds."));
+    }
+    db.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires,itinerary)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,'queued',?8,?9,?10)",
+        params![request,actor,character,scope.installation,scope.account,destination,mode,now,now+REQUEST_LIFETIME,itinerary])?;
+    Ok(json!({"id":request}))
 }
 
 struct Calculation {
@@ -262,7 +288,8 @@ pub async fn status(
         let mut preview = calculation.preview()?;
         if let (Some(preview), Some(raw)) = (&mut preview, &calculation.fares) {
             let fares = serde_json::from_str(raw).map_err(|_| unavailable())?;
-            let quote = routes::FareQuote { at: calculation.quoted_at, fares, walk_on_steps: calculation.walk_on_steps()? };
+            let quote = routes::FareQuote { at: calculation.quoted_at, fares,
+                walk_on_steps: calculation.walk_on_steps()?, recorded_itinerary: None };
             if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
                 return Err(unavailable());
             }
@@ -286,17 +313,19 @@ pub(super) fn quote_for_script(
     let Some(scope) = scope(db, actor, character)? else {
         return Ok(None);
     };
-    let native: Option<(i64, String, String, Option<String>)> = db.query_row(
-        "SELECT coalesce(dispatched,created),teleport_fares,script,walk_on_steps FROM native_route_requests
+    let native: Option<(i64, String, String, Option<String>, Option<String>)> = db.query_row(
+        "SELECT coalesce(dispatched,created),teleport_fares,script,walk_on_steps,itinerary FROM native_route_requests
          WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5
-           AND status='ready' AND teleport_fares IS NOT NULL AND expires>unixepoch()-?6",
+           AND status='ready' AND script IS NOT NULL AND teleport_fares IS NOT NULL AND expires>unixepoch()-?6",
         params![request.to_string(), actor, character, scope.installation, scope.account, RESULT_LIFETIME],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     ).optional()?;
-    Ok(native.and_then(|(at, raw, original, walk_on)| {
+    Ok(native.and_then(|(at, raw, original, walk_on, itinerary)| {
         let fares = serde_json::from_str(&raw).ok()?;
-        let walk_on_steps = walk_on.as_deref().map(serde_json::from_str).transpose().ok()?.unwrap_or_default();
-        routes::FareQuote { at, fares, walk_on_steps }.for_script(&original, script)
+        let walk_on_steps: Vec<_> = walk_on.as_deref().map(serde_json::from_str).transpose().ok()?.unwrap_or_default();
+        let recorded_itinerary = if walk_on_steps.is_empty() { None }
+            else { itinerary.as_deref().map(serde_json::from_str).transpose().ok()? };
+        routes::FareQuote { at, fares, walk_on_steps, recorded_itinerary }.for_script(&original, script)
     }))
 }
 

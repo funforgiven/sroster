@@ -123,6 +123,8 @@ pub(super) struct FareQuote {
     pub fares: Vec<Option<TeleportFare>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub walk_on_steps: Vec<WalkOnStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_itinerary: Option<super::native::Itinerary>,
 }
 
 impl FareQuote {
@@ -139,7 +141,7 @@ impl FareQuote {
                 reverse_gold: Some(fare.gold),
             }))
         }).collect::<Option<Vec<_>>>()?;
-        Some(Self { at: self.at, fares, walk_on_steps: Vec::new() })
+        Some(Self { at: self.at, fares, walk_on_steps: Vec::new(), recorded_itinerary: None })
     }
 
     pub(super) fn for_script(self, original: &str, script: &str) -> Option<Self> {
@@ -201,6 +203,15 @@ pub struct Preview {
 struct TrainingPreview { x: f64, y: f64, radius: Option<f64> }
 
 impl Preview {
+    pub(super) fn endpoints(&self) -> Option<[(u16, [f64; 2], f64); 2]> {
+        let first = self.legs.first()?.first()?;
+        let last = self.legs.last()?.last()?;
+        Some([
+            (first.native_region()?, [first.x, first.y], first.z),
+            (last.native_region()?, [last.x, last.y], last.z),
+        ])
+    }
+
     pub(super) fn set_terrain_source(&mut self, request: uuid::Uuid, expires_at: i64) {
         self.terrain_source = Some(TerrainSource { request, expires_at });
     }

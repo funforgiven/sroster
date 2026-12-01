@@ -548,6 +548,8 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     let recorded_id = Uuid::new_v4();
     let mut replay_request = input.clone();
     replay_request["request_id"] = json!(recorded_id);
+    replay_request["itinerary"]["stops"] = json!([indoor(-24385.), boarding]);
+    replay_request["itinerary"]["training"]["radius"] = json!(75);
     assert_eq!(request(&api, Some(&viewer), calculate, Some(replay_request), true).await.0, 202);
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     let script = concat!("walk,32769,-24390,2,0\nwalk,32769,-24385,2,0\nwalk,32769,-24380,2,0\n",
@@ -602,10 +604,43 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(loaded["preview"]["estimated_gold"], 400);
     assert_eq!(loaded["preview"]["fare_estimate"]["source"], json!({"library":saved_id}));
     assert_eq!(loaded["training_compatible"], true);
-    for source in [fare_source, json!({"library":saved_id})] {
+    for source in [fare_source, json!({"library":saved_id}), json!({"calculation":id})] {
         assert_eq!(request(&api, Some(&viewer), &format!("{library}/reverse"),
             Some(json!({"script":script,"fare_source":source})), true).await.0, 409);
     }
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let reverse_id = Uuid::new_v4();
+    let reverse = format!("{library}/reverse");
+    let reverse_input = json!({"script":script,"fare_source":{"library":saved_id},"request_id":reverse_id});
+    for _ in 0..2 {
+        let (status, receipt) = request(&api, Some(&viewer), &reverse, Some(reverse_input.clone()), true).await;
+        assert_eq!(status, 202);
+        assert_eq!(receipt["id"], json!(reverse_id));
+    }
+    let return_job = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert!(return_job.regional);
+    assert_eq!(return_job.start.x, 6475.);
+    assert_eq!(return_job.start.region, 25000);
+    assert_eq!(return_job.stops.iter().map(|point| point.x).collect::<Vec<_>>(), [-24348., -24385.]);
+    assert_eq!(return_job.destination.x, -24390.);
+    assert_eq!(return_job.destination.region, 32769);
+    let return_training: u16 = app.db(move |db| Ok(db.query_row(
+        "SELECT json_extract(itinerary,'$.training.radius') FROM native_route_requests WHERE id=?1",
+        [reverse_id.to_string()], |row| row.get(0),
+    )?)).await.unwrap();
+    assert_eq!(return_training, 75);
+    assert_eq!(planner.outcome(&return_job, recorded(script, metadata.clone())).state, "unavailable");
+    let one_way = serde_json::from_value(json!({"status":"no_path"})).ok();
+    let result = planner.outcome(&return_job, one_way);
+    complete(&app, return_job, result).await.unwrap();
+    let result = request(&api, Some(&viewer),
+        &format!("/api/characters/1/routes/calculations/{reverse_id}"), None, false).await.1;
+    assert_eq!(result["status"], "no_path");
+    assert!(result["script"].is_null());
 
     app.db(|db| {
         db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;

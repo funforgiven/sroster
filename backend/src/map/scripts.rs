@@ -102,6 +102,7 @@ fn route_quote(db: &Connection, player: i64, character: i64, server: &str, sourc
 pub struct Reverse {
     script: String,
     fare_source: Option<FareSource>,
+    request_id: Option<uuid::Uuid>,
 }
 
 pub async fn reverse(
@@ -109,17 +110,24 @@ pub async fn reverse(
     Path(character): Path<i64>,
     headers: HeaderMap,
     Json(input): Json<Reverse>,
-) -> Result<Json<Value>> {
+) -> Result<(StatusCode, Json<Value>)> {
     let player = auth::csrf_user(&app, &headers).await?;
+    let planner = app.job_routes.clone();
     app.db(move |db| {
-        let tx = db.transaction()?;
+        let behavior = if input.request_id.is_some() { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred };
+        let tx = db.transaction_with_behavior(behavior)?;
         let server = visible_server(&tx, player.id, character)?;
         let unverified = || ApiError(StatusCode::CONFLICT, "Every teleport needs a verified return link to reverse this route.");
         let quote = input.fare_source.map(|source| {
             route_quote(&tx, player.id, character, &server, source, &input.script)?.ok_or_else(unverified)
         }).transpose()?;
-        if quote.as_ref().is_some_and(|quote| !quote.walk_on_steps.is_empty()) {
-            return Err(ApiError(StatusCode::CONFLICT, "Recalculate the route in reverse to use recorded portal crossings."));
+        if let Some(quote) = quote.as_ref().filter(|quote| !quote.walk_on_steps.is_empty()) {
+            let id = input.request_id.ok_or(ApiError(StatusCode::CONFLICT, "Provide a request ID to calculate a return route through recorded portal crossings."))?;
+            let preview = parse_with_walk_on(&input.script, &quote.walk_on_steps)?;
+            let itinerary = quote.recorded_itinerary.clone();
+            let receipt = native::enqueue_reverse(&tx, planner.as_deref(), player.id, character, id, &preview, itinerary)?;
+            tx.commit()?;
+            return Ok((StatusCode::ACCEPTED, Json(receipt)));
         }
         let script = reverse_script(&input.script)?;
         let mut preview = parse(&script)?;
@@ -130,7 +138,7 @@ pub async fn reverse(
                 return Err(unverified());
             }
         }
-        Ok(Json(json!({"script":script,"preview":preview})))
+        Ok((StatusCode::OK, Json(json!({"script":script,"preview":preview}))))
     }).await
 }
 

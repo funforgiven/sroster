@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
@@ -6,10 +6,10 @@ import { useSession } from "./lib/session";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapPointFormatter } from "./lib/map-copy";
 import { RouteLibrary, type FareSource } from "./route-library";
-import { NativeRoute } from "./native-route";
+import { calculationStatus, NativeRoute, useRouteResult } from "./native-route";
 import { WaypointRoute } from "./waypoint-route";
 import type { WaypointPlan } from "./lib/route-draft";
-import { routeCopy } from "./lib/route-copy";
+import { routeCopy, routeStatusCopy } from "./lib/route-copy";
 
 type Waypoint = { line: number; x: number; y: number; z: number; region?: number };
 type TeleportStep = {
@@ -33,6 +33,7 @@ export type RoutePreview = {
   preview_only?: boolean;
   terrain_source?: { request: string; expires_at: number };
 };
+type ScriptPreview = { script: string; preview: RoutePreview };
 
 export function RouteScript({
   character,
@@ -58,8 +59,10 @@ export function RouteScript({
   const session = useSession();
   const locale = useLocale();
   const t = useCopy(routeCopy);
+  const statusText = useCopy(routeStatusCopy);
   const [copyStatus, setCopyStatus] = useState<"copied" | "copyUnavailable" | null>(null);
-  const [beforeReverse, setBeforeReverse] = useState<{ script: string; preview: RoutePreview } | null>(null);
+  const [beforeReverse, setBeforeReverse] = useState<ScriptPreview | null>(null);
+  const [queuedReverse, setQueuedReverse] = useState<{ id: string; original: ScriptPreview } | null>(null);
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
     mutationFn: async (source: string | number) => {
@@ -80,11 +83,26 @@ export function RouteScript({
     },
   });
   const reverse = useMutation({
-    mutationFn: (input: { script: string; fare_source?: FareSource }) =>
-      post<{ script: string; preview: RoutePreview }>(`${url}/reverse`, session.data?.csrf_token ?? "", input),
+    mutationFn: (input: { script: string; fare_source?: FareSource; request_id?: string }) =>
+      post<ScriptPreview | { id: string }>(`${url}/reverse`, session.data?.csrf_token ?? "", input),
   });
-  const busy = preview.isPending || reverse.isPending;
+  const returnRoute = useRouteResult(character, queuedReverse?.id);
+  const returnStatus = returnRoute.data?.status;
+  const waitingForReturn = !!queuedReverse && !returnRoute.isError
+    && (returnRoute.isPending || returnStatus === "queued" || returnStatus === "running");
+  const busy = preview.isPending || reverse.isPending || waitingForReturn;
   const exportable = !!route && route.preview_only !== true && !!script.trim();
+  useEffect(() => {
+    const result = returnRoute.data;
+    if (!queuedReverse || result?.status !== "ready" || !result.preview) return;
+    setQueuedReverse(null);
+    const { original } = queuedReverse;
+    if (original.script !== script || original.preview !== route) return;
+    setBeforeReverse(original);
+    if (result.script !== null) setScript(result.script);
+    onPreview(result.preview);
+  }, [queuedReverse, returnRoute.data, script, route, setScript, onPreview]);
+
   function publishPreview(text: string | null, next: RoutePreview, source?: WaypointPlan) {
     if (text !== null) setScript(text);
     onPreview(next, source);
@@ -93,6 +111,7 @@ export function RouteScript({
     onPreview(null);
     setCopyStatus(null);
     setBeforeReverse(null);
+    setQueuedReverse(null);
     reverse.reset();
     preview.mutate(source, {
       onSuccess: ({ text, route }) => publishPreview(text, route),
@@ -105,6 +124,7 @@ export function RouteScript({
     onPreview(null);
     setCopyStatus(null);
     setBeforeReverse(null);
+    setQueuedReverse(null);
   }
   function download() {
     const url = URL.createObjectURL(
@@ -121,14 +141,26 @@ export function RouteScript({
     reverse.reset();
     setCopyStatus(null);
     setBeforeReverse(null);
+    setQueuedReverse(null);
     publishPreview(text, next, source);
   }
   function reverseRoute() {
     if (!route || !exportable) return;
-    reverse.mutate({ script, fare_source: route.fare_estimate?.source }, {
+    setQueuedReverse(null);
+    const recorded = route.teleport_steps?.some((step) => step.walk_on_trigger);
+    reverse.mutate({
+      script,
+      fare_source: route.fare_estimate?.source,
+      request_id: recorded ? crypto.randomUUID() : undefined,
+    }, {
       onSuccess: (next) => {
         setCopyStatus(null);
-        setBeforeReverse({ script, preview: route });
+        const original = { script, preview: route };
+        if ("id" in next) {
+          setQueuedReverse({ id: next.id, original });
+          return;
+        }
+        setBeforeReverse(original);
         publishPreview(next.script, next.preview);
       },
     });
@@ -191,6 +223,9 @@ export function RouteScript({
         </div>
       </form>
       {(reverse.error || preview.error) && <p role="alert" lang="en">{(reverse.error ?? preview.error)?.message}</p>}
+      {queuedReverse && (returnRoute.error
+        ? <p role="alert" lang="en">{returnRoute.error.message}</p>
+        : returnStatus && <p role="status">{statusText(calculationStatus(returnStatus, "outdoor"))}</p>)}
       {route && (
         <>
           {route.preview_only && <p role="status">{t("walkOnPreview")}</p>}
@@ -237,7 +272,7 @@ export function RouteScript({
             <Button variant="outline" onClick={onFit}>
               {t("fit")}
             </Button>
-            {exportable && !fromWaypoints && !route.teleport_steps?.some((step) => step.walk_on_trigger)
+            {exportable && !fromWaypoints
               && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
               <Button variant="outline" onClick={reverseRoute} disabled={busy || !session.data?.csrf_token}>
                 {t("reverse")}

@@ -31,7 +31,14 @@ export function useRouteCalculation(character: number) {
         .then(({ id }) => ({ id, request: body })),
   });
   const id = create.data?.id;
-  const result = useQuery({
+  const result = useRouteResult(character, id);
+  const status = result.data?.status;
+  const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
+  return { csrf, create, result, status, pending };
+}
+
+export function useRouteResult(character: number, id: string | undefined) {
+  return useQuery({
     queryKey: ["native-route", character, id],
     meta: { characterAccess: true },
     enabled: !!id,
@@ -42,9 +49,6 @@ export function useRouteCalculation(character: number) {
     },
     retry: false,
   });
-  const status = result.data?.status;
-  const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
-  return { csrf, create, result, status, pending };
 }
 export function NativeRoute({
   character,
@@ -164,7 +168,7 @@ export function NativeRoute({
       {result.error && <p role="alert" lang="en">{result.error.message}</p>}
       {status && !result.error && <p role="status">{status === "ready" && !ready
         ? t("changedDestination")
-        : statusText(calculationStatus(status, create.data?.request))}</p>}
+        : statusText(calculationStatus(status, create.data?.request.mode === "job_ferries" ? "job" : undefined))}</p>}
       {ready && !pending && <Button type="button" variant="outline" disabled={previewBusy} onClick={() => {
         if (ready.script && ready.preview) onUse(ready.script,ready.preview);
       }}>{t("useCalculation")}</Button>}
@@ -172,8 +176,7 @@ export function NativeRoute({
   );
 }
 
-export function calculationStatus(status: string, request: RouteRequest | undefined): keyof typeof routeStatusCopy {
-  const local = request?.mode === "job_ferries" ? "job" : request?.itinerary ? "outdoor" : null;
+export function calculationStatus(status: string, local?: "job" | "outdoor"): keyof typeof routeStatusCopy {
   const localStatus = `${local}_${status}`;
   if (local && Object.hasOwn(routeStatusCopy, localStatus)) return localStatus as keyof typeof routeStatusCopy;
   return Object.hasOwn(routeStatusCopy, status) ? status as keyof typeof routeStatusCopy : "unknown";

@@ -128,7 +128,7 @@ export function WaypointRoute({
     {samePlan && calculation.create.error && <p role="alert" lang="en">{calculation.create.error.message}</p>}
     {samePlan && calculation.result.error && <p role="alert" lang="en">{calculation.result.error.message}</p>}
     {samePlan && calculation.status && !calculation.result.error && <p role="status">
-      {statusText(calculationStatus(calculation.status, calculation.create.data?.request))}
+      {statusText(calculationStatus(calculation.status, calculation.create.data?.request.mode === "job_ferries" ? "job" : "outdoor"))}
     </p>}
   </section>;
 }

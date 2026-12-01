@@ -79,7 +79,8 @@ impl Route {
             area = arrival.cave_region();
         }
         legs.push(leg);
-        let quote = routes::FareQuote { at: job.dispatched, fares, walk_on_steps: Vec::new() };
+        let quote = routes::FareQuote { at: job.dispatched, fares,
+            walk_on_steps: Vec::new(), recorded_itinerary: None };
         let source = routes::FareSource::Calculation(job.id.parse().ok()?);
         let result = routes::Preview::inspected(legs, teleports, &quote, source)?;
         result.matches_regional_itinerary(job.start.regional_position(),
