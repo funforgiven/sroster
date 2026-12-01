@@ -2358,6 +2358,18 @@ Installed the committed publisher from `c481aee` on Gorgonzola and verified its 
 
 The existing development receiver accepted fresh reports from all six real characters, at ages 0–15 seconds. PartyStats matched all six identities, levels and maximum HP values. Only the Blade retained its existing command opt-in. The receiver used schema 4 during this check. An isolated schema 110 receiver started on the workstation, but Gorgonzola could reach the existing publisher port only. Verify the new backend and native gameplay path together during deployment acceptance.
 
+### Public homelab deployment — 2026-12-01
+
+The initial public deployment runs alongside PartyStats. The dashboard fixes are in `b6947fe` and their styling conventions are in `6b286ca`. The production frontend built successfully and all 74 frontend tests passed. Flux deployed the digest-pinned frontend and Axum images, a Ceph database claim, and separate public and publisher routes. The [infra app runbook](../infra/deployments/homelab/cluster/apps/sroster/README.md) links to the workload, DNS and isolated production ZITADEL project.
+
+- Four outside-LAN probes received HTTP 200 over HTTPS. The deployed app passed deep links, service-worker and asset cache controls, unauthenticated roster and WebSocket rejection, and public publisher-path isolation. Gorgonzola reached the private listener over trusted TLS. It received HTTP 401 without an installation credential.
+- The owner completed real ZITADEL sign-in with the exact production callback. The signed-in roster showed six online at once. On a 1440-pixel desktop and 390-pixel phone viewport, the roster stayed within the page width in light and dark modes. Desktop navigation collapse and expand worked. Appearance was restored to System.
+- Gorgonzola received a separate production installation credential and retained a protected copy of its previous development configuration. The schema 110 production API accepted all six real characters, with reports 1–15 seconds old. PartyStats matched their identities, levels and maximum HP values. An anonymous request could read only the Blade’s basic profile from a temporary share, and the same link returned 404 after revocation.
+- The owner changed the Blade’s active training radius from 38 to 39 and restored it to 38 through the production dashboard. Both commands returned `done`. Independent phBot reads confirmed both values. The browser showed the receipts and restored radius on the subsequent reports.
+- An application-consistent SQLite snapshot and isolated restore in the API pod retained all six characters, passed the integrity and foreign-key checks, and contained zero browser sessions. The PVC is part of the existing Velero volume-snapshot policy. Off-site retrieval and restore remain part of replacement acceptance.
+
+Production friend-role acceptance and the remaining live native workflows, including 3D parity, still gate retirement of PartyStats.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.
