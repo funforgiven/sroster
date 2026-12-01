@@ -4159,8 +4159,12 @@ class PublisherSocket:
                 raise
             options["socket"] = stream
         try:
-            return websocket.create_connection(endpoint, timeout=2, redirect_limit=0, suppress_origin=True,
-                                               header={"Authorization": "Bearer " + token}, **options)
+            connection = websocket.create_connection(endpoint, timeout=2, redirect_limit=0, suppress_origin=True,
+                                                     header={"Authorization": "Bearer " + token}, **options)
+            if connection.getstatus() != 101:
+                connection.shutdown()
+                raise ValueError("Publisher WebSocket upgrade was not accepted")
+            return connection
         except BaseException:
             if stream is not None:
                 stream.close()

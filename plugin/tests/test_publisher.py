@@ -83,6 +83,7 @@ class PublisherTests(unittest.TestCase):
         plugin = self.plugin
         config = dict(self.config, publisher_websocket=True)
         connection = MagicMock()
+        connection.getstatus.return_value = 101
         connection.recv.side_effect = ['{"status":204}', '{"status":204}', OSError("connection closed")]
         transport = MagicMock(WebSocketException=RuntimeError)
         transport.create_connection.return_value = connection
@@ -112,6 +113,7 @@ class PublisherTests(unittest.TestCase):
         config = dict(self.config, publisher_websocket=True)
         source = plugin.network_source(7, "192.0.2.10")
         connection, tcp, tls = MagicMock(), MagicMock(), MagicMock()
+        connection.getstatus.return_value = 101
         connection.recv.return_value = '{"status":409}'
         transport = MagicMock(WebSocketException=RuntimeError)
         transport.create_connection.return_value = connection
@@ -126,6 +128,21 @@ class PublisherTests(unittest.TestCase):
         connect.assert_called_once_with(source, ("local.example", 443), 2)
         wrap.assert_called_once_with(tcp, server_hostname="local.example")
         self.assertIs(transport.create_connection.call_args.kwargs["socket"], tls)
+
+    def test_publisher_never_sends_a_frame_after_a_redirect_response(self):
+        plugin = self.plugin
+        config = dict(self.config, publisher_websocket=True)
+        connection = MagicMock()
+        connection.getstatus.return_value = 302
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        https = MagicMock()
+        https.open.return_value.__enter__.return_value.status = 204
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client", return_value=https):
+            plugin.post(config, {"sequence": 1}, "telemetry/live")
+        connection.send.assert_not_called()
+        connection.shutdown.assert_called_once_with()
+        https.open.assert_called_once()
 
     def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
