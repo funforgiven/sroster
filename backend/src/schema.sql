@@ -1349,6 +1349,20 @@ CREATE TABLE IF NOT EXISTS item_picture_links (
 );
 CREATE INDEX IF NOT EXISTS picture_links_by_owner ON item_picture_links(owner,character,expires_at);
 CREATE INDEX IF NOT EXISTS picture_links_by_expiry ON item_picture_links(expires_at);
+CREATE TABLE IF NOT EXISTS live_inventory_frames (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('carried','equipment','job_equipment')),
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    game_session TEXT NOT NULL,
+    report_at INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    contents TEXT CHECK(contents IS NULL OR json_valid(contents)),
+    PRIMARY KEY(character,kind)
+);
+
 CREATE TRIGGER IF NOT EXISTS reset_picture_links AFTER UPDATE OF owner_id,account_id,installation_id ON sroster_character
 WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
 BEGIN

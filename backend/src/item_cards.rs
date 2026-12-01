@@ -85,7 +85,9 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     )?;
     let raw:String=match source.as_str() {
         "carried" => db.query_row(
-            "SELECT item.value FROM sroster_character c,json_each(c.latest,'$.inventory') item
+            "SELECT item.value FROM sroster_character c,json_each(coalesce(
+                (SELECT json_extract(contents,'$.items') FROM current_live_inventory WHERE character=c.id AND kind='carried'),
+                json_extract(c.latest,'$.inventory'))) item
              WHERE c.id=?1 AND item.value->>'slot'=?2",
             params![id,index],|r|r.get(0),
         )?,
@@ -106,7 +108,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
             params![id,index,installation,account],|r|r.get(0),
         )?,
         kind if containers::is_kind(kind) => db.query_row(
-            "SELECT item.value FROM inventory_containers c,json_each(c.contents,'$.items') item
+            "SELECT item.value FROM inventory_display_containers c,json_each(c.contents,'$.items') item
              WHERE c.character=?1 AND item.value->>'slot'=?2 AND c.installation=?3 AND c.account IS ?4 AND c.kind=?5",
             params![id,index,installation,account,kind],|r|r.get(0),
         )?,

@@ -12,7 +12,9 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 112;
+use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
+
+const SCHEMA_VERSION: i64 = 113;
 
 #[derive(Clone)]
 pub struct App {
@@ -247,6 +249,21 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE inventory_containers ADD COLUMN changed_at INTEGER")?;
     }
+    tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
+        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents
+        FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
+          AND c.account_id IS f.account AND c.reported_at=f.report_at
+        JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
+        JOIN social_frames s ON s.character=f.character AND s.installation=f.installation
+          AND s.account IS f.account AND s.session=f.game_session
+        WHERE f.at>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
+        CREATE VIEW IF NOT EXISTS inventory_display_containers AS
+        SELECT character,kind,installation,account,at,changed_at,contents,1 AS live FROM current_live_inventory
+        UNION ALL
+        SELECT d.character,d.kind,d.installation,d.account,d.at,d.changed_at,d.contents,0 AS live
+        FROM inventory_containers d WHERE NOT EXISTS(
+            SELECT 1 FROM current_live_inventory f WHERE f.character=d.character AND f.kind=d.kind
+        );"))?;
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='no_progress_minutes'")?
         .exists([])?

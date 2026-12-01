@@ -6,13 +6,15 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) mod live;
 
 const PUBLISHED_KINDS: &[&str] = &[
     "equipment",
@@ -37,6 +39,8 @@ struct Slot {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quantity: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,8 +97,13 @@ impl Container {
     }
 
     fn contents(mut self) -> String {
-        for item in self.items.iter_mut().filter(|item| item.model.is_none()) {
-            item.facts = None;
+        for item in &mut self.items {
+            if item.model.is_none() {
+                item.facts = None;
+                item.code = None;
+            } else if item.code.as_ref().is_some_and(|code| !code.is_ascii() || !label(code, 120)) {
+                item.code = None;
+            }
         }
         self.items.sort_by_key(|item| item.slot);
         json!(self).to_string()
@@ -190,26 +199,38 @@ pub async fn ingest(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct Selection {
+    #[serde(default)]
+    carried_and_worn: bool,
+}
+
 pub async fn list(
     State(app): State<App>,
     Path(id): Path<i64>,
     headers: HeaderMap,
+    Query(selection): Query<Selection>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     let containers=app.db(move |db| {
         let tx=db.transaction()?;
         let sql=format!("SELECT c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
         let (installation,account):(i64,Option<i64>)=tx.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at) FROM inventory_containers
-            WHERE character=?1 AND installation=?2 AND account IS ?3 ORDER BY kind")?;
+        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live FROM inventory_display_containers
+            WHERE character=?1 AND installation=?2 AND account IS ?3
+              AND (NOT ?4 OR kind IN ('carried','equipment','job_equipment','avatar')) ORDER BY kind")?;
         let mut results=BTreeMap::new();
-        let mut rows=query.query(params![id,installation,account])?;
+        let mut rows=query.query(params![id,installation,account,selection.carried_and_worn])?;
         while let Some(row)=rows.next()? {
             let kind:String=row.get(0)?;
             let raw:Option<String>=row.get(2)?;
             let contents:Option<Container>=raw.map(|v|serde_json::from_str(&v)).transpose()
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Container data unavailable."))?;
-            results.insert(kind,json!({"at":row.get::<_,i64>(1)?,"changed_at":row.get::<_,i64>(3)?,"contents":contents}));
+            let mut projected = json!({"at":row.get::<_,i64>(1)?,"changed_at":row.get::<_,i64>(3)?,"contents":contents});
+            if row.get::<_, bool>(4)? {
+                projected["live"] = json!(true);
+            }
+            results.insert(kind, projected);
         }
         Ok(results)
     }).await?;

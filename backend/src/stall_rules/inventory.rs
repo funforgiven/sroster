@@ -74,9 +74,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u64>().ok().filter(|model| model.to_string() == term);
     app.db(move |db| {
         let (latest, at, fresh, rules_at, raw_rules): (Option<String>, i64, bool, Option<i64>, Option<String>) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
-                c.reported_at,unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}, f.at,f.rules
+            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN
+                    CASE WHEN live.contents IS NULL THEN c.latest
+                    ELSE json_set(c.latest,'$.inventory',json_extract(live.contents,'$.items')) END
+                END,coalesce(live.at,c.reported_at),unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}, f.at,f.rules
               FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
+              LEFT JOIN current_live_inventory live ON live.character=c.id AND live.kind='carried'
               LEFT JOIN stall_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.stall_rules_revision')
               WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id],

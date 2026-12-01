@@ -17,6 +17,8 @@ export type GridContainerKind =
   | "storage"
   | "guild";
 
+export const FIRST_CARRIED_SLOT = 13;
+
 const equipmentTopSlots = [
   { slot: 6, label: "Weapon", short: "Wpn" },
   { slot: 7, label: "Shield", short: "Shd" },
@@ -212,7 +214,7 @@ export function EquipmentPaperdoll({
 function gridGeometry(kind: GridContainerKind, size: number) {
   switch (kind) {
     case "carried":
-      return { cols: 4, rows: 8, offset: 13 };
+      return { cols: 4, rows: 8, offset: FIRST_CARRIED_SLOT };
     case "avatar":
       return { cols: Math.max(5, Math.min(6, size)), rows: size > 6 ? 2 : 1, offset: 0 };
     case "pickup_pet":
@@ -248,7 +250,7 @@ export function SlotGrid({
   const { cols, rows, offset } = gridGeometry(kind, size);
   const pageSize = cols * rows;
   const maxSlotIndex = items.reduce((max, item) => Math.max(max, item.slot - offset + 1), 0);
-  const capacity = Math.max(size, maxSlotIndex, kind === "carried" ? 32 : 1);
+  const capacity = Math.max(size, maxSlotIndex);
   const pageCount = Math.max(1, Math.ceil(capacity / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   const bySlot = useMemo(() => {

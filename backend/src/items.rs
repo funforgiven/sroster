@@ -135,12 +135,14 @@ pub async fn search(
     let sql = format!("WITH visible AS (
         SELECT c.id,c.server,c.name,c.installation_id,c.account_id,c.latest,c.reported_at FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
-        SELECT id,server,name,'carried' AS source,reported_at AS at,json_extract(latest,'$.inventory') AS items
-        FROM visible WHERE ?2 IN ('all','carried','on_character')
+        SELECT c.id,c.server,c.name,'carried' AS source,coalesce(f.at,c.reported_at) AS at,
+            coalesce(json_extract(f.contents,'$.items'),json_extract(c.latest,'$.inventory')) AS items
+        FROM visible c LEFT JOIN current_live_inventory f ON f.character=c.id AND f.kind='carried'
+        WHERE ?2 IN ('all','carried','on_character')
         UNION ALL
         SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
-        FROM visible c JOIN inventory_containers s ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
-        WHERE ?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_equipment','job_pouch','avatar','pickup_pet','transport'))
+        FROM visible c JOIN inventory_display_containers s ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
+        WHERE s.kind!='carried' AND (?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_equipment','job_pouch','avatar','pickup_pet','transport')))
     ), slots AS (
         SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item FROM containers c,json_each(c.items) j
         UNION ALL

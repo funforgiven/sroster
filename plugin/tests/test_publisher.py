@@ -86,6 +86,7 @@ class PublisherTests(unittest.TestCase):
         publisher = plugin.LiveMeasurementPublisher()
         native = {"region": 25000, "x": 6428.25, "y": 1086.7, "z": 10}
         with patch.object(plugin.phBot, "get_position", create=True, return_value=native), \
+             patch.object(publisher, "publish_inventory"), \
              patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
@@ -137,6 +138,56 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 9)
             self.assertEqual(thread.call_count, current_calls + 1)
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 51)
+
+    def test_live_inventory_sends_complete_native_changes_while_vitals_retries(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        publisher.retry_after = 30
+        bag = plugin.get_inventory.return_value
+        slots = bag["items"]
+        session = plugin.game_session_id(plugin.game_epoch)
+        with patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(thread.call_args.kwargs["target"], publisher.send_inventory)
+            self.assertEqual((body["server"], body["name"], body["game_session"], body["at"], body["sequence"]),
+                             ("Legion", "Blade", session, 50, 1))
+            self.assertEqual(body["carried"], {"size": 16, "items": [
+                {"slot": 13, "name": "HP potion", "model": 8, "code": "ITEM_ETC_HP_POTION_01", "quantity": 19},
+            ]})
+            self.assertEqual(body["equipment"]["items"][0]["slot"], 6)
+            self.assertEqual(body["equipment"]["items"][0]["durability"], 98)
+            publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            plugin.get_inventory.assert_called_once()
+
+            slots[14], slots[13] = slots[13], None
+            publisher.tick(self.config, 2)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["sequence"], 2)
+            self.assertEqual(body["carried"]["items"][0]["slot"], 14)
+            bag["items"] = slots[:-1]
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_count, 2)
+            bag["items"] = slots
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_count, 2)
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["sequence"], 3)
+
+            plugin.active_game_frame = (scope, 51)
+            publisher.tick(self.config, 5.5)
+            self.assertEqual(thread.call_count, 3)
+            plugin.last_confirmed_game_frame = (scope, 51)
+            slots[14] = None
+            publisher.tick(self.config, 5.5)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual((body["at"], body["sequence"]), (51, 4))
+            self.assertEqual(body["carried"], {"size": 16, "items": []})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

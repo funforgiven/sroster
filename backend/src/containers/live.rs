@@ -1,0 +1,77 @@
+use super::Container;
+use crate::{
+    db::{ApiError, App, Result},
+    roster::ONLINE_SECONDS,
+    social::valid_session,
+    telemetry::{ReportTarget, installation_hash},
+};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{TransactionBehavior, params};
+use serde::Deserialize;
+
+const BAG_START: u16 = 13;
+pub(crate) const FRESH_SECONDS: i64 = 6;
+
+#[derive(Deserialize)]
+pub struct Upload {
+    #[serde(flatten)]
+    target: ReportTarget,
+    game_session: String,
+    sequence: i64,
+    carried: Container,
+    equipment: Container,
+}
+
+pub async fn ingest(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(mut upload): Json<Upload>,
+) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    if !valid_session(&upload.game_session) || upload.sequence <= 0
+        || !(BAG_START..=256).contains(&upload.carried.size)
+        || !upload.carried.valid("carried") || upload.carried.items.iter().any(|item| item.slot < BAG_START)
+        || upload.equipment.size != BAG_START || !upload.equipment.valid("equipment")
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live inventory."));
+    }
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
+        if !tx.prepare(&format!("SELECT 1 FROM social_frames s JOIN sroster_character c ON c.id=s.character
+            WHERE s.character=?1 AND s.installation=?2 AND s.account IS ?3 AND s.session=?4
+                AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"))?
+            .exists(params![character, installation, account, upload.game_session])?
+        {
+            return Err(ApiError(StatusCode::CONFLICT, "Inventory does not match the accepted game session."));
+        }
+        let job_equipment = upload.equipment.take_job_equipment();
+        let at = chrono::Utc::now().timestamp();
+        let mut write = tx.prepare(
+            "INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,contents)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)
+             ON CONFLICT(character,kind) DO UPDATE SET installation=excluded.installation,account=excluded.account,
+                game_session=excluded.game_session,report_at=excluded.report_at,sequence=excluded.sequence,
+                at=excluded.at,changed_at=CASE
+                    WHEN live_inventory_frames.installation=excluded.installation AND live_inventory_frames.account IS excluded.account
+                    AND live_inventory_frames.game_session=excluded.game_session AND live_inventory_frames.contents IS excluded.contents
+                    THEN live_inventory_frames.changed_at ELSE excluded.at END,contents=excluded.contents
+             WHERE live_inventory_frames.report_at<excluded.report_at
+                OR (live_inventory_frames.report_at=excluded.report_at AND live_inventory_frames.sequence<excluded.sequence)",
+        )?;
+        for (kind, contents) in [
+            ("carried", Some(upload.carried)), ("equipment", Some(upload.equipment)), ("job_equipment", job_equipment),
+        ] {
+            write.execute(params![character, kind, installation, account, upload.game_session,
+                upload.target.at, upload.sequence, at, contents.map(Container::contents)])?;
+        }
+        drop(write);
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

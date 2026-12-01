@@ -367,11 +367,17 @@ Local verification passed 149 publisher tests with three integration cases skipp
 
 For the Blade canary, walk across an outdoor boundary and briefly watch combat. Compare native and browser position, HP, MP and EXP between two consecutive roster reports. Check a teleport, stale fallback, a background tab, a different server and a revoked friend while the map is open. Use the normal radar cadence to compare untracked nearby actors separately.
 
-The remaining live update checks are full inventory and equipment changes, individual party and nearby actors, native console lines and derived session totals. Measure each independently against the reference and use scoped native change signals where available. Reference Statistics also lists Fatigue, Traffic counter and DPS. Qualify their native sources before wiring them to the feed.
+Measure live inventory and equipment changes, individual party and nearby actors, native console lines and derived session totals independently against the reference. Use scoped native change signals where available. Reference Statistics also lists Fatigue, Traffic counter and DPS. Qualify their native sources before wiring them to the feed.
 
 #### Live sample ordering at full reports — 2026-12-02
 
 The live HTTP and WebSocket views and the terrain position lookup now require the sample’s exact accepted full-report timestamp. Visible measurements expire after six seconds. The receiver keeps the last accepted sequence for the report’s possible clock-skew window so late or repeated samples cannot revive an expired reading. The phBot publisher sends a new sample when the next full report is confirmed, including an unchanged position and vitals. In the final pass, hold a full report in flight, observe fallback, then confirm a new sample as soon as the publisher resumes. Simulate an expired sample followed by an older sequence, a repeated sequence, and a valid newer sample. Repeat while crossing a terrain boundary and during a publisher or account change. Receiver and adapter regression cases are written. [Live measurements API](docs/api.md#live-measurements)
+
+#### Live carried inventory and equipped items — 2026-12-02
+
+The phBot publisher reuses its once-a-second native `get_inventory()` read for bag and worn slots. It sends complete changed observations through an independent worker, renews unchanged observations every three seconds, and resamples when a full report is confirmed. Schema 113 adds a transient six-second cache scoped to the current installation, account, game session and report. The online browser inventory reads the compact container subset every two seconds. Private search, cards and Stall Inventory read the same current source. A complete empty bag clears removed items, and expiration returns readers to the regular report. Backup and restore clear the fast cache. [API contract and native sources](docs/api.md#live-carried-and-equipped-items)
+
+Acceptance cases are written for exact native slot projections, an incomplete source, rollover and sequence replay, expiry, empty bags, stale reports and access revocation. In the final pass, start an isolated schema 112 upgrade and restore, then compare the Blade’s bag and equipment with a disposable inventory change. Record the delay from the native change to the open Inventory screen and compare the resulting search, item card and Stall Inventory read. Recheck the original slot contents and verify that PartyStats, command validation and public link payloads continue to follow the regular report. Reopen the reference for an equivalent inventory change when there is a safe fixture.
 
 #### Map controls and events in the saved language — 2026-12-01
 

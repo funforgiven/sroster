@@ -6,12 +6,12 @@ import {
   PawPrint, Shield, ShoppingBag, Sparkles, Truck, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, type Character, type Item } from "./lib/api";
+import { api, ApiError, type Character, type Item } from "./lib/api";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
-import { EquipmentPaperdoll, ItemCountSummary, SlotGrid } from "./inventory-grid";
+import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { SavedProfileSettings } from "./profile-settings";
 const InventoryTable = lazy(() => import("./item-table"));
 
@@ -96,16 +96,16 @@ interface Snapshot {
   contents: { size: number; items: Item[] } | null;
 }
 
-export function useCharacterContainers(id: string, enabled = true) {
+export function useCharacterContainers(id: string, enabled = true, carriedAndWorn = false) {
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: ["containers", id],
+    queryKey: carriedAndWorn ? ["containers", id, "carried-and-worn"] : ["containers", id],
     queryFn: ({ signal }) => api<{ containers: Partial<Record<Kind, Snapshot>> }>(
-      `/api/characters/${encodeURIComponent(id)}/containers`,
+      `/api/characters/${encodeURIComponent(id)}/containers${carriedAndWorn ? "?carried_and_worn=true" : ""}`,
       { signal },
     ),
     enabled,
-    refetchInterval: 10000,
+    refetchInterval: carriedAndWorn ? 2000 : 10000,
     retry: false,
   });
 }
@@ -114,13 +114,13 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
   const client = useQueryClient();
   const refresh = useMutation({
     mutationFn: async () => {
-      const keys =
-        kind === "carried" ? [["character", id]] : [["containers", id]];
+      const keys = [["containers", id]];
+      if (kind === "carried") keys.push(["character", id]);
       if (kind === "guild") keys.push(["guild-storage", id]);
       await Promise.all(
         keys.map((queryKey) =>
           client.refetchQueries(
-            { queryKey, exact: true, type: "active" },
+            { queryKey, exact: queryKey[0] !== "containers", type: "active" },
             { throwOnError: true },
           ),
         ),
@@ -158,11 +158,15 @@ export function CharacterInventory({
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [rule, setRule] = useState<{ kind: Kind; item: Item & { model: number } } | null>(null);
   const ruleTrigger = useRef<HTMLButtonElement>(null);
-  const query = useCharacterContainers(id, kind !== "exchange");
-  const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
-  const { inventory: bag, received_at: receivedAt } = character;
-  const canSort = canWrite && character.online && character.sort_controls === true;
   const carried = kind === "carried";
+  const query = useCharacterContainers(id, kind !== "exchange",
+    character.online && (carried || kind === "equipment" || kind === "job_equipment"));
+  const accessLost = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
+  const liveBag = carried && !query.isError ? sample?.contents : null;
+  const bag = liveBag?.items ?? character.inventory;
+  const receivedAt = liveBag ? sample?.at ?? character.received_at : character.received_at;
+  const canSort = canWrite && character.online && character.sort_controls === true;
   const avatar = kind === "avatar";
   const job = kind === "job_equipment";
   const items = carried ? bag : sample?.contents?.items;
@@ -179,12 +183,13 @@ export function CharacterInventory({
   const jobItems = query.data?.containers.job_equipment?.contents?.items;
   const avatarItems = query.data?.containers.avatar?.contents?.items;
   const freeSlots = typeof character.free_slots === "number" ? character.free_slots : null;
-  const bagCapacity = carried && bag
-    ? Math.max(96, bag.reduce((max, item) => Math.max(max, item.slot - 12), 0), freeSlots != null ? bag.length + freeSlots : 96)
+  const bagCapacity = liveBag ? liveBag.size - FIRST_CARRIED_SLOT : carried && bag
+    ? Math.max(96, bag.reduce((max, item) => Math.max(max, item.slot - FIRST_CARRIED_SLOT + 1), 0),
+      freeSlots != null ? bag.length + freeSlots : 96)
     : sample?.contents?.size ?? 0;
 
   let content;
-  if (!carried && query.isError) {
+  if (query.isError && (!carried || accessLost)) {
     content = <p role="alert">{query.error.message}</p>;
   } else if (kind === "equipment" && viewMode === "grid") {
     content = items == null && query.isPending ? (

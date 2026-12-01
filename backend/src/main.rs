@@ -154,6 +154,7 @@ async fn clock(app: db::App) {
                     map::events::prune(db, now)?;
                     map::monsters::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
+                    db.execute("DELETE FROM live_inventory_frames WHERE report_at<?1", [now - telemetry::REPORT_CLOCK_SKEW])?;
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
                     alerts::discord::prune(db, now)?;
@@ -510,6 +511,7 @@ fn publisher_routes() -> Router<db::App> {
         )
         .route("/v1/map/radar/next", post(map::radar::sampling::next))
         .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(8192)))
+        .route("/v1/telemetry/inventory", post(containers::live::ingest).layer(axum::extract::DefaultBodyLimit::max(262_144)))
         .route("/v1/map/radar/result",
             post(map::radar::sampling::result).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route(

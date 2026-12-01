@@ -1994,6 +1994,34 @@ def equipment_snapshot(slots, catalog=None):
     return equipment
 
 
+def carried_items(slots, capacity, catalog=None):
+    items = []
+    for slot, item in enumerate(slots[BAG_START:capacity], start=BAG_START):
+        row = slot_item(slot, item, catalog)
+        if row is None:
+            continue
+        identity = item_identity(item)
+        if identity is not None and valid_label(identity[1]):
+            row["code"] = identity[1]
+        items.append(row)
+    return items
+
+
+def live_inventory_snapshot(config, server, bag):
+    if not isinstance(bag, dict) or not isinstance(slots := bag.get("items"), list):
+        return None
+    capacity = social_int(bag.get("size", len(slots)), BAG_START, 256)
+    if capacity is None or len(slots) < capacity:
+        return None
+    catalog = read_item_catalog(config, server)
+    carried = carried_items(slots, capacity, catalog)
+    equipment = equipment_snapshot(slots, catalog)
+    if (equipment is None or len(carried) + len(equipment["items"])
+            != sum(item is not None for item in slots[:capacity])):
+        return None
+    return {"carried": {"size": capacity, "items": carried}, "equipment": equipment}
+
+
 def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
@@ -3680,14 +3708,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
     if slots:
         capacity = bag.get("size") or len(slots)
-        data["inventory"] = []
-        for slot, item in enumerate(slots[BAG_START:capacity], start=BAG_START):
-            row = slot_item(slot, item, catalog)
-            if row is not None:
-                identity = item_identity(item)
-                if identity is not None and valid_label(identity[1]):
-                    row["code"] = identity[1]
-                data["inventory"].append(row)
+        data["inventory"] = carried_items(slots, capacity, catalog)
         data.update(carried_supplies(slots, capacity))
     storage = get_storage() or {}
     if storage.get("size") and storage.get("items"):
@@ -7952,8 +7973,14 @@ class LiveMeasurementPublisher:
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
+        self.inventory = None
+        self.inventory_worker = None
+        self.last_inventory = None
+        self.next_inventory = 0
+        self.inventory_retry = 0
+        self.inventory_sequence = 0
 
-    def read_details(self, name):
+    def read_details(self, name, bag):
         details = {}
         party = optional_read("get_party")
         if isinstance(party, dict):
@@ -7961,7 +7988,6 @@ class LiveMeasurementPublisher:
         skills = optional_read("get_active_skills")
         if isinstance(skills, dict):
             details["buffs"] = active_buff_names(skills)[:32]
-        bag = optional_read("get_inventory")
         slots = bag.get("items") if isinstance(bag, dict) else None
         if isinstance(slots, list) and slots:
             capacity = social_int(bag.get("size"), BAG_START, 256) or len(slots)
@@ -7971,7 +7997,6 @@ class LiveMeasurementPublisher:
     def tick(self, config, now):
         confirmed = last_confirmed_game_frame
         if (not confirmed or active_game_frame != confirmed
-                or now < self.retry_after or (self.worker and self.worker.is_alive())
                 or not any_reporters_allowed(config, "live_measurement_characters")):
             return
         scope, report_at = confirmed
@@ -7979,6 +8004,16 @@ class LiveMeasurementPublisher:
         account = social_int(me.get("account_id"), 1, 2**63 - 1)
         target = (me.get("server"), me.get("name"), account, config.get("endpoint"))
         if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
+            return
+        session = game_session_id(game_epoch)
+        if self.detail_scope != (confirmed, session) or now >= self.next_detail:
+            self.detail_scope = confirmed, session
+            self.next_detail = now + 1
+            bag = optional_read("get_inventory")
+            self.details = self.read_details(me["name"], bag)
+            self.inventory = live_inventory_snapshot(config, target[0], bag)
+        self.publish_inventory(config, confirmed, session, now)
+        if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return
         position = native_position()
         values = native_stat_measurements(me)
@@ -7991,11 +8026,6 @@ class LiveMeasurementPublisher:
                 values[field] = value
         if type(me.get("dead")) is bool:
             values["dead"] = me["dead"]
-        session = game_session_id(game_epoch)
-        if self.detail_scope != (scope, session) or now >= self.next_detail:
-            self.detail_scope = scope, session
-            self.next_detail = now + 1
-            self.details = self.read_details(me["name"])
         values.update(self.details)
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
@@ -8025,6 +8055,34 @@ class LiveMeasurementPublisher:
         except (OSError, ValueError):
             self.retry_after = time.monotonic() + 2
             self.last = None
+
+    def publish_inventory(self, config, confirmed, session, now):
+        if (self.inventory is None or now < self.inventory_retry
+                or (self.inventory_worker and self.inventory_worker.is_alive())):
+            return
+        identity = confirmed, session, self.inventory
+        if identity == self.last_inventory and now < self.next_inventory:
+            return
+        self.last_inventory = identity
+        self.next_inventory = now + 3
+        self.inventory_sequence += 1
+        scope, at = confirmed
+        body = dict(self.inventory, server=scope[0], name=scope[1], at=at, game_session=session,
+                    sequence=self.inventory_sequence)
+        self.inventory_worker = threading.Thread(target=self.send_inventory, args=(config, body, scope[-1]), daemon=True)
+        self.inventory_worker.start()
+
+    def send_inventory(self, config, body, credential):
+        try:
+            post(config, body, "telemetry/inventory", credential)
+        except error.HTTPError as exc:
+            retry = {404: 30, 409: 0}.get(exc.code, 2)
+            exc.close()
+            self.inventory_retry = time.monotonic() + retry
+            self.last_inventory = None
+        except (OSError, ValueError):
+            self.inventory_retry = time.monotonic() + 2
+            self.last_inventory = None
 
 
 live_measurements = LiveMeasurementPublisher()
