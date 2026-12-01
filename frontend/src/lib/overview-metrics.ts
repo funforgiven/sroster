@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useLiveView } from "./live-views";
 import type { Metric } from "./overview-layouts";
-import { formatStatistics } from "./statistics-format";
 
 export type ObservedMetric = Exclude<Metric, "sp_per_hour">;
 type ObservedValues = Record<ObservedMetric, number | null> & {
@@ -33,5 +32,3 @@ export function useOverviewMetrics(character: number, enabled: boolean, live: bo
     meta: { characterAccess: true },
   });
 }
-
-export const { percent: displayPercent } = formatStatistics();

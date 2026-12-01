@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { GripVertical } from "lucide-react";
 import { Button } from "./components/ui/button";
+import { layoutEditorCopy } from "./lib/layout-copy";
+import { useCopy, useLocale } from "./lib/locale";
 import { reorderLayoutRows } from "./lib/layout-reordering";
 
 export type FlowBlock<Kind extends string> = { kind: Kind; width: 1 | 2; visible: boolean };
@@ -41,6 +43,8 @@ export function FlowCardsEditor<Kind extends string>({
   saving: boolean;
   visibilityControl?: (block: FlowBlock<Kind>) => ReactNode;
 }) {
+  const t = useCopy(layoutEditorCopy);
+  const locale = useLocale();
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<Drag<Kind> | null>(null);
   const [drop, setDrop] = useState<{ source: Kind; target: string | null } | null>(null);
@@ -149,7 +153,7 @@ export function FlowCardsEditor<Kind extends string>({
           data-layout-drop={drop?.target === b.kind && i !== sourceIndex ? (i < sourceIndex ? "before" : "after") : undefined}
         >
           <div className="layout-row-title">
-            <span className="layout-drag-handle" title={saving ? undefined : `Drag ${titles[b.kind]} to reorder`}
+            <span className="layout-drag-handle" title={saving ? undefined : t("drag", { name: titles[b.kind] })}
               aria-hidden="true" data-enabled={!saving || undefined} data-dragging={drop?.source === b.kind || undefined}
               onPointerDown={(event) => begin(event, b.kind)}>
               <GripVertical size={18} />
@@ -160,7 +164,7 @@ export function FlowCardsEditor<Kind extends string>({
             <Button
               variant="outline"
               disabled={saving || i === 0}
-              aria-label={"Move " + titles[b.kind] + " up"}
+              aria-label={t("up", { name: titles[b.kind] })}
               onClick={() => move(b.kind, blocks[i - 1].kind)}
             >
               ↑
@@ -168,7 +172,7 @@ export function FlowCardsEditor<Kind extends string>({
             <Button
               variant="outline"
               disabled={saving || i === blocks.length - 1}
-              aria-label={"Move " + titles[b.kind] + " down"}
+              aria-label={t("down", { name: titles[b.kind] })}
               onClick={() => move(b.kind, blocks[i + 1].kind)}
             >
               ↓
@@ -177,7 +181,7 @@ export function FlowCardsEditor<Kind extends string>({
               variant="outline"
               disabled={saving}
               aria-label={
-                titles[b.kind] + ": " + b.width + " of 2 columns wide"
+                t("span", { name: titles[b.kind], count: b.width.toLocaleString(locale), total: (2).toLocaleString(locale) })
               }
               onClick={() => change(b.kind, { width: b.width === 2 ? 1 : 2 })}
             >
@@ -188,7 +192,7 @@ export function FlowCardsEditor<Kind extends string>({
               disabled={saving}
               onClick={() => change(b.kind, { visible: !b.visible })}
             >
-              {(b.visible ? "Hide " : "Show ") + titles[b.kind]}
+              {t(b.visible ? "hide" : "show", { name: titles[b.kind] })}
             </Button>}
           </div>
         </li>

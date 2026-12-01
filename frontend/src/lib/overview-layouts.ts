@@ -1,33 +1,31 @@
 import type { FlowBlock } from "../flow-cards-editor";
 import type { Grids } from "../dashboard-grid";
+import { layoutEditorCopy } from "./layout-copy.ts";
+import { copyFor, type Locale } from "./locale.ts";
+import { layoutEditorCopy } from "./layout-copy.ts";
+import { copyFor, type Locale } from "./locale.ts";
 
-const standardTitles = {
-  now: "Now", map: "Live map", pace: "Pace", drops: "Last drops", deaths: "Last deaths",
-  controls: "Controls", supplies: "Supplies", training: "Training area", party: "Party",
-  stall: "Stall", pets: "Pet and transport", details: "Details", console: "Console",
-};
-export const metricTitles = {
-  sp_per_hour: "SP per hour", job_xp_per_hour: "Job EXP per hour",
-  xp_gained: "EXP gained", sp_gained: "SP gained", job_xp_gained: "Job EXP gained",
-  kill_count: "Kill count", loot_count: "Drops", in_game_time: "In-game time",
-} as const;
-export const titles = { ...standardTitles, ...metricTitles };
-export const tileTitles = {
-  hp_vitals: "HP", mp_vitals: "MP", xp_percent: "EXP", gold: "Gold", job: "Job",
-  hp: "Current HP", hp_max: "Max HP", mp: "Current MP", mp_max: "Max MP", dead: "Dead",
-  xp: "Raw XP", max_xp: "Next level", xp_rate: "XP/min", sp: "SP",
-  xp_per_hour: "XP per hour", gold_per_hour: "Gold per hour", kills_per_hour: "Kills per hour",
-  xp_percent_per_hour: "EXP % per hour", level_eta_seconds: "Time to level", botting_seconds: "Botting for",
-  session_deaths: "Deaths", gold_today: "Gold today",
-  ...metricTitles,
-};
-export type Card = keyof typeof titles;
-export type Metric = keyof typeof metricTitles;
-export type TileKind = keyof typeof tileTitles;
+const standardCards = [
+  "now", "map", "pace", "drops", "deaths", "controls", "supplies", "training", "party",
+  "stall", "pets", "details", "console",
+] as const;
+export const metricKinds = [
+  "sp_per_hour", "job_xp_per_hour", "xp_gained", "sp_gained", "job_xp_gained",
+  "kill_count", "loot_count", "in_game_time",
+] as const;
+const tileKinds = [
+  "hp_vitals", "mp_vitals", "xp_percent", "gold", "job", "hp", "hp_max", "mp", "mp_max", "dead",
+  "xp", "max_xp", "xp_rate", "sp", "xp_per_hour", "gold_per_hour", "kills_per_hour",
+  "xp_percent_per_hour", "level_eta_seconds", "botting_seconds", "session_deaths", "gold_today",
+  ...metricKinds,
+] as const;
+export type Card = (typeof standardCards)[number] | Metric;
+export type Metric = (typeof metricKinds)[number];
+export type TileKind = (typeof tileKinds)[number];
 export type TileGroup = "now" | "pace";
 export type Tile = { kind: TileKind; visible: boolean };
 export type OverviewBlock = FlowBlock<Card> & { tiles?: Tile[] };
-export type FixedCard = Exclude<keyof typeof standardTitles, TileGroup>;
+export type FixedCard = Exclude<(typeof standardCards)[number], TileGroup>;
 export type Device = "computer" | "phone";
 export type Devices = Record<Device, OverviewBlock[]>;
 export type Layout = { id: string; name: string; devices: Devices; grid?: Grids<Card> };
@@ -41,7 +39,6 @@ export type Settings = {
 };
 export type LayoutActivation = { device: Device; characterId?: number };
 
-export const deviceNames: Record<Device, string> = { computer: "Computer", phone: "Phone" };
 export const devices: Device[] = ["computer", "phone"];
 export const tileGroups = ["now", "pace"] as const;
 const visibleTiles: Record<TileGroup, TileKind[]> = {
@@ -55,11 +52,11 @@ const hiddenTiles: Record<TileGroup, TileKind[]> = {
 };
 
 export function isMetric(kind: TileKind | Card): kind is Metric {
-  return Object.hasOwn(metricTitles, kind);
+  return metricKinds.some((metric) => metric === kind);
 }
 
 export function fallbackBoard(device: Device): OverviewBlock[] {
-  return (Object.keys(titles) as Card[]).map((kind) => ({
+  return [...standardCards, ...metricKinds].map((kind) => ({
     kind, visible: !isMetric(kind), width: device === "phone" || kind === "map" || kind === "console" ? 2 : 1,
     ...(kind === "now" || kind === "pace" ? {
       tiles: [
@@ -101,12 +98,17 @@ export function setOverride(settings: Settings, id: number, device: Device, layo
   return { ...settings, overrides };
 }
 
-export function newOverviewLayout(settings: Settings, id: string, preset: Pick<Layout, "devices" | "grid">, copy?: Layout): Layout {
-  const base = copy ? `${copy.name.slice(0, 64)} copy` : "Layout";
+export function newOverviewLayout(settings: Settings, id: string, preset: Pick<Layout, "devices" | "grid">, copy?: Layout, locale: Locale = "en"): Layout {
+  const t = copyFor(layoutEditorCopy, locale);
+  const base = copy ? t("copiedOverview", { name: copy.name.slice(0, 64) }) : "";
   const names = new Set(settings.layouts.map((layout) => layout.name));
   let index = copy ? 2 : 1;
-  let name = copy ? base : `${base} ${index++}`;
-  while (names.has(name)) name = `${base} ${index++}`;
+  const nextName = () => {
+    const number = String(index++);
+    return copy ? `${base} ${number}` : t("numbered", { number });
+  };
+  let name = copy ? base : nextName();
+  while (names.has(name)) name = nextName();
   return { id, name, devices: copy?.devices ?? preset.devices, grid: copy?.grid ?? preset.grid };
 }
 

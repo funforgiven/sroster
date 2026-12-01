@@ -100,6 +100,9 @@ test("a character-scoped creation replaces only its selected override and librar
   assert.equal(activeLayout(created, 2, "phone"), "raid");
   const copy = newOverviewLayout(created, "unselected-copy", preset, next);
   assert.equal(copy.name, "Layout 2 copy");
+  const localizedCopy = newOverviewLayout(created, "tr-copy", preset, next, "tr");
+  assert.equal(localizedCopy.name, "Layout 2 kopyası");
+  assert.deepEqual(localizedCopy.devices, next.devices);
   assert.deepEqual(copy.devices, next.devices);
   const duplicated = addOverviewLayout(created, copy);
   assert.deepEqual(duplicated.overrides, created.overrides);

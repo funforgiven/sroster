@@ -6,6 +6,8 @@ import { ChevronDown, LayoutTemplate } from "lucide-react";
 import { api } from "./lib/api";
 import { Button, buttonVariants } from "./components/ui/button";
 import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
+import { layoutCopy, layoutEditorCopy, layoutLabels, rosterBlockCopy } from "./lib/layout-copy";
+import { useCopy, useLocale } from "./lib/locale";
 import { useLayoutDevice } from "./lib/layout-device";
 import { useSession } from "./lib/session";
 import { applyLiveVisibility } from "./lib/dashboard-visibility";
@@ -15,7 +17,6 @@ import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 import {
   DashboardGrid,
   GridControls,
-  titles,
   type Kind,
   type Device,
   type Grids,
@@ -42,10 +43,6 @@ type Response = {
 const key = ["dashboard-layouts"];
 const path = "/api/roster/layouts";
 const devices: Device[] = ["computer", "phone"];
-const deviceNames: Record<Device, string> = { computer: "Computer", phone: "Phone" };
-const previewPanels = Object.fromEntries(
-  Object.entries(titles).map(([kind, title]) => [kind, <section className="panel"><h3>{title}</h3></section>]),
-) as Record<Kind, ReactNode>;
 
 function nextName(layouts: Layout[], base: string) {
   let name = base;
@@ -60,6 +57,10 @@ export default function DashboardLayout({
   csrf: string;
   panels?: Record<Kind, ReactNode>;
 }) {
+  const t = useCopy(layoutEditorCopy);
+  const sharedText = useCopy(layoutCopy);
+  const locale = useLocale();
+  const titles = layoutLabels(rosterBlockCopy, locale);
   const { data: session } = useSession();
   const queries = useQueryClient();
   const adoptedChoice = useGalleryChange();
@@ -85,7 +86,7 @@ export default function DashboardLayout({
     onSuccess: (data) => queries.setQueryData(key, data),
   });
   if (!query.data) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-    : <p role="status">Loading dashboard layout…</p>;
+    : <p role="status">{t("loadingRoster")}</p>;
   const { settings, preset } = query.data;
   const defaults = settings.defaults ?? { computer: settings.selected, phone: settings.selected };
   const active = settings.layouts.find((layout) => layout.id === defaults[viewport]);
@@ -101,7 +102,8 @@ export default function DashboardLayout({
   const layoutShowsLive = (board.mode === "advanced" ? board.blocks : blocks)
     .some((block) => block.kind === "live" && block.visible);
   const hideLive = !edit && !managing && liveHidden[viewport];
-  const displayPanels = panels ?? previewPanels;
+  const displayPanels = panels ?? Object.fromEntries(Object.entries(titles).map(([kind, title]) =>
+    [kind, <section className="panel"><h3>{title}</h3></section>])) as Record<Kind, ReactNode>;
   function save(part: Partial<Settings>, anchor?: Kind, after?: () => void) {
     if (!saving)
       change.mutate({
@@ -136,12 +138,13 @@ export default function DashboardLayout({
   function create(copy?: Layout) {
     let name =
       copy
-        ? nextName(settings.layouts, copy.name.slice(0, 72) + " (copy)")
+        ? nextName(settings.layouts, t("copiedRoster", { name: copy.name.slice(0, 72) }))
         : "";
     if (!name) {
       let n = 1;
-      while (settings.layouts.some((l) => l.name === "Layout " + n)) n++;
-      name = "Layout " + n;
+      const numbered = () => t("numbered", { number: String(n) });
+      while (settings.layouts.some((l) => l.name === numbered())) n++;
+      name = numbered();
     }
     const layout: Layout = {
       id: crypto.randomUUID(),
@@ -154,7 +157,7 @@ export default function DashboardLayout({
       layouts: [...settings.layouts, layout],
     }, undefined, () => openEditor(layout.id));
   }
-  const activeLabel = shared ? `${shared.title} · Gallery` : active?.name ?? preset.name;
+  const activeLabel = shared ? sharedText("withGallery", { name: shared.title }) : active?.name ?? t("preset");
   return (
     <>
       {managing ? (
@@ -162,7 +165,7 @@ export default function DashboardLayout({
           {devices.map((target) => {
             const incoming = query.data?.adoptions?.[target];
             return <label key={target}>
-              {deviceNames[target]} default{" "}
+              {t("sameDevice", { device: sharedText(target) })}{" "}
               <select
                 disabled={saving}
                 value={incoming ? "gallery" : defaults[target] ?? ""}
@@ -174,8 +177,8 @@ export default function DashboardLayout({
                   save({ defaults: { ...defaults, [target]: e.target.value || null } });
                 }}
               >
-                {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
-                <option value="">{preset.name}</option>
+                {incoming && <option value="gallery" disabled>{sharedText("withGallery", { name: incoming.title })}</option>}
+                <option value="">{t("preset")}</option>
                 {settings.layouts.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
@@ -185,16 +188,16 @@ export default function DashboardLayout({
             </label>;
           })}
           {settings.layouts.length > 0 && <label>
-            Edit layout{" "}
+            {t("edit")}{" "}
             <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
-              <option value="">Choose a layout</option>
+              <option value="">{t("choose")}</option>
               {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
             </select>
           </label>}
           <Button variant="outline" disabled={saving} onClick={() => create()}>
-            New layout
+            {t("newLayout")}
           </Button>
-          <Link to="/layouts" search={{ surface: "roster" }}>Layouts gallery</Link>
+          <Link to="/layouts" search={{ surface: "roster" }}>{sharedText("gallery")}</Link>
           {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
             source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
         </div>
@@ -209,20 +212,20 @@ export default function DashboardLayout({
               aria-controls={hideLive ? undefined : "roster-live-panel"}
               onClick={() => save({ live_hidden: { ...liveHidden, [viewport]: !hideLive } })}
             >
-              {hideLive ? "Show live panel" : "Hide live panel"}
+              {t(hideLive ? "showLive" : "hideLive")}
             </Button>
           ) : <span className="badge">Live panel hidden</span>)}
           <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
               <LayoutTemplate aria-hidden="true" />
-              Layout: {activeLabel}
+              {t("active", { name: activeLabel })}
               <ChevronDown aria-hidden="true" />
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
                 <Popover.Popup className="layout-popover-popup">
                   <label>
-                    {deviceNames[viewport]} layout
+                    {t("forDevice", { device: sharedText(viewport) })}
                     <select
                       disabled={saving}
                       value={shared ? "gallery" : defaults[viewport] ?? ""}
@@ -235,8 +238,8 @@ export default function DashboardLayout({
                           undefined, () => openEditor());
                       }}
                     >
-                      {shared && <option value="gallery" disabled>{shared.title} · Gallery</option>}
-                      <option value="">{preset.name}</option>
+                      {shared && <option value="gallery" disabled>{sharedText("withGallery", { name: shared.title })}</option>}
+                      <option value="">{t("preset")}</option>
                       {settings.layouts.map((l) => (
                         <option key={l.id} value={l.id}>
                           {l.name}
@@ -261,7 +264,7 @@ export default function DashboardLayout({
                           else openEditor(active.id);
                         }}
                       >
-                        Edit layout
+                        {t("edit")}
                       </Button>
                     )}
                     <Button
@@ -273,7 +276,7 @@ export default function DashboardLayout({
                         create();
                       }}
                     >
-                      New layout
+                      {t("newLayout")}
                     </Button>
                     <Button
                       variant="outline"
@@ -284,15 +287,15 @@ export default function DashboardLayout({
                         setShareOpen(true);
                       }}
                     >
-                      Share this layout
+                      {sharedText("shareTrigger")}
                     </Button>
                   </div>
                   <div className="layout-popover-links">
                     <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts" onClick={() => setMenuOpen(false)}>
-                      Manage dashboard layouts
+                      {t("manage")}
                     </Link>
                     <Link to="/layouts" search={{ surface: "roster" }} onClick={() => setMenuOpen(false)}>
-                      Layouts gallery
+                      {sharedText("gallery")}
                     </Link>
                   </div>
                 </Popover.Popup>
@@ -322,19 +325,19 @@ export default function DashboardLayout({
               void query.refetch();
             }}
           >
-            Reload latest layouts
+            {t("reload")}
           </Button>
         </p>
       )}
       {edit && current && (
-        <section className="panel layout-editor" aria-label="Edit layout">
+        <section className="panel layout-editor" aria-label={t("edit")}>
           <div className="row">
-            <h2>Edit layout</h2>
+            <h2>{t("edit")}</h2>
             <Button
               variant="outline"
               onClick={() => openEditor()}
             >
-              Done
+              {t("done")}
             </Button>
           </div>
           <form
@@ -349,7 +352,7 @@ export default function DashboardLayout({
             }}
           >
             <label>
-              Layout name{" "}
+              {t("name")}{" "}
               <input
                 name="name"
                 defaultValue={current.name}
@@ -358,10 +361,10 @@ export default function DashboardLayout({
               />
             </label>
             <Button type="submit" variant="outline" disabled={saving}>
-              Rename
+              {t("rename")}
             </Button>
           </form>
-          <div className="segmented" role="group" aria-label="Layout device">
+          <div className="segmented" role="group" aria-label={t("device")}>
             {devices.map((d) => (
               <Button
                 key={d}
@@ -369,11 +372,11 @@ export default function DashboardLayout({
                 aria-pressed={device === d}
                 onClick={() => setDevice(d)}
               >
-                {deviceNames[d]}
+                {sharedText(d)}
               </Button>
             ))}
           </div>
-          <div role="group" aria-label="Layout mode" className="segmented">
+          <div role="group" aria-label={t("mode")} className="segmented">
             {(["simple", "advanced"] as Mode[]).map((mode) => (
               <Button
                 key={mode}
@@ -382,15 +385,14 @@ export default function DashboardLayout({
                 aria-pressed={board.mode === mode}
                 onClick={() => updateBoard({ ...board, mode })}
               >
-                {mode === "simple" ? "Simple" : "Advanced"}
+                {t(mode)}
               </Button>
             ))}
           </div>
           {board.mode === "advanced" ? (
             <>
               <p>
-                Drag a block by its title to move it, or its lower corner to
-                resize it. You can also enter its position below.
+                {t("moveHelp")}
               </p>
               <GridControls
                 board={board}
@@ -402,7 +404,7 @@ export default function DashboardLayout({
           ) : (
             <FlowCardsEditor
               key={`${current.id}:${device}`}
-              label="Dashboard blocks"
+              label={t("rosterBlocks")}
               titles={titles}
               blocks={blocks}
               saving={saving}
@@ -426,14 +428,14 @@ export default function DashboardLayout({
                     })
               }
             >
-              Restore device defaults
+              {t("restore")}
             </Button>
             <Button
               variant="outline"
               disabled={saving}
               onClick={() => create(current)}
             >
-              Duplicate
+              {t("duplicate")}
             </Button>
             <Button
               variant="outline"
@@ -452,15 +454,15 @@ export default function DashboardLayout({
                 } else setRemove(true);
               }}
             >
-              {remove ? "Confirm deletion" : "Delete layout"}
+              {t(remove ? "confirmDelete" : "delete")}
             </Button>
             {remove && (
               <Button variant="outline" onClick={() => setRemove(false)}>
-                Cancel
+                {sharedText("cancel")}
               </Button>
             )}
           </div>
-          {remove && <p>Device defaults using this layout return to {preset.name}.</p>}
+          {remove && <p>{t("deleteRosterHelp", { preset: t("preset") })}</p>}
         </section>
       )}
       {(!managing || edit) && (board.mode === "advanced" ? (
@@ -483,7 +485,7 @@ export default function DashboardLayout({
             (edit && device === "phone" ? " phone-preview" : "")
           }
           role="region"
-          aria-label={edit ? "Dashboard preview" : "Dashboard"}
+          aria-label={t(edit ? "dashboardPreview" : "dashboard")}
         >
           {applyLiveVisibility(blocks, hideLive)
             .filter((b) => b.visible)
@@ -503,9 +505,10 @@ export default function DashboardLayout({
 }
 
 export function DashboardLayoutPreferences() {
+  const t = useCopy(layoutEditorCopy);
   const { data: session } = useSession();
   return <section id="dashboard-layouts" className="panel">
-    <h2>Roster dashboard layouts</h2>
+    <h2>{t("rosterLayouts")}</h2>
     <DashboardLayout csrf={session?.csrf_token ?? ""} />
   </section>;
 }

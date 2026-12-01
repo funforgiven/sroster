@@ -346,7 +346,9 @@ Pick Filter and EZ Filter translate all 78 authored facet and group captions in 
 
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
-Continue the source audit across the roster and Overview layout editors, sharing dialogs, the remaining character controls and public pages. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
+Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.
+
+Continue the source audit across roster organization, sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
 
 #### Alerts and gameplay notifications localization — 2026-12-01
 

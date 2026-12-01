@@ -26,7 +26,7 @@ import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
 import { installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
-import { layoutCopy, overviewBlockCopy, rosterBlockCopy } from "../src/lib/layout-copy.ts";
+import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy, rosterBlockCopy } from "../src/lib/layout-copy.ts";
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
@@ -54,8 +54,8 @@ function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
 
-test("gallery, sharing and preview copy keep layout titles and audiences legible in every locale", () => {
-  for (const dictionary of [layoutCopy, overviewBlockCopy, rosterBlockCopy]) {
+test("layout copy keeps titles, block identity and audiences available in every locale", () => {
+  for (const dictionary of [layoutCopy, layoutEditorCopy, overviewBlockCopy, overviewTileCopy, rosterBlockCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -68,6 +68,8 @@ test("gallery, sharing and preview copy keep layout titles and audiences legible
   assert.equal(t("previewTitle", { name: "Legion {name}" }), "Legion {name} düzenini önizle");
   assert.equal(t("linkOnly"), "Yalnızca bağlantıyla");
   assert.equal(copyFor(overviewBlockCopy, "pt-BR")("now"), "Agora");
+  assert.deepEqual(Object.keys(layoutLabels(rosterBlockCopy, "tr")), Object.keys(layoutLabels(rosterBlockCopy, "de")));
+  assert.equal(copyFor(layoutEditorCopy, "es")("copiedOverview", { name: "Legion" }), "Copia de Legion");
 });
 
 test("Pick Filter localizes all backend facet and EZ group labels and keeps unknown labels intact", () => {

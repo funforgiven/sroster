@@ -9,14 +9,11 @@ import {
 } from "react";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { layoutEditorCopy, rosterBlockCopy } from "./lib/layout-copy";
+import { useCopy, useLocale } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
-export const titles = {
-  today: "Today",
-  characters: "Characters",
-  live: "Live panel",
-  console: "Console",
-};
-export type Kind = keyof typeof titles;
+export type Kind = keyof typeof rosterBlockCopy;
 export type Device = "computer" | "phone";
 export type Mode = "simple" | "advanced";
 type Geometry = { x: number; y: number; width: number; height: number };
@@ -36,6 +33,7 @@ export function GridControls<K extends string>({
   saving: boolean;
   update: UpdateBoard<K>;
 }) {
+  const t = useCopy(layoutEditorCopy);
   const [selected, setSelected] = useState<K>(board.blocks[0].kind);
   const cell = board.blocks.find((block) => block.kind === selected) ?? board.blocks[0];
   const kind = cell.kind;
@@ -68,7 +66,7 @@ export function GridControls<K extends string>({
   return (
     <div className="grid-controls">
       <label>
-        Block{" "}
+        {t("block")}{" "}
         <select
           value={kind}
           onChange={(event) => setSelected(event.target.value as K)}
@@ -87,7 +85,7 @@ export function GridControls<K extends string>({
           replace({ visible: !cell.visible }, cell.visible ? undefined : kind)
         }
       >
-        {(cell.visible ? "Hide " : "Show ") + label}
+        {t(cell.visible ? "hide" : "show", { name: label })}
       </Button>
       {cell.visible && (
         <form
@@ -96,7 +94,7 @@ export function GridControls<K extends string>({
           onSubmit={submit}
         >
           <label>
-            Column{" "}
+            {t("column")}{" "}
             <input
               type="number"
               name="column"
@@ -107,7 +105,7 @@ export function GridControls<K extends string>({
             />
           </label>
           <label>
-            Row{" "}
+            {t("row")}{" "}
             <input
               type="number"
               name="row"
@@ -118,7 +116,7 @@ export function GridControls<K extends string>({
             />
           </label>
           <label>
-            Width{" "}
+            {t("width")}{" "}
             <input
               type="number"
               name="width"
@@ -129,7 +127,7 @@ export function GridControls<K extends string>({
             />
           </label>
           <label>
-            Height{" "}
+            {t("height")}{" "}
             <input
               type="number"
               name="height"
@@ -140,7 +138,7 @@ export function GridControls<K extends string>({
             />
           </label>
           <Button type="submit" variant="outline" disabled={saving}>
-            Place {label}
+            {t("place", { name: label })}
           </Button>
         </form>
       )}
@@ -154,7 +152,7 @@ export function GridControls<K extends string>({
           })
         }
       >
-        Clear grid
+        {t("clearGrid")}
       </Button>
     </div>
   );
@@ -175,7 +173,7 @@ type Gesture<K extends string> = {
 };
 type PlacementContext = { path: string; layout: string; device: Device; revision: number; csrf: string };
 type Candidate<K extends string> = { gesture: Gesture<K>; geometry: Geometry };
-type Preview<K extends string> = { candidate: Candidate<K> } & ({ board: Board<K> } | { error: string });
+type Preview<K extends string> = { candidate: Candidate<K> } & ({ board: Board<K> } | { error: Error | "previewFailed" });
 
 function sameCell(a: Geometry, b: Geometry) {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
@@ -224,6 +222,8 @@ export function DashboardGrid<K extends string>({
   update?: UpdateBoard<K>;
   placement?: PlacementContext;
 }) {
+  const t = useCopy(layoutEditorCopy);
+  const locale = useLocale();
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef<Gesture<K> | null>(null);
   const [candidate, setCandidate] = useState<Candidate<K> | null>(null);
@@ -275,7 +275,7 @@ export function DashboardGrid<K extends string>({
         if (!controller.signal.aborted) setPreview({ candidate: target, board: placed });
       }).catch((failure: unknown) => {
         if (!controller.signal.aborted) setPreview({ candidate: target,
-          error: failure instanceof Error ? failure.message : "Layout preview unavailable." });
+          error: failure instanceof Error ? failure : "previewFailed" });
       });
     }, 45);
     return () => {
@@ -348,7 +348,7 @@ export function DashboardGrid<K extends string>({
         (phone ? " phone-preview" : "")
       }
       role="region"
-      aria-label={regionLabel ?? (edit ? "Dashboard preview" : "Dashboard")}
+      aria-label={regionLabel ?? t(edit ? "dashboardPreview" : "dashboard")}
       onPointerMove={move}
       onPointerUp={finish}
       onPointerCancel={cancelPointer}
@@ -363,7 +363,7 @@ export function DashboardGrid<K extends string>({
             data-placing={settled && cell.kind === target?.gesture.kind ? "true" : undefined}
             className="dashboard-block grid-panel"
             style={position(cell)}
-            aria-label={labels[cell.kind] + " block"}
+            aria-label={t("namedBlock", { name: labels[cell.kind] })}
           >
             {edit && (
               <div
@@ -372,7 +372,7 @@ export function DashboardGrid<K extends string>({
               >
                 <strong>{labels[cell.kind]}</strong>
                 <span>
-                  {cell.width} × {cell.height}
+                  {cell.width.toLocaleString(locale)} × {cell.height.toLocaleString(locale)}
                 </span>
               </div>
             )}
@@ -380,7 +380,7 @@ export function DashboardGrid<K extends string>({
             {edit && (
               <div
                 className="grid-resize"
-                title={"Resize " + labels[cell.kind]}
+                title={t("resize", { name: labels[cell.kind] })}
                 onPointerDown={(event) => begin(event, cell, true)}
                 aria-hidden="true"
               >
@@ -397,6 +397,6 @@ export function DashboardGrid<K extends string>({
           style={position(target.geometry)}
         />
       )}
-    </div>{error && <p className="grid-preview-error" role="status">{error}</p>}</>
+    </div>{error && <p className="grid-preview-error" role="status">{error === "previewFailed" ? t(error) : <RequestErrorText error={error} />}</p>}</>
   );
 }
