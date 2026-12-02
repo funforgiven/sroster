@@ -3902,7 +3902,7 @@ The written API regression covers missing CSRF, duplicate weekdays, a disabled t
 
 #### Live schedule draft preview — 2026-12-02
 
-Add and Edit subscribe to a private preview of the current debounced draft. The receiver uses the same eligibility and recurrence projection over HTTP and WebSocket. Accepted reports, stale status and a passing occurrence refresh the projected target count and date. A withdrawn grant, invalid binding or locked session clears the preview. The browser retains the draft and uses HTTP fallback for an unavailable socket or a localized validation message. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+Add and Edit subscribe to a private preview of the current debounced draft. The receiver uses the same eligibility and recurrence projection over HTTP and WebSocket. Accepted reports, stale status and a passing occurrence refresh the projected target count and date. A locked session receives no preview. A withdrawn grant or invalid binding clears the preview while the editor retains the unsaved fields for a new target review. The browser uses HTTP fallback for an unavailable socket or a localized validation message. [Schedule API](docs/api.md#recurring-gameplay-schedules)
 
 Written cases compare both transports for a fleet preview, stale and reconnected reporters, an invalid zone, read-only and bot-control friends, another player’s binding, lock and grant withdrawal. The frontend live-views suite isolates the full draft and ignores a frame for a retired subscription. During final verification, keep a draft open through a native capability change, an occurrence boundary and a late reply for a different time or target. Compare enabled and paused drafts, the five languages, and the same workflow with HTTP fallback.
 
