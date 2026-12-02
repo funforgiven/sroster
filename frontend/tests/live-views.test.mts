@@ -2,6 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveViews } from "../src/lib/live-views.ts";
 
+test("item card subscriptions follow the exact character, source and slot", () => {
+  const views = new LiveViews();
+  const card = { topic: "item_card", character: 7, source: "carried", index: 13 } as const;
+  const otherSource = { ...card, source: "storage" };
+  const first: unknown[] = [];
+  const second: unknown[] = [];
+  const requests: unknown[] = [];
+  const close = views.add(card, (data) => first.push(data));
+  const closeOther = views.add(otherSource, (data) => second.push(data));
+  views.connect((requested) => requests.push(requested));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((requested) => requests.push(requested), ["item_card"]);
+  assert.deepEqual(requests.at(-1), [card, otherSource]);
+  views.receive({ ...card, character: 8 }, { fingerprint: "other-character" });
+  views.receive({ ...card, index: 14 }, { fingerprint: "other-slot" });
+  views.receive(card, { fingerprint: "fresh" });
+  views.receive(otherSource, null);
+  assert.deepEqual(first, [{ fingerprint: "fresh" }]);
+  assert.deepEqual(second, [null]);
+  close();
+  assert.deepEqual(requests.at(-1), [otherSource]);
+  closeOther();
+  assert.deepEqual(requests.at(-1), []);
+});
+
 test("notes keep each filter, page and open editor on its own subscription", () => {
   const views = new LiveViews();
   const filter = { q: "shield", done: false, character: "42", offset: 0 };

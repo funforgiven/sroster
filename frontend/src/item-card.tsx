@@ -131,7 +131,12 @@ export function ItemCard({
   footer?: ReactNode;
   iconSize?: number;
 }) {
-  const [picture, setPicture] = useState(false);
+  const selection = JSON.stringify([target?.character, target?.source, target?.index,
+    item.model ?? item.code ?? (item.name_known === false ? null : item.name)]);
+  const [view, setView] = useState({ selection, open: false, picture: false });
+  const open = view.selection === selection && view.open;
+  const picture = open && view.picture;
+  if (view.selection !== selection) setView({ selection, open: false, picture: false });
   const t = useCopy(inventoryCopy);
   const itemCategory = useCopy(historyItemCopy);
   const statLabel = useCopy(equipmentStatCopy);
@@ -178,9 +183,8 @@ export function ItemCard({
 
   return (
     <Popover.Root
-      onOpenChange={(open) => {
-        if (!open) setPicture(false);
-      }}
+      open={open}
+      onOpenChange={(nextOpen) => setView({ selection, open: nextOpen, picture: nextOpen && picture })}
     >
       <Popover.Trigger
         className={triggerClassName ?? "item-name"}
@@ -250,7 +254,7 @@ export function ItemCard({
                       type="button"
                       className="item-tip-action"
                       aria-expanded={picture}
-                      onClick={() => setPicture(!picture)}
+                      onClick={() => setView({ selection, open: true, picture: !picture })}
                     >
                       <Share2 aria-hidden="true" />
                       <span>{t("itemPicture")}</span>

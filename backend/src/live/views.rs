@@ -1,7 +1,7 @@
 use crate::{
     activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
-    gold, history::{self, AlchemyRange},
+    gold, history::{self, AlchemyRange}, item_cards,
     map, market, notes, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
     organization::gallery::Surface,
     schedules, sharing, social, stall_rules,
@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings",
+    "layout_settings", "item_card",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -117,6 +117,7 @@ pub(super) enum View {
         character: i64,
         carried_and_worn: bool,
     },
+    ItemCard { character: i64, source: String, index: i64 },
     Overview {
         character: i64,
         live: bool,
@@ -240,6 +241,7 @@ impl View {
             }
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::StallInventory { character, ref filter } => character > 0 && filter.valid(),
+            Self::ItemCard { character, ref source, index } => character > 0 && item_cards::valid_slot(source, index),
             Self::Character { character }
             | Self::Pets { character }
             | Self::ActiveQuests { character }
@@ -305,6 +307,11 @@ impl View {
                 *character == id && *catalog == source
             }
             (Self::PickRuleCatalog { character }, Change::PickRuleCatalog(id)) => *character == id,
+            (Self::ItemCard { character, source, .. }, Change::Containers(id)) => {
+                *character == id && !matches!(source.as_str(), "drop" | "stall")
+            }
+            (Self::ItemCard { character, source, .. }, Change::StallStock(id)) => *character == id && source == "stall",
+            (Self::ItemCard { character, source, .. }, Change::HistoryEvents(id)) => *character == id && source == "drop",
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
                     commands.iter().any(|command| command["character"].as_i64() == Some(id))
@@ -393,6 +400,10 @@ impl View {
         if matches!(self, Self::StallInventory { .. }) {
             return previous.is_some_and(|data| data["live"] == true);
         }
+        if let Self::ItemCard { source, .. } = self {
+            return matches!(source.as_str(), "carried" | "equipment" | "job_equipment")
+                || containers::live::AUXILIARY_KINDS.contains(&source.as_str());
+        }
         if matches!(self, Self::StatisticsToday { .. }) {
             return previous.and_then(|data| data["buckets"].as_array()).is_some_and(|buckets| {
                 buckets.iter().any(|bucket| bucket.get("observed_at").is_some())
@@ -472,6 +483,7 @@ impl View {
                 character,
                 carried_and_worn,
             } => containers::snapshot(db, viewer, character, carried_and_worn),
+            Self::ItemCard { character, ref source, index } => item_cards::snapshot(db, viewer, character, source, index),
             Self::Overview { character, live } => {
                 progress::snapshot(db, live_data, viewer, character, live)
             }

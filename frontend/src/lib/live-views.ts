@@ -32,6 +32,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
+  | { topic: "item_card"; source: string; index: number }
   | { topic: "overview"; live: boolean }
   | { topic: "statistics_today"; timezone: string }
   | { topic: "statistics_history"; selection: { kind: "range"; range: StatisticsPeriod } | { kind: "mark"; mark: string } }
@@ -51,6 +52,7 @@ const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "co
 
 function identity(view: View): string {
   if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
+  if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
   if (view.topic === "note_list") {
     const { q, done, character, offset } = view.filter;
     return JSON.stringify([view.topic, q, done, character, offset]);

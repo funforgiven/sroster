@@ -9,7 +9,7 @@ export const itemPictureCopy = {
   light: shellCopy.light,
   pictureTheme: ["Picture theme", "Görsel teması", "Bilddesign", "Tema de la imagen", "Tema da imagem"],
   includeName: ["Include character name", "Karakter adını ekle", "Charakternamen einfügen", "Incluir nombre del personaje", "Incluir nome do personagem"],
-  changed: ["The item changed. Reopen its card.", "Eşya değişti. Kartını yeniden aç.", "Der Gegenstand hat sich geändert. Öffne seine Karte erneut.", "El objeto cambió. Vuelve a abrir su ficha.", "O item mudou. Abra a ficha novamente."],
+  changed: ["The item changed. Waiting for its current details.", "Eşya değişti. Güncel bilgiler bekleniyor.", "Der Gegenstand hat sich geändert. Die aktuellen Details werden abgerufen.", "El objeto cambió. Esperando sus datos actuales.", "O item mudou. Aguardando os dados atuais."],
   unavailable: ["Picture unavailable.", "Görsel kullanılamıyor.", "Bild nicht verfügbar.", "Imagen no disponible.", "Imagem indisponível."],
   preparing: ["Preparing picture…", "Görsel hazırlanıyor…", "Bild wird vorbereitet…", "Preparando imagen…", "Preparando imagem…"],
   previewAlt: ["Item picture of {item}", "{item} eşyasının görseli", "Gegenstandsbild von {item}", "Imagen del objeto {item}", "Imagem do item {item}"],

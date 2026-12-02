@@ -83,6 +83,18 @@ pub struct Picture {
 
 type Target = (i64, String, i64);
 
+pub(crate) fn valid_slot(source: &str, index: i64) -> bool {
+    if source == "drop" {
+        index > 0
+    } else {
+        index >= 0 && (matches!(source, "carried" | "stall") || containers::is_kind(source))
+    }
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64, character: i64, source: &str, index: i64) -> Result<serde_json::Value> {
+    Ok(json!(current(db, viewer, &(character, source.to_owned(), index))?))
+}
+
 fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     let (id, source, index) = target;
     let (character,owner,installation,account,server):(String,i64,i64,Option<i64>,String) = db.query_row(

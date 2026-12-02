@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, type ItemFacts } from "./lib/api";
 import { equipmentStatKeys, sameEquipmentStats } from "./lib/equipment-stats";
+import { useLiveView } from "./lib/live-views";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import type { CardItem, CardTarget } from "./item-card";
@@ -18,6 +19,7 @@ type Details = {
 
 function sameItem(expected: CardItem, current: CardItem) {
   return (Object.keys(expected) as (keyof CardItem)[]).every((key) => {
+    if (key === "name" && expected.name_known === false) return current.name_known === false;
     if (key === "facts") {
       return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) =>
         fact === "base_stats" ? sameEquipmentStats(expected.facts?.base_stats, current.facts?.base_stats)
@@ -49,13 +51,15 @@ export default function ItemPicture({
   const t = copyFor(itemPictureCopy, locale);
   const [theme, setTheme] = useState("dark");
   const [showName, setShowName] = useState(false);
-  const [status, setStatus] = useState<"pictureCopied" | "copyPictureUnavailable">();
+  const [copyResult, setCopyResult] = useState<{ blob: Blob; status: "pictureCopied" | "copyPictureUnavailable" }>();
   const path = `/api/characters/${target.character}/cards/${target.source}/${target.index}`;
+  const detailKey = ["item-card", path];
+  const live = useLiveView({ topic: "item_card", ...target }, detailKey, true);
   const details = useQuery({
-    queryKey: ["item-card", path],
-    queryFn: () => api<Details>(path),
+    queryKey: detailKey,
+    queryFn: ({ signal }) => api<Details>(path, { signal }),
     meta: { characterAccess: true },
-    staleTime: 0,
+    retry: false, gcTime: 0, refetchOnWindowFocus: !live, refetchInterval: live ? false : 2500,
   });
   const matches = !!details.data && sameItem(item, details.data.item);
   const query = new URLSearchParams({
@@ -67,7 +71,7 @@ export default function ItemPicture({
   const image = useQuery({
     queryKey: ["item-picture", path, query.toString()],
     meta: { characterAccess: true },
-    enabled: matches,
+    enabled: matches && !details.error,
     queryFn: async ({ signal }) => {
       const response = await fetch(path + "/picture?" + query, {
         credentials: "same-origin",
@@ -106,7 +110,7 @@ export default function ItemPicture({
           value={theme}
           onChange={(e) => {
             setTheme(e.target.value);
-            setStatus(undefined);
+            setCopyResult(undefined);
           }}
         >
           <option value="dark">{t("dark")}</option>
@@ -119,7 +123,7 @@ export default function ItemPicture({
           checked={showName}
           onChange={(e) => {
             setShowName(e.target.checked);
-            setStatus(undefined);
+            setCopyResult(undefined);
           }}
         />{" "}
         {t("includeName")}
@@ -154,9 +158,9 @@ export default function ItemPicture({
                   await navigator.clipboard.write([
                     new ClipboardItem({ "image/png": available.blob }),
                   ]);
-                  setStatus("pictureCopied");
+                  setCopyResult({ blob: available.blob, status: "pictureCopied" });
                 } catch {
-                  setStatus("copyPictureUnavailable");
+                  setCopyResult({ blob: available.blob, status: "copyPictureUnavailable" });
                 }
               }}
             >
@@ -167,7 +171,7 @@ export default function ItemPicture({
       ) : (
         <p role="status">{t("preparing")}</p>
       )}
-      {status && <p role="status">{t(status)}</p>}
+      {copyResult && copyResult.blob === available?.blob && <p role="status">{t(copyResult.status)}</p>}
       {details.data?.can_share && matches && !details.error && (
         <SharePicture
           key={details.data.fingerprint}

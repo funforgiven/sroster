@@ -35,6 +35,7 @@ The `training` summary is part of the same HTTP and WebSocket roster snapshot. I
 | `town_shops` | | `/api/characters/{id}/activity?town_shops_only=true` |
 | `quest_catalog` | | [Change marker for the live quest catalog and personal rules](#live-quest-catalog-updates) |
 | `containers` | `carried_and_worn` Boolean | `/api/characters/{id}/containers?carried_and_worn=...` |
+| `item_card` | `source` and `index` (native slot or drop event ID) | `/api/characters/{id}/cards/{source}/{index}` |
 | `overview` | `live` Boolean | `/api/characters/{id}/overview-metrics?live=...` |
 | `social` | | `/api/characters/{id}/social` |
 | `party_roster` | | `/api/characters/{id}/social?party_only=true` |
@@ -393,6 +394,8 @@ Model-backed slots and equipment drops can include optional `facts` with `level`
 | Accessories | `physical_absorption`, `magical_absorption` |
 
 `GET /api/characters/{id}/cards/{source}/{item}` returns a current source-backed `item`, the character display name, an owner-only `can_share` flag and an opaque `fingerprint`. Use a native slot for carried inventory, a private container or an open stall. For `drop`, use the history event ID. A current read grant permits picture downloads. Drop history and container access use their original account and installation constraints. Unknown base fields are null and absent model facts are omitted. A drop with no native label carries the fallback `name: "Unknown item"` and `name_known: false`, so clients can translate the fallback while preserving a real native name with those words.
+
+An open picture editor subscribes to `{"topic":"item_card","character":id,"source":source,"index":index}` on the private dashboard socket. The projection is identical to the card GET. Native slot changes, expiry of a fast inventory reading, stall stock, drop details and access changes recheck the current item. A removed slot or inaccessible character sends `data: null`. Reconnect supplies a fresh snapshot. The picture editor polls HTTP during fallback and only enables preview and sharing for details that match its visible item. The tooltip closes if a different model takes the slot. A new picture preview for updated details uses the current fingerprint and keeps the editor’s theme and name choice.
 
 A qualified [equipment slot](#blue-attributes-on-carried-and-stored-gear) or [equipment pickup](#equipment-drop-journal) can add `item.blue_options` to an item card. It is an observed instance count, including zero. `item.blue_attributes` lists the known `{id,label}` entries in packet order. The card and PNG show the available native lines and preserve the count when some lines are missing. Both participate in the item fingerprint and are frozen with an owner-issued picture.
 

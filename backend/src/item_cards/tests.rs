@@ -7,6 +7,111 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn open_item_picture_details_follow_live_slots_expiry_and_access() {
+    use crate::auth;
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::json;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn card_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, slot: i64) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(4), async {
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"], json!({"topic":"item_card","character":1,"source":"carried","index":slot}));
+                    return frame["data"].clone();
+                }
+            }
+            panic!("Item card subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let publisher = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&publisher);
+    let at = chrono::Utc::now().timestamp() - 8;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at-1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+    };
+    let login = "a".repeat(32);
+    let first = json!({"slot":13,"model":19,"name":"Native blade","quantity":1,"plus":2});
+    let second = json!({"slot":14,"model":20,"name":"Native shield","quantity":1,"plus":3});
+    send("/v1/report", json!({"server":"Legion","name":"Blade","at":at,"level":114,"version":1,
+        "game_account_id":17,"game_session":login,"inventory":[first,second]})).await;
+    let live = |sequence, items| json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "sequence":sequence,"carried":{"size":16,"items":items},"equipment":{"size":13,"items":[]}});
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let views = [13,14].map(|index| json!({"topic":"item_card","character":1,"source":"carried","index":index}));
+    socket.send(Message::Text(json!({"type":"subscribe","views":views}).to_string().into())).await.unwrap();
+    let path = "/api/characters/1/cards/carried/13";
+    let original = card_view(&mut socket, 13).await;
+    assert_eq!(original, read(path).await.1);
+    assert_eq!(original["can_share"], false);
+    assert_eq!(card_view(&mut socket, 14).await["item"]["model"], 20);
+
+    let mut moved = first.clone();
+    moved["plus"] = json!(7);
+    send("/v1/telemetry/inventory", live(1, json!([moved,second]))).await;
+    let current = card_view(&mut socket, 13).await;
+    assert_eq!(current, read(path).await.1);
+    assert_eq!(current["item"]["plus"], 7);
+    assert_ne!(current["fingerprint"], original["fingerprint"]);
+    let expired_picture = format!("{path}/picture?theme=dark&show_name=false&expected={}", original["fingerprint"].as_str().unwrap());
+    assert_eq!(read(&expired_picture).await.0, 409);
+
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7 WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(card_view(&mut socket, 13).await, original);
+    send("/v1/telemetry/inventory", live(2, json!([second]))).await;
+    assert!(card_view(&mut socket, 13).await.is_null());
+    assert_eq!(read(path).await.0, 404);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    // The access change may resend the already empty first target before the second is cleared.
+    let gone = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["type"] == "view" && frame["view"]["index"] == 14 { return frame["data"].clone(); }
+        }
+        panic!("Item card subscription closed");
+    }).await.unwrap();
+    assert!(gone.is_null());
+    assert_eq!(read("/api/characters/1/cards/carried/14").await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn native_item_art_is_scoped_and_only_published_with_the_asset_set_opt_in() {
     use crate::auth;
     use resvg::tiny_skia::{Color, Pixmap};
