@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 133;
+const SCHEMA_VERSION: i64 = 134;
 
 #[derive(Clone)]
 pub struct App {
@@ -107,6 +107,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
             DROP VIEW IF EXISTS inventory_display_containers;
             DROP VIEW IF EXISTS current_live_inventory;
             ALTER TABLE live_inventory_frames RENAME TO prior_live_inventory_frames;")?;
+    }
+    if tx.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='command_accounts'")?.exists([])?
+        && !tx.prepare("SELECT 1 FROM pragma_table_info('command_accounts') WHERE name='game_session'")?.exists([])?
+    {
+        tx.execute_batch("DROP TRIGGER IF EXISTS capture_command_account;
+            ALTER TABLE command_accounts ADD COLUMN game_session TEXT;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
     if !tx.prepare("SELECT 1 FROM pragma_table_info('social_frames') WHERE name='game_disconnected_at'")?.exists([])? {
@@ -491,6 +497,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_134_captures_new_queue_logins_without_rebinding_old_commands() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER capture_command_account;
+            ALTER TABLE command_accounts DROP COLUMN game_session;
+            CREATE TRIGGER capture_command_account AFTER INSERT ON gameplay_commands BEGIN
+                INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
+            END;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,1);
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(50,'old','original',1,1,1,'stop_bot','queued',1,61);
+            PRAGMA user_version=133;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let saved = |id: &str| db.query_row("SELECT g.rowid,g.status,a.account,a.game_session FROM gameplay_commands g
+            JOIN command_accounts a ON a.command=g.id WHERE g.id=?1", [id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<String>>(3)?))
+        }).unwrap();
+        assert_eq!(saved("old"), (50, "queued".into(), 1, None));
+        db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('new','current',1,1,1,'start_bot','queued',2,62);
+            UPDATE social_frames SET session='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE character=1;").unwrap();
+        assert_eq!(saved("new").3, Some("a".repeat(32)));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
     fn version_133_adds_pending_job_progress_without_rewriting_history() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
@@ -503,7 +540,7 @@ mod tests {
             INSERT INTO character_level_times VALUES(1,2);
             PRAGMA user_version=132;").unwrap();
         initialize(&mut db).unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 133);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
         assert_eq!(db.query_row("SELECT e.amount,t.elapsed FROM character_events e
             JOIN character_level_times t ON t.event=e.id WHERE e.id=1", [],
             |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?))).unwrap(), (8,2));

@@ -1285,11 +1285,16 @@ CREATE INDEX IF NOT EXISTS gold_town_estimates_by_time ON gold_town_estimates(at
 
 CREATE TABLE IF NOT EXISTS command_accounts (
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
-    account INTEGER REFERENCES sroster_gameaccount(id)
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    game_session TEXT
 );
 CREATE TRIGGER IF NOT EXISTS capture_command_account AFTER INSERT ON gameplay_commands
 BEGIN
-    INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
+    INSERT INTO command_accounts(command,account,game_session)
+    SELECT NEW.id,c.account_id,f.session FROM sroster_character c
+    LEFT JOIN social_frames f ON f.character=c.id AND f.installation=NEW.installation
+        AND f.account IS c.account_id AND f.game_disconnected_at IS NULL
+    WHERE c.id=NEW.target;
 END;
 
 CREATE TABLE IF NOT EXISTS dashboard_layouts (

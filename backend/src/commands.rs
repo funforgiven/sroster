@@ -300,8 +300,11 @@ fn check_game_session(db: &Connection, character: i64, installation: i64, sessio
 fn can_dispatch(db: &Connection, command: &str, actor: i64, character: i64, action: &str, parameters: &Value) -> Result<bool> {
     let access = command_access(action, parameters);
     let latest = db.query_row(
-        &format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2 AND {GAME_DISCONNECTED_AT} IS NULL
-          AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
+        &format!("SELECT c.latest FROM sroster_character c
+          JOIN command_accounts a ON a.command=?3 AND a.account IS c.account_id
+          LEFT JOIN social_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
+          WHERE {access} AND c.id=?2 AND f.game_disconnected_at IS NULL
+            AND (a.game_session IS NULL OR a.game_session=f.session)"),
         params![actor, character, command], |row| stored_json(row.get(0)?),
     ).optional()?;
     Ok(latest.is_some_and(|report| actions::enabled(action, parameters, &report))

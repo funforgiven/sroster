@@ -1002,9 +1002,12 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
     let old_login = "a".repeat(32);
     let new_login = "b".repeat(32);
     assert_eq!(service.clone().oneshot(poll_login(&new_login)).await.unwrap().status(), 409);
-    for session in [&old_login, &new_login] {
-        bind(1, session).await.unwrap();
-    }
+    bind(1, &old_login).await.unwrap();
+    let queued_key = uuid::Uuid::new_v4();
+    let queued_for_old_login = json_response(service.clone().oneshot(queue(queued_key)).await.unwrap()).await["id"]
+        .as_str().unwrap().to_owned();
+    assert_eq!(service.clone().oneshot(poll_login(&new_login)).await.unwrap().status(), 409);
+    bind(1, &new_login).await.unwrap();
     assert_eq!(service.clone().oneshot(poll_login("invalid")).await.unwrap().status(), 400);
     assert_eq!(service.clone().oneshot(poll_login(&old_login)).await.unwrap().status(), 409);
     let claim = json_response(service.clone().oneshot(poll_login(&new_login)).await.unwrap()).await;
@@ -1021,6 +1024,13 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
         .await["command"]
             .is_null()
     );
+    let retired = queued_for_old_login.clone();
+    let (status, login) = app.db(move |db| Ok(db.query_row(
+        "SELECT g.status,a.game_session FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id WHERE g.id=?1",
+        [retired], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?)).await.unwrap();
+    assert_eq!((status.as_str(), login.as_str()), ("cancelled", old_login.as_str()));
+    assert_eq!(json_response(service.clone().oneshot(queue(queued_key)).await.unwrap()).await["id"], queued_for_old_login);
     let ack = format!("/v1/commands/{}/ack", id.as_str().unwrap());
     assert_eq!(
         service

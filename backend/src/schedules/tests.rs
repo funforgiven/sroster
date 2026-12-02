@@ -219,10 +219,15 @@ async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
     assert_eq!(request("GET", list, &friend, Value::Null).await.1["characters"][0]["id"], 1);
     assert_eq!(request("PUT", &path, &friend, draft).await.0, 200);
     let now = chrono::Utc::now().timestamp();
+    let login = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     app.db(move |db| {
+        crate::social::bind_report(db, 1, 1, None, None, Some(login))?;
         db.execute("UPDATE schedules SET next_at=?1", [now])?;
         tick(db, now)?;
-        tick(db, now)
+        tick(db, now)?;
+        let captured: String = db.query_row("SELECT game_session FROM command_accounts", [], |row| row.get(0))?;
+        assert_eq!(captured, login);
+        Ok(())
     }).await.unwrap();
     let result = request("GET", &receipts, &friend, Value::Null).await.1;
     assert_eq!(result["commands"].as_array().unwrap().len(), 1);
