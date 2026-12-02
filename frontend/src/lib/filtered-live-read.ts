@@ -35,6 +35,11 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
       previous?.close();
     }
 
+    function scheduleReconnect() {
+      retry = setTimeout(connect, delay);
+      delay = Math.min(15_000, delay * 2);
+    }
+
     function connect() {
       if (socket || document.hidden) return;
       let current: WebSocket;
@@ -64,8 +69,7 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
           void client.resetQueries(key);
           return;
         }
-        retry = setTimeout(connect, delay);
-        delay = Math.min(15_000, delay * 2);
+        scheduleReconnect();
       };
     }
 
@@ -86,8 +90,14 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
     connect();
     const timer = heartbeat ? setInterval(() => {
       if (!socket) return;
-      if (Date.now() - lastSignal > 40_000) socket.close();
-      else if (socket.readyState === WebSocket.OPEN) socket.send('{"type":"heartbeat"}');
+      if (Date.now() - lastSignal > 40_000) {
+        disconnect();
+        setLive(null);
+        void client.invalidateQueries(key);
+        scheduleReconnect();
+      } else if (socket.readyState === WebSocket.OPEN) {
+        socket.send('{"type":"heartbeat"}');
+      }
     }, 15_000) : undefined;
     return () => {
       stopWatchingAccess?.();

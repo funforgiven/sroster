@@ -1095,7 +1095,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "weapon":{"name":"Invalid weapon"},"shield":"Native arrows"});
     assert_eq!(push(cleared_stats).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"],
-        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
+        json!({"hp":0,"botting":false,"botting_seconds":null,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
             "level":115,"xp":0,"max_xp":null,"job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,
             "shield":"Native arrows"}));
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
