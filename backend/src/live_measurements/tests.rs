@@ -182,6 +182,10 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
             observed_at: 26, received_at: 27, received,
             frame: serde_json::from_value(json!({"rows":[]})).unwrap(),
         })),
+        town_shops: Some(Arc::new(LeasedObservation {
+            observed_at: 26, received_at: 27, received,
+            frame: serde_json::from_value(json!({"rows":{"shops":[],"limited":false}})).unwrap(),
+        })),
         players: Some(Arc::new(LeasedObservation {
             observed_at: 26, received_at: 27, received,
             frame: serde_json::from_value(json!({"players":{"source":"nearby","rows":[]}})).unwrap(),
@@ -209,6 +213,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(latest[&1].guild.is_none());
         assert!(latest[&1].academy.is_none());
         assert!(latest[&1].quests.is_none());
+        assert!(latest[&1].town_shops.is_none());
         assert!(latest[&1].players.is_none());
         assert!(latest[&1].observed_at.is_none());
     }
@@ -721,6 +726,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         guild: None,
         academy: None,
         quests: None,
+        town_shops: None,
         players: None,
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     };

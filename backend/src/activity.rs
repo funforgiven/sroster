@@ -10,7 +10,7 @@ use crate::{
     auth,
     commands::mastery::AutoMastery,
     db::{ApiError, App, Result},
-    live_measurements::Measurements,
+    live_measurements::{MAX_AGE, Measurements, TownShopsReading},
     roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::label,
 };
@@ -92,14 +92,14 @@ struct Observation {
     town_shops: Option<TownShops>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct TownShops {
+pub(crate) struct TownShops {
     shops: Vec<NpcShop>,
     limited: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NpcShop {
     model: NonZeroU32,
@@ -107,13 +107,25 @@ struct NpcShop {
     items: Vec<NpcGood>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NpcGood {
     page: u16,
     slot: u16,
     model: NonZeroU32,
     name: String,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TownShopsFrame {
+    pub(crate) rows: Option<TownShops>,
+}
+
+impl TownShopsFrame {
+    pub(crate) fn valid(&self, has_position: bool) -> bool {
+        self.rows.as_ref().is_none_or(|rows| has_position && rows.valid())
+    }
 }
 
 impl TownShops {
@@ -387,6 +399,8 @@ pub struct Selection {
     quests_only: bool,
     #[serde(default)]
     mastery_only: bool,
+    #[serde(default)]
+    town_shops_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -395,17 +409,19 @@ pub(crate) enum Focus {
     Pets,
     Quests,
     Mastery,
+    TownShops,
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
     Query(selection): Query<Selection>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let focus = match (selection.pets_only, selection.quests_only, selection.mastery_only) {
-        (true, false, false) => Focus::Pets,
-        (false, true, false) => Focus::Quests,
-        (false, false, true) => Focus::Mastery,
-        (false, false, false) => Focus::All,
+    let focus = match (selection.pets_only, selection.quests_only, selection.mastery_only, selection.town_shops_only) {
+        (true, false, false, false) => Focus::Pets,
+        (false, true, false, false) => Focus::Quests,
+        (false, false, true, false) => Focus::Mastery,
+        (false, false, false, true) => Focus::TownShops,
+        (false, false, false, false) => Focus::All,
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Choose one character activity view.")),
     };
     let measurements = app.live_measurements.clone();
@@ -419,18 +435,23 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
     let pets_only = matches!(focus, Focus::Pets);
     let quests_only = matches!(focus, Focus::Quests);
     let mastery_only = matches!(focus, Focus::Mastery);
-    let (mut at, mut fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
-        &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-            AND (NOT ?5 OR ({GAME_DISCONNECTED_AT} IS NULL AND EXISTS (
-                SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL))),0),
+    let town_shops_only = matches!(focus, Focus::TownShops);
+    let (mut at, received_at, raw, live_shops, publisher_connected): (Option<i64>, Option<i64>, Option<String>, bool, bool) = db.query_row(
+        &format!("SELECT f.at,unixepoch(c.received_at),
             CASE WHEN ?3 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',json_extract(f.observations,'$.pets'))
                  WHEN ?4 AND f.at IS NOT NULL THEN json_object('quests',json_extract(f.observations,'$.quests'),'pets',NULL)
                  WHEN ?5 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'mastery',json_extract(f.observations,'$.mastery'))
-                ELSE f.observations END
+                 WHEN ?6 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'town_shops',json_extract(f.observations,'$.town_shops'))
+                ELSE f.observations END, coalesce(c.latest->>'town_shops_live'=1,0),
+                {GAME_DISCONNECTED_AT} IS NULL AND i.id IS NOT NULL
          FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
-         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only, mastery_only],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+         LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only, mastery_only, town_shops_only],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     )?;
+    let report_age = received_at.map(|at| chrono::Utc::now().timestamp().saturating_sub(at));
+    let report_fresh = at.is_some() && report_age.is_some_and(|age| age <= ONLINE_SECONDS);
+    let mut fresh = report_fresh && (!(mastery_only || town_shops_only) || publisher_connected);
     let mut observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
     let mut pets_live = false;
@@ -451,12 +472,42 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
             fresh = true;
         }
     }
+    let mut town_shops_live = false;
+    if town_shops_only || (live_shops && matches!(focus, Focus::All)) {
+        let reading = if live_shops { measurements.town_shops(db, id)? } else { TownShopsReading::Pending };
+        let use_full_report = report_fresh && publisher_connected
+            && (!live_shops || report_age.is_some_and(|age| age <= MAX_AGE.as_secs() as i64));
+        match reading {
+            TownShopsReading::Observed { at: observed_at, stock } => {
+                observations.get_or_insert_with(Observation::default).town_shops = stock;
+                town_shops_live = true;
+                if town_shops_only {
+                    at = Some(observed_at);
+                    fresh = true;
+                }
+            }
+            TownShopsReading::Pending if use_full_report => {}
+            _ => {
+                if let Some(observations) = observations.as_mut() {
+                    observations.town_shops = None;
+                }
+                if town_shops_only {
+                    at = None;
+                    fresh = false;
+                    observations = None;
+                }
+            }
+        }
+    }
     let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
     if pets_live {
         data["pets_live"] = json!(true);
     }
     if quests_live {
         data["quests_live"] = json!(true);
+    }
+    if town_shops_live {
+        data["town_shops_live"] = json!(true);
     }
     Ok(data)
 }

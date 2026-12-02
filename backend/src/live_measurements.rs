@@ -1,5 +1,5 @@
 use crate::{
-    activity::{PetFrame, QuestFrame},
+    activity::{PetFrame, QuestFrame, TownShops, TownShopsFrame},
     alerts::{no_progress, presence},
     auth,
     db::{ApiError, App, Result},
@@ -29,7 +29,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-const MAX_AGE: Duration = Duration::from_secs(6);
+pub(crate) const MAX_AGE: Duration = Duration::from_secs(6);
 const PARTY_LIMIT: usize = 16;
 const NEARBY_MARKER_LIMIT: usize = 128;
 // An accepted report timestamp can be ahead of the receiver's clock on upload.
@@ -60,6 +60,7 @@ pub struct Upload {
     guild: Option<GuildFrame>,
     academy: Option<AcademyFrame>,
     quests: Option<QuestFrame>,
+    town_shops: Option<TownShopsFrame>,
     players: Option<PlayersFrame>,
     #[serde(default)]
     values: Map<String, Value>,
@@ -169,6 +170,7 @@ struct Sample {
     guild: Option<Arc<LeasedObservation<GuildFrame>>>,
     academy: Option<Arc<LeasedObservation<AcademyFrame>>>,
     quests: Option<Arc<LeasedObservation<QuestFrame>>>,
+    town_shops: Option<Arc<LeasedObservation<TownShopsFrame>>>,
     players: Option<Arc<LeasedObservation<PlayersFrame>>>,
     values: Map<String, Value>,
 }
@@ -207,6 +209,7 @@ impl Sample {
         self.guild = self.guild.take().filter(|guild| guild.live());
         self.academy = self.academy.take().filter(|academy| academy.live());
         self.quests = self.quests.take().filter(|quests| quests.live());
+        self.town_shops = self.town_shops.take().filter(|shops| shops.live());
         self.players = self.players.take().filter(|players| players.live());
         let age = self.received.elapsed();
         if age >= MAX_AGE {
@@ -263,6 +266,7 @@ struct Changes {
     guild: bool,
     academy: bool,
     quests: bool,
+    town_shops: bool,
     players: bool,
     overlay_panels: bool,
     reminders: bool,
@@ -289,6 +293,12 @@ pub(crate) struct CurrentValues {
     pub(crate) expires: Instant,
 }
 
+pub(crate) enum TownShopsReading {
+    Pending,
+    Missing,
+    Observed { at: i64, stock: Option<TownShops> },
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Scope {
     server: Option<String>,
@@ -297,7 +307,7 @@ pub struct Scope {
 
 impl Measurements {
     // The caller has already authorized the character in this database snapshot.
-    fn current<T>(&self, db: &Connection, id: i64, select: impl FnOnce(&Sample) -> Option<T>) -> Result<Option<T>> {
+    fn bound_sample<T>(&self, db: &Connection, id: i64, select: impl FnOnce(&Sample) -> Option<T>) -> Result<Option<T>> {
         let reporter = db.query_row(&format!(
             "SELECT c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
@@ -310,7 +320,13 @@ impl Measurements {
         }, row.get::<_, i64>(4)?))).optional()?;
         let Some((reporter, at)) = reporter else { return Ok(None) };
         let latest = self.latest.lock().unwrap();
-        Ok(latest.get(&id).filter(|sample| sample.current(&reporter, at)).and_then(select))
+        Ok(latest.get(&id).filter(|sample| sample.reporter == reporter && sample.at == at).and_then(select))
+    }
+
+    fn current<T>(&self, db: &Connection, id: i64, select: impl FnOnce(&Sample) -> Option<T>) -> Result<Option<T>> {
+        self.bound_sample(db, id, |sample| {
+            if sample.received.elapsed() < MAX_AGE { select(sample) } else { None }
+        })
     }
 
     pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
@@ -378,6 +394,17 @@ impl Measurements {
         })
     }
 
+    pub(crate) fn town_shops(&self, db: &Connection, id: i64) -> Result<TownShopsReading> {
+        // Once the report has newer telemetry, an expired or cleared reading
+        // must not fall back to the full report's earlier location.
+        Ok(self.bound_sample(db, id, |sample| {
+            Some(match sample.town_shops.as_deref().and_then(LeasedObservation::snapshot) {
+                Some((at, _, frame)) => TownShopsReading::Observed { at, stock: frame.rows },
+                None => TownShopsReading::Missing,
+            })
+        })?.unwrap_or(TownShopsReading::Pending))
+    }
+
     pub(crate) fn current_players(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, PlayersFrame)>> {
         self.current(db, id, |sample| sample.players.as_deref()?.snapshot())
     }
@@ -406,6 +433,11 @@ impl Measurements {
         let quests_changed = LeasedObservation::update(&mut sample.quests, previous.and_then(|previous| previous.quests.as_ref()));
         let previous_players = previous.and_then(|previous| previous.players.as_ref());
         let same_teleport = previous.is_some_and(|previous| previous.teleport == sample.teleport);
+        let previous_shops = previous.and_then(|previous| previous.town_shops.as_ref());
+        let same_shop_scope = same_teleport && previous.and_then(|previous| previous.point).map(|point| point.region)
+            == sample.point.map(|point| point.region);
+        let town_shops_changed = LeasedObservation::update(&mut sample.town_shops, previous_shops.filter(|_| same_shop_scope))
+            || (previous_shops.is_some() && !same_shop_scope);
         let players_changed = LeasedObservation::update(&mut sample.players, previous_players.filter(|_| same_teleport))
             || (previous_players.is_some() && !same_teleport);
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
@@ -437,7 +469,8 @@ impl Measurements {
         }
         Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels,
+            guild: guild_changed, academy: academy_changed, quests: quests_changed, town_shops: town_shops_changed,
+            players: players_changed, overlay_panels,
             reminders: deliveries.reminders, observed_stop: deliveries.observed_stop, job_history: deliveries.job_history })
     }
 
@@ -553,8 +586,9 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
          AND f.game_disconnected_at IS NULL
-         AND (?5 IS NULL OR c.latest->>'game_locale'=?5)",
-        params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
+         AND (?5 IS NULL OR c.latest->>'game_locale'=?5)
+         AND (NOT ?6 OR c.latest->>'town_shops_live'=1)",
+        params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members), upload.town_shops.is_some()],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?, row.get::<_, bool>(3)?)),
     ).optional()?;
     let Some((guild, received_at, botting, tracks_job)) = observation else {
@@ -578,7 +612,7 @@ pub async fn ingest(
         || (point.is_none() && values.is_empty() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
-            && upload.players.is_none())
+            && upload.players.is_none() && upload.town_shops.is_none())
         || point.is_some_and(|point| !point.valid())
         || upload.map_observer.is_some_and(|observer| !observer.valid()
             || point.is_none_or(|point| point.region != observer.region)
@@ -592,6 +626,7 @@ pub async fn ingest(
         || upload.guild.as_ref().is_some_and(|guild| !guild.valid(&upload.target.name))
         || upload.academy.as_ref().is_some_and(|academy| !academy.valid(&upload.target.name))
         || upload.quests.as_ref().is_some_and(|quests| !quests.valid())
+        || upload.town_shops.as_ref().is_some_and(|shops| !shops.valid(point.is_some()))
         || upload.players.as_ref().is_some_and(|players| !players.valid(&upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
@@ -639,6 +674,14 @@ pub async fn ingest(
         let quests = upload.quests.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
+        let shops_at = upload.observed_at.filter(|at| {
+            (0..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
+                && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
+                && at.abs_diff(publisher_now) <= MAX_AGE.as_secs()
+        });
+        let town_shops = upload.town_shops.zip(shops_at).map(|(frame, observed_at)| Arc::new(LeasedObservation {
+            observed_at, received_at, received, frame,
+        }));
         let players = upload.players.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
@@ -649,7 +692,7 @@ pub async fn ingest(
             received, received_at, point, map_observer: upload.map_observer,
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
-            guild, academy, quests, players, values,
+            guild, academy, quests, town_shops, players, values,
         }, |sample, previous| {
             let fresh = received.elapsed() < MAX_AGE;
             let mut previous_botting = match previous {
@@ -721,6 +764,9 @@ pub async fn ingest(
     }
     if changes.quests {
         let _ = app.view_changes.send(crate::live::Change::ActiveQuests(id));
+    }
+    if changes.town_shops {
+        let _ = app.view_changes.send(crate::live::Change::TownShops(id));
     }
     if changes.players {
         let _ = app.view_changes.send(crate::live::Change::NearbyPlayers(id));

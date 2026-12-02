@@ -113,6 +113,109 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
 }
 
 #[tokio::test]
+async fn town_shops_follow_live_region_teleport_and_access() {
+    let (_tmp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let publish = async |path: &str, value: Value| service.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = service.clone().oneshot(Request::get("/api/characters/1/activity?town_shops_only=true")
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let stock = json!({"limited":false,"shops":[{"model":13,"name":"Herbalist","items":[
+        {"page":0,"slot":2,"model":132,"name":"Potion"},{"page":1,"slot":3,"model":132,"name":"Potion"}
+    ]}]});
+    let report = |time, live| json!({"version":1,"at":time,"level":114,"server":"Legion","name":"Blade",
+        "game_account_id":17,"game_session":session,"town_shops_live":live,
+        "activity":{"quests":[],"pets":[],"town_shops":stock}});
+    let sample = |report_at, sequence, teleport, region, shops: Option<Value>| {
+        let mut value = json!({"server":"Legion","name":"Blade","at":report_at,"game_session":session,
+            "sequence":sequence,"teleport":teleport,"observed_at":chrono::Utc::now().timestamp(),
+            "position":{"region":region,"x":20,"y":30,"z":0}});
+        if let Some(shops) = shops { value["town_shops"] = json!({"rows":shops}); }
+        value
+    };
+    assert_eq!(publish("/v1/report", report(at, false)).await.status(), 204);
+    assert_eq!(read().await.1["observations"]["town_shops"], stock);
+    let live_path = "/v1/telemetry/live";
+    assert_eq!(publish(live_path, sample(at, 1, 0, 12, Some(stock.clone()))).await.status(), 409);
+    let accepted = publish("/v1/report", report(at + 1, true)).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-town-shops"], "1");
+    let bootstrap = read().await.1;
+    assert_eq!(bootstrap["observations"]["town_shops"], stock);
+    assert!(bootstrap.get("town_shops_live").is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let view = json!({"topic":"town_shops","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let next = async |socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>| {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"] == view { return frame["data"].clone(); }
+            }
+            panic!("Town shop subscription closed");
+        }).await.unwrap()
+    };
+    assert_eq!(next(&mut socket).await, bootstrap);
+    assert_eq!(publish(live_path, sample(at + 1, 2, 0, 12, Some(stock.clone()))).await.status(), 204);
+    let live = next(&mut socket).await;
+    assert_eq!(live, read().await.1);
+    assert_eq!(live["observations"]["town_shops"], stock);
+    assert!(live["observations"]["pets"].is_null());
+    assert_eq!(live["town_shops_live"], true);
+
+    assert_eq!(publish(live_path, sample(at + 1, 3, 0, 12, None)).await.status(), 204);
+    assert_eq!(read().await.1, live);
+    assert_eq!(publish(live_path, sample(at + 1, 4, 1, 12, None)).await.status(), 204);
+    assert!(next(&mut socket).await["observations"].is_null());
+    assert_eq!(publish(live_path, sample(at + 1, 3, 0, 12, Some(stock.clone()))).await.status(), 204);
+    assert!(read().await.1["observations"].is_null());
+
+    let empty = json!({"shops":[],"limited":false});
+    assert_eq!(publish(live_path, sample(at + 1, 5, 1, 13, Some(empty.clone()))).await.status(), 204);
+    assert_eq!(next(&mut socket).await["observations"]["town_shops"], empty);
+    assert_eq!(publish(live_path, sample(at + 1, 6, 1, 13, Some(Value::Null))).await.status(), 204);
+    let unavailable = next(&mut socket).await;
+    assert!(unavailable["observations"].get("town_shops").is_none());
+    assert_eq!(unavailable["town_shops_live"], true);
+
+    assert_eq!(publish(live_path, sample(at + 1, 7, 1, 13, Some(stock))).await.status(), 204);
+    assert_eq!(next(&mut socket).await["town_shops_live"], true);
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+1,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+2,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await.status(), 204);
+    assert!(next(&mut socket).await["observations"].is_null());
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next(&mut socket).await.is_null());
+    assert_eq!(read().await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn mastery_view_streams_changed_native_choices_and_staleness() {
     let (_tmp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

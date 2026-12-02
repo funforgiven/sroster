@@ -3780,6 +3780,9 @@ def nearby_npc_distances(npcs, me):
     return sorted(candidates)
 
 
+NPC_GOODS_UNAVAILABLE = object()
+
+
 def cached_npc_goods():
     native = getattr(phBot, "get_npc_goods", None)
     if not callable(native):
@@ -3791,7 +3794,7 @@ def cached_npc_goods():
             try:
                 cache[model] = native(model)
             except Exception:
-                cache[model] = None
+                cache[model] = NPC_GOODS_UNAVAILABLE
         return cache[model]
 
     return read
@@ -3845,9 +3848,14 @@ def town_shops(npcs, me, goods):
             merchants.setdefault(model, name)
     limited = len(merchants) > 8
     shops, remaining = [], 96
+    lookup_failed = False
     for model, name in list(merchants.items())[:8]:
+        pages = goods(model)
+        if pages is NPC_GOODS_UNAVAILABLE:
+            lookup_failed = True
+            continue
         stock = []
-        for item in shop_items(goods(model)):
+        for item in shop_items(pages):
             if remaining == 0:
                 limited = True
                 break
@@ -3855,8 +3863,27 @@ def town_shops(npcs, me, goods):
             remaining -= 1
         if stock:
             shops.append({"model": model, "name": name, "items": stock})
-    return {"shops": shops, "limited": limited}
-    return None
+    if not shops and lookup_failed:
+        return None
+    return {"shops": shops, "limited": limited or lookup_failed}
+
+
+def fit_live_town_shops(core, frame, limit):
+    if frame["rows"] is None:
+        return frame
+    shops = []
+    bounded = {"rows": {"shops": shops, "limited": True}}
+    for shop in frame["rows"]["shops"]:
+        items = []
+        shops.append(dict(shop, items=items))
+        for item in shop["items"]:
+            items.append(item)
+            if len(payload_bytes(dict(core, town_shops=bounded))) > limit:
+                items.pop()
+                if not items:
+                    shops.pop()
+                return bounded
+    return bounded
 
 
 UNREAD_AREA = object()
@@ -4283,8 +4310,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts",
-                                defaults=(False, False, False, False, False, False, False))
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops",
+                                defaults=(False, False, False, False, False, False, False, False))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4304,14 +4331,18 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        optional_fields = ("nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
+        optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
         for field in optional_fields:
             if field in data:
-                candidate = payload_bytes({**core, field: data[field]})
+                value = data[field]
+                candidate = payload_bytes({**core, field: value})
+                if field == "town_shops" and len(candidate) > 32 * 1024:
+                    value = fit_live_town_shops(core, value, 32 * 1024)
+                    candidate = payload_bytes(dict(core, town_shops=value))
                 if len(candidate) <= 32 * 1024:
-                    core[field] = data[field]
+                    core[field] = value
                     body = candidate
         if "map_observer" in core and not core.keys() & {"party", "nearby", "nearby_objects"}:
             del core["map_observer"]
@@ -4436,7 +4467,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Players") == "1",
                                           response.getheader("X-Sroster-Party-Regions") == "1",
                                           response.getheader("X-Sroster-Live-Level-Ups") == "1",
-                                          response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1")
+                                          response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
+                                          response.getheader("X-Sroster-Live-Town-Shops") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9376,6 +9408,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     asset_source = native_assets.source(data["server"], asset_discovery)
     if asset_source is not None:
         data["native_asset_build"] = asset_source[0]["build"]
+    if (reports_character(config, data, "live_measurement_characters")
+            and all(callable(getattr(phBot, name, None)) for name in ("get_npcs", "get_npc_goods"))):
+        data["town_shops_live"] = True
     capabilities = send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -9391,6 +9426,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.guild_name = social_label(data.get("guild"))
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
     live_measurements.quests_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.quests else None
+    live_measurements.town_shops_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                          and capabilities.town_shops and data.get("town_shops_live") is True else None)
     live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
     party_regions = isinstance(capabilities, ReportCapabilities) and capabilities.party_regions
     live_measurements.party_region_frame = confirmed if party_regions else None
@@ -9866,6 +9903,10 @@ class LiveMeasurementPublisher:
         self.quests = None
         self.sent_quests = None
         self.next_quests_refresh = 0
+        self.town_shops_frame = None
+        self.town_shops = None
+        self.sent_town_shops = None
+        self.next_town_shops_refresh = 0
         self.players_frame = None
         self.players = None
         self.sent_players = None
@@ -9934,6 +9975,9 @@ class LiveMeasurementPublisher:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
+            if self.town_shops_frame == confirmed:
+                shops = town_shops(npcs, observer, cached_npc_goods()) if position is not None else None
+                self.town_shops = {"rows": shops}
             party_session = (scope, game_epoch) if self.party_region_frame == confirmed and native_pick_locale(me) == VSRO else None
             rows = party_roster(party, observer, party_session)
             # An incomplete list cannot confirm that a previously shown member left.
@@ -9994,7 +10038,8 @@ class LiveMeasurementPublisher:
             values["zone"] = self.zone
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
-        if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
+        if (position is None and not values and self.party is None and self.party_members is None
+                and self.nearby is None and self.town_shops_frame != confirmed):
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
                     self.party, self.party_members, self.nearby, self.nearby_objects, self.map_observer, self.pets, self.taxi)
@@ -10007,10 +10052,14 @@ class LiveMeasurementPublisher:
         quest_identity = confirmed, session, self.quests
         send_quests = (self.quests_frame == confirmed and self.quests is not None
                        and (self.sent_quests != quest_identity or now >= self.next_quests_refresh))
+        town_shops_identity = confirmed, session, gold_location_epoch, region, self.town_shops
+        send_town_shops = (self.town_shops_frame == confirmed and self.town_shops is not None
+                           and (self.sent_town_shops != town_shops_identity or now >= self.next_town_shops_refresh))
         player_identity = confirmed, session, gold_location_epoch, self.players
         send_players = (self.players_frame == confirmed
                         and (self.sent_players != player_identity or now >= self.next_players_refresh))
-        if not (send_guild or send_academy or send_quests or send_players) and identity == self.last and now < self.next_refresh:
+        if (not (send_guild or send_academy or send_quests or send_town_shops or send_players)
+                and identity == self.last and now < self.next_refresh):
             return
         self.last = identity
         self.next_refresh = now + 3
@@ -10030,6 +10079,10 @@ class LiveMeasurementPublisher:
             self.sent_quests = quest_identity
             self.next_quests_refresh = now + 3
             body["quests"] = self.quests
+        if send_town_shops:
+            self.sent_town_shops = town_shops_identity
+            self.next_town_shops_refresh = now + 3
+            body["town_shops"] = self.town_shops
         if send_players:
             self.sent_players = player_identity
             self.next_players_refresh = now + 3
@@ -10066,6 +10119,8 @@ class LiveMeasurementPublisher:
             self.sent_academy = None
         if "quests" in body:
             self.sent_quests = None
+        if "town_shops" in body:
+            self.sent_town_shops = None
 
     def publish_inventory(self, config, confirmed, session, now):
         if (self.inventory is None or now < self.inventory_retry

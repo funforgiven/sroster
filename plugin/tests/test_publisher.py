@@ -62,13 +62,14 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
+            "X-Sroster-Live-Town-Shops": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
-                                                                    party_regions=True, level_ups=True, alchemy_attempts=True))
+                                                                    party_regions=True, level_ups=True, alchemy_attempts=True, town_shops=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -826,6 +827,50 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+
+    def test_live_town_shops_sends_merchant_changes_and_distinguishes_unavailable(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        merchant = {9: {"model": 20, "name": "Herbalist", "region": 12, "x": 21, "y": 29}}
+        stock = {0: {2: {"model": 132, "name": "Potion"}}, 1: {3: {"model": 132, "name": "Potion"}}}
+        with patch.object(plugin, "native_position", return_value=(12, 20, 30, 0)) as position, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value=merchant) as npcs, \
+             patch.object(plugin.phBot, "get_npc_goods", create=True, return_value=stock) as goods, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertNotIn("town_shops", thread.call_args.kwargs["args"][1])
+            goods.assert_not_called()
+            publisher.town_shops_frame = confirmed
+            publisher.tick(self.config, 2)
+            shops = thread.call_args.kwargs["args"][1]["town_shops"]["rows"]["shops"]
+            self.assertEqual(shops[0]["items"], [{"page": 0, "slot": 2, "model": 132, "name": "Potion"},
+                                                {"page": 1, "slot": 3, "model": 132, "name": "Potion"}])
+            position.return_value = (13, 20, 30, 0)
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": {"shops": [], "limited": False}})
+            npcs.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": None})
+            position.return_value = (12, 20, 30, 0)
+            npcs.return_value = merchant
+            goods.side_effect = ValueError("Reader unavailable")
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": None})
+
+    def test_live_town_shop_clipping_keeps_a_valid_ordered_prefix(self):
+        items = [{"page": 0, "slot": slot, "model": 132, "name": "Potion"} for slot in (2, 3, 4)]
+        shop = {"model": 9, "name": "Herbalist", "items": items}
+        core = {"sequence": 3}
+        full = {"rows": {"shops": [shop], "limited": False}}
+        prefix = {"rows": {"shops": [dict(shop, items=items[:2])], "limited": True}}
+        budget = len(self.plugin.payload_bytes(dict(core, town_shops=prefix)))
+        self.assertEqual(self.plugin.fit_live_town_shops(core, full, budget), prefix)
+        self.assertEqual(len(full["rows"]["shops"][0]["items"]), 3)
 
     def test_live_players_sends_native_gear_changes_with_current_report_scope(self):
         plugin = self.plugin

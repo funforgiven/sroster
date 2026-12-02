@@ -54,7 +54,7 @@ export type Mastery = {
   edit_revision: string | null;
 };
 
-const activityTopics = { pets: "pets", quests: "active_quests", mastery: "masteries" } as const;
+const activityTopics = { pets: "pets", quests: "active_quests", mastery: "masteries", town_shops: "town_shops" } as const;
 
 export function useActivity(id: string, focus?: keyof typeof activityTopics) {
   const key = focus ? ["character-activity", id, focus] : ["character-activity", id];

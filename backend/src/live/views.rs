@@ -16,7 +16,7 @@ pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "history_marks", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
-    "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "nearby_players",
+    "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
@@ -49,6 +49,9 @@ pub(super) enum View {
         character: i64,
     },
     Masteries {
+        character: i64,
+    },
+    TownShops {
         character: i64,
     },
     PartyRoster {
@@ -163,6 +166,7 @@ pub(crate) enum Change {
     Containers(i64),
     Pets(i64),
     ActiveQuests(i64),
+    TownShops(i64),
     QuestCatalog(i64),
     PartyRoster(i64),
     Taxi(i64),
@@ -231,6 +235,7 @@ impl View {
             | Self::ActiveQuests { character }
             | Self::QuestCatalog { character }
             | Self::Masteries { character }
+            | Self::TownShops { character }
             | Self::PartyRoster { character }
             | Self::Taxi { character }
             | Self::GuildRoster { character }
@@ -286,6 +291,7 @@ impl View {
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Pets { character }, Change::Pets(id))
             | (Self::ActiveQuests { character }, Change::ActiveQuests(id))
+            | (Self::TownShops { character }, Change::TownShops(id))
             | (Self::QuestCatalog { character }, Change::QuestCatalog(id))
             | (Self::PartyRoster { character }, Change::PartyRoster(id) | Change::Social(id))
             | (Self::Taxi { character }, Change::Taxi(id) | Change::Social(id))
@@ -343,6 +349,9 @@ impl View {
         }
         if matches!(self, Self::ActiveQuests { .. }) {
             return previous.is_some_and(|data| data["quests_live"] == true);
+        }
+        if matches!(self, Self::TownShops { .. }) {
+            return previous.is_some_and(|data| data["fresh"] == true);
         }
         if matches!(self, Self::PartyRoster { .. }) {
             return previous.is_some_and(|data| data["party_live"] == true);
@@ -413,6 +422,7 @@ impl View {
             Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::QuestCatalog { character } => crate::quest_catalog::marker(db, viewer, character),
             Self::Masteries { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Mastery),
+            Self::TownShops { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::TownShops),
             Self::PartyRoster { character } => social::party_snapshot(db, live_data, viewer, character),
             Self::Taxi { character } => social::taxi_snapshot(db, live_data, viewer, character),
             Self::GuildRoster { character } => social::guild_snapshot(db, live_data, viewer, character),
@@ -471,6 +481,9 @@ impl View {
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
         if matches!(self, Self::Masteries { .. }) {
             return ["fresh", "observations"].into_iter().all(|key| prior.get(key) == next.get(key));
+        }
+        if matches!(self, Self::TownShops { .. }) {
+            return ["fresh", "observations", "town_shops_live"].into_iter().all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::ProfileSettings { .. })
             && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
