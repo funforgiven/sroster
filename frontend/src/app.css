@@ -2635,8 +2635,11 @@ body:has(.stream-page) {
 }
 .sro-bag-frame {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: .7rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .sro-bag-pages {
   margin: 0;
@@ -2648,6 +2651,7 @@ body:has(.stream-page) {
   border: 1px solid var(--line);
   border-radius: .65rem;
   background: color-mix(in srgb, var(--muted) 72%, var(--panel));
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
 }

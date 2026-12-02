@@ -30,6 +30,9 @@ export const equipmentSlotCopy = {
   equippedGear: ["Equipped gear", "Takılı ekipman", "Angelegte Ausrüstung", "Equipo puesto", "Equipamento equipado"],
   empty: ["Empty slot", "Boş yuva", "Leerer Platz", "Espacio vacío", "Espaço vazio"],
   emptySlot: ["{slot}: empty", "{slot}: boş", "{slot}: leer", "{slot}: vacío", "{slot}: vazio"],
+  filledSlot: ["{slot}: {item}", "{slot}: {item}", "{slot}: {item}", "{slot}: {item}", "{slot}: {item}"],
+  slotEnhancement: ["Enhancement {value}", "Güçlendirme {value}", "Verstärkung {value}", "Mejora {value}", "Melhoria {value}"],
+  slotQuantity: ["Quantity {value}", "Miktar {value}", "Menge {value}", "Cantidad {value}", "Quantidade {value}"],
   containerPages: ["Container pages", "Envanter sayfaları", "Behälterseiten", "Páginas del contenedor", "Páginas do recipiente"],
   page: ["Page {number}", "Sayfa {number}", "Seite {number}", "Página {number}", "Página {number}"],
   slot: ["Slot {number}", "Yuva {number}", "Platz {number}", "Espacio {number}", "Espaço {number}"],
@@ -39,6 +42,22 @@ export const equipmentSlotCopy = {
 
 export function equipmentHandValue(value: string | null | undefined, locale: Locale): string {
   return value === null ? copyFor(equipmentSlotCopy, locale)("empty") : value ?? "—";
+}
+
+export function equipmentSlotItemLabel(
+  slot: string,
+  item: { name: string; plus?: number | null; quantity?: number | null },
+  locale: Locale,
+): string {
+  const t = copyFor(equipmentSlotCopy, locale);
+  const parts = [t("filledSlot", { slot, item: item.name })];
+  if (item.plus != null && item.plus > 0) {
+    parts.push(t("slotEnhancement", { value: item.plus.toLocaleString(locale, { signDisplay: "always" }) }));
+  }
+  if (item.quantity != null) {
+    parts.push(t("slotQuantity", { value: item.quantity.toLocaleString(locale) }));
+  }
+  return parts.join(". ");
 }
 
 export const equipmentTopSlots = [

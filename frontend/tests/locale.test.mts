@@ -24,7 +24,7 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inventory-copy.ts";
-import { equipmentHandValue, equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
+import { equipmentHandValue, equipmentSlotCopy, equipmentSlotItemLabel } from "../src/lib/equipment-slot-copy.ts";
 import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
 import { admissionCopy, installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
@@ -487,6 +487,24 @@ test("inventory and item search localize containers, results, accessibility and 
   }), "1.028 Gegenstände an 1 Fundstelle");
   assert.equal(copyFor(equipmentSlotCopy, "es")("emptySlot", { slot: "Espacio 0" }), "Espacio 0: vacío");
   assert.equal(copyFor(inventorySortCopy, "tr")("failed"), "phBot düzenlemeyi reddetti.");
+});
+
+test("filled inventory slots announce localized quantities and enhancement with the native name", () => {
+  const name = "龍の弓 $& {slot}";
+  const expected: Record<Locale, string> = {
+    en: `Slot 13: ${name}. Enhancement +9. Quantity 12,345`,
+    tr: `Yuva 13: ${name}. Güçlendirme +9. Miktar 12.345`,
+    de: `Platz 13: ${name}. Verstärkung +9. Menge 12.345`,
+    es: `Espacio 13: ${name}. Mejora +9. Cantidad 12.345`,
+    "pt-BR": `Espaço 13: ${name}. Melhoria +9. Quantidade 12.345`,
+  };
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const slot = copyFor(equipmentSlotCopy, locale)("slot", { number: "13" });
+    assert.equal(equipmentSlotItemLabel(slot, { name, plus: 9, quantity: 12345 }, locale), expected[locale]);
+  }
+  assert.equal(equipmentSlotItemLabel("Waffe", { name }, "de"), `Waffe: ${name}`);
+  assert.equal(equipmentSlotItemLabel("Waffe", { name, plus: 0, quantity: 0 }, "de"), `Waffe: ${name}. Menge 0`);
+  assert.equal(equipmentSlotItemLabel("Waffe", { name, quantity: 1 }, "de"), `Waffe: ${name}. Menge 1`);
 });
 
 test("overlay settings and OBS output translate complete labels with matching placeholders", () => {

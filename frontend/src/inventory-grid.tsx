@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { ItemCard, ItemIcon, type CardItem, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import type { InventoryCount, Item } from "./lib/api";
-import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
+import {
+  equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentSlotItemLabel, equipmentTopSlots,
+} from "./lib/equipment-slot-copy";
 import { inventoryCopy, type containerCopy } from "./lib/inventory-copy";
 import { inventoryPickCopy } from "./lib/inventory-pick-copy";
 import { hasInventoryRuleModel } from "./lib/inventory-pick-rules";
@@ -16,14 +18,14 @@ export const FIRST_CARRIED_SLOT = 13;
 function SlotTile({
   item,
   target,
-  emptyLabel,
+  slotLabel,
   emptyShort,
   locked = false,
   onPickRules,
 }: {
   item?: Item;
   target: Omit<CardTarget, "index">;
-  emptyLabel?: string;
+  slotLabel: string;
   emptyShort?: string;
   locked?: boolean;
   onPickRules?: (item: Item & { model: number }, origin: HTMLButtonElement) => void;
@@ -35,7 +37,7 @@ function SlotTile({
     return <span className="sro-slot sro-slot-locked" aria-hidden="true" />;
   }
   if (!item) {
-    const label = emptyLabel ? t("emptySlot", { slot: emptyLabel }) : undefined;
+    const label = t("emptySlot", { slot: slotLabel });
     return (
       <span
         className="sro-slot sro-slot-empty"
@@ -50,19 +52,13 @@ function SlotTile({
     ? (origin: HTMLButtonElement) => onPickRules(item, origin)
     : undefined;
   const cardTarget: CardTarget = { ...target, index: item.slot };
-  const label = [
-    emptyLabel,
-    item.name,
-    item.plus ? `+${item.plus}` : null,
-    item.quantity && item.quantity > 1 ? `×${item.quantity.toLocaleString(locale)}` : null,
-  ].filter(Boolean).join(" · ");
 
   return (
     <ItemCard
       item={item}
       target={cardTarget}
       triggerClassName="sro-slot sro-slot-filled"
-      ariaLabel={label}
+      ariaLabel={equipmentSlotItemLabel(slotLabel, item, locale)}
       onContextMenu={openRule ? (event) => {
         event.preventDefault();
         openRule(event.currentTarget);
@@ -80,7 +76,7 @@ function SlotTile({
     >
       <ItemIcon item={item} character={target.character} size={44} fallback />
       {item.plus != null && item.plus > 0 && (
-        <span className="sro-slot-plus" aria-hidden="true">+{item.plus}</span>
+        <span className="sro-slot-plus" aria-hidden="true">+{item.plus.toLocaleString(locale)}</span>
       )}
       {item.quantity != null && item.quantity > 1 && (
         <span className="sro-slot-qty" aria-hidden="true">{item.quantity.toLocaleString(locale)}</span>
@@ -112,14 +108,14 @@ export function EquipmentPaperdoll({
   const equipTarget = { character: characterId, source: "equipment" };
 
   return (
-    <div className="sro-paperdoll" aria-label={t("equippedGear")}>
+    <div className="sro-paperdoll" role="group" aria-label={t("equippedGear")}>
       <div className="sro-paperdoll-top">
         {equipmentTopSlots.map(({ slot, label, short }) => (
           <SlotTile
             key={slot}
             item={bySlot.get(slot)}
             target={equipTarget}
-            emptyLabel={t(label)}
+            slotLabel={t(label)}
             emptyShort={t(short)}
           />
         ))}
@@ -131,7 +127,7 @@ export function EquipmentPaperdoll({
               key={slot}
               item={bySlot.get(slot)}
               target={equipTarget}
-              emptyLabel={t(label)}
+              slotLabel={t(label)}
               emptyShort={t(short)}
             />
           ))}
@@ -148,7 +144,7 @@ export function EquipmentPaperdoll({
               key={slot}
               item={bySlot.get(slot)}
               target={equipTarget}
-              emptyLabel={t(label)}
+              slotLabel={t(label)}
               emptyShort={t(short)}
             />
           ))}
@@ -160,7 +156,7 @@ export function EquipmentPaperdoll({
             <SlotTile
               item={spiritItem}
               target={{ character: characterId, source: "avatar" }}
-              emptyLabel={t("spirit")}
+              slotLabel={t("spirit")}
               emptyShort={t("spiritShort")}
             />
             <span className="sro-spirit-name" title={spiritItem.name}>{spiritItem.name}</span>
@@ -169,14 +165,14 @@ export function EquipmentPaperdoll({
           <SlotTile
             item={undefined}
             target={{ character: characterId, source: "avatar" }}
-            emptyLabel={t("spirit")}
+            slotLabel={t("spirit")}
             emptyShort={t("spiritShort")}
           />
         )}
         <SlotTile
           item={jobItem}
           target={{ character: characterId, source: jobSource }}
-          emptyLabel={t("jobSuit")}
+          slotLabel={t("jobSuit")}
           emptyShort={t("jobShort")}
         />
       </div>
@@ -265,13 +261,15 @@ export function SlotGrid({
           const item = locked ? undefined : bySlot.get(slot);
           const avatarName = kind === "avatar" && item?.avatar_kind ? t(item.avatar_kind) : undefined;
           const jobSuit = kind === "job_equipment" && relative === 0;
+          const slotLabel = avatarName ?? (jobSuit ? t("jobSuit") :
+            t("slot", { number: slot.toLocaleString(locale, { useGrouping: false }) }));
           return (
             <SlotTile
               key={slot}
               item={item}
               target={target}
               locked={locked}
-              emptyLabel={avatarName ?? (jobSuit ? t("jobSuit") : t("slot", { number: String(slot) }))}
+              slotLabel={slotLabel}
               emptyShort={jobSuit ? t("jobShort") : undefined}
               onPickRules={onPickRules}
             />
@@ -334,7 +332,7 @@ export function ItemCountSummary({
                 <li className="sro-count-row" key={key}>
                   <ItemCard
                     item={card}
-                    label={item.plus ? `${item.name} (+${item.plus})` : item.name}
+                    label={item.plus ? `${item.name} (+${item.plus.toLocaleString(locale)})` : item.name}
                     target={target}
                     artCharacter={characterId}
                     iconSize={26}
