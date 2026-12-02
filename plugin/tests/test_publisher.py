@@ -2812,15 +2812,20 @@ class PublisherTests(unittest.TestCase):
             aad = f"sroster-chat-v1\nsend\n{binding}\n{id}\n{sealed_for}".encode()
             sealed = AESGCM(key).encrypt(nonce, json.dumps(values).encode(), aad)
             return {"id": id, "binding": binding, "session": session, "expires": int(time.time()) + 40,
-                    "nonce": self.plugin.chat_b64(nonce), "ciphertext": self.plugin.chat_b64(sealed)}
+                    "nonce": self.plugin.chat_b64(nonce), "ciphertext": self.plugin.chat_b64(sealed),
+                    "authorize_dispatch": True}
 
         claimed = envelope(body)
+        supports_authorization = False
+        permit_unavailable = False
 
         def reply(_config, _payload, route, **_auth):
             if route == "chat/binding":
-                return {"binding": binding}
+                return {"binding": binding, "authorize_dispatch": True} if supports_authorization else {"binding": binding}
             if route == "chat/send/next":
                 return {"message": claimed}
+            if route.endswith("/authorize") and permit_unavailable:
+                raise OSError("permit unavailable")
             return None
 
         with patch.dict(sys.modules, phBotChat=native), \
@@ -2832,8 +2837,23 @@ class PublisherTests(unittest.TestCase):
             chat.transfer(chat.report)
             capabilities = {}
             chat.advertise_send(config, self.plugin.get_character_data(), capabilities)
-            self.assertEqual(capabilities, {"chat_send_binding": binding, "chat_send_channels": ["private", "party"]})
-            self.assertEqual(post.call_args.args[1], {"target": target, "binding": binding, "session": session})
+            self.assertEqual(capabilities, {})
+            self.assertEqual([call.args[2] for call in post.call_args_list], ["chat/binding"])
+            self.assertIsNotNone(chat.pairing)
+
+            supports_authorization = True
+            chat.accept_report(config, target, self.plugin.chat_session())
+            chat.transfer(chat.report)
+            chat.advertise_send(config, self.plugin.get_character_data(), capabilities)
+            self.assertEqual(capabilities, {"chat_send_binding": binding, "chat_send_channels": ["private", "party"],
+                                            "chat_send_authorization": True})
+            self.assertEqual(post.call_args_list[-2].args[1], {
+                "target": target, "binding": binding, "session": session, "authorize_dispatch": True,
+            })
+            self.assertEqual(post.call_args.args[1], {
+                "server": "Legion", "name": "Blade", "binding": binding, "session": session,
+            })
+            self.assertEqual(post.call_args.args[2], "chat/send/" + claimed["id"] + "/authorize")
             chat.dispatch_send()
             chat.dispatch_send()
             native.Private.assert_called_once_with("FixtureRecipient", "Fixture message")
@@ -2845,6 +2865,20 @@ class PublisherTests(unittest.TestCase):
             })
             self.assertNotIn("Fixture message", repr(post.call_args_list))
             self.assertNotIn("FixtureRecipient", repr(post.call_args_list))
+
+            claimed = envelope(body)
+            permit_unavailable = True
+            chat.transfer(chat.report)
+            self.assertTrue(chat.pending_send.empty())
+            self.assertIsNotNone(chat.pairing)
+            permit_unavailable = False
+            claimed = envelope(body)
+            with patch.object(self.plugin.time, "monotonic", return_value=100.0):
+                chat.transfer(chat.report)
+            self.assertFalse(chat.pending_send.empty())
+            with patch.object(self.plugin.time, "monotonic", return_value=100.0 + self.plugin.CHAT_AUTHORIZATION_SECONDS):
+                chat.dispatch_send()
+            self.assertEqual(native.Private.call_count, 1)
 
             claimed = envelope({**body, "channel": "guild", "target": None})
             chat.transfer(chat.report)

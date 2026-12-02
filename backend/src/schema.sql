@@ -400,9 +400,23 @@ CREATE TABLE IF NOT EXISTS chat_outbox (
 CREATE INDEX IF NOT EXISTS chat_outbox_by_character ON chat_outbox(character,created DESC,id DESC);
 CREATE INDEX IF NOT EXISTS chat_outbox_by_created ON chat_outbox(created);
 
+CREATE TABLE IF NOT EXISTS chat_dispatch (
+    message TEXT PRIMARY KEY REFERENCES chat_outbox(id) ON DELETE CASCADE,
+    channels TEXT NOT NULL CHECK(json_valid(channels)),
+    authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1))
+);
+
 CREATE TRIGGER IF NOT EXISTS cancel_outbox_on_browser_revocation
 AFTER UPDATE OF browser_session ON chat_outbox
 WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL AND NEW.status='queued'
+BEGIN
+    UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch() WHERE id=NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS cancel_claimed_chat_on_browser_revocation
+AFTER UPDATE OF browser_session ON chat_outbox
+WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL AND NEW.status='dispatched'
+    AND EXISTS (SELECT 1 FROM chat_dispatch WHERE message=NEW.id AND authorized=0)
 BEGIN
     UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch() WHERE id=NEW.id;
 END;

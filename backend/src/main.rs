@@ -612,6 +612,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/chat/send/next", post(chat::outgoing::next))
+        .route("/v1/chat/send/{id}/authorize", post(chat::outgoing::authorize))
         .route("/v1/chat/send/{id}/ack", post(chat::outgoing::ack))
         .route("/v1/commands/next", post(commands::next).layer(middleware::from_fn(response_headers)))
         .route("/v1/commands/{id}/authorize", post(commands::authorize).layer(middleware::from_fn(response_headers)))

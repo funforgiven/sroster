@@ -4932,7 +4932,8 @@ def event_scope(config, server, name, account):
 
 
 ChatReport = namedtuple("ChatReport", "config target session key_file")
-ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher")
+ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher authorize_dispatch")
+CHAT_AUTHORIZATION_SECONDS = 5
 CHAT_SEND_METHODS = {
     "all": "All", "private": "Private", "party": "Party", "guild": "Guild",
     "union": "Union", "stall": "Stall", "note": "Note", "global": "Global",
@@ -5106,7 +5107,8 @@ class ChatCapture:
                 self.report = None
                 self.clear_pairing()
                 return
-            send_enabled = bool(configured_chat_sends(report.config, report.target))
+            send_enabled = (self.pairing is not None and self.pairing.authorize_dispatch
+                            and bool(configured_chat_sends(report.config, report.target)))
             if (now < self.next_tick or (self.worker and self.worker.is_alive())
                     or (self.probed is report and not self.packets
                         and (self.pairing is None or not send_enabled))):
@@ -5134,6 +5136,7 @@ class ChatCapture:
         probe = post(report.config, {"target": report.target, "key_id": key_id},
                      "chat/binding", expected_credential=report.session[0][-1])
         binding = probe.get("binding") if isinstance(probe, dict) else None
+        authorize_dispatch = isinstance(probe, dict) and probe.get("authorize_dispatch") is True
         if (not isinstance(binding, str)
                 or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", binding)):
             binding = None
@@ -5142,9 +5145,10 @@ class ChatCapture:
                 return
             if binding is None:
                 self.clear_pairing()
-            elif self.pairing is None or self.pairing[:3] != (report.session, key_id, binding):
+            elif (self.pairing is None or self.pairing[:3] != (report.session, key_id, binding)
+                  or self.pairing.authorize_dispatch != authorize_dispatch):
                 self.clear_pairing()
-                self.pairing = ChatPairing(report.session, key_id, binding, cipher)
+                self.pairing = ChatPairing(report.session, key_id, binding, cipher, authorize_dispatch)
             self.probed = report
             return self.pairing
 
@@ -5160,7 +5164,8 @@ class ChatCapture:
             pairing = self.use_key(report, raw)
             if pairing is None:
                 return
-            if configured_chat_sends(report.config, report.target) and self.pending_send.empty():
+            if (pairing.authorize_dispatch and configured_chat_sends(report.config, report.target)
+                    and self.pending_send.empty()):
                 self.poll_send(report, pairing)
             cutoff = int(time.time()) - 590
             with self.lock:
@@ -5199,19 +5204,22 @@ class ChatCapture:
     def advertise_send(self, config, me, payload):
         with self.lock:
             pairing = self.pairing
-            if (pairing is None or pairing.session != chat_session()
+            if (pairing is None or not pairing.authorize_dispatch or pairing.session != chat_session()
                     or self.report is None or self.report.config != config):
                 return
         channels = native_chat_sends(config, me)
         if channels:
-            payload.update(chat_send_binding=pairing.binding, chat_send_channels=list(channels))
+            payload.update(chat_send_binding=pairing.binding, chat_send_channels=list(channels),
+                           chat_send_authorization=True)
 
     def poll_send(self, report, pairing):
         session = game_session_id(report.session[1])
-        response = post(report.config, {"target": report.target, "binding": pairing.binding, "session": session},
+        response = post(report.config, {"target": report.target, "binding": pairing.binding, "session": session,
+                                        "authorize_dispatch": True},
                         "chat/send/next", expected_credential=report.session[0][-1])
         message = response.get("message") if isinstance(response, dict) else None
-        if not isinstance(message, dict) or message.get("binding") != pairing.binding or message.get("session") != session:
+        if (not isinstance(message, dict) or message.get("authorize_dispatch") is not True
+                or message.get("binding") != pairing.binding or message.get("session") != session):
             return
         id = message.get("id")
         expires = message.get("expires")
@@ -5219,17 +5227,31 @@ class ChatCapture:
                 or type(expires) is not int or time.time() >= expires):
             return
         with self.lock:
-            if self.pairing is pairing and chat_session() == report.session and self.pending_send.empty():
-                self.pending_send.put_nowait((report, pairing, message))
+            if self.pairing is not pairing or chat_session() != report.session or not self.pending_send.empty():
+                return
+        dispatch_until = time.monotonic() + CHAT_AUTHORIZATION_SECONDS
+        body = {key: report.target[key] for key in ("server", "name")}
+        body.update(binding=pairing.binding, session=session)
+        try:
+            post(report.config, body, "chat/send/" + id + "/authorize", expected_credential=report.session[0][-1])
+        except error.HTTPError as exc:
+            exc.close()
+            return
+        except (OSError, ValueError):
+            return
+        with self.lock:
+            if (self.pairing is pairing and chat_session() == report.session and self.pending_send.empty()
+                    and time.monotonic() < dispatch_until and time.time() < expires):
+                self.pending_send.put_nowait((report, pairing, message, dispatch_until))
 
     def dispatch_send(self):
         try:
-            report, pairing, message = self.pending_send.get_nowait()
+            report, pairing, message, dispatch_until = self.pending_send.get_nowait()
         except queue.Empty:
             return
         with self.lock:
             if (self.pairing is not pairing or chat_session() != report.session
-                    or time.time() >= message["expires"]):
+                    or time.time() >= message["expires"] or time.monotonic() >= dispatch_until):
                 return
         try:
             me = get_character_data() or {}
@@ -5242,7 +5264,8 @@ class ChatCapture:
             channel, target, text = open_chat_send(pairing, message)
             sender = native_chat_sends(config, me).get(channel)
             with self.lock:
-                if self.pairing is not pairing or chat_session() != report.session or time.time() >= message["expires"]:
+                if (self.pairing is not pairing or chat_session() != report.session
+                        or time.time() >= message["expires"] or time.monotonic() >= dispatch_until):
                     return
             # The native message API runs once on phBot's event thread.
             success = sender is not None and (sender(text) if target is None else sender(target, text)) is True

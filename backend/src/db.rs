@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 136;
+const SCHEMA_VERSION: i64 = 137;
 
 #[derive(Clone)]
 pub struct App {
@@ -434,6 +434,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if version < 131 {
         crate::market::reconcile_disconnected_stalls(&tx)?;
     }
+    if version < 137 {
+        tx.execute_batch("UPDATE chat_publishers SET channels='[]';
+            UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch()
+            WHERE status='queued';")?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -502,6 +507,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_137_disables_legacy_sending_and_preserves_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER cancel_claimed_chat_on_browser_revocation;
+            DROP TABLE chat_dispatch;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO chat_pairings VALUES(1,1,NULL,1,'key','binding');
+            INSERT INTO chat_publishers VALUES(1,1,'game','binding','[\"private\"]');
+            INSERT INTO chat_outbox(id,character,binding,game_session,nonce,digest,ciphertext,status,created,expires)
+                VALUES('queued',1,'binding','game',zeroblob(12),'digest',zeroblob(17),'queued',1,2),
+                    ('dispatched',1,'binding','game',randomblob(12),'digest',NULL,'dispatched',1,2);
+            PRAGMA user_version=136;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT channels FROM chat_publishers", [], |r| r.get::<_, String>(0)).unwrap(), "[]");
+        assert_eq!(db.query_row("SELECT status FROM chat_outbox WHERE id='dispatched'", [], |r| r.get::<_, String>(0)).unwrap(), "dispatched");
+        assert!(db.prepare("SELECT 1 FROM chat_outbox WHERE id='queued' AND status='cancelled'
+            AND ciphertext IS NULL AND finished IS NOT NULL").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM chat_dispatch").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_136_keeps_saved_training_frames_without_inventing_standalone_rules() {
