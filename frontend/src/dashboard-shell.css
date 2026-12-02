@@ -152,12 +152,19 @@
   text-decoration: none;
   font-size: .82rem;
 }
-.dashboard-character-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard-character-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dashboard-character-link small {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   margin-inline-start: auto;
   min-width: 0;
-  max-width: 7ch;
+  max-width: 9.5ch;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--soft);
