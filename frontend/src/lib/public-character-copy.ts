@@ -90,7 +90,7 @@ export const publicLinkCopy = {
     "No items are equipped.", "Takılı eşya yok.", "Es sind keine Gegenstände angelegt.",
     "No hay objetos equipados.", "Não há itens equipados.",
   ],
-  emptyHand: ["Empty slot", "Boş yuva", "Leerer Platz", "Espacio vacío", "Espaço vazio"],
+  emptyHand: equipmentSlotCopy.empty,
   online: ["Online", "Çevrimiçi", "Online", "En línea", "On-line"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Off-line"],
   noMonsters: ["None reported", "Bildirilmedi", "Keine gemeldet", "Ninguno registrado", "Nenhum registrado"],

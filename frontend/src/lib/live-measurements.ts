@@ -44,7 +44,7 @@ export type LiveFrame = {
   nearby?: LiveNearby;
   nearby_objects?: LiveNearbyObjects;
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp"
-    | "potions" | "scrolls" | "free_slots" | "durability" | "buffs" | "session_events">>
+    | "potions" | "scrolls" | "free_slots" | "weapon" | "shield" | "durability" | "buffs" | "session_events">>
     & Record<string, Measurement | undefined>;
 };
 type Frames = ReadonlyMap<number, LiveFrame>;

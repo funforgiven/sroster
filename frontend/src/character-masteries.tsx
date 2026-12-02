@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
 import { missingAutoNames } from "./lib/mastery-tree";
@@ -237,8 +238,8 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
         <section className="panel">
           <h2 className="card-label">{t("gearAndBuffs")}</h2>
           <dl>
-            <div><dt>{t("weapon")}</dt><dd>{display(character.weapon, locale)}</dd></div>
-            <div><dt>{t("shield")}</dt><dd>{display(character.shield, locale)}</dd></div>
+            <div><dt>{t("weapon")}</dt><dd>{equipmentHandValue(character.weapon, locale)}</dd></div>
+            <div><dt>{t("shield")}</dt><dd>{equipmentHandValue(character.shield, locale)}</dd></div>
             <div><dt>{t("lowestDurability")}</dt><dd>{display(character.durability, locale)}</dd></div>
             <div><dt>{t("sp")}</dt><dd>{display(character.sp, locale)}</dd></div>
             <ReportedBuffs character={character} />

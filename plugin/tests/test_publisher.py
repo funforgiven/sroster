@@ -260,6 +260,7 @@ class PublisherTests(unittest.TestCase):
     def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
         plugin = self.plugin
         me = plugin.get_character_data()
+        bag = plugin.get_inventory()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
         publisher = plugin.LiveMeasurementPublisher()
@@ -286,20 +287,30 @@ class PublisherTests(unittest.TestCase):
             plugin.get_zone_name.assert_any_call(25000)
             self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
             self.assertEqual(upload["values"]["buffs"], ["Shield"])
+            self.assertEqual(upload["values"]["weapon"], "Dao +7")
+            self.assertIsNone(upload["values"]["shield"])
             self.assertNotIn("account", upload["values"])
             publisher.tick(self.config, 1.5)
             thread.assert_called_once()
             native["x"] += 2
+            bag["items"][6] = {}
+            bag["items"][7] = {"name": "Native arrows", "quantity": 88, "plus": 0}
             publisher.tick(self.config, 2)
             self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["x"], native["x"])
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 50)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["values"]["weapon"])
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["shield"], "Native arrows")
             thread.return_value.is_alive.return_value = True
             native["y"] += 2
             publisher.tick(self.config, 2.5)
             self.assertEqual(thread.call_count, 2)
             thread.return_value.is_alive.return_value = False
+            bag["size"] += 1
             publisher.tick(self.config, 3)
             self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["y"], native["y"])
+            self.assertNotIn("weapon", thread.call_args.kwargs["args"][1]["values"])
+            self.assertNotIn("shield", thread.call_args.kwargs["args"][1]["values"])
+            bag["size"] -= 1
             publisher.tick({**self.config, "live_measurement_characters": []}, 7)
             self.assertEqual(thread.call_count, 3)
             publisher.tick(self.config, 7)

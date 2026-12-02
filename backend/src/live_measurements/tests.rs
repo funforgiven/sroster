@@ -578,7 +578,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "nearby_objects":objects,
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
             "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9,"vigor":7},
-            "scrolls":0,"private_metadata":"omit"}});
+            "weapon":"Native blade +7","shield":null,"scrolls":0,"private_metadata":"omit"}});
     assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
     app.db(|db| {
@@ -643,7 +643,8 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
-            "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9,"vigor":7},"scrolls":0}}]));
+            "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9,"vigor":7},"scrolls":0,
+            "weapon":"Native blade +7","shield":null}}]));
     assert_eq!(read("Other").await, json!([]));
     assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
     assert_eq!(focused(1, "Legion").await.1[0]["nearby_objects"], objects);
@@ -668,11 +669,13 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     cleared_stats["sequence"] = json!(3);
     cleared_stats["values"] = json!({"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
         "hp":0,"botting":false,"received_at":null,"private_metadata":null,"level":115,"xp":0,"max_xp":null,
-        "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"xp_percent":99});
+        "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"xp_percent":99,
+        "weapon":{"name":"Invalid weapon"},"shield":"Native arrows"});
     assert_eq!(push(cleared_stats).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"],
         json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
-            "level":115,"xp":0,"max_xp":null,"job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null}));
+            "level":115,"xp":0,"max_xp":null,"job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,
+            "shield":"Native arrows"}));
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"].get("native_sp"), Some(&Value::Null));
 
@@ -799,29 +802,36 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(empty[0]["party_members"], json!([]));
     app.live_measurements.record(1, sample(5, json!([]), Some(4)));
     assert_eq!(frame(&mut socket, 650).await[0]["party_members"][0]["hp"], 4);
+    let mut swapped = sample(6, json!([]), Some(4));
+    swapped.values.extend(values(json!({"weapon":null,"shield":"Native arrows"}).as_object().unwrap().clone()));
+    app.live_measurements.record(1, swapped);
+    let equipment = frame(&mut socket, 650).await;
+    assert_eq!(equipment[0]["reported_at"], at);
+    assert_eq!(equipment[0]["values"].get("weapon"), Some(&Value::Null));
+    assert_eq!(equipment[0]["values"]["shield"], "Native arrows");
 
     let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1").into_client_request().unwrap();
     request.headers_mut().insert("origin", app.origin.parse().unwrap());
     request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
     let (mut actors, _) = connect_async(request).await.unwrap();
     assert!(frame(&mut actors, 1000).await[0].get("nearby").is_none());
-    let mut moving = sample(6, json!([]), Some(4));
+    let mut moving = sample(7, json!([]), Some(4));
     moving.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,
         "players":[{"name":"Visitor","region":25000,"x":10.0,"y":9.0}],"monsters":[]})).unwrap());
     app.live_measurements.record(1, moving);
     assert_eq!(frame(&mut actors, 650).await[0]["nearby"]["players"][0]["x"], 10.0);
-    let mut empty = sample(7, json!([]), Some(4));
+    let mut empty = sample(8, json!([]), Some(4));
     empty.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,"players":[]})).unwrap());
     app.live_measurements.record(1, empty);
     let update = frame(&mut actors, 650).await;
     assert_eq!(update[0]["nearby"]["players"], json!([]));
     assert!(update[0]["nearby"].get("monsters").is_none());
-    let mut drops = sample(8, json!([]), Some(4));
+    let mut drops = sample(9, json!([]), Some(4));
     drops.nearby_objects = Some(serde_json::from_value(json!({"drops":[{
         "name":"White Silk","region":25000,"x":11.0,"y":9.0,"model":2147,"blue":false,"can_pick":true}]})).unwrap());
     app.live_measurements.record(1, drops);
     assert_eq!(frame(&mut actors, 650).await[0]["nearby_objects"]["drops"][0]["model"], 2147);
-    let mut picked_up = sample(9, json!([]), Some(4));
+    let mut picked_up = sample(10, json!([]), Some(4));
     picked_up.nearby_objects = Some(NearbyObjects { npcs: None, drops: Some(Vec::new()) });
     app.live_measurements.record(1, picked_up);
     let cleared = frame(&mut actors, 650).await;

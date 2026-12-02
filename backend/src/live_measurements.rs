@@ -546,7 +546,7 @@ impl Measurements {
 
 fn values(mut values: Map<String, Value>) -> Map<String, Value> {
     let details = ["botting", "tracing", "trading", "exp_ratio", "gold_per_loop", "native_sp",
-        "party_size", "buffs", "free_slots", "durability", "potions", "scrolls", "session_events"];
+        "party_size", "buffs", "weapon", "shield", "free_slots", "durability", "potions", "scrolls", "session_events"];
     let input = details.into_iter().filter_map(|key| values.remove(key).map(|value| (key.to_owned(), value)))
         .collect::<Map<_, _>>();
     values.retain(|key, value| {
@@ -570,7 +570,8 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
             .filter(|(key, _)| details.contains(&key.as_str())));
     }
     // Older publishers omit fields. A current native read can explicitly clear these.
-    for field in ["exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls", "free_slots", "durability"] {
+    for field in ["exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls", "free_slots",
+        "durability", "weapon", "shield"] {
         if input.get(field).is_some_and(Value::is_null) {
             values.insert(field.into(), Value::Null);
         }

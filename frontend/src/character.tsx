@@ -31,6 +31,7 @@ import { GuildDonation } from "./guild-donation";
 import { GuildInvite } from "./guild-invite";
 import { useCopy, useLocale } from "./lib/locale";
 import { characterCopy } from "./lib/character-copy";
+import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -138,9 +139,12 @@ function Fields({ title, character, fields }: {
     <section className="panel">
       <h2 className="card-label">{title}</h2>
       <dl>
-        {Object.entries(fields).map(([field, label]) => field === "buffs" ? <ReportedBuffs key={field} character={character} /> : (
-          <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{display(character[field], locale)}</dd></div>
-        ))}
+        {Object.entries(fields).map(([field, label]) => {
+          if (field === "buffs") return <ReportedBuffs key={field} character={character} />;
+          const value = field === "weapon" || field === "shield"
+            ? equipmentHandValue(character[field], locale) : display(character[field], locale);
+          return <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{value}</dd></div>;
+        })}
       </dl>
     </section>
   );

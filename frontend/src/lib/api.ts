@@ -91,6 +91,8 @@ export interface Character {
   gold_per_loop?: number | null;
   native_sp?: { per_minute?: number; per_hour?: number; gained?: number } | null;
   free_slots?: number | null;
+  weapon?: string | null;
+  shield?: string | null;
   durability?: number | null;
   buffs?: string[] | null;
   bank_gold?: number | null;

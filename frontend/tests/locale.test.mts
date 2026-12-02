@@ -24,7 +24,7 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inventory-copy.ts";
-import { equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
+import { equipmentHandValue, equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
 import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
 import { admissionCopy, installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
@@ -576,9 +576,12 @@ test("public character copy describes just the public fields and preserves nativ
   assert.deepEqual(Object.values(publicFacts).flat().sort(), Object.keys(publicFactCopy).sort());
   assert.ok(!isPublicSection("chat") && !isPublicSection("constructor"));
   assert.equal(copyFor(publicFactCopy, "en")("shield"), "Off hand");
+  assert.equal(copyFor(characterCopy, "en")("shield"), "Off hand");
   assert.equal(copyFor(publicFactCopy, "en")("durability"), "Lowest durability");
   assert.equal(publicFactValue("weapon", "Native blade +7", "es"), "Native blade +7");
   assert.equal(publicFactValue("shield", null, "es"), "Espacio vacío");
+  assert.equal(equipmentHandValue(null, "es"), "Espacio vacío");
+  assert.equal(equipmentHandValue(undefined, "es"), "—");
   assert.equal(publicFactValue("weapon", undefined, "es"), null);
   assert.equal(publicFactValue("durability", 0, "es"), "0");
   assert.equal(publicFactValue("zone", "洞窟 $& {zone}", "tr"), "洞窟 $& {zone}");

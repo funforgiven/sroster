@@ -1,4 +1,4 @@
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const equipmentSlotCopy = {
   weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
@@ -28,6 +28,7 @@ export const equipmentSlotCopy = {
   jobSuit: ["Job suit", "Meslek kıyafeti", "Berufskleidung", "Traje de profesión", "Traje de profissão"],
   jobShort: ["Job", "Meslek", "Beruf", "Prof.", "Prof."],
   equippedGear: ["Equipped gear", "Takılı ekipman", "Angelegte Ausrüstung", "Equipo puesto", "Equipamento equipado"],
+  empty: ["Empty slot", "Boş yuva", "Leerer Platz", "Espacio vacío", "Espaço vazio"],
   emptySlot: ["{slot}: empty", "{slot}: boş", "{slot}: leer", "{slot}: vacío", "{slot}: vazio"],
   containerPages: ["Container pages", "Envanter sayfaları", "Behälterseiten", "Páginas del contenedor", "Páginas do recipiente"],
   page: ["Page {number}", "Sayfa {number}", "Seite {number}", "Página {number}", "Página {number}"],
@@ -35,6 +36,10 @@ export const equipmentSlotCopy = {
   count: ["Count", "Miktar", "Anzahl", "Recuento", "Contagem"],
   noItems: ["No items in this container.", "Bu envanter bölümünde eşya yok.", "Keine Gegenstände in diesem Behälter.", "No hay objetos en este contenedor.", "Nenhum item neste recipiente."],
 } satisfies Record<string, Translation>;
+
+export function equipmentHandValue(value: string | null | undefined, locale: Locale): string {
+  return value === null ? copyFor(equipmentSlotCopy, locale)("empty") : value ?? "—";
+}
 
 export const equipmentTopSlots = [
   { slot: 6, label: "weapon", short: "weaponShort" },

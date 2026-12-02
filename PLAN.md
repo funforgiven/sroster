@@ -3500,6 +3500,12 @@ An opted-in Equipment summary follows the complete live worn sample for the link
 
 The written regressions cover native names and enhancement, a stack of ammunition, zero durability, empty hands, hidden item fields, lease expiry, a new login, section withdrawal and matching HTTP and WebSocket responses. In final verification, compare a safe, reversible Blade equipment change in phBot and on an already-open public Equipment link. Open Equipped items and basic links separately and confirm each reports only its selected fields. Repeat with HTTP fallback, an unavailable live read and a confirmed disconnect.
 
+#### Live equipment on Overview and Masteries — 2026-12-02
+
+The private telemetry feed now carries weapon and off-hand names from the same complete phBot inventory reading as live worn gear. It preserves native names and positive enhancement and distinguishes an empty hand from an incomplete observation. Overview and Masteries apply eligible samples between full reports and fall back to the last report when a sample omits the field or expires. [Live telemetry API](docs/api.md#live-measurements) · [Native inventory slots](https://plugins.phbot.org/phbot-api/inventory#get_inventory)
+
+Written regressions cover reported enhancement, ammunition, an empty mapping, a truncated native bag, malformed input, a gear-only WebSocket update, report mismatch and revocation. In final verification, compare Overview and Masteries with phBot and Inventory through a reversible Blade swap and an unequip. Check an older publisher, a relog, loss of the live stream, and a provisioned friend whose grant is revoked with a panel open. Compare the matching HTTP and WebSocket payloads independently.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

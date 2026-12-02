@@ -1,4 +1,5 @@
 import { characterPanels } from "./character-panels.ts";
+import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
 import type { Translation } from "./locale";
 
 export const characterCopy = {
@@ -43,8 +44,8 @@ export const characterCopy = {
   level: ["Level", "Seviye", "Stufe", "Nivel", "Nível"],
   experience: ["EXP", "TP", "EP", "EXP", "EXP"],
   nextLevel: ["Next level", "Sonraki seviye", "Nächste Stufe", "Siguiente nivel", "Próximo nível"],
-  weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
-  shield: ["Shield", "Kalkan", "Schild", "Escudo", "Escudo"],
+  weapon: equipmentSlotCopy.weapon,
+  shield: equipmentSlotCopy.offHand,
   lowestDurability: ["Lowest durability", "En düşük dayanıklılık", "Niedrigste Haltbarkeit", "Durabilidad mínima", "Menor durabilidade"],
   activeBuffs: ["Active buffs", "Etkin güçlendirmeler", "Aktive Buffs", "Mejoras activas", "Bônus ativos"],
   lastReportedBuffs: ["Last reported buffs", "Son bildirilen güçlendirmeler", "Zuletzt gemeldete Buffs", "Últimas mejoras registradas", "Últimos bônus informados"],

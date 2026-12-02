@@ -141,6 +141,19 @@ test("only a matching live buff reading overrides the last accepted report", () 
   assert.deepEqual(withLiveMeasurements(reporter, { ...sample, reported_at: 19, values: { buffs: [] } }).buffs, ["Guard"]);
 });
 
+test("live hands replace the report only with a current equipment reading", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, weapon: "Earlier blade", shield: "Earlier shield" };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { weapon: null, shield: "Native arrows" } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.weapon, null);
+  assert.equal(current.shield, "Native arrows");
+  assert.equal(withLiveMeasurements(reporter, { ...sample, values: { hp: 0 } }).weapon, "Earlier blade");
+  assert.strictEqual(withLiveMeasurements(reporter, { ...sample, reported_at: 19 }), reporter);
+  assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {
   const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
     reported_at: 15, xp_percent: 99 };

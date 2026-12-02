@@ -3955,9 +3955,9 @@ def nearby_monster_names(monsters):
 
 def carried_supplies(slots, capacity, locale=None):
     durability = None
-    if len(slots) >= 8:
+    if len(slots) > OFF_HAND_SLOT:
         durability = min(
-            (value for item in slots[:8] if isinstance(item, dict)
+            (value for item in slots[:OFF_HAND_SLOT + 1] if isinstance(item, dict)
              and type(value := item.get("durability")) in (int, float)
              and 0 <= value <= 2**53 - 1),
             default=None,
@@ -4004,8 +4004,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     catalog = read_item_catalog(publisher_config, me.get("server"))
-    weapon = slots[6] if len(slots) > 6 else None
-    shield = slots[7] if len(slots) > 7 else None
+    weapon = slots[WEAPON_SLOT] if len(slots) > WEAPON_SLOT else None
+    shield = slots[OFF_HAND_SLOT] if len(slots) > OFF_HAND_SLOT else None
     code = (weapon or {}).get("servername") or ""
     role = next(
         (
@@ -10074,6 +10074,9 @@ class LiveMeasurementPublisher:
             self.inventory = live_inventory_snapshot(config, target[0], bag)
             self.inventory_observed_at = inventory_observed_at
             if self.inventory is not None:
+                worn = {row["slot"]: row for row in self.inventory["equipment"]["items"]}
+                self.details.update(weapon=equipment(worn.get(WEAPON_SLOT)),
+                                    shield=equipment(worn.get(OFF_HAND_SLOT)))
                 character_inventory.project_rolls(config, me, scope, locale, observed_rolls,
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
@@ -10800,6 +10803,8 @@ def check_reverse_arrival():
 # between the job equipment slot and carried bag. Never accept packet data from HTTP.
 PARTY_LEAVE = 0x7061
 INVENTORY_MOVE = 0x7034
+WEAPON_SLOT = 6
+OFF_HAND_SLOT = 7
 JOB_SLOT = 8
 BAG_START = 13
 VSRO = 22
