@@ -8880,6 +8880,13 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_event(7, "")
         plugin.handle_event(3, "50")
         plugin.handle_event(4, "Fixture attacker")
+        plugin.handle_event(9, "Fixture GM")
+        plugin.handle_event(1, "Fixture hunter")
+        plugin.handle_event(2, "Fixture thief")
+        plugin.handle_event(8, "")
+        attempt = {"id": str(uuid4()), "at": at, "kind": "alchemy_attempt",
+                   "alchemy_attempt": {"slot": plugin.BAG_START, "success": True}}
+        plugin.buffer_event(scope, attempt)
         other_scope = plugin.event_scope(self.config, "Other", "Blade", scope[2])
         plugin.buffer_event(other_scope, {"id": "other", "at": at, "kind": "unique"})
         with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
@@ -8894,9 +8901,12 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 10)
             pending = thread.call_args.kwargs
             first = pending["args"][-1]
-            self.assertEqual([event["kind"] for event in first], ["unique", "rare_drop", "death"])
+            self.assertEqual([event["kind"] for event in first],
+                             ["unique", "rare_drop", "death", "transport_death", "attack", "gm", "hunter", "thief", "alchemy"])
             self.assertEqual(first[0]["label"], "Fixture unique")
             self.assertEqual(first[1]["amount"], 731)
+            self.assertEqual(first[5]["label"], "Fixture GM")
+            self.assertNotIn("label", first[8])
             post.side_effect = plugin.error.HTTPError("", 409, "Stale report", None, None)
             pending["target"](*pending["args"])
             self.assertEqual(post.call_args.args[1]["at"], at)
@@ -8918,7 +8928,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(thread.call_count, 2)
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
-            self.assertEqual([event["kind"] for event in post.call_args.args[1]["events"]], ["transport_death", "attack"])
+            self.assertEqual(post.call_args.args[1]["events"], [attempt])
 
     def test_live_stall_sales_require_the_capable_confirmed_report_and_exact_login(self):
         plugin = self.plugin

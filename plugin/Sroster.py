@@ -121,6 +121,7 @@ EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
 }
+LIVE_CALLBACK_KINDS = frozenset(EVENT_TYPES.values())
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
 MESSAGE_ARRIVAL_TYPES = {2: "private_message", 3: "gm_message"}
 session_event_scope = None
@@ -8712,7 +8713,7 @@ class LiveGameEvents:
         with event_lock:
             events = [event for target, event, _ in event_buffer
                       if target == scope and wall_time - 86400 <= event["at"] <= wall_time + 75
-                      and (event["kind"] in ("unique", "drop", "rare_drop", "death")
+                      and (event["kind"] in LIVE_CALLBACK_KINDS
                            or (event["kind"] == "stall_sale" and sale_session is not None
                                and event.get("sale_session") == sale_session))]
         if not events:
