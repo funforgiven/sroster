@@ -40,6 +40,8 @@ Release candidate `3666706` combines the deployed preview with the non-3D change
 
 Checked the six owned reporters in Donwhang Stone Cave (region 32769) against the same Legion client build’s cached `.dof`, `.bsr` and `.bms` walk geometry. Samples in native room 85 on floor 0 included phBot Z values of −10 with supporting heights near −1 to −0.56. The old four-unit search missed these observations. At the same horizontal position, higher native rooms had supports near 14, 28 and 42. The viewer now recognizes the bounded below-basement case, retains the reported height if geometry cannot establish a floor, and clamps the interpolated focus and camera above the selected surface. The stacked-floor regression covers the observed height discrepancy, a floor gap, an upper room and an out-of-range report.
 
+Replayed eight basement surfaces from native asset build `87f12a7c3447` with the observed −10 report. Each missed the old search and matched room 85 on native floor 0 after the correction. All 14 viewer tests and the Vite production build passed. A browser fixture exercised the actual viewer engine with the same horizontal coordinates on two floors. It kept the character on the surfaces at −1 and 14 and the camera above both through the transition.
+
 This is a production viewer correction under `3D-VISUAL-WORLD` and `3D-VISUAL-ACTORS-AND-EFFECTS`. A matched Silkroad client comparison still needs a capture of the same Donwhang room, viewing distance and character movement.
 
 ## Reference audit
