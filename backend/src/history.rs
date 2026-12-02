@@ -115,6 +115,7 @@ struct Event {
     party_loot: Option<PartyLoot>,
     acquisition_session: Option<String>,
     level_session: Option<String>,
+    alchemy_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -395,6 +396,9 @@ pub async fn ingest(
                 })
                 || (e.drop_variance.is_some() && e.drop_pickup.is_none())
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
+                || e.alchemy_session.as_deref().is_some_and(|session| {
+                    e.alchemy_attempt.is_none() || !crate::social::valid_session(session)
+                })
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.position_zone.as_deref().is_some_and(|zone| {
                     e.position.is_none() || !label(zone, 120)
@@ -478,6 +482,12 @@ pub async fn ingest(
             }
             if let Some(session) = e.acquisition_session.as_deref()
                 && !watches_items(&tx, target, installation, account, session)? {
+                continue;
+            }
+            if let Some(session) = e.alchemy_session.as_deref()
+                && !tx.prepare(
+                    "SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4",
+                )?.exists(params![target, installation, account, session])? {
                 continue;
             }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {

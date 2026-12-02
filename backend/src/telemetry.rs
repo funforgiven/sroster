@@ -965,5 +965,6 @@ pub async fn ingest(
         ("x-sroster-live-players", "1"),
         ("x-sroster-party-regions", "1"),
         ("x-sroster-live-level-ups", "1"),
+        ("x-sroster-live-alchemy-attempts", "1"),
     ]))
 }

@@ -185,6 +185,9 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
             .header("content-type", "application/json")
             .body(Body::from(data.to_string())).unwrap()).await.unwrap();
         assert_eq!(response.status(), 204);
+        if path == "/v1/report" {
+            assert_eq!(response.headers()["x-sroster-live-alchemy-attempts"].to_str().unwrap(), "1");
+        }
     };
     let login = "a".repeat(32);
     let item = |model, plus| json!({"slot":13,"model":model,"name":"Native Blade","quantity":1,"plus":plus});
@@ -210,11 +213,19 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
         let response = api.clone().oneshot(Request::post("/v1/events")
             .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
             .body(Body::from(batch.to_string())).unwrap()).await.unwrap();
-        assert_eq!(response.status(), 204);
+        response.status().as_u16()
     };
-    let elixir = json!({"id":Uuid::new_v4(),"at":at+1,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+    let elixir = json!({"id":Uuid::new_v4(),"at":at+1,"kind":"alchemy_attempt","alchemy_session":login,
+        "label":"Native Blade","amount":5,
         "alchemy_attempt":{"slot":13,"success":true,"model":14}});
-    publish(&elixir).await;
+    let mut unbound = elixir.clone();
+    unbound["id"] = json!(Uuid::new_v4());
+    unbound["alchemy_session"] = json!("invalid");
+    assert_eq!(publish(&unbound).await, 400);
+    unbound["alchemy_session"] = json!("b".repeat(32));
+    assert_eq!(publish(&unbound).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    assert_eq!(publish(&elixir).await, 204);
     let updated = next_view(&mut socket).await;
     assert_eq!(updated["view"], summary);
     let http = api.clone().oneshot(Request::get("/api/characters/1/alchemy")
@@ -228,10 +239,11 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
         "count":1,"latest_id":http["items"][0]["latest_event_id"]
     }}));
 
-    publish(&elixir).await;
-    let stone = json!({"id":Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+    assert_eq!(publish(&elixir).await, 204);
+    let stone = json!({"id":Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt","alchemy_session":login,
+        "label":"Native Blade","amount":5,
         "alchemy_attempt":{"slot":13,"success":true,"model":14,"stone":{"kind":"attribute","model":123,"name":"Native Stone"}}});
-    publish(&stone).await;
+    assert_eq!(publish(&stone).await, 204);
     let changed = next_view(&mut socket).await;
     assert_eq!(changed["view"], history);
     assert_eq!(changed["data"]["count"], 2);

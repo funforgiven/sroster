@@ -62,13 +62,13 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
-            "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1",
+            "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
-                                                                    party_regions=True, level_ups=True))
+                                                                    party_regions=True, level_ups=True, alchemy_attempts=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -8035,6 +8035,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(stamped, scope)
             self.assertEqual(event["label"], "Native Sword")
             self.assertEqual(event["amount"], 3)
+            self.assertEqual(event["alchemy_session"], plugin.game_session_id(plugin.game_epoch))
             self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True, "model": 100,
                 "stone": {"kind": "magic", "model": 200, "name": "Native Magic Stone"}})
             plugin.handle_joymax(0xB151, success)
@@ -8929,6 +8930,59 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
             self.assertEqual(post.call_args.args[1]["events"], [attempt])
+
+    def test_alchemy_attempts_upload_live_with_the_confirmed_login_and_keep_heartbeat_fallback(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        config = dict(self.config, alchemy_stone_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        slots = plugin.get_inventory.return_value["items"]
+        slots[14] = {"model": 100, "name": "Native Blade", "plus": 4}
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        plugin.alchemy_update(14, True, 4)
+        elixir = plugin.event_buffer[-1][1]
+        self.assertEqual(elixir["alchemy_session"], report["game_session"])
+        self.assertEqual(elixir["alchemy_attempt"], {"slot": 14, "success": True, "model": 100})
+        stone = {**plugin.connection_event("alchemy_attempt"), "alchemy_session": report["game_session"],
+                 "alchemy_attempt": {"slot": 14, "success": False, "model": 100,
+                                     "stone": {"kind": "magic", "model": 200, "name": "Native Stone"}}}
+        retired = dict(stone, id=str(uuid4()), alchemy_session=plugin.game_session_id(plugin.game_epoch - 1))
+        plugin.buffer_event(scope, stone)
+        plugin.buffer_event(scope, retired)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(config, 10)
+            thread.assert_not_called()
+            post.side_effect = OSError
+            plugin.publish_events(config, report, scope)
+            self.assertEqual(post.call_args.args[1]["events"], [elixir, stone])
+
+            publisher.alchemy_frame = plugin.active_game_frame
+            publisher.tick(dict(config, alchemy_stone_characters=[]), 10)
+            self.assertEqual(thread.call_args.kwargs["args"][-1], [elixir])
+            publisher.tick(config, 11)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [elixir, stone])
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+
+            newer = dict(report, at=at + 1)
+            plugin.observe_game_frame(config, newer)
+            post.side_effect = None
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_count, 2)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.alchemy_frame = plugin.active_game_frame
+            publisher.tick(config, 12)
+            pending = thread.call_args.kwargs
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], [elixir, stone])
+            self.assertEqual([event for _, event, _ in plugin.event_buffer], [retired])
 
     def test_live_scoped_events_require_enabled_confirmed_report_and_current_login(self):
         plugin = self.plugin

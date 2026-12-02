@@ -4283,8 +4283,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups",
-                                defaults=(False, False, False, False, False, False))
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts",
+                                defaults=(False, False, False, False, False, False, False))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4435,7 +4435,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Quests") == "1",
                                           response.getheader("X-Sroster-Live-Players") == "1",
                                           response.getheader("X-Sroster-Party-Regions") == "1",
-                                          response.getheader("X-Sroster-Live-Level-Ups") == "1")
+                                          response.getheader("X-Sroster-Live-Level-Ups") == "1",
+                                          response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8103,6 +8104,7 @@ class StoneAttempts:
         else:
             return
         buffer_event(session[0], {**connection_event("alchemy_attempt"), "label": label, "amount": plus,
+                     "alchemy_session": game_session_id(session[1]),
                      "alchemy_attempt": {"slot": slot, "success": success, "model": model, "stone": stone}})
 
 
@@ -8613,7 +8615,7 @@ def alchemy_update(slot, success, plus):
         model = tracked.identity[0] if tracked else social_int(item.get("model"), 1, 2**32 - 1)
         if model is not None:
             attempt["model"] = model
-        event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": "alchemy_attempt",
+        event = {**connection_event("alchemy_attempt"), "alchemy_session": game_session_id(game_epoch),
                  "label": tracked.name if tracked else social_label(item.get("name")), "amount": result,
                  "alchemy_attempt": attempt}
         buffer_event(scope, event)
@@ -8672,6 +8674,14 @@ def event_within_retention(event, now):
     return now - age <= event["at"] <= now + 75
 
 
+def allows_alchemy_attempt(config, scope, session, event):
+    if session is None or event.get("alchemy_session") != session:
+        return False
+    if event["alchemy_attempt"].get("stone") is None:
+        return True
+    return reports_character(config, {"server": scope[0], "name": scope[1]}, "alchemy_stone_characters")
+
+
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
@@ -8693,6 +8703,8 @@ def publish_events(config, report=None, target=None):
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
         if event["kind"] == "level_up" and (scope != target or not live_game_events.allows_callback(event, frame, session)):
+            continue
+        if "alchemy_session" in event and (scope != target or not allows_alchemy_attempt(config, scope, session, event)):
             continue
         if scope == target:
             at = report["at"]
@@ -8716,6 +8728,7 @@ class LiveGameEvents:
         self.next_attempt = 0
         self.stall_sale_frame = None
         self.level_frame = None
+        self.alchemy_frame = None
         self.scoped_frame = None
 
     def accept_report(self, frame, report):
@@ -8743,12 +8756,14 @@ class LiveGameEvents:
             return True
         return frame is not None and self.level_frame == frame and session is not None and event.get("level_session") == session
 
-    def allows_live_event(self, event, frame, session, scoped_fields):
+    def allows_live_event(self, config, event, frame, session, scoped_fields):
         kind = event["kind"]
         if kind in LIVE_CALLBACK_KINDS:
             return self.allows_callback(event, frame, session)
         if kind == "stall_sale":
             return self.stall_sale_frame == frame and event.get("sale_session") == session
+        if kind == "alchemy_attempt":
+            return self.alchemy_frame == frame and allows_alchemy_attempt(config, frame[0], session, event)
         field = scoped_fields.get(kind)
         return field is not None and event.get(field) == session
 
@@ -8767,7 +8782,7 @@ class LiveGameEvents:
         with event_lock:
             events = [event for target, event, _ in event_buffer
                       if target == scope and event_within_retention(event, wall_time)
-                      and self.allows_live_event(event, frame, session, scoped_fields)]
+                      and self.allows_live_event(config, event, frame, session, scoped_fields)]
         if not events:
             return
         batch = sized_event_batch(scope, at, events)
@@ -9343,6 +9358,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
     live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
+    live_game_events.alchemy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.alchemy_attempts else None
     live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
