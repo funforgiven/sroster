@@ -4710,8 +4710,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit",
-                                defaults=(False,) * 13)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments",
+                                defaults=(False,) * 14)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4887,7 +4887,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Storage") == "1",
                                           response.getheader("X-Sroster-Live-Avatar") == "1",
                                           response.getheader("X-Sroster-Condition-Functions") == "1",
-                                          response.getheader("X-Sroster-Condition-Job-Suit") == "1")
+                                          response.getheader("X-Sroster-Condition-Job-Suit") == "1",
+                                          response.getheader("X-Sroster-Training-Script-Assignments") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9970,8 +9971,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         flower_revision = training_flower_revision(data["game_session"], active_profile, flower_state)
         data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
-    local_scripts = None
-    saved_area_scripts = None
+    script_definitions = None
     if areas is not None and writable_profile and data.get("bot_controls") is True:
         edit_areas = setting_enabled(config, data, "training_area_edit", "set_profile")
         edit_script = (any("has_script" in area for area in areas)
@@ -9988,10 +9988,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             if edit_script:
                 data["saved_training_script_revision"] = area_revision
                 data["training_named_gates"] = True
-                local_scripts = [{"id": token, "label": label} for token, label, _ in
-                                 local_training_scripts(config, data, data["game_session"], active_profile)]
-                saved_area_scripts = [{"id": token, "label": name} for token, name, _, _ in
-                                      native_training_script_choices(area_state[0], data["game_session"], active_profile)]
+                script_definitions = area_state[0]
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -10049,6 +10046,15 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if outcome != "sent":
         last_containers = None
         return
+    local_scripts = None
+    saved_area_scripts = None
+    if script_definitions is not None:
+        session = data["game_session"]
+        configured = list(local_training_scripts(config, data, session, active_profile))
+        saved_scripts = native_training_script_choices(script_definitions, session, active_profile)
+        assignments = isinstance(capabilities, ReportCapabilities) and capabilities.training_script_assignments
+        local_scripts = [{"id": token, "label": name} for token, name, _ in configured]
+        saved_area_scripts = project_saved_area_scripts(saved_scripts, configured, include_assignments=assignments)
     job_suit_predicate = isinstance(capabilities, ReportCapabilities) and capabilities.condition_job_suit
     standalone_conditions = (standalone_condition_frame(rules, standalone_revision, job_suit=job_suit_predicate)
                              if rules is not None else None)
@@ -13112,6 +13118,23 @@ def native_training_script_choices(definitions, session, profile):
             fingerprint = ["inline", hashlib.sha256(payload).hexdigest()]
         token = mastery_revision(session, "saved-area-script:" + profile, [name, fingerprint])
         yield token, name, path, lines
+
+
+def project_saved_area_scripts(saved, configured, *, include_assignments):
+    approved = {}
+    if include_assignments:
+        for token, _, path in configured:
+            approved.setdefault(path, token)
+    choices = []
+    for token, name, path, _ in saved:
+        choice = {"id": token, "label": name}
+        if include_assignments:
+            if not path:
+                choice["assignment"] = {"kind": "inline"}
+            elif (local := approved.get(Path(path))) is not None:
+                choice["assignment"] = {"kind": "local", "id": local}
+        choices.append(choice)
+    return choices
 
 
 def local_quest_scripts(config, me, session, profile):

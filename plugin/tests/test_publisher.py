@@ -68,6 +68,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Avatar": "1",
             "X-Sroster-Condition-Functions": "1",
             "X-Sroster-Condition-Job-Suit": "1",
+            "X-Sroster-Training-Script-Assignments": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
@@ -76,7 +77,8 @@ class PublisherTests(unittest.TestCase):
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
-                                                                    condition_functions=True, condition_job_suit=True))
+                                                                    condition_functions=True, condition_job_suit=True,
+                                                                    training_script_assignments=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -5936,6 +5938,18 @@ class PublisherTests(unittest.TestCase):
         selected = choices()
         self.assertEqual(set(selected), {"Current area", "PC route"})
         self.assertNotEqual(selected["Current area"], choices("Other profile")["Current area"])
+        native = list(self.plugin.native_training_script_choices(definitions, session, "Hunt"))
+        old = self.plugin.project_saved_area_scripts(native, [], include_assignments=False)
+        self.assertEqual(old, [{"id": token, "label": name} for name, token in selected.items()])
+        unconfigured = self.plugin.project_saved_area_scripts(native, [], include_assignments=True)
+        self.assertEqual(unconfigured, [{**old[0], "assignment": {"kind": "inline"}}, old[1]])
+        configured = [dict(config["command_characters"][0], training_script_files={"Approved route": str(source)})]
+        local = list(self.plugin.local_training_scripts({**config, "command_characters": configured}, target, session, "Hunt"))
+        self.assertEqual(len(local), 1)
+        projected = self.plugin.project_saved_area_scripts(native, local, include_assignments=True)
+        self.assertEqual(projected, [unconfigured[0], {**old[1], "assignment": {"kind": "local", "id": local[0][0]}}])
+        self.assertNotIn(source.name, json.dumps(projected))
+        self.assertNotIn("Ferry Ticket Seller", json.dumps(projected))
         revision = self.plugin.training_area_edit_revision(session, "Hunt", self.plugin.editable_training_areas(saved))
 
         def assignment(token, camp="Destination"):

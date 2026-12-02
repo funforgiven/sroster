@@ -104,7 +104,7 @@ type Profile = {
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
   local_scripts?: { id: string; label: string }[] | null;
-  saved_area_scripts?: { id: string; label: string }[] | null;
+  saved_area_scripts?: { id: string; label: string; assignment?: { kind: "inline" } | { kind: "local"; id: string } }[] | null;
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
   condition_types?: TrainingConditionType[];

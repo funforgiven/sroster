@@ -50,8 +50,12 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   const libraryScripts = library.error ? [] : library.data?.scripts ?? [];
   const entry = libraryScripts.find((script) => String(script.id) === selected);
   const localChoices = saved ? sample?.local_scripts ?? [] : [];
-  const savedAreaChoices = saved ? sample?.saved_area_scripts?.filter((choice) => choice.label !== camp) ?? [] : [];
-  const local = localChoices.find((choice) => `local:${choice.id}` === selected);
+  const savedScripts = saved ? sample?.saved_area_scripts ?? [] : [];
+  const savedAreaChoices = savedScripts.filter((choice) => choice.label !== camp);
+  const assignment = savedScripts.find((choice) => choice.label === camp)?.assignment;
+  const assignedLocal = assignment?.kind === "local" ? localChoices.find((choice) => choice.id === assignment.id) : undefined;
+  const assignedName = assignment?.kind === "inline" ? t("inlineScript") : assignedLocal?.label;
+  const local = localChoices.find((choice) => choice.id !== assignedLocal?.id && `local:${choice.id}` === selected);
   const savedArea = savedAreaChoices.find((choice) => `area:${choice.id}` === selected);
   const nativeChoice = local ?? savedArea;
   const route = useQuery({
@@ -65,6 +69,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
 
   useEffect(() => {
     if (save.status === "done") {
+      setSelected("");
       void client.invalidateQueries({ queryKey: ["training", id] });
       void client.invalidateQueries({ queryKey: ["character", id] });
     }
@@ -106,17 +111,19 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
       </select>
     </label>}
     {eligible && <>
-      {saved && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
+      {saved && !assignedName && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
       {(area?.has_script === true || libraryScripts.length > 0 || localChoices.length > 0
         || savedAreaChoices.length > 0) && <label>{t("walkScript")}{" "}
         <select autoFocus={!!target} value={currentSelection} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
-          <option value="">{t("chooseScript")}</option>
+          <option value="">{assignedName ? t("currentScript", { script: assignedName })
+            : saved && area?.has_script === false ? t("noScript") : t("chooseScript")}</option>
           {area?.has_script === true && <option value="clear">{t("noScript")}</option>}
           {localChoices.length > 0 && <optgroup label={t("localGroup")}>
-            {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`}>{option.label}</option>)}
+            {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`} disabled={option.id === assignedLocal?.id}>
+              {option.label}</option>)}
           </optgroup>}
           {savedAreaChoices.length > 0 && <optgroup label={t("areaGroup")}>
             {savedAreaChoices.map((option) => <option key={option.id} value={`area:${option.id}`}>{option.label}</option>)}

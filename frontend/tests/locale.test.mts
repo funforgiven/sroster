@@ -86,6 +86,7 @@ test("profile workflow copy preserves native targets, script names and filename 
     for (const key of ["assignPrompt", "copyPrompt"] as const) {
       for (const value of Object.values(native)) assert.ok(script(key, native).includes(value));
     }
+    assert.ok(script("currentScript", native).includes(native.script));
     assert.ok(training("replacePrompt", { oldLevel: "89", oldArea: "Before", level: "90", area: native.area }).includes(native.area));
     assert.notEqual(training("empty"), training("unavailable"));
     assert.equal(formatProfileBackupDate("2024-02-29", locale), new Intl.DateTimeFormat(locale, {

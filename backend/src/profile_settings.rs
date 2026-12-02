@@ -290,7 +290,7 @@ pub struct Frame {
     areas: Option<Vec<training::SavedArea>>,
     area_revision: Option<String>,
     local_scripts: Option<Vec<training::LocalScript>>,
-    saved_area_scripts: Option<Vec<training::LocalScript>>,
+    saved_area_scripts: Option<Vec<training::SavedAreaScript>>,
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
     standalone: Option<standalone::Frame>,

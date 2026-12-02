@@ -310,14 +310,16 @@ mod tests {
         let local_id = "c".repeat(64);
         let native_id = "d".repeat(64);
         let choices = json!([{"id":local_id,"label":"Walk scripts / Kuzey geçidi"}]);
-        let native_choices = json!([{"id":native_id,"label":"Hill"}]);
+        let native_choices = json!([{"id":native_id,"label":"Hill","assignment":{"kind":"local","id":local_id}}]);
         let mut from_pc = parameters("Field", None);
         from_pc["local_script_id"] = json!(local_id);
         let mut from_area = parameters("Field", None);
         from_area["local_script_id"] = json!(native_id);
         let frame = |at, local_scripts| json!({"server":"Legion","name":"Blade","at":at,
             "profile":"Hunt","areas":areas,"area_revision":saved,"local_scripts":local_scripts});
-        assert_eq!(send("/v1/report", report(at, &saved, "Field")).await.status(), 204);
+        let published = send("/v1/report", report(at, &saved, "Field")).await;
+        assert_eq!(published.status(), 204);
+        assert_eq!(published.headers()["x-sroster-training-script-assignments"], "1");
         assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 404);
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -335,12 +337,19 @@ mod tests {
             json!([{"id":native_id,"label":"Missing"}]),
             json!([{"id":local_id,"label":"Hill"}]),
             json!([{"id":native_id,"label":"Hill"},{"id":next,"label":"Hill"}]),
+            json!([{"id":native_id,"label":"Hill","assignment":{"kind":"local","id":next}}]),
         ] {
             let mut sample = frame(at, choices.clone());
             sample["saved_area_scripts"] = invalid;
             assert_eq!(send("/v1/training", sample).await.status(), 400);
         }
         let mut sample = frame(at, choices.clone());
+        sample["saved_area_scripts"] = json!([{"id":native_id,"label":"Hill","assignment":{
+            "kind":"local","id":local_id,"path":"C:/Local fixture/kuzey.txt"}}]);
+        assert_eq!(send("/v1/training", sample.clone()).await.status(), 422);
+        sample["saved_area_scripts"] = json!([{"id":native_id,"label":"Hill","assignment":{"kind":"inline"}}]);
+        assert_eq!(send("/v1/training", sample.clone()).await.status(), 204);
+        assert_eq!(read_training().await["saved_area_scripts"][0]["assignment"], json!({"kind":"inline"}));
         sample["saved_area_scripts"] = native_choices.clone();
         assert_eq!(send("/v1/training", sample).await.status(), 204);
         let observed = read_training().await;

@@ -14,6 +14,8 @@ export const trainingScriptCopy = {
   area: ["Saved area", "Kayıtlı alan", "Gespeichertes Gebiet", "Zona guardada", "Área salva"],
   chooseArea: ["Choose an area", "Alan seç", "Gebiet auswählen", "Elige una zona", "Escolha uma área"],
   assigned: ["A script is assigned.", "Bir betik atanmış.", "Ein Skript ist zugewiesen.", "Hay un script asignado.", "Há um script atribuído."],
+  currentScript: ["Current: {script}", "Geçerli: {script}", "Aktuell: {script}", "Actual: {script}", "Atual: {script}"],
+  inlineScript: ["Script saved in this area", "Bu alanda kayıtlı betik", "In diesem Gebiet gespeichertes Skript", "Script guardado en esta zona", "Script salvo nesta área"],
   unassigned: ["No script is assigned.", "Atanmış betik yok.", "Kein Skript ist zugewiesen.", "No hay ningún script asignado.", "Nenhum script está atribuído."],
   walkScript: ["Walk script", "Yürüyüş betiği", "Laufskript", "Script de recorrido", "Script de caminhada"],
   chooseScript: ["Choose a script", "Betik seç", "Skript auswählen", "Elige un script", "Escolha um script"],

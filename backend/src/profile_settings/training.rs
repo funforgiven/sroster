@@ -24,23 +24,42 @@ pub(crate) struct LocalScript {
 }
 
 pub(crate) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
-    scripts.len() <= 64 && valid_choices(scripts) && scripts.iter().all(|choice| choice.label.trim() == choice.label)
-}
-
-fn valid_choices(scripts: &[LocalScript]) -> bool {
     let mut ids = BTreeSet::new();
-    scripts.iter().all(|script| {
-        hex_revision(&script.id) && ids.insert(script.id.as_str()) && label(&script.label, 120)
+    scripts.len() <= 64 && scripts.iter().all(|choice| {
+        hex_revision(&choice.id) && ids.insert(choice.id.as_str()) && label(&choice.label, 120)
+            && choice.label.trim() == choice.label
     })
 }
 
-pub(super) fn valid_saved_area_scripts(scripts: &[LocalScript], areas: &[SavedArea], configured: &[LocalScript]) -> bool {
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ScriptAssignment {
+    Inline,
+    Local { id: String },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SavedAreaScript {
+    id: String,
+    label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignment: Option<ScriptAssignment>,
+}
+
+pub(super) fn valid_saved_area_scripts(scripts: &[SavedAreaScript], areas: &[SavedArea], configured: &[LocalScript]) -> bool {
     let eligible: BTreeSet<_> = areas.iter().filter(|area| area.has_script == Some(true)).map(|area| area.name.as_str()).collect();
     let configured_ids: BTreeSet<_> = configured.iter().map(|choice| choice.id.as_str()).collect();
-    let mut seen = BTreeSet::new();
-    scripts.len() <= eligible.len() && valid_choices(scripts) && scripts.iter().all(|choice| {
-        eligible.contains(choice.label.as_str()) && seen.insert(choice.label.as_str())
+    let mut names = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    scripts.len() <= eligible.len() && scripts.iter().all(|choice| {
+        eligible.contains(choice.label.as_str()) && names.insert(choice.label.as_str())
+            && hex_revision(&choice.id) && ids.insert(choice.id.as_str())
             && !configured_ids.contains(choice.id.as_str())
+            && match &choice.assignment {
+                Some(ScriptAssignment::Local { id }) => configured_ids.contains(id.as_str()),
+                _ => true,
+            }
     })
 }
 
