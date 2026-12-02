@@ -96,15 +96,19 @@ pub(super) fn parameters(value: Value) -> Result<Value> {
 pub(super) fn source(db: &Connection, actor: i64, target: i64, request: &Value) -> Result<Option<String>> {
     let assignment = Assignment::parse(request.clone())?;
     let Some(script_id) = assignment.script_id else { return Ok(None) };
-    let script: Option<String> = db.query_row(
-        "SELECT s.script FROM saved_route_scripts s
+    let script: Option<(String, bool)> = db.query_row(
+        "SELECT s.script,json_extract(c.latest,'$.training_named_gates') IS 1 FROM saved_route_scripts s
          JOIN sroster_character c ON c.id=?2 AND c.server=s.server
          WHERE s.player=?1 AND s.id=?3",
         params![actor, target, script_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?;
-    let script = script.ok_or(ApiError(StatusCode::NOT_FOUND, "Saved route unavailable."))?;
-    routes::training_script(&script).map(Some)
+    let (script, named_gates) = script.ok_or(ApiError(StatusCode::NOT_FOUND, "Saved route unavailable."))?;
+    let script = routes::training_script(&script)?;
+    if script.needs_named_gates && (!matches!(assignment.scope, Some(Scope::Saved)) || !named_gates) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Named teleports require a saved training area and an updated Sroster plugin."));
+    }
+    Ok(Some(script.text))
 }
 
 #[cfg(test)]
@@ -265,7 +269,8 @@ mod tests {
             db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
             db.execute_batch("INSERT INTO saved_route_scripts(id,player,server,name,script,created_at) VALUES
                 (1,2,'Legion','Walk','walk,15,-8,0',1),
-                (2,1,'Legion','Owner route','walk,40,50,0',1);")?;
+                (2,1,'Legion','Owner route','walk,40,50,0',1),
+                (3,2,'Legion','Ferry route','WALK,1,2,3' || char(10) || 'teleport, İskele Görevlisi, Ferry Ticket Seller Tayun',1);")?;
             Ok(())
         }).await.unwrap();
         let api = router(app.clone());
@@ -290,6 +295,13 @@ mod tests {
             "expected_revision":saved,"script_id":script_id});
         let read_training = async || {
             let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+                .header("cookie", format!("sroster_session={player}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16000).await.unwrap()).unwrap()
+        };
+        let read_named_route = async || {
+            let response = api.clone().oneshot(Request::get("/api/characters/1/routes/3")
                 .header("cookie", format!("sroster_session={player}"))
                 .body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), 200);
@@ -378,6 +390,39 @@ mod tests {
         assert_eq!(result["command"]["parameters"], from_area);
         assert!(result["command"].get("script").is_none());
 
+        let named_route = parameters("Hill", Some(3));
+        let old = read_named_route().await;
+        assert_eq!(old["training_compatible"], false);
+        assert_eq!(old["training_requires_publisher_update"], true);
+        assert_eq!(old["preview"]["teleports"], 1);
+        assert_eq!(queue(ACTION, named_route.clone()).await, 400);
+        let refresh_named_support = async |stamp, supports_names| {
+            let mut latest = report(stamp, &saved, "Field");
+            latest["training_named_gates"] = json!(supports_names);
+            assert_eq!(send("/v1/report", latest).await.status(), 204);
+            let mut sample = frame(stamp, choices.clone());
+            sample["saved_area_scripts"] = native_choices.clone();
+            assert_eq!(send("/v1/training", sample).await.status(), 204);
+        };
+
+        refresh_named_support(at + 1, true).await;
+        let supported = read_named_route().await;
+        assert_eq!(supported["training_compatible"], true);
+        assert_eq!(supported["training_requires_publisher_update"], false);
+        assert_eq!(queue(ACTION, named_route.clone()).await, 202);
+        refresh_named_support(at + 2, false).await;
+        let claim = send("/v1/commands/next", target.clone()).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(result["command"].is_null());
+        assert_eq!(read_named_route().await["training_requires_publisher_update"], true);
+
+        refresh_named_support(at + 3, true).await;
+        assert_eq!(queue(ACTION, named_route.clone()).await, 202);
+        let claim = send("/v1/commands/next", target.clone()).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["command"]["parameters"], named_route);
+        assert_eq!(result["command"]["script"], "walk,1,2,3\nteleport,İskele Görevlisi,Ferry Ticket Seller Tayun\n");
+
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;
             Ok(())
@@ -392,8 +437,8 @@ mod tests {
         }).await.unwrap();
         assert_eq!(queue(ACTION, from_pc.clone()).await, 202);
         assert_eq!(queue(ACTION, from_area.clone()).await, 202);
-        assert_eq!(send("/v1/report", report(at + 1, &saved, "Field")).await.status(), 204);
-        assert_eq!(send("/v1/training", frame(at + 1, json!([]))).await.status(), 204);
+        assert_eq!(send("/v1/report", report(at + 4, &saved, "Field")).await.status(), 204);
+        assert_eq!(send("/v1/training", frame(at + 4, json!([]))).await.status(), 204);
         let claim = send("/v1/commands/next", target.clone()).await;
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert!(result["command"].is_null());
@@ -401,7 +446,7 @@ mod tests {
         assert_eq!(queue(ACTION, from_area).await, 409);
 
         assert_eq!(queue(ACTION, parameters("Hill", None)).await, 202);
-        assert_eq!(send("/v1/report", report(at + 2, &next, "Hill")).await.status(), 204);
+        assert_eq!(send("/v1/report", report(at + 5, &next, "Hill")).await.status(), 204);
         let claim = send("/v1/commands/next", target).await;
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert!(result["command"].is_null());
@@ -409,10 +454,17 @@ mod tests {
 
     #[test]
     fn native_materialization_removes_comments_and_excludes_unsupported_syntax() {
-        assert_eq!(routes::training_script("  # comment\n WALK, -1, 2.5, 3, 4\nteleport,GATE_CH,GATE_WC\n").unwrap(),
-            "walk,-1,2.5,3,4\nteleport,GATE_CH,GATE_WC\n");
+        let gate_codes = routes::training_script("  # comment\n WALK, -1, 2.5, 3, 4\nteleport,GATE_CH,GATE_WC\n").unwrap();
+        assert_eq!(gate_codes.text, "walk,-1,2.5,3,4\nteleport,GATE_CH,GATE_WC\n");
+        assert!(!gate_codes.needs_named_gates);
+        let ferry = routes::training_script("walk,1,2,3\r\nTelePort, Doji'nin İskelesi , Tayun (Doğu)\r\n").unwrap();
+        assert_eq!(ferry.text, "walk,1,2,3\nteleport,Doji'nin İskelesi,Tayun (Doğu)\n");
+        assert!(ferry.needs_named_gates);
         for script in [
             "walk,1,2,3\nteleport,GATE_CH,GATE_WC|OTHER",
+            "walk,1,2,3\nteleport,Gate\u{2028}extra,Other",
+            "walk,1,2,3\nteleport,Gate\tname,Other",
+            "walk,1,2,3\nteleport,Gate,Other,Extra",
             "walk,1,2,3\nwait,1\rwait,2",
             "walk,1,2,3\ncast,Owned skill",
         ] {

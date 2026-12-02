@@ -58,19 +58,23 @@ pub async fn load(
     app.db(move |db| {
         let tx = db.transaction()?;
         let server = visible_server(&tx, player.id, character)?;
-        let (entry, script, quote): (Summary, String, Option<String>) = tx.query_row(
-            "SELECT id,name,created_at,script,fare_quote FROM saved_route_scripts
-             WHERE player=?1 AND server=?2 AND id=?3",
-            params![player.id, server, id],
-            |row| Ok((summary(row)?, row.get(3)?, row.get(4)?)),
+        let (entry, script, quote, named_gates): (Summary, String, Option<String>, bool) = tx.query_row(
+            "SELECT s.id,s.name,s.created_at,s.script,s.fare_quote,json_extract(c.latest,'$.training_named_gates') IS 1
+             FROM saved_route_scripts s JOIN sroster_character c ON c.id=?4
+             WHERE s.player=?1 AND s.server=?2 AND s.id=?3",
+            params![player.id, server, id, character],
+            |row| Ok((summary(row)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )?;
         let quote: Option<FareQuote> = quote.and_then(|raw| serde_json::from_str(&raw).ok());
         let mut preview = parse_with_walk_on(&script, quote.as_ref().map_or(&[], |q| q.walk_on_steps.as_slice()))?;
         if let Some(quote) = quote {
             preview.apply_quote(&quote, FareSource::Library(id));
         }
-        let training_compatible = training_script(&script).is_ok();
-        Ok(Json(json!({"entry":entry,"script":script,"training_compatible":training_compatible,"preview":preview})))
+        let training = training_script(&script);
+        let training_requires_publisher_update = !named_gates && training.as_ref().is_ok_and(|script| script.needs_named_gates);
+        let training_compatible = training.is_ok() && !training_requires_publisher_update;
+        Ok(Json(json!({"entry":entry,"script":script,"training_compatible":training_compatible,
+            "training_requires_publisher_update":training_requires_publisher_update,"preview":preview})))
     })
     .await
 }

@@ -2,6 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
+    telemetry::label,
 };
 use axum::{
     Json,
@@ -508,7 +509,12 @@ pub(super) fn reverse_script(script: &str) -> Result<String> {
     Ok(reversed)
 }
 
-pub(crate) fn training_script(script: &str) -> Result<String> {
+pub(crate) struct TrainingScript {
+    pub(crate) text: String,
+    pub(crate) needs_named_gates: bool,
+}
+
+pub(crate) fn training_script(script: &str) -> Result<TrainingScript> {
     let unsupported = || ApiError(
         StatusCode::BAD_REQUEST, "Training scripts accept walk, wait and teleport only.",
     );
@@ -516,20 +522,26 @@ pub(crate) fn training_script(script: &str) -> Result<String> {
         return Err(unsupported());
     }
     let mut native = String::new();
+    let mut needs_named_gates = false;
     for line in script.lines() {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
             continue;
         }
-        if !line.is_ascii() || line.bytes().any(|byte| byte.is_ascii_control()) {
+        if line.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{feff}')) {
             return Err(unsupported());
         }
         let mut fields = line.split(',').map(str::trim);
         let command = fields.next().expect("split yields a command").to_ascii_lowercase();
         let args: Vec<_> = fields.collect();
-        if command == "teleport" && args.iter().any(|gate| {
-            gate.len() > 120 || !gate.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        }) {
+        if command == "teleport" {
+            if args.iter().any(|gate| !label(gate, 120) || gate.contains('|')) {
+                return Err(unsupported());
+            }
+            needs_named_gates |= args.iter().any(|gate| {
+                !gate.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            });
+        } else if !line.is_ascii() {
             return Err(unsupported());
         }
         native.push_str(&command);
@@ -542,7 +554,7 @@ pub(crate) fn training_script(script: &str) -> Result<String> {
     if native.len() > 64 * 1024 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Training script is larger than 64 KiB."));
     }
-    Ok(native)
+    Ok(TrainingScript { text: native, needs_named_gates })
 }
 
 #[derive(Deserialize)]

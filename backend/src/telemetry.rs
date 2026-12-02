@@ -382,6 +382,9 @@ fn clean_with_instances(
                     out.insert(field.into(), json!(revision));
                 }
             }
+            if out.contains_key("saved_training_script_revision") && input.get("training_named_gates").and_then(Value::as_bool) == Some(true) {
+                out.insert("training_named_gates".into(), json!(true));
+            }
         }
         if let Some(revision) = input.get("mastery_edit_revision").and_then(Value::as_str).filter(|v| hex_revision(v)) {
             out.insert("mastery_edit_revision".into(), json!(revision));

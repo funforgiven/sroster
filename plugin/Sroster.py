@@ -8908,6 +8908,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["training_area_edit_revision"] = area_revision
             if edit_script:
                 data["saved_training_script_revision"] = area_revision
+                data["training_named_gates"] = True
                 local_scripts = [{"id": token, "label": label} for token, label, _ in
                                  local_training_scripts(config, data, data["game_session"], active_profile)]
                 saved_area_scripts = [{"id": token, "label": name} for token, name, _, _ in
@@ -11451,6 +11452,10 @@ def valid_quest_script_step(operation, args):
     return operation == "dismount" and not args
 
 
+def native_training_gate(value):
+    return valid_label(value, 120) and not any(ch in value for ch in "|\u2028\u2029\ufeff")
+
+
 def training_script_bytes(script, quest=False, *, native_gate_names=False):
     use_names = quest or native_gate_names
     if (not isinstance(script, str) or (not use_names and not script.isascii())
@@ -11465,7 +11470,7 @@ def training_script_bytes(script, quest=False, *, native_gate_names=False):
         if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
             continue
         if operation == "teleport" and len(args) == 2 and all(
-                valid_label(gate, 120) if use_names else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
+                native_training_gate(gate) if use_names else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
             continue
         if quest and valid_quest_script_step(operation, args):
             continue
@@ -11794,10 +11799,11 @@ def prepare_saved_training_script(config, me, command, saved, session):
     else:
         if type(script_id) is not int or script_id <= 0:
             return None
-        payload = training_script_bytes(command.get("script"))
-        if payload is None:
+        script = command.get("script")
+        payload = training_script_bytes(script, native_gate_names=True)
+        if payload is None or len(payload) > 65536:
             return None
-        lines = payload.decode("ascii").splitlines()
+        lines = script[:-1].split("\n")
 
     updated = deepcopy(saved)
     area = updated["Loop"]["Script"][camp]

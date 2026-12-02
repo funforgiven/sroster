@@ -4701,6 +4701,9 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "custom,1\n"}))
             self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "teleport,../../x,GATE_CH\n"}))
             self.assertFalse(self.plugin.assign_training_script(config, me, {
+                **command, "script": script + "teleport,İskele Görevlisi,Tayun (Doğu)\n",
+            }))
+            self.assertFalse(self.plugin.assign_training_script(config, me, {
                 **command, "_local_session": (scope, self.plugin.game_epoch + 1),
             }))
             area["pick_radius"] += 1
@@ -4736,7 +4739,7 @@ class PublisherTests(unittest.TestCase):
             {"Name": "Hill", "Type": 0, "Value": "8"},
         ]}}
         base.write_text(json.dumps(initial))
-        payload = "walk,40,-8,0\nwait,300\n"
+        payload = "walk,40,-8,0\nteleport,İskele Görevlisi,Tayun (Doğu)\nwait,300\n"
 
         def command(native, camp, script_id):
             state = self.plugin.editable_training_areas(native)
@@ -4761,6 +4764,7 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.publish(config, report, {}, protection=(str(base), base.name))
                 frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
             self.assertEqual(frame["area_revision"], report["saved_training_script_revision"])
+            self.assertTrue(report["training_named_gates"])
             self.assertNotIn("training_area_edit_revision", report)
             self.assertEqual([row["has_script"] for row in frame["areas"]], [True, True])
             self.assertNotIn("private", json.dumps(frame))
@@ -4768,6 +4772,9 @@ class PublisherTests(unittest.TestCase):
 
             request = command(initial, "Hill", 1)
             self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**request, "script": "start_bot\n"}, initial))
+            self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {
+                **request, "script": "walk,40,-8,0\nteleport,Gate\u2028extra,Tayun\n",
+            }, initial))
             self.plugin.pending.put((config, target, request))
             self.plugin.handle_command()
             toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)

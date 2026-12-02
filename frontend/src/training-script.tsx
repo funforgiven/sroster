@@ -54,10 +54,10 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   const savedArea = savedAreaChoices.find((choice) => `area:${choice.id}` === selected);
   const nativeChoice = local ?? savedArea;
   const route = useQuery({
-    queryKey: ["training-script-source", character.id, entry?.id],
+    queryKey: ["training-script-source", character.id, entry?.id, character.training_named_gates === true],
     meta: { characterAccess: true },
     enabled: eligible && !!entry,
-    queryFn: () => api<{ training_compatible: boolean }>(
+    queryFn: () => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
       `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`,
     ),
   });
@@ -130,8 +130,11 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
             {beforeMap}<Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>{t("characterMap")}</Link>{afterMap}
           </p>}
       {route.error && <p role="alert"><RequestErrorText error={route.error} /></p>}
-      {entry && route.data?.training_compatible === false &&
-        <p role="status">{t("incompatible")}</p>}
+      {entry && route.data?.training_compatible === false && <p role="status">
+        {route.data.training_requires_publisher_update
+          ? <RequestErrorText error="Named teleports require a saved training area and an updated Sroster plugin." />
+          : t("incompatible")}
+      </p>}
     </>}
     {canWrite && review && <>
       <p>{t(review.source.kind === "remove" ? "removePrompt" : review.source.kind === "copy" ? "copyPrompt" : "assignPrompt", {
