@@ -365,15 +365,24 @@ struct ReportLocation {
     epoch: Option<u32>,
 }
 
+impl ReportLocation {
+    fn allows(self, sample: &Sample) -> bool {
+        sample.point.is_none_or(|point| self.region == Some(point.region))
+            && self.epoch.is_none_or(|epoch| u64::from(epoch) == sample.teleport)
+    }
+}
+
+pub(crate) fn position_motion(session: &str, teleport: u64) -> String {
+    auth::digest(&format!("map-motion:{session}:{teleport}"))
+}
+
 impl TrainingSighting {
     fn observed(sample: &Sample, report: ReportLocation) -> Self {
-        let can_use_report = sample.point.is_none_or(|point| report.region == Some(point.region))
-            && report.epoch.is_none_or(|epoch| u64::from(epoch) == sample.teleport);
         Self {
             point: sample.point,
             zone: sample.point.and_then(|_| sample.values.get("zone")).and_then(Value::as_str).map(str::to_owned),
             monsters: sample.values.get("mobs").cloned(),
-            can_use_report,
+            can_use_report: report.allows(sample),
             expires: sample.received + MAX_AGE,
         }
     }
@@ -640,7 +649,7 @@ impl Measurements {
         Ok(rows.into_iter().filter_map(|(id, reporter, at, location, previous)| {
             let sample = latest.get(&id)?;
             let bridging = bridge_refresh && previous == Some(sample.at)
-                && (location.region.is_some() && sample.point.is_some_and(|point| Some(point.region) == location.region))
+                && sample.point.is_some() && location.allows(sample)
                 && sample.current(&reporter, sample.at);
             if !sample.current(&reporter, at) && !bridging { return None; }
             select(id, sample, at, location)
@@ -670,7 +679,7 @@ impl Measurements {
                 nearby: scope.focus.and_then(|_| sample.nearby.clone()),
                 nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
                 position: sample.point.map(|point| Position {
-                    point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
+                    point, motion: position_motion(&sample.reporter.session, sample.teleport),
                 }),
             })
         })

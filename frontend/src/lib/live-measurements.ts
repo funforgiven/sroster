@@ -161,12 +161,17 @@ export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "rep
   if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
 }
 
-export function matchingLiveMapFrame(report: Character, frame: LiveFrame | undefined) {
-  const exact = matchingLiveFrame(report, frame);
-  if (exact) return exact;
-  if (!report.online || !frame?.position || frame.id !== report.id || frame.position.region !== report.region) return;
+export function matchingLiveMapFrame(
+  report: Pick<Character, "id" | "online" | "reported_at" | "previous_snapshot_at" | "region" | "position_motion">,
+  frame: LiveFrame | undefined,
+) {
+  if (!report.online || frame?.id !== report.id) return;
   const source = frame.position_snapshot_at ?? frame.reported_at;
-  if (source !== undefined && (source === report.previous_snapshot_at || source === report.reported_at)) return frame;
+  if (source === report.reported_at) return frame;
+  if (source === undefined || source !== report.previous_snapshot_at || !frame.position
+    || frame.position.region !== report.region
+    || (report.position_motion !== undefined && frame.position.motion !== report.position_motion)) return;
+  return frame;
 }
 
 export function currentCharacterPosition(character: Character, frame: LiveFrame | undefined) {

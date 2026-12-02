@@ -28,19 +28,22 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
     };
     let session = "a".repeat(32);
-    let report = |offset, region, session: &str| json!({
+    let report = |offset: i64, session: &str, epoch: u32, x: f64| json!({
         "version":1,"server":"Legion","name":"Blade","at":at+offset,"level":114,
-        "game_account_id":17,"game_session":session,"region":region,"continuous_snapshot":true
+        "game_account_id":17,"game_session":session,"region":25000,"x":x,"y":1080.0,"z":0.0,
+        "continuous_snapshot":true,"location_epoch":epoch
     });
-    assert_eq!(send("/v1/report", report(0, 25000, &session)).await, 204);
-    let native_position = json!({"region":25000,"x":6500.0,"y":1080.0,"z":0.0});
-    let movement = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
-        "sequence":1,"teleport":0,"observed_at":at,"position":native_position,"values":{"hp":13}});
+    let movement = |offset: i64, sequence: u64, teleport: u64, x: f64| json!({
+        "server":"Legion","name":"Blade","at":at+offset,"game_session":session,
+        "sequence":sequence,"teleport":teleport,"observed_at":at+offset,
+        "position":{"region":25000,"x":x,"y":1080.0,"z":0.0},"values":{"hp":13}
+    });
+    assert_eq!(send("/v1/report", report(0, &session, 0, 6500.0)).await, 204);
     let carried = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":1,"observed_at":at,
         "carried":{"size":16,"items":[{"slot":13,"name":"Native potion","model":21,"quantity":1,"plus":0}]},
         "equipment":{"size":13,"items":[]}});
-    assert_eq!(send("/v1/telemetry/live", movement).await, 204);
+    assert_eq!(send("/v1/telemetry/live", movement(0, 1, 0, 6501.0)).await, 204);
     assert_eq!(send("/v1/telemetry/inventory", carried).await, 204);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "storage_observation":{"at":at,"game_session":session,"guild":null},
@@ -49,15 +52,36 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
     let telemetry = "/api/telemetry?focus=1";
     let inventory = "/api/characters/1/containers?carried_and_worn=true";
     let original_motion = read(telemetry).await[0]["position"]["motion"].clone();
+    let original_character = read("/api/characters/1").await;
+    assert_eq!(original_character["character"]["position_motion"], original_motion);
+    assert!(original_character["character"].get("location_epoch").is_none());
     let original_bag = read(inventory).await["containers"]["carried"]["contents"].clone();
     assert_eq!(original_bag["items"][0]["name"], "Native potion");
-    assert_eq!(send("/v1/report", report(1, 25000, &session)).await, 204);
+    assert_eq!(send("/v1/report", report(1, &session, 0, 6501.0)).await, 204);
     let bridged = read(telemetry).await;
     assert_eq!(bridged[0]["position"]["motion"], original_motion);
     assert_eq!(bridged[0]["reported_at"], at + 1);
+    assert_eq!(bridged[0]["position_snapshot_at"], at);
     assert_eq!(bridged[0]["values"], json!({}));
     assert_eq!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
-    assert_eq!(send("/v1/report", report(2, 25000, &"b".repeat(32))).await, 204);
+    assert_eq!(send("/v1/telemetry/live", movement(1, 2, 0, 6502.0)).await, 204);
+    assert_eq!(send("/v1/report", report(2, &session, 1, 6510.0)).await, 204);
+    let teleported = read("/api/characters/1").await;
+    assert_eq!(teleported["character"]["previous_snapshot_at"], at + 1);
+    assert_ne!(teleported["character"]["position_motion"], original_motion);
+    assert_eq!(read(telemetry).await, json!([]));
+
+    assert_eq!(send("/v1/telemetry/live", movement(2, 3, 1, 6511.0)).await, 204);
+    assert_eq!(read(telemetry).await[0]["position"]["motion"], teleported["character"]["position_motion"]);
+    assert_eq!(send("/v1/telemetry/live", movement(2, 4, 2, 6520.0)).await, 204);
+    let live_first = read(telemetry).await;
+    assert_ne!(live_first[0]["position"]["motion"], teleported["character"]["position_motion"]);
+    assert_eq!(send("/v1/report", report(3, &session, 2, 6520.0)).await, 204);
+    let already_teleported = read(telemetry).await;
+    assert_eq!(already_teleported[0]["position"], live_first[0]["position"]);
+    assert_eq!(already_teleported[0]["position_snapshot_at"], at + 2);
+
+    assert_eq!(send("/v1/report", report(4, &"b".repeat(32), 2, 6520.0)).await, 204);
     assert_eq!(read(telemetry).await, json!([]));
     assert_ne!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
 }
@@ -1220,7 +1244,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     missing_position["position"] = Value::Null;
     assert_eq!(push(missing_position).await, StatusCode::BAD_REQUEST);
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":format!("{session}:3"),
+    assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":position_motion(&session, 3),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],

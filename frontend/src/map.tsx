@@ -24,7 +24,7 @@ import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { characterCopy } from "./lib/character-copy";
 import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
-import { matchingLiveMapFrame, useLiveMeasurements } from "./lib/live-measurements";
+import { matchingLiveMapFrame, useLiveMeasurements, type LiveFrame } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
@@ -540,10 +540,13 @@ function Scene({
     return mapFloor === null || observer?.region === focus.region && onMapFloor(mapFloor, observer.z);
   }
   const partyFrame = positions.frame(focus.id);
-  const liveParty = !layerAccessLost && capturedOnFloor(partyFrame?.map_observer) ? partyFrame?.party : undefined;
-  const actorMotion = actorFrame?.position?.motion;
-  const liveLayerAccess = !layerAccessLost && capturedOnFloor(actorFrame?.map_observer)
-    && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
+  function canPlotLiveLayers(frame: LiveFrame | undefined) {
+    const motion = frame?.position?.motion;
+    return !layerAccessLost && capturedOnFloor(frame?.map_observer)
+      && (!latestFocus?.motion || !motion || latestFocus.motion === motion);
+  }
+  const liveParty = canPlotLiveLayers(partyFrame) ? partyFrame?.party : undefined;
+  const liveLayerAccess = canPlotLiveLayers(actorFrame);
   const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;
   const liveObjects = liveLayerAccess && actorFrame?.position && inMapArea(focus, actorFrame.position)
     ? actorFrame.nearby_objects : undefined;

@@ -760,6 +760,12 @@ Character detail now uses a private subscription backed by the same projection a
 
 In the final pass, deliver the two feeds in both orders around a level-up and a teleport. Watch the roster, Statistics, Party and focused map, including same-region markers. Check unchanged values on a newer report, a brief connection loss, an older receiver that lacks the Character topic, and a mixed pair with one missing timestamp. Compare the streamed detail with HTTP for an owner and a reader, then revoke the reader while both feeds are open.
 
+#### Map position handoff after a teleport — 2026-12-03
+
+The one-report map bridge compares the native teleport epoch as well as the region and login. The private roster and character detail carry an opaque motion identity so the marker can snap to a post-teleport full position even if the fast sample arrives later. A live sample that already saw the teleport can span the report boundary. Marker positions and live party layers use the same bridge rules. Earlier publishers without the counter keep the region check. [Live measurements API](docs/api.md#live-measurements) · [phBot teleport event](https://plugins.phbot.org/phbot-api/events#teleported)
+
+Written API and frontend cases cover ordinary movement, a short same-region jump in both delivery orders, the previous report already carrying the new motion, and a new login. During final verification, compare the focused 2D map and roster Live map on the Blade. Watch for the old position or nearby markers reappearing, check smooth ordinary movement and reduced motion, and confirm the selected character and waypoint draft survive on phone and desktop in both themes.
+
 #### Live native Statistics availability — 2026-12-02
 
 The live publisher now carries explicit absence for Gold per loop, native SP, and EXP ratio when its current `get_character_data()` read lacks a usable value. Earlier valid readings could otherwise remain in the merged dashboard until a new full report. A current live SP object replaces its previous native values as a group, with a separate labeled report-derived fallback for each missing SP reading. An older publisher's omission keeps the full-report fallback. The receiver accepts these live nulls only for the three documented fields on the same scoped sample. [Private measurements API](docs/api.md#live-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)

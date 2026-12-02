@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { LiveMeasurementsContext, matchingLiveFrame, type LivePosition } from "./live-measurements.ts";
+import { LiveMeasurementsContext, matchingLiveMapFrame, type LiveFrame, type LivePosition } from "./live-measurements.ts";
 import { itineraryArea } from "./map-coordinates.ts";
 
 export type { LivePosition } from "./live-measurements.ts";
@@ -10,6 +10,8 @@ type ReportedPosition = Pick<MapPosition, "region" | "x" | "y"> & {
   server: string;
   online: boolean;
   reported_at?: number;
+  previous_snapshot_at?: number;
+  position_motion?: string;
   z?: unknown;
 };
 type Positions = ReadonlyMap<number, MapPosition>;
@@ -50,6 +52,16 @@ export function interpolatePosition(from: MapPosition | undefined, to: MapPositi
   };
 }
 
+export function mapPositionForReport(report: ReportedPosition, frame?: LiveFrame): MapPosition {
+  return matchingLiveMapFrame(report, frame)?.position ?? {
+    region: report.region,
+    x: report.x,
+    y: report.y,
+    z: typeof report.z === "number" ? report.z : undefined,
+    motion: report.position_motion ?? "",
+  };
+}
+
 function samePositions(previous: Positions, next: Positions) {
   return previous.size === next.size && [...next].every(([id, to]) => {
     const from = previous.get(id);
@@ -66,10 +78,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
     const positions = new Map<number, MapPosition>();
     for (const report of reports) {
       if (report.online && report.server === server) {
-        positions.set(report.id, matchingLiveFrame(report, frames.get(report.id))?.position ?? {
-          region: report.region, x: report.x, y: report.y,
-          z: typeof report.z === "number" ? report.z : undefined, motion: "",
-        });
+        positions.set(report.id, mapPositionForReport(report, frames.get(report.id)));
       }
     }
     return positions;
@@ -120,7 +129,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
     targets,
     frame(id: number) {
       const report = key ? reports.find((candidate) => candidate.id === id && candidate.server === server) : undefined;
-      return report ? matchingLiveFrame(report, frames.get(id)) : undefined;
+      return report ? matchingLiveMapFrame(report, frames.get(id)) : undefined;
     },
     visual(id: number) {
       const target = targets.get(id);

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   savedAreaGeometryKey, walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
-import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
+import { distinctMapActors, interpolatePosition, mapPositionForReport, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, matchingLiveMapFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("saved area layers distinguish revisions and compare legacy geometry by its native fields", () => {
@@ -228,6 +228,31 @@ test("position survives a one-snapshot refresh in either delivery order", () => 
   assert.equal(matchingLiveMapFrame({ ...next, previous_snapshot_at: undefined }, before), undefined);
   assert.equal(matchingLiveMapFrame({ ...next, online: false }, before), undefined);
   assert.equal(matchingLiveMapFrame({ ...next, region: 25001 }, before), undefined);
+});
+
+test("a same-region teleport snaps to the new position in either delivery order", () => {
+  const report = { id: 7, name: "Blade", server: "Legion", level: 110, online: true,
+    received_at: 10, reported_at: 10, region: 25000, x: 6527, y: 1086, z: 0, position_motion: "before" };
+  const oldPosition = { region: report.region, x: 6528, y: 1088, z: 0, motion: "before" };
+  const oldFrame: LiveFrame = { id: 7, reported_at: 10, position: oldPosition, values: {} };
+  const stillWalking = { ...report, reported_at: 11, previous_snapshot_at: 10 };
+  assert.equal(mapPositionForReport(stillWalking, oldFrame), oldPosition);
+
+  const next = { ...stillWalking, x: 6532, position_motion: "after" };
+  const staleBridge = { ...oldFrame, reported_at: 11, position_snapshot_at: 10 };
+  assert.equal(matchingLiveMapFrame(next, oldFrame), undefined);
+  assert.equal(matchingLiveMapFrame(next, staleBridge), undefined);
+  const fallback = mapPositionForReport(next, oldFrame);
+  assert.deepEqual(fallback, { region: 25000, x: 6532, y: 1086, z: 0, motion: "after" });
+  assert.equal(interpolatePosition(oldPosition, fallback, 0.5), fallback);
+
+  const newPosition = { ...fallback, x: 6533, z: 0 };
+  const firstUpdate = { ...oldFrame, position: newPosition };
+  assert.equal(mapPositionForReport(report, firstUpdate), newPosition);
+  assert.equal(interpolatePosition(oldPosition, mapPositionForReport(report, firstUpdate), 0.5), newPosition);
+  assert.equal(mapPositionForReport(next, firstUpdate), newPosition);
+  assert.equal(mapPositionForReport(next, { ...staleBridge, position: newPosition }), newPosition);
+  assert.equal(mapPositionForReport(next, { ...firstUpdate, reported_at: 11 }), newPosition);
 });
 
 test("only a matching live buff reading overrides the last accepted report", () => {
