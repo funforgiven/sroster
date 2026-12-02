@@ -33,6 +33,7 @@ type Installation = {
   last_report_at?: number | null;
   status?: InstallationStatus;
   rotation_expires: number | null;
+  rotation_id?: string | null;
   rotated_at: number | null;
 };
 type PublicLink = {
@@ -128,39 +129,49 @@ function Rotation({
   installation,
   csrf,
   canWrite,
+  refresh,
+  now,
 }: {
   installation: Installation;
   csrf: string;
   canWrite: boolean;
+  refresh: readonly unknown[];
+  now: number;
 }) {
   const locale = useLocale();
   const t = useCopy(installationCopy);
   const client = useQueryClient();
   const path = `/api/installations/${installation.id}/rotation`;
-  const issue = useWrite<{ token: string; expires: number }>(path, csrf, [
-    "installations",
-  ], 0);
+  const issue = useWrite<{ token: string; expires: number; rotation_id?: string }>(path, csrf, refresh, 0);
+  const pending = issue.data?.expires === installation.rotation_expires
+    && issue.data?.rotation_id === installation.rotation_id ? issue.data : undefined;
   const cancel = useMutation({
-    mutationFn: () =>
-      api(path, { method: "DELETE", headers: { "X-CSRF-Token": csrf } }),
+    mutationFn: (rotationId: string | null | undefined) =>
+      api(rotationId ? path + "?" + new URLSearchParams({ rotation_id: rotationId }) : path,
+        { method: "DELETE", headers: { "X-CSRF-Token": csrf } }),
     onSuccess: async () => {
       issue.reset();
-      await client.invalidateQueries({ queryKey: ["installations"] });
+      await client.invalidateQueries({ queryKey: refresh });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
+        return client.invalidateQueries({ queryKey: refresh });
+      }
     },
   });
   return (
     <div>
-      {installation.rotation_expires ? (
+      {installation.rotation_expires !== null && installation.rotation_expires > now ? (
         <>
           <p>
             {t("pending", { time: new Date(installation.rotation_expires * 1000).toLocaleTimeString(locale) })}
           </p>
-          {canWrite && issue.data && issue.data.expires === installation.rotation_expires &&
-            <IssuedInstallationCredential key={issue.data.expires} token={issue.data.token} hide={issue.reset} />}
+          {canWrite && pending &&
+            <IssuedInstallationCredential key={pending.rotation_id ?? pending.expires} token={pending.token} hide={issue.reset} />}
           <Button
             variant="outline"
             disabled={!canWrite || cancel.isPending}
-            onClick={() => cancel.mutate()}
+            onClick={() => cancel.mutate(installation.rotation_id)}
           >
             {t("cancelRotation")}
           </Button>
@@ -189,21 +200,34 @@ function Rotation({
 }
 
 export function Installations({ csrf }: { csrf: string }) {
+  const session = useSession();
+  const scope = session.data?.cache_scope ?? null;
+  const canWrite = !!scope && !!csrf && !session.data?.user?.locked;
+  return <InstallationSettings key={scope ?? "pending"} csrf={csrf} scope={scope} canWrite={canWrite} />;
+}
+
+function InstallationSettings({ csrf, scope, canWrite }: {
+  csrf: string; scope: string | null; canWrite: boolean;
+}) {
   const locale = useLocale();
   const t = useCopy(installationCopy);
   const statusLabel = useCopy(installationStatusCopy);
-  const session = useSession();
-  const canWrite = !!csrf && !session.data?.user?.locked;
-  const key = ["installations"];
+  const key = ["installations", scope];
+  const live = useLiveView({ topic: "installations" }, key, scope !== null);
   const list = useQuery({
     queryKey: key,
+    enabled: scope !== null,
     queryFn: ({ signal }) => api<{ installations: Installation[]; now?: number }>("/api/installations", { signal }),
-    refetchInterval: (query) => {
-      const rows = query.state.data?.installations ?? [];
-      if (rows.some((row) => row.rotation_expires !== null)) return 3000;
-      return rows.some((row) => row.revoked_at === null) ? 10000 : false;
-    },
+    refetchInterval: (query) => live ? false
+      : query.state.data?.installations.some((row) => row.rotation_expires !== null) ? 3000 : 10000,
+    refetchOnWindowFocus: !live,
+    refetchIntervalInBackground: true,
   });
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const roster = useParty();
   const ownedCharacters = roster.data?.members.filter((character) => character.access === "owner") ?? [];
   const issue = useWrite<{ id: number; token: string }>(
@@ -222,9 +246,10 @@ export function Installations({ csrf }: { csrf: string }) {
     );
   }
   const installations = list.data?.installations ?? [];
-  const showCredential = canWrite && issue.data
-    && !installations.some((installation) => installation.id === issue.data?.id && installation.revoked_at !== null);
-  const now = list.data?.now ?? Math.floor(Date.now() / 1000);
+  const showCredential = canWrite && issue.data && installations.some((installation) =>
+    installation.id === issue.data?.id && installation.revoked_at === null && installation.rotated_at == null);
+  const elapsed = Math.max(0, Math.floor((clock - list.dataUpdatedAt) / 1000));
+  const now = list.data?.now === undefined ? Math.floor(clock / 1000) : list.data.now + elapsed;
   function installationTime(label: "created" | "lastReport", timestamp: number) {
     const date = new Date(timestamp * 1000);
     return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
@@ -272,7 +297,7 @@ export function Installations({ csrf }: { csrf: string }) {
                       </div>
                       {installation.revoked_at === null && (
                         <div className="actions">
-                          <Rotation installation={installation} csrf={csrf} canWrite={canWrite} />
+                          <Rotation installation={installation} csrf={csrf} canWrite={canWrite} refresh={key} now={now} />
                           <Revoke
                             path={`/api/installations/${installation.id}/revoke`}
                             csrf={csrf}

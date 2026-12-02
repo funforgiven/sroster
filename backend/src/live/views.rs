@@ -1,7 +1,7 @@
 use crate::{
     activity, admissions, alerts, auth, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
-    gold, history::{self, AlchemyRange}, item_cards,
+    gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
     organization::gallery::Surface,
     schedules, sharing, social, stall_rules,
@@ -18,7 +18,7 @@ pub(super) const TOPICS: &[&str] = &[
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
-    "admissions", "admission_review_count",
+    "admissions", "admission_review_count", "installations",
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
@@ -31,6 +31,7 @@ pub(super) const TOPICS: &[&str] = &[
 pub(super) enum View {
     Admissions {},
     AdmissionReviewCount {},
+    Installations {},
     GrantsGiven {},
     GrantsReceived {},
     LayoutSettings { surface: Surface },
@@ -185,6 +186,7 @@ pub(super) enum View {
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
     Admissions(i64),
+    Installations(i64),
     Containers(i64),
     PersonalStorage(i64),
     Pets(i64),
@@ -251,7 +253,7 @@ impl View {
     pub(super) fn valid(&self) -> bool {
         match *self {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
-            Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
+            Self::Admissions {} | Self::AdmissionReviewCount {} | Self::Installations {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. }
@@ -331,6 +333,7 @@ impl View {
             (Self::PictureLinks { character }, Change::PictureLinks(id)) => *character == id,
             (Self::PublicLinks { character }, Change::PublicProfileLink(_, id)) => *character == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
+            (Self::Installations {}, Change::Installations(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
                 player == viewer && *surface == changed
@@ -421,6 +424,9 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::Installations {}) {
+            return previous.is_some_and(|data| installations::snapshot_due(data, chrono::Utc::now().timestamp()));
+        }
         if matches!(self, Self::OverlayPreview {}) {
             let now = chrono::Utc::now().timestamp();
             return previous.is_some_and(|data| {
@@ -529,6 +535,7 @@ impl View {
         let result = match *self {
             Self::Admissions {} => admissions::list_snapshot(db, viewer),
             Self::AdmissionReviewCount {} => admissions::review_count_snapshot(db, viewer),
+            Self::Installations {} => installations::snapshot(db, viewer, chrono::Utc::now().timestamp()),
             Self::GrantsGiven {} => sharing::outgoing_snapshot(db, viewer),
             Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
             Self::LayoutSettings { surface } => surface.snapshot(db, viewer),
@@ -615,6 +622,9 @@ impl View {
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::Installations {}) {
+            return prior.get("installations") == next.get("installations");
+        }
         if matches!(self, Self::Masteries { .. }) {
             return ["fresh", "observations"].into_iter().all(|key| prior.get(key) == next.get(key));
         }

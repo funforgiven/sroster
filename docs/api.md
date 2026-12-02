@@ -76,6 +76,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
 | `admissions` | | `/api/admissions` for the signed-in owner |
+| `installations` | Uses the current signed-in owner | `/api/installations` |
 | `admission_review_count` | | `/api/admissions/review-count` for the signed-in owner |
 | `grants_given` | | `/api/grants` for the signed-in owner |
 | `grants_received` | | `/api/grants/received` for the signed-in recipient |
@@ -231,12 +232,14 @@ All four routes require an existing ZITADEL-backed session and its CSRF token. `
 
 | Method | Route | Contract |
 | --- | --- | --- |
-| GET | `/api/installations` | Owner’s installations and receiver time `now`. Each row has `id`, `name`, `created_at`, nullable `revoked_at`, `last_report_at`, `rotation_expires` and `rotated_at`, and the current `status`. |
+| GET | `/api/installations` | Owner’s installations and receiver time `now`. Each row has `id`, `name`, `created_at`, nullable `revoked_at`, `last_report_at`, `rotation_expires`, `rotation_id` and `rotated_at`, and the current `status`. |
 | POST | `/api/installations` | Send `{"name":"PC name"}`. Returns 201 with ID, name and a one-time bearer credential. |
 | POST | `/api/installations/{id}/revoke` | Owner only. Returns 204. Every subsequent report using that credential is rejected. |
 | POST | `/v1/report` | Installation bearer credential and an `application/json` version-1 report, at most 64 KiB. Required fields are `version`, `at` (Unix seconds), `server`, `name` and `level`. The optional numeric `game_account_id` is used internally for whole-account grants. Returns 204 for accepted or duplicate reports, 409 for an older report, 400 for invalid data or clock skew over 75 seconds, and 401 for a revoked or invalid credential. |
 
 Installation status is `awaiting_report` before a known accepted report, `reporting` through 90 seconds after the latest one, `stale` afterward, or `revoked` once the owner revokes access. `last_report_at` is the receiver's accepted time in Unix seconds. The same transaction accepts the character's new report, advances this timestamp and activates a pending credential when applicable. Retries and rejected reports leave it unchanged. The timestamp belongs to the installation even if a character moves to another PC or leaves the roster. During migration it is initialized from the most recent retained character report for that installation. The owner list returns only metadata.
+
+The authenticated `installations` view sends the same projection after creation, accepted reports, rotation changes and revocation. The server checks the reporting and rotation deadlines even when reports stop. An unchanged list stays quiet. The browser uses the receiver clock in each response to advance the displayed ages, and falls back to regular HTTP reads, including when the list is empty. Friend grants do not include installation metadata.
 
 Enrolled characters publish supported native gameplay projections by default. An explicit source allowlist limits which enrolled characters report that source. Supported settings edits are available by default under the existing owner and friend permissions. The local installation-wide and per-character read-only controls remove advertised write capabilities and are checked again at native execution. [Publisher settings and explicit sources](../README.md#choose-what-enrolled-characters-report)
 
@@ -1063,7 +1066,7 @@ The owner can post `{"kind":"characters"}`, `{"kind":"rare_drop"}` or `{"kind":"
 
 An authenticated owner posts to `/api/installations/{id}/rotation` to generate a one-time replacement credential valid for activation for 15 minutes. Install it in the PC’s private credential file. The old credential continues to work until the receiver accepts a new, correctly ordered report with the replacement. That report atomically promotes the new credential and invalidates the old one while preserving the installation ID, character associations and command targets. Duplicate or rejected reports do not activate a pending credential. The pending credential cannot claim commands before activation.
 
-The installation list includes nullable Unix timestamps `rotation_expires` and `rotated_at`. A second pending rotation returns 409. An owner can cancel an unused replacement with `DELETE /api/installations/{id}/rotation`. All changes require CSRF. Expiration and cancellation leave the current credential active. Revoking the installation blocks both credentials. Other installations are independent.
+The installation list includes nullable Unix timestamps `rotation_expires` and `rotated_at`. The issuing response and the current pending row share an opaque `rotation_id`, independent of the expiry second. The browser shows the replacement only in its issuing session and while that ID is still pending. The ID conveys no publisher access. A second pending rotation returns 409. To cancel an unused replacement, send `DELETE /api/installations/{id}/rotation?rotation_id={reviewed_id}`. A changed pending rotation returns 409 and remains active. Older clients may omit the reference. All changes require CSRF. Expiration and cancellation leave the current credential active. Revoking the installation blocks both credentials. Other installations are independent.
 
 ### Character and job progress
 
