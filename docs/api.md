@@ -74,6 +74,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `gold_today` | IANA `timezone` and `character` ID or null for the viewer’s fleet | `/api/history/gold/today` with the same scope |
 | `gold_preferences` | Uses the current signed-in viewer | `/api/preferences/gold` |
 | `roster_organization` | Uses the current signed-in viewer | `/api/roster/organization` |
+| `roster_columns` | Uses the current signed-in viewer | `/api/roster/columns` |
 | `appearance` | Uses the current signed-in viewer | `/api/preferences/appearance` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
@@ -1194,6 +1195,8 @@ The signed-in `roster_organization` subscription uses the same projection and re
 `GET /api/roster/columns` returns the player’s ordered `visible` columns, a `revision`, the `available` catalog, `required` identifiers, `defaults`, `widths` and `width_limits: {min, max}`. `PUT /api/roster/columns` accepts `revision`, `visible` and optional `widths` with an unlocked session and CSRF. Keep `character` and `status`. Unknown and duplicate visible columns return 400, and a stale revision returns 409.
 
 `widths` is a map of available column identifiers to whole CSS pixel widths from 64 through 640. All groups and devices use the player’s preferences. Hidden columns can retain overrides. Omitting `widths` preserves the stored map for older clients and visibility-only changes. Sending a map replaces the overrides, with a missing key using its default width. Send an empty map to reset every width. Sending the default `visible` array restores column visibility and order independently of widths.
+
+The private `roster_columns` subscription sends the same projection as GET to the signed-in player. Open rosters apply committed widths and visibility changes and poll GET if the topic is unavailable. A resize stays bound to the revision captured at pointer-down. A newer revision cancels that drag and releases the handle before another save can use it.
 
 The private roster, character detail and WebSocket include `xp_percent`, `xp_per_hour` and an online `level_eta_seconds` when the underlying EXP and positive rate support them. `xp_percent_per_hour`, `gold_per_hour`, `sp_per_hour` and `kills_per_hour` project observed deltas over the most recent 330 seconds. Each needs at least 60 measured seconds in the current continuous reporting run. The EXP percentage rate normalizes each level’s fraction before taking the difference across level-ups. Gold measures carried balance, SP measures net skill points, and a kill-counter reset contributes no kills.
 

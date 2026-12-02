@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
 import { useLiveView } from "./live-views";
 import type { Locale } from "./locale";
+import { latestPreferenceRevision } from "./preference-revision";
 import { useSession } from "./session";
 
 export type CharacterPageStyle = "full" | "simple";
@@ -33,12 +34,8 @@ export function useAppearance(enabled = true) {
     enabled: active,
     refetchInterval: active && !live ? 30000 : false,
     refetchOnWindowFocus: !live,
-    structuralSharing: (previous, incoming) => {
-      // A saved PUT can arrive before an earlier snapshot on the socket.
-      const known = previous as Appearance | undefined;
-      const next = incoming as Appearance;
-      return known && known.revision >= next.revision ? known : next;
-    },
+    structuralSharing: (previous, incoming) =>
+      latestPreferenceRevision(previous as Appearance | undefined, incoming as Appearance),
   });
 }
 
@@ -53,9 +50,7 @@ export function useSaveAppearance() {
     onSuccess: async (next, { scope }) => {
       const queryKey = appearanceKey(scope);
       await cache.cancelQueries({ queryKey });
-      cache.setQueryData<Appearance>(queryKey, (current) =>
-        current && current.revision > next.revision ? current : next,
-      );
+      cache.setQueryData<Appearance>(queryKey, (current) => latestPreferenceRevision(current, next));
     },
     onError: (error, { scope }) => {
       if (error instanceof ApiError && error.status === 409) {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { latestPreferenceRevision } from "../src/lib/preference-revision.ts";
 import {
   clampColumnWidth,
   defaultColumnWidth,
@@ -28,4 +29,15 @@ test("resetting a single track preserves hidden or unrelated overrides", () => {
   assert.deepEqual(withColumnWidth(saved, "gold", defaultColumnWidth("gold")), { status: 92, camp: 160 });
   assert.deepEqual(withColumnWidth(saved, "camp", 200), { status: 92, gold: 284, camp: 200 });
   assert.deepEqual(saved, { status: 92, gold: 284, camp: 160 });
+});
+
+test("a late preference response cannot roll back column widths or visibility", () => {
+  const old = { revision: 1, visible: ["character", "status", "gold"], widths: { gold: 180 } };
+  const current = { revision: 2, visible: ["character", "status"], widths: { gold: 240 } };
+  assert.equal(latestPreferenceRevision(current, old), current);
+  assert.equal(latestPreferenceRevision(old, current), current);
+  assert.equal(latestPreferenceRevision(undefined, current), current);
+
+  const catalogUpdate = { ...current, available: ["character", "status", "gold", "inventory"] };
+  assert.equal(latestPreferenceRevision(current, catalogUpdate), catalogUpdate);
 });

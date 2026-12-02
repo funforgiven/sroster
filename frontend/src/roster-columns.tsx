@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Columns3 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { api, ApiError, type Character } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
+import { useLiveView } from "./lib/live-views";
+import { latestPreferenceRevision } from "./lib/preference-revision";
 import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./lib/roster-column-widths";
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
@@ -18,7 +20,6 @@ import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { RequestErrorText } from "./request-error-text";
 
 const path = "/api/roster/columns";
-const key = ["roster-columns"];
 export const initialColumns = [
   "character",
   "server",
@@ -44,15 +45,20 @@ type Preferences = {
 
 export function useRosterColumns(csrf: string) {
   const client = useQueryClient();
-  const locked = useSession().data?.user?.locked;
-  const editable = !!csrf && !locked;
+  const session = useSession().data;
+  const scope = session?.cache_scope ?? null;
+  const key = ["roster-columns", scope];
+  const live = useLiveView({ topic: "roster_columns" }, key, scope !== null);
+  const editable = scope !== null && !!csrf && !session?.user?.locked;
   const [preview, setPreview] = useState<{ column: string; width: number; revision: number } | null>(null);
-  useEffect(() => {
-    if (!editable) setPreview(null);
-  }, [editable]);
   const query = useQuery({
     queryKey: key,
-    queryFn: () => api<Preferences>(path),
+    queryFn: ({ signal }) => api<Preferences>(path, { signal }),
+    enabled: scope !== null,
+    refetchInterval: !live && scope !== null ? 10000 : false,
+    refetchOnWindowFocus: !live,
+    structuralSharing: (previous, incoming) =>
+      latestPreferenceRevision(previous as Preferences | undefined, incoming as Preferences),
   });
   const save = useMutation({
     mutationFn: (settings: { visible: string[]; revision: number; widths?: Record<string, number> }) =>
@@ -61,15 +67,22 @@ export function useRosterColumns(csrf: string) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(settings),
       }),
-    onSuccess: (updated) => client.setQueryData(key, updated),
+    onSuccess: (updated) => client.setQueryData<Preferences>(key, (current) => latestPreferenceRevision(current, updated)),
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) return client.invalidateQueries({ queryKey: key, exact: true });
+    },
     onSettled: () => setPreview(null),
   });
   const settings = query.data;
+  const savedRevision = settings?.revision;
+  useEffect(() => {
+    setPreview((previous) => editable && previous?.revision === savedRevision ? previous : null);
+  }, [editable, savedRevision]);
   const savedWidths = settings?.widths ?? {};
-  const visiblePreview = editable && preview?.revision === settings?.revision ? preview : null;
+  const visiblePreview = editable && preview?.revision === savedRevision ? preview : null;
   const widths = visiblePreview ? { ...savedWidths, [visiblePreview.column]: visiblePreview.width } : savedWidths;
   function previewWidth(column: string, width: number | null, revision: number) {
-    if (width === null) setPreview((previous) => previous?.column === column ? null : previous);
+    if (width === null) setPreview((previous) => previous?.column === column && previous.revision === revision ? null : previous);
     else if (editable && !save.isPending && settings?.revision === revision) setPreview({ column, width, revision });
   }
   function commitWidth(column: string, width: number | null, revision: number) {
@@ -115,7 +128,7 @@ export function ColumnPicker({
                 {settings.available.map((key) => {
                   const checked = settings.visible.includes(key);
                   return (
-                    <label key={key}>
+                    <label className="checkbox-option" key={key}>
                       <input
                         type="checkbox"
                         checked={checked}

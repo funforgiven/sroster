@@ -3884,6 +3884,12 @@ Roster, Gold History and World Map now consume the same private roster organizat
 
 Written cases compare HTTP and socket data across two sessions, a separate account, a rename and collapse, stale removal, grant revocation, reconnect and group deletion. In the final browser pass, edit from the second session with the roster editor and a removal review open in turn. Keep the selected Gold group and World Map radar open while moving a member and deleting the group. Confirm scope and focus after removal, localized review guidance on desktop and phone, and the same behavior with HTTP fallback.
 
+#### Live roster column preferences — 2026-12-02
+
+Roster width and visibility changes now reach other sessions through the same private projection as HTTP. All group tables follow the current preference. A resize is tied to the revision captured at pointer-down. An intervening save cancels its preview and releases pointer capture while keeping focus when the column remains visible. The browser keeps newer preferences when an older response arrives and accepts current column catalogs even when the saved revision is unchanged. [Roster columns API](docs/api.md#roster-columns-and-progress-estimates)
+
+Written regressions cover same-account delivery, separate accounts, hidden width overrides, stale saves, reset, reconnect and response ordering. In the final browser pass, drag a desktop header while another session hides, resizes or resets a column. Verify the released pointer sends no stale write. Check table alignment, keyboard focus, Escape, touch, and HTTP fallback at desktop and phone widths.
+
 #### Live group command receipts — 2026-12-02
 
 Saved-group and selected-character command reviews now subscribe to their ordered receipt IDs. One scoped projection serves each socket and the HTTP read. Results refresh on claim, acknowledgement, cancellation, expiry and loss of access. The rows identify both character and server. The dashboard accepts a full 100-ID view and polls pending results over HTTP when that socket view is unavailable. [Receipts API](docs/api.md#selected-character-commands)
