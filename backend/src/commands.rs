@@ -128,6 +128,11 @@ pub(crate) fn publish_grant_cancellations(app: &App, cancelled: Vec<(String, i64
     notify_changed(app, targets);
 }
 
+pub(crate) fn withdraw_browser_commands(db: &Connection, session: &str) -> Result<()> {
+    db.execute("UPDATE command_browser_sessions SET browser_session=NULL WHERE browser_session=?1", [session])?;
+    Ok(())
+}
+
 fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static str] {
     use permissions::*;
     match action {
@@ -201,7 +206,7 @@ pub async fn queue(
     let command = app
         .db(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let command = enqueue(&tx, &measurements, user.id, id, &req.action, req.request_id, &parameters)?;
+            let command = enqueue(&tx, &measurements, &user, id, &req.action, req.request_id, &parameters)?;
             tx.commit()?;
             Ok(command)
         })
@@ -214,12 +219,17 @@ pub async fn queue(
 fn enqueue(
     db: &Connection,
     measurements: &Measurements,
-    actor: i64,
+    user: &auth::User,
     character: i64,
     action: &str,
     request_id: uuid::Uuid,
     parameters: &Value,
 ) -> Result<String> {
+    let session = user.session_digest();
+    let (actor, _, _) = auth::deletion::live_unlocked(db, session)?;
+    if actor != user.id {
+        return Err(auth::unauthenticated());
+    }
     let key = request_id.to_string();
     let access = command_access(action, parameters);
     let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),
@@ -260,6 +270,7 @@ fn enqueue(
     db.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
         VALUES (?1,?2,?3,?4,?5,?6,?7,'queued',unixepoch(),unixepoch()+60)",
         params![cmd, key, actor, character, installation, action, parameters.to_string()])?;
+    db.execute("INSERT INTO command_browser_sessions(command,browser_session) VALUES(?1,?2)", params![cmd,session])?;
     Ok(cmd)
 }
 
@@ -388,7 +399,13 @@ fn can_dispatch(db: &Connection, measurements: &Measurements, command: &str, act
           JOIN command_accounts a ON a.command=?3 AND a.account IS c.account_id
           LEFT JOIN social_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
           WHERE {access} AND c.id=?2 AND f.game_disconnected_at IS NULL
-            AND (a.game_session IS NULL OR a.game_session=f.session)"),
+            AND (a.game_session IS NULL OR a.game_session=f.session)
+            AND NOT EXISTS (
+                SELECT 1 FROM command_browser_sessions b WHERE b.command=a.command AND NOT EXISTS (
+                    SELECT 1 FROM web_sessions s LEFT JOIN dashboard_pins p ON p.player=s.player
+                    LEFT JOIN dashboard_unlocks u ON u.session=s.digest
+                    WHERE s.digest=b.browser_session AND s.player=?1 AND s.expires>unixepoch()
+                        AND (p.player IS NULL OR u.session IS NOT NULL)))"),
         params![actor, character, command], |row| stored_json(row.get(0)?),
     ).optional()?;
     let Some(report) = latest else { return Ok(false) };

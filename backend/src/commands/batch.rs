@@ -35,7 +35,7 @@ pub async fn queue(
     headers: HeaderMap,
     Json(batch): Json<Batch>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let actor = auth::writer(&app, &headers).await?.id;
+    let user = auth::writer(&app, &headers).await?;
     if !matches!(
         batch.action.as_str(),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
@@ -69,7 +69,7 @@ pub async fn queue(
                 let id = enqueue(
                     &tx,
                     &measurements,
-                    actor,
+                    &user,
                     target.character,
                     &batch.action,
                     target.request_id,

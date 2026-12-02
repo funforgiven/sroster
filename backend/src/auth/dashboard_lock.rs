@@ -91,10 +91,12 @@ pub async fn setup(
              WHERE player=?1 AND digest!=?2 AND expires>unixepoch()",
             params![user.id, user.session],
         )?;
+        crate::commands::withdraw_browser_commands(&tx, user.session_digest())?;
         tx.commit()?;
         Ok(())
     })
     .await?;
+    app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -104,13 +106,17 @@ pub async fn lock(State(app): State<App>, headers: HeaderMap) -> Result<StatusCo
         return Err(missing());
     }
     app.db(move |db| {
-        db.execute(
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
             "DELETE FROM dashboard_unlocks WHERE session=?1",
-            [user.session],
+            [user.session_digest()],
         )?;
+        crate::commands::withdraw_browser_commands(&tx, user.session_digest())?;
+        tx.commit()?;
         Ok(())
     })
     .await?;
+    app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 

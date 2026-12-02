@@ -182,6 +182,21 @@ CREATE TABLE IF NOT EXISTS command_dispatch (
     authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1))
 );
 
+CREATE TABLE IF NOT EXISTS command_browser_sessions (
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
+    browser_session TEXT REFERENCES web_sessions(digest) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS commands_by_browser_session ON command_browser_sessions(browser_session);
+
+CREATE TRIGGER IF NOT EXISTS cancel_commands_on_browser_withdrawal
+AFTER UPDATE OF browser_session ON command_browser_sessions
+WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL
+BEGIN
+    UPDATE gameplay_commands SET status='cancelled',completed=unixepoch()
+    WHERE id=NEW.command AND expires>unixepoch() AND (status='queued' OR (status='dispatched' AND EXISTS (
+        SELECT 1 FROM command_dispatch WHERE command=NEW.command AND authorized=0)));
+END;
+
 CREATE TABLE IF NOT EXISTS inventory_containers (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,

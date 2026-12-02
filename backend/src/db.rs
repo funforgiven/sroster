@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 137;
+const SCHEMA_VERSION: i64 = 138;
 
 #[derive(Clone)]
 pub struct App {
@@ -507,6 +507,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_138_preserves_older_commands_and_schedule_provenance_without_inventing_a_browser() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE command_browser_sessions;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('schedule',1,1,'stop_bot',60,127,'UTC',1,1,20);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('browser','first',1,1,1,'stop_bot','dispatched',10,70),
+                      ('scheduled','second',1,1,1,'stop_bot','queued',20,80);
+            INSERT INTO command_dispatch(command,game_session,authorized) VALUES('browser','accepted-login',1);
+            INSERT INTO schedule_commands(schedule,command) VALUES('schedule','scheduled');
+            PRAGMA user_version=137;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert!(db.prepare("SELECT 1 FROM command_dispatch WHERE command='browser' AND authorized=1").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM schedule_commands WHERE command='scheduled' AND schedule='schedule'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM command_browser_sessions").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_137_disables_legacy_sending_and_preserves_receipts() {
