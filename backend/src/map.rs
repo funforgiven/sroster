@@ -11,7 +11,7 @@ pub mod terrain;
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::{ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -185,21 +185,19 @@ pub async fn nearby(
 
 pub(crate) fn nearby_snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Result<Value> {
     type Observation = (Option<i64>, Option<String>);
+    let active = format!("{GAME_DISCONNECTED_AT} IS NULL
+        AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+        AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)");
     let (server, region, height, regular, sampled, sample_region, sample_height):
         (String, Option<u16>, Option<f64>, Observation, Observation, Option<u16>, Option<f64>) =
         db.query_row(&format!(
                     "SELECT c.server,c.latest->>'region',c.latest->>'z',f.at,f.layers,r.at,r.layers,r.observer_region,r.observer_z
                        FROM sroster_character c LEFT JOIN map_frames f
-                      ON f.character=c.id AND f.at=c.reported_at
-                      AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-                      AND EXISTS(SELECT 1 FROM sroster_installation i
-                          WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
+                      ON f.character=c.id AND f.at=c.reported_at AND {active}
                       LEFT JOIN map_radar_frames r ON r.character=c.id AND r.report_at=c.reported_at
                       AND r.installation=c.installation_id AND r.account IS c.account_id
                       AND r.at>=unixepoch()-20 AND c.latest->>'radar_sampling'=1
-                      AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-                      AND EXISTS(SELECT 1 FROM sroster_installation i
-                          WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
+                      AND {active}
                       WHERE c.id=?2 AND {VISIBLE}"
                 ),
                 params![viewer, id],

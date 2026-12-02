@@ -9,6 +9,140 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn native_disconnect_withdraws_the_focused_and_group_radar_views_and_the_sample_claim() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn views(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> (Value, Value) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (mut nearby, mut radar) = (None, None);
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                match frame["view"]["topic"].as_str() {
+                    Some("nearby") => nearby = Some(frame["data"].clone()),
+                    Some("radar") => radar = Some(frame["data"].clone()),
+                    _ => continue,
+                }
+                if nearby.is_some() && radar.is_some() {
+                    return (nearby.unwrap(), radar.unwrap());
+                }
+            }
+            panic!("Map subscriptions closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, viewer) = fixture().await;
+    let group = Uuid::new_v4();
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 8;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Scout','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at - 1])?;
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({"revision":1,"order":[],"groups":[
+            {"id":group,"name":"Party","members":[1,2],"collapsed":false}
+        ]}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |path: &str, body: Option<Value>, publisher: bool| {
+        let request = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        let request = if publisher { request.header("authorization", format!("Bearer {credential}")) }
+            else { request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf") };
+        let response = api.clone().oneshot(request.header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let data = to_bytes(response.into_body(), 16_384).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&data).unwrap_or(Value::Null))
+    };
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let report = |name: &str, time, session: &str| json!({"version":1,"server":"Legion","name":name,"at":time,
+        "level":114,"game_account_id":17,"game_session":session,"region":25000,"x":6525,"y":1095,"z":0,
+        "radar_sampling":true});
+    let target = |name: &str, time| json!({"server":"Legion","name":name,"at":time});
+    let layers = |npc: &str| json!({"npcs":[{"name":npc,"region":25000,"x":6525,"y":1095}]});
+    let regular = |name: &str, time, npc: &str| {
+        let mut frame = target(name, time);
+        frame["layers"] = layers(npc);
+        frame
+    };
+    for (name, npc) in [("Blade", "Earlier NPC"), ("Scout", "Scout NPC")] {
+        assert_eq!(call("/v1/report", Some(report(name, at, &first)), true).await.0, 204);
+        assert_eq!(call("/v1/map", Some(regular(name, at, npc)), true).await.0, 204);
+    }
+    let request = "/api/characters/1/map/radar/request";
+    let next = "/v1/map/radar/next";
+    let result = "/v1/map/radar/result";
+    let nearby = "/api/characters/1/nearby";
+    let radar = format!("/api/characters/1/map/radar/{group}");
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 2);
+    let mut sample = regular("Blade", at, "Sampled NPC");
+    sample["claim"] = call(next, Some(target("Blade", at)), true).await.1["claim"].clone();
+    assert!(sample["claim"].is_i64());
+    assert_eq!(call(result, Some(sample.clone()), true).await.0, 204);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"nearby","character":1},{"topic":"radar","character":1,"group":group}
+    ]}).to_string().into())).await.unwrap();
+    let (focused, combined) = views(&mut socket).await;
+    assert_eq!(focused["layers"]["npcs"][0]["name"], "Sampled NPC");
+    assert_eq!(combined["reporters"].as_array().unwrap().len(), 2);
+
+    let disconnect = |anchor| json!({"server":"Legion","name":"Blade","at":anchor,"events":[
+        {"id":Uuid::new_v4(),"at":at+2,"kind":"game_disconnect","disconnect_session":first}
+    ]});
+    assert_eq!(call("/v1/events", Some(disconnect(at)), true).await.0, 204);
+    let (focused, combined) = views(&mut socket).await;
+    assert_eq!(focused, call(nearby, None, false).await.1);
+    assert_eq!(focused, json!({"at":null,"layers":null}));
+    assert_eq!(combined, call(&radar, None, false).await.1);
+    assert_eq!(combined["reporters"].as_array().unwrap().len(), 1);
+    assert_eq!(combined["region"], 25000);
+    assert_eq!(combined["reporters"][0]["name"], "Scout");
+    assert_eq!(call(request, Some(json!({})), false).await.1["requested"], 0);
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 1);
+    assert!(call(next, Some(target("Blade", at)), true).await.1["claim"].is_null());
+    assert_eq!(call(result, Some(sample.clone()), true).await.0, 409);
+
+    assert_eq!(call("/v1/report", Some(report("Blade", at + 1, &first)), true).await.0, 204);
+    assert_eq!(call("/v1/map", Some(regular("Blade", at + 1, "Delayed NPC")), true).await.0, 204);
+    assert!(call(nearby, None, false).await.1["layers"].is_null());
+    assert_eq!(call("/v1/report", Some(report("Blade", at + 3, &second)), true).await.0, 204);
+    assert!(call(next, Some(target("Blade", at + 3)), true).await.1["claim"].is_null());
+    assert_eq!(call("/v1/events", Some(disconnect(at + 3)), true).await.0, 204);
+    assert_eq!(call(request, Some(json!({})), false).await.1["requested"], 1);
+    let mut recovered = regular("Blade", at + 3, "Current NPC");
+    recovered["claim"] = call(next, Some(target("Blade", at + 3)), true).await.1["claim"].clone();
+    assert!(recovered["claim"].is_i64());
+    assert_eq!(call(result, Some(recovered), true).await.0, 204);
+    let (focused, combined) = views(&mut socket).await;
+    assert_eq!(focused["layers"]["npcs"][0]["name"], "Current NPC");
+    assert_eq!(combined["reporters"].as_array().unwrap().len(), 2);
+
+    let third = "c".repeat(32);
+    assert_eq!(call("/v1/report", Some(report("Blade", at + 4, &third)), true).await.0, 204);
+    assert!(call(next, Some(target("Blade", at + 4)), true).await.1["claim"].is_null());
+    assert!(call(nearby, None, false).await.1["layers"].is_null());
+    server.abort();
+}
+
+#[tokio::test]
 async fn stacked_cave_radar_checks_current_and_sampled_floors() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;

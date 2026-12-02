@@ -3,7 +3,7 @@ use crate::{
     auth,
     db::{App, Result},
     live_measurements::Point,
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
 };
 use axum::{
     Json,
@@ -124,6 +124,7 @@ pub(crate) fn group_snapshot(tx: &Connection, app: &App, viewer: i64, focus: i64
                  WHERE {VISIBLE} AND c.server=?2 AND {position} AND {current_floor}
                    AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
                    AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                   AND {GAME_DISCONNECTED_AT} IS NULL
                    AND (r.character IS NOT NULL OR f.character IS NOT NULL)
                  ORDER BY coalesce(r.at,f.at) DESC,c.id LIMIT ?6",
             ))?;

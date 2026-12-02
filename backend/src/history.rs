@@ -535,6 +535,7 @@ pub async fn ingest(
                     game_presence_changed = true;
                     crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;
+                    crate::map::radar::sampling::clear(&tx, target)?;
                 }
                 if let Some(position) = e.position {
                     position.save(&tx, id, installation, e.position_zone.as_deref(), e.position_z)?;

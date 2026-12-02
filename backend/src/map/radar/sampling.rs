@@ -3,7 +3,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     live_measurements::Point,
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::{ReportTarget, installation_hash},
 };
 use axum::{
@@ -18,6 +18,12 @@ use uuid::Uuid;
 
 const INTERVAL: i64 = 10;
 const LEASE: i64 = 15;
+
+pub(crate) fn clear(db: &Connection, character: i64) -> Result<()> {
+    db.execute("DELETE FROM map_radar_demands WHERE character=?1", [character])?;
+    db.execute("DELETE FROM map_radar_frames WHERE character=?1", [character])?;
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +42,7 @@ fn targets(db: &Connection, scope: &super::Scope, actor: i64) -> Result<Vec<i64>
          LEFT JOIN json_each(?7) l ON CAST(l.key AS INTEGER)=c.id
          WHERE {VISIBLE} AND c.server=?2 AND {position} AND {floor} AND c.latest->>'radar_sampling'=1
            AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+           AND {GAME_DISCONNECTED_AT} IS NULL
            AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
          ORDER BY c.reported_at DESC,c.id LIMIT ?6",
     ))?;

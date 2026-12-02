@@ -9,7 +9,7 @@ use crate::{
     db::{ApiError, App, Result},
     live_measurements::Point,
     map::{MonsterMarker, decode_layers, terrain::{CaveFloor, FloorRelation}},
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::{label, profile_name},
 };
 
@@ -202,14 +202,15 @@ pub(crate) fn snapshot(
     db: &Connection, app: &App, viewer: i64, id: i64, selection: &Selection, include_spawns: bool,
 ) -> Result<AreaMap> {
     selection.validate()?;
+    let active = format!("i.id IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+        AND {GAME_DISCONNECTED_AT} IS NULL");
     let (server, areas, latest, map_at, map, locale):
         (String, String, Option<String>, Option<i64>, Option<String>, Option<u8>) = db.query_row(
         &format!("SELECT c.server,f.areas,
-            CASE WHEN i.id IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} THEN c.latest END,
+            CASE WHEN {active} THEN c.latest END,
             m.at,m.layers,json_extract(c.latest,'$.game_locale') {TRAINING_FRAME}
             LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
-            LEFT JOIN map_frames m ON m.character=c.id AND m.at=c.reported_at
-                AND i.id IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+            LEFT JOIN map_frames m ON m.character=c.id AND m.at=c.reported_at AND {active}
             WHERE {VISIBLE} AND c.id=?2"),
         params![viewer, id, selection.profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,
             row.get(3)?, row.get(4)?, row.get(5)?)),

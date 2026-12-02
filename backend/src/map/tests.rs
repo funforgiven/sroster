@@ -283,6 +283,20 @@ async fn saved_training_map_stream_uses_current_native_positions_and_sightings()
     assert_eq!(next["live_fast"], false);
     assert_eq!(next["live"]["x"], 3.0);
     assert!(next["monsters"].is_null());
+    publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+4,"layers":{
+        "monsters":[{"name":"Last nearby monster","model":12,"region":32775,"x":1,"y":0}]
+    }})).await;
+    assert_eq!(area_frame(&mut socket, &view).await["monsters"]["nearby"], 1);
+    publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+4,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+5,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await;
+    let disconnected = area_frame(&mut socket, &view).await;
+    assert_eq!(disconnected, read().await.1);
+    assert!(disconnected["live"].is_null());
+    assert_eq!(disconnected["live_on_map"], false);
+    assert!(disconnected["monsters"].is_null());
+    assert_eq!(disconnected["center"], first["center"]);
+    assert_eq!(disconnected["radius"], first["radius"]);
 
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
