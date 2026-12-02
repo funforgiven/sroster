@@ -1249,9 +1249,11 @@ Pass `?live=true` to include one provisional interval from the last accepted rep
 
 `GET /api/roster/organization` returns the signed-in player’s `revision`, ordered character IDs in `order`, and an ordered array of `groups`. Each group has a UUID `id`, `name`, `members` (character IDs) and `collapsed`. A new user starts at revision 0 with empty arrays. Characters outside the saved order follow the roster's normal sort. A character may belong to one group. Empty groups are valid.
 
+Organization is private to the player who saved it and shared across that player’s signed-in sessions. Owners and friends can place the same character in different groups. Character grants carry character access only.
+
 `PUT /api/roster/organization` takes the same document and requires CSRF. The response contains the next revision. Move a character by removing its old membership and adding its new membership in the same request. Removing a group preserves all characters. Concurrent edits return 409. The API checks all referenced character IDs against the current grants and removes revoked IDs from reads. A read-only friend may organize their own roster.
 
-The signed-in `roster_organization` subscription uses the same projection and reflects committed changes and current grants. Roster, Gold History and World Map use it for group order and selection, with polling of the same GET during fallback. The current revision protects open edit and removal reviews. A revoked grant removes the character from the draft's selected members and the live projection. Gold returns to All included after the selected group is confirmed removed, and World Map clears the active group radar selection.
+The signed-in `roster_organization` subscription uses the same projection and reflects committed changes and current grants. Roster, Character Shortcuts, Daily Summary, and dashboard character collections and pickers use it with polling of the same GET during fallback. Each view intersects membership with its eligible characters and uses the saved group and character order. Empty groups stay editable on the Roster and are omitted from other lists. The current revision protects open edit and removal reviews. A revoked grant removes the character from the draft's selected members and the live projection. Gold returns to All included after the selected group is confirmed removed, and World Map clears the active group radar selection.
 
 ### Roster columns and progress estimates
 

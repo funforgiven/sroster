@@ -126,12 +126,20 @@
   font-size: .72rem;
 }
 .dashboard-characters { padding: .2rem .35rem .5rem; }
+.dashboard-character-group + .dashboard-character-group {
+  margin-block-start: .4rem;
+  border-block-start: 1px solid var(--line);
+}
 .dashboard-characters summary {
   min-height: 2.75rem;
   padding: .7rem .35rem;
   cursor: pointer;
   color: var(--soft);
   font-size: .79rem;
+}
+.dashboard-character-group > summary {
+  min-height: 2rem;
+  padding: .45rem .38rem;
 }
 .dashboard-character-link {
   display: flex;

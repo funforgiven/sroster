@@ -11,6 +11,7 @@ import { useLiveView, type GoldHistoryFilter } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useRosterOrganization } from "./lib/roster-organization";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterRowGroups } from "./roster-character-choices";
 
 type Summary = {
   today: number | null;
@@ -265,8 +266,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody>
-                    {data.characters.map((c) => (
+                  <CharacterRowGroups characters={data.characters} columns={fields.length + 1} render={(c) => (
                       <tr key={c.id}>
                         <td>
                           <Link
@@ -282,8 +282,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
                           <td key={key}>{amount(c.summary[key], locale)}</td>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
+                  )} />
                 </table>
               </div>
             ) : (

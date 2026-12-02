@@ -258,6 +258,7 @@ async fn personal_grouping_preserves_order_without_expanding_access() {
     );
     org["order"] = json!([1]);
     org["groups"][0]["members"] = json!([1]);
+    org["groups"][0]["name"] = json!("Friend's group");
     org["groups"]
         .as_array_mut()
         .unwrap()
@@ -279,6 +280,10 @@ async fn personal_grouping_preserves_order_without_expanding_access() {
             .status(),
         200
     );
+    let friend_view = body(api.clone().oneshot(get(&friend)).await.unwrap()).await;
+    assert_eq!(friend_view["groups"][0]["name"], "Friend's group");
+    assert_eq!(friend_view["groups"][0]["members"], json!([1]));
+    assert_eq!(body(api.clone().oneshot(get(&owner)).await.unwrap()).await, saved);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

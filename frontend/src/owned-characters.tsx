@@ -9,6 +9,7 @@ import { ownedCharactersKey, ownedCharactersPath, type DeleteMode, type OwnedCha
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterListGroups } from "./roster-character-choices";
 
 type Deletion = { rows: OwnedCharacter[]; mode: DeleteMode };
 
@@ -69,31 +70,29 @@ export function OwnedCharacters() {
                 </Button>
               </>}
             </div>
-            <ul className="divided-list">
-              {rows.map((character) => (
-                <li className="row" key={character.id}>
-                  <label className="checkbox-option">
-                    <input type="checkbox" checked={selected.has(character.id)} onChange={(event) => {
-                      const checked = event.currentTarget.checked;
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        if (checked) next.add(character.id);
-                        else next.delete(character.id);
-                        return next;
-                      });
-                    }} />
-                    {character.server} · {character.name}
-                  </label>
-                  <div className="actions">
-                    <Link to="/characters/$id" params={{ id: String(character.id) }}
-                      aria-label={t("openCharacter", { name: character.name, server: character.server })}>{t("open")}</Link>
-                    <Button type="button" variant="outline"
-                      aria-label={t("deleteCharacter", { name: character.name, server: character.server })}
-                      onClick={() => confirm([character], "delete")}>{t("delete")}</Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <CharacterListGroups characters={rows} className="divided-list" render={(character) => (
+              <li className="row">
+                <label className="checkbox-option">
+                  <input type="checkbox" checked={selected.has(character.id)} onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      if (checked) next.add(character.id);
+                      else next.delete(character.id);
+                      return next;
+                    });
+                  }} />
+                  {character.server} · {character.name}
+                </label>
+                <div className="actions">
+                  <Link to="/characters/$id" params={{ id: String(character.id) }}
+                    aria-label={t("openCharacter", { name: character.name, server: character.server })}>{t("open")}</Link>
+                  <Button type="button" variant="outline"
+                    aria-label={t("deleteCharacter", { name: character.name, server: character.server })}
+                    onClick={() => confirm([character], "delete")}>{t("delete")}</Button>
+                </div>
+              </li>
+            )} />
           </fieldset>
         )}
         <Link to="/installations" hash="new-characters">{t("manageIgnored")}</Link>

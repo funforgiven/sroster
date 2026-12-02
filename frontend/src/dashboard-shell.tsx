@@ -22,6 +22,8 @@ import {
 } from "./lib/dashboard-navigation";
 import { useCopy, useLocale } from "./lib/locale";
 import { useParty } from "./lib/party";
+import { useCharacterSections } from "./lib/roster-organization";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { shellCopy } from "./lib/shell-copy";
 import "./dashboard-shell.css";
 
@@ -111,27 +113,38 @@ function CharacterShortcuts({ members, characterId, open: initiallyOpen, onClick
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const t = useCopy(shellCopy);
+  const rosterText = useCopy(rosterTableCopy);
   const [open, setOpen] = useState(initiallyOpen ?? false);
+  const sections = useCharacterSections(members);
   if (!members.length) return null;
   return <details className="dashboard-characters" open={open}
-    onToggle={(event) => setOpen(event.currentTarget.open)}>
+    onToggle={(event) => {
+      if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+    }}>
     <summary>{t("characterShortcuts")}</summary>
-    <ul>
-      {members.map((member) => {
-        const id = String(member.id);
-        const presence = characterPresence(member);
-        const status = t(presence === "stale" ? "offline" : presence);
-        return <li key={id}>
-          <Link to="/characters/$id" params={{ id }} activeOptions={{ includeSearch: false }}
-            className="dashboard-character-link" data-current={characterId === id || undefined}
-            onClick={onClick} aria-label={`${member.name}, ${member.server}, ${status}`}>
-            <span className="dashboard-status-dot" data-online={member.online || undefined} aria-hidden="true" />
-            <span className="dashboard-character-name">{member.name}</span>
-            <small>{member.server}</small>
-          </Link>
-        </li>;
-      })}
-    </ul>
+    {sections.map(({ group, members }) => {
+      const label = group?.name ?? (sections.length > 1 ? rosterText("ungrouped") : undefined);
+      const links = <ul aria-label={label}>
+        {members.map((member) => {
+          const id = String(member.id);
+          const presence = characterPresence(member);
+          const status = t(presence === "stale" ? "offline" : presence);
+          return <li key={id}>
+            <Link to="/characters/$id" params={{ id }} activeOptions={{ includeSearch: false }}
+              className="dashboard-character-link" data-current={characterId === id || undefined}
+              onClick={onClick} aria-label={`${member.name}, ${member.server}, ${status}`}>
+              <span className="dashboard-status-dot" data-online={member.online || undefined} aria-hidden="true" />
+              <span className="dashboard-character-name">{member.name}</span>
+              <small>{member.server}</small>
+            </Link>
+          </li>;
+        })}
+      </ul>;
+      return label ? <details className="dashboard-character-group" key={group?.id ?? "ungrouped"} open>
+        <summary className="character-group-label">{label}</summary>
+        {links}
+      </details> : <div key="ungrouped">{links}</div>;
+    })}
   </details>;
 }
 

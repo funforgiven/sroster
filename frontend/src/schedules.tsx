@@ -13,6 +13,7 @@ import {
 } from "./lib/schedule-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterSelect } from "./roster-character-choices";
 
 interface Target {
   id: number;
@@ -273,7 +274,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           <h2>{t(draft.revision ? "editSchedule" : "newSchedule")}</h2>
           <label>
             {t("who")}
-            <select
+            <GroupedCharacterSelect characters={result.data?.characters}
               value={targetAllowed ? draft.target : ""}
               required
               onChange={(e) => {
@@ -284,12 +285,7 @@ export function Schedules({ csrf }: { csrf: string }) {
             >
               <option value="">{t("chooseTarget")}</option>
               <option value="all">{t("everyOwned")}</option>
-              {result.data?.characters.map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.server} · {c.name}
-                </option>
-              ))}
-            </select>
+            </GroupedCharacterSelect>
           </label>
           {draft.target && !targetAllowed && !editChanged && result.isSuccess &&
             <p role="status">{t(targetChanged ? "reviewTarget" : "controlTarget")}</p>}

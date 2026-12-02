@@ -17,7 +17,9 @@ import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform } from "./lib/grant-permissions";
 import { groupReviewScope } from "./lib/roster-group-actions";
 import { rosterOrganizationPath, useRosterOrganization, type Organization, type RosterGroup } from "./lib/roster-organization";
+import { organizeCharacters } from "./lib/roster-grouping";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterChoices } from "./roster-character-choices";
 import { RosterGroupActions } from "./roster-group-actions";
 
 const RosterCommands = lazy(() =>
@@ -181,8 +183,8 @@ function GroupEditor({
       </label>
       <fieldset>
         <legend>{t("characters")}</legend>
-        {members.map((m) => (
-          <label className="checkbox-option" key={m.id}>
+        <GroupedCharacterChoices characters={members} render={(m) => (
+          <label className="checkbox-option">
             <input
               type="checkbox"
               checked={group.members.includes(m.id)}
@@ -194,7 +196,7 @@ function GroupEditor({
             />
             {m.name} · {m.server}
           </label>
-        ))}
+        )} />
       </fieldset>
       <p>{t("moveHelp")}</p>
       {stale && <p role="status">{t("groupReviewChanged")}</p>}
@@ -284,17 +286,13 @@ export function OrganizedRoster({
         <RosterTable controls={controls} members={members} now={now} />
       </>
     );
-  const rank = new Map(org.order.map((id, i) => [id, i]));
-  const ordered = [...members].sort(
-    (a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size),
-  );
-  const assigned = new Set(org.groups.flatMap((group) => group.members));
-  const ungrouped = ordered.filter((m) => !assigned.has(m.id));
+  const { ordered, groups, ungrouped } = organizeCharacters(members, org);
   function move(first: number, second: number) {
     if (!org || store.isPending) return;
+    const ranked = new Set(org.order);
     const order = [
       ...org.order,
-      ...members.map((m) => m.id).filter((id) => !rank.has(id)),
+      ...members.map((m) => m.id).filter((id) => !ranked.has(id)),
     ];
     const a = order.indexOf(first),
       b = order.indexOf(second);
@@ -445,9 +443,7 @@ export function OrganizedRoster({
           cancel={() => setEditor(null)}
         />
       )}
-      {org.groups.map((group) => {
-        const ids = new Set(group.members);
-        const rows = ordered.filter((m) => ids.has(m.id));
+      {groups.map(({ group, members: rows }) => {
         return (
           <section
             className="roster-group"
@@ -463,6 +459,7 @@ export function OrganizedRoster({
               <h2>
                 <button
                   className="group-title"
+                  title={group.name}
                   aria-expanded={!group.collapsed}
                   disabled={store.isPending || !!editor}
                   onClick={() =>
@@ -476,8 +473,8 @@ export function OrganizedRoster({
                     })
                   }
                 >
-                  <span aria-hidden="true">{group.collapsed ? "▸" : "▾"}</span>{" "}
-                  {group.name}
+                  <span aria-hidden="true">{group.collapsed ? "▸" : "▾"}</span>
+                  <span className="group-title-name">{group.name}</span>
                 </button>
               </h2>
               <span className="badge">

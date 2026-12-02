@@ -11,6 +11,7 @@ import { resolveReminderTarget } from "./lib/reminder-target";
 import { shellCopy } from "./lib/shell-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterSelect } from "./roster-character-choices";
 
 const kinds = ["time", "level", "gold", "death", "offline", "bot_stop"] as const;
 type Kind = typeof kinds[number];
@@ -133,7 +134,7 @@ export function ReminderFields({
         {(characters.length > 0 || (clock && unavailable)) && (
           <label htmlFor={`${fieldId}-character`}>
             {t(clock ? "optionalCharacter" : "reminderCharacter")}
-            <select id={`${fieldId}-character`} value={selection.status === "ready" ? selected ?? "none" : ""} onChange={(e) => {
+            <GroupedCharacterSelect characters={characters} id={`${fieldId}-character`} value={selection.status === "ready" ? selected ?? "none" : ""} onChange={(e) => {
               const choice = e.target.value;
               if (!choice) return;
               if (clock) setClockTarget(choice === "none" ? null : Number(choice));
@@ -141,10 +142,7 @@ export function ReminderFields({
             }}>
               {(!clock || unavailable) && <option value="" disabled>{t("chooseReminderCharacter")}</option>}
               {clock && <option value="none">{t("noCharacter")}</option>}
-              {characters.map((c) => (
-                <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
-              ))}
-            </select>
+            </GroupedCharacterSelect>
           </label>
         )}
         {clock && (
