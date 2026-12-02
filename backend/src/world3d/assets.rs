@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use uuid::Uuid;
 
-const MAX_QUEUE: usize = 512;
-const MAX_OWNER_QUEUE: usize = 128;
-const MAX_BATCH: usize = 16;
+const MAX_QUEUE: usize = 1024;
+const MAX_OWNER_QUEUE: usize = 256;
+const MAX_BATCH: usize = 32;
 const DEMAND_SECONDS: i64 = 180;
 const LEASE_SECONDS: i64 = 60;
 const STALL_SECONDS: i64 = 25;
@@ -98,14 +98,16 @@ impl AssetKind {
 
 pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
-        && key.len() <= 180
+        && key.len() <= 200
         && !key.starts_with('/')
         && !key.ends_with('/')
+        && !key.starts_with(' ')
+        && !key.ends_with(' ')
         && !key.contains("..")
         && !key.contains("//")
         && key
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b' '))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,10 +155,17 @@ pub(crate) struct Scope {
 
 impl Scope {
     fn cache_key(&self, spec: &AssetSpec) -> String {
-        let namespace = match spec.region_id() {
-            Some(0..0x8000) => "world3d-outdoor-v3",
-            Some(_) => "world3d-cave-v2",
-            None => "world3d",
+        let namespace = match spec.kind {
+            AssetKind::Region => match spec.region_id() {
+                Some(0..0x8000) => "world3d-outdoor-v4",
+                _ => "world3d-cave-v3",
+            },
+            AssetKind::Mesh => "world3d-mesh-v2",
+            AssetKind::Texture => "world3d-tex-v2",
+            AssetKind::Skeleton => "world3d-skel-v2",
+            AssetKind::Animation => "world3d-anim-v2",
+            AssetKind::Effect => "world3d-effect-v2",
+            AssetKind::Catalog => "world3d-catalog-v1",
         };
         auth::digest(&format!(
             "{namespace}:{}:{}:{}:{}:{}",
@@ -332,10 +341,16 @@ fn read_static_asset(world3d: &World3d, server: &str, spec: &AssetSpec) -> Optio
         AssetKind::Texture => "png",
         _ => "json",
     };
-    let mut candidate = server_dir.join(spec.kind.as_str()).join(&spec.key);
-    if candidate.extension().is_none() {
-        candidate.set_extension(ext);
-    }
+    let kind_dir = server_dir.join(spec.kind.as_str());
+    let with_ext = kind_dir.join(format!("{}.{ext}", spec.key));
+    let exact = kind_dir.join(&spec.key);
+    let candidate = if with_ext.is_file() {
+        with_ext
+    } else if exact.is_file() {
+        exact
+    } else {
+        return None;
+    };
     let canonical_root = server_dir.canonicalize().ok()?;
     let canonical = candidate.canonicalize().ok()?;
     if !canonical.starts_with(&canonical_root) || !canonical.is_file() {
@@ -405,8 +420,13 @@ mod cache_tests {
         let scope = Scope { owner: 1, server: "Legion".into(), build: "client-build".into() };
         let outdoor = AssetSpec::region(0x61a8);
         let cave = AssetSpec::region(0x8001);
-        assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d-outdoor-v2:1:Legion:client-build:region:region-0x61a8"));
-        assert_ne!(scope.cache_key(&cave), auth::digest("world3d:1:Legion:client-build:region:region-0x8001"));
+        assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d-outdoor-v3:1:Legion:client-build:region:region-0x61a8"));
+        assert_ne!(scope.cache_key(&cave), auth::digest("world3d-cave-v2:1:Legion:client-build:region:region-0x8001"));
+        let mesh = AssetSpec { kind: AssetKind::Mesh, key: "res/mob/karakoram/ishade.bsr".into() };
+        assert_ne!(scope.cache_key(&mesh), auth::digest("world3d:1:Legion:client-build:mesh:res/mob/karakoram/ishade.bsr"));
+        assert!(valid_key("prim/mtrl/dun/wchina/donhwang_cv/floor_4/stone_room404_wall_corner .ddj"));
+        assert!(!valid_key(" leading/space.ddj"));
+        assert!(!valid_key("../escape.ddj"));
 
         let mut bundle = json!({"format": "sroster-world3d-region", "version": 1, "region": 25000, "area": "outdoor"});
         let ttl = |bundle: &Value| blob_ttl(AssetKind::Region, 25000, &serde_json::to_vec(bundle).unwrap());
@@ -573,7 +593,7 @@ pub async fn want(
     Json(input): Json<WantRequest>,
 ) -> Result<Json<Value>> {
     let viewer = auth::csrf_user(&app, &headers).await?.id;
-    if input.assets.len() > 64 || !input.assets.iter().all(AssetSpec::valid) {
+    if input.assets.len() > 128 || !input.assets.iter().all(AssetSpec::valid) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Invalid 3D asset request.",

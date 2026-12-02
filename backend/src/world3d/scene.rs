@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-const LIVE_INTERVAL: i64 = 2;
+const LIVE_INTERVAL: i64 = 1;
 const LIVE_LEASE: i64 = 15;
 const LIVE_FRESH_SECONDS: i64 = 25;
 const MAX_SCENE_ENTITIES: usize = 128;
@@ -72,6 +72,10 @@ pub struct SkillEffectEvent {
     pub at: i64,
     #[serde(default)]
     pub skill_id: Option<u32>,
+    #[serde(default)]
+    pub source_uid: Option<u32>,
+    #[serde(default)]
+    pub target_uid: Option<u32>,
     pub name: String,
     #[serde(default)]
     pub kind: Option<String>,
@@ -116,6 +120,8 @@ pub struct LiveEntity {
     pub kind: Option<String>,
     #[serde(default)]
     pub race: Option<String>,
+    #[serde(default)]
+    pub gender: Option<String>,
     #[serde(default)]
     pub last_skill: Option<String>,
     #[serde(default)]
@@ -200,6 +206,7 @@ fn valid_entity(e: &LiveEntity) -> bool {
         && e.hp_max.is_none_or(|v| v.is_finite() && v >= 0.0 && v <= 1e12)
         && e.kind.as_deref().is_none_or(|k| label(k, 40))
         && e.race.as_deref().is_none_or(|r| matches!(r, "chinese" | "european"))
+        && e.gender.as_deref().is_none_or(|g| matches!(g, "male" | "female"))
         && e.last_skill.as_deref().is_none_or(|s| label(s, 120))
         && e.weapon_hint.as_deref().is_none_or(|w| label(w, 60))
         && e.hostility
@@ -641,6 +648,7 @@ pub async fn get(
                         hp_max: None,
                         kind: Some("party".into()),
                         race: None,
+                        gender: None,
                         last_skill: None,
                         weapon_hint: None,
                         hostility: Some("party".into()),
@@ -698,7 +706,9 @@ pub async fn get(
                     "hp_max": platest.get("hp_max").cloned().unwrap_or(Value::Null),
                     "mp": platest.get("mp").cloned().unwrap_or(Value::Null),
                     "mp_max": platest.get("mp_max").cloned().unwrap_or(Value::Null),
+                    "model": platest.get("model").cloned().unwrap_or(Value::Null),
                     "race": race,
+                    "gender": platest.get("gender").cloned().unwrap_or(Value::Null),
                     "weapon": platest.get("weapon").cloned().unwrap_or(Value::Null),
                     "shield": platest.get("shield").cloned().unwrap_or(Value::Null),
                     "hostility": "party",
@@ -747,6 +757,7 @@ pub async fn get(
                         hp_max: None,
                         kind: Some("player".into()),
                         race: None,
+                        gender: None,
                         last_skill: None,
                         weapon_hint: None,
                         hostility: Some("neutral".into()),
@@ -970,7 +981,8 @@ pub async fn get(
                 "dead": dead,
                 "online": online,
                 "received_at": received_at,
-                "model": live_data.as_ref().and_then(|d| d.model),
+                "model": live_data.as_ref().and_then(|d| d.model)
+                    .or_else(|| latest["model"].as_u64().and_then(|v| u32::try_from(v).ok())),
                 "race": own_race,
                 "gender": own_gender,
                 "weapon": latest.get("weapon").cloned().unwrap_or(Value::Null),
@@ -1035,7 +1047,9 @@ fn project_actor(
             "heading": entity.heading.unwrap_or(0.0),
             "hp": entity.hp.or_else(|| platest["hp"].as_f64()),
             "hp_max": entity.hp_max.or_else(|| platest["hp_max"].as_f64()),
+            "model": entity.model.or_else(|| platest["model"].as_u64().and_then(|v| u32::try_from(v).ok())),
             "race": race,
+            "gender": entity.gender.as_deref().or_else(|| platest["gender"].as_str()),
             "weapon": platest.get("weapon").cloned().unwrap_or(Value::Null),
             "shield": platest.get("shield").cloned().unwrap_or(Value::Null),
             "hostility": entity.hostility.as_deref().unwrap_or(if is_party { "party" } else { "friendly" }),
@@ -1064,7 +1078,9 @@ fn project_actor(
             "heading": entity.heading.unwrap_or(0.0),
             "hp": entity.hp,
             "hp_max": entity.hp_max,
+            "model": entity.model,
             "race": race,
+            "gender": entity.gender,
             "weapon_hint": entity.weapon_hint,
             "last_skill": entity.last_skill,
             "hostility": entity.hostility.as_deref().unwrap_or(if is_party { "party" } else { "neutral" }),

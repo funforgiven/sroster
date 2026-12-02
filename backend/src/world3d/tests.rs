@@ -645,3 +645,100 @@ async fn asset_consent_demand_publisher_upload_and_serving() {
     assert_eq!(get(region_path).await.0, StatusCode::PRECONDITION_REQUIRED);
     assert_eq!(post(want_path, mesh).await.0, StatusCode::PRECONDITION_REQUIRED);
 }
+
+#[tokio::test]
+async fn static_assets_with_native_extensions_and_neighbor_outdoor_consent() {
+    let (tmp, mut app, viewer) = fixture().await;
+    let static_root = tmp.path().join("prepared-assets");
+    let legion = static_root.join("Legion");
+    std::fs::create_dir_all(legion.join("mesh/res/mob/karakoram")).unwrap();
+    std::fs::create_dir_all(legion.join("texture/prim/mtrl/dun")).unwrap();
+    std::fs::create_dir_all(legion.join("catalog")).unwrap();
+    std::fs::create_dir_all(legion.join("region")).unwrap();
+    std::fs::write(
+        legion.join("mesh/res/mob/karakoram/ishade.bsr.json"),
+        json!({"format": "sroster-world3d-model", "version": 1, "parts": []}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        legion.join("catalog/defaults.json"),
+        json!({"format": "sroster-world3d-defaults", "version": 1}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        legion.join("texture/prim/mtrl/dun/wall corner .ddj.png"),
+        b"\x89PNG\r\n\x1a\n",
+    )
+    .unwrap();
+    std::fs::write(
+        legion.join("region/region-0x61cf.json"),
+        json!({"format": "sroster-world3d-region", "version": 1, "area": "outdoor", "region": 25039}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        legion.join("region/region-0x61a8.json"),
+        json!({"format": "sroster-world3d-region", "version": 1, "area": "outdoor", "region": 25000}).to_string(),
+    )
+    .unwrap();
+    app.world3d = World3d::for_test(Some(static_root), None);
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_character SET reported_at=?1, latest=?2 WHERE id=1",
+            rusqlite::params![now, json!({"level": 115, "region": 25038, "x": 6400.0, "y": 1100.0}).to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let api = router(app.clone());
+    let get = async |path: &str| {
+        api.clone()
+            .oneshot(
+                Request::get(path)
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let post = async |path: &str, body: Value| {
+        json_body(
+            api.clone()
+                .oneshot(
+                    Request::post(path)
+                        .header("cookie", format!("sroster_session={viewer}"))
+                        .header("x-csrf-token", "fixture-csrf")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await
+    };
+
+    // Consent to outdoor 0x61ce (25038)
+    assert_eq!(post("/api/characters/1/3d/consent", json!({"region": 25038})).await.0, StatusCode::OK);
+
+    // Adjacent outdoor sector 0x61cf (25039, dx=+1) is covered by the outdoor scene consent!
+    assert_eq!(get("/api/characters/1/3d/assets/region/25039").await.status(), StatusCode::OK);
+    // Distant outdoor sector 0x61a8 (25000, dx=-38) still requires consent!
+    assert_eq!(get("/api/characters/1/3d/assets/region/25000").await.status(), StatusCode::PRECONDITION_REQUIRED);
+
+    // Static assets whose keys contain native extensions (.bsr, .ddj with interior space) and catalog resolve cleanly!
+    let (status, kit) = json_body(get("/api/characters/1/3d/assets/blob/mesh/res/mob/karakoram/ishade.bsr").await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kit["format"], "sroster-world3d-model");
+
+    let (status, cat) = json_body(get("/api/characters/1/3d/assets/blob/catalog/defaults").await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cat["format"], "sroster-world3d-defaults");
+
+    let tex_res = get("/api/characters/1/3d/assets/blob/texture/prim/mtrl/dun/wall%20corner%20.ddj").await;
+    assert_eq!(tex_res.status(), StatusCode::OK);
+    assert_eq!(tex_res.headers().get("content-type").unwrap(), "image/png");
+}

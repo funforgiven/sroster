@@ -40,6 +40,18 @@ pub(crate) fn has_consent(db: &Connection, viewer: i64, server: &str, region: u1
     if settings.remember_open_consent {
         return Ok(true);
     }
+    if region < 0x8000 {
+        let sx = i64::from(region & 0xff);
+        let sy = i64::from((region >> 8) & 0xff);
+        return Ok(db
+            .prepare(
+                "SELECT 1 FROM viewer3d_scene_consents
+                 WHERE player=?1 AND server=?2 AND region<32768
+                   AND abs((region & 255) - ?3) <= 1
+                   AND abs(((region >> 8) & 255) - ?4) <= 1",
+            )?
+            .exists(params![viewer, server, sx, sy])?);
+    }
     Ok(db
         .prepare(
             "SELECT 1 FROM viewer3d_scene_consents
