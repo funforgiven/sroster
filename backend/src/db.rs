@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 124;
+const SCHEMA_VERSION: i64 = 125;
 
 #[derive(Clone)]
 pub struct App {
@@ -543,6 +543,28 @@ mod tests {
             VALUES(1,'pickup_pet',1,'session',10,3,unixepoch(),unixepoch(),NULL)", []).unwrap();
         assert!(db.prepare("SELECT 1 FROM inventory_display_containers WHERE kind='pickup_pet' AND live AND contents IS NULL")
             .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_124_keeps_prior_gold_without_inventing_scoped_wallet_windows() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_stall_windows; DROP TABLE gold_wallet_observations;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO gold_stall_credits VALUES(1,1,unixepoch()-10,1000,unixepoch(),1100,'100');
+            INSERT INTO gold_town_estimates VALUES(1,1,unixepoch(),-25,1100);
+            PRAGMA user_version=124;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gold_stall_credits WHERE character=1 AND amount='100'").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gold_town_estimates WHERE character=1 AND change=-25").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM gold_stall_windows").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM gold_wallet_observations").unwrap().exists([]).unwrap());
         assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }

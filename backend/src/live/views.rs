@@ -137,6 +137,7 @@ pub(crate) enum Change {
     Position(i64),
     NewMapEvent,
     HistoryEvents(i64),
+    GoldWallet(i64),
     GoldHistorySettings(i64),
     Radar(i64),
     Commands(i64),
@@ -195,6 +196,7 @@ impl View {
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
+            (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
             }

@@ -183,6 +183,12 @@ pub fn prune(db: &Connection, now: i64) -> Result<()> {
     db.execute("DELETE FROM gold_samples WHERE at<?1", [now - RETENTION])?;
     db.execute("DELETE FROM gold_pickups WHERE at<?1", [now - RETENTION])?;
     db.execute("DELETE FROM gold_stall_credits WHERE at<?1", [now - RETENTION])?;
+    db.execute("DELETE FROM gold_wallet_observations WHERE at<?1", [now - RETENTION])?;
+    // An attached receipt can be one day older than a slightly delayed report.
+    db.execute(
+        "DELETE FROM gold_stall_windows WHERE at<?1",
+        [now - 86400 - crate::telemetry::REPORT_CLOCK_SKEW],
+    )?;
     db.execute("DELETE FROM gold_town_estimates WHERE at<?1", [now - RETENTION])?;
     Ok(())
 }
@@ -238,6 +244,10 @@ impl Filter {
 
     pub(crate) fn valid(&self) -> bool {
         self.character.is_none_or(|id| id > 0) && self.period().is_ok()
+    }
+
+    pub(crate) fn includes_reporter(&self, id: i64) -> bool {
+        self.character.is_none_or(|target| target == id)
     }
 }
 
@@ -507,6 +517,9 @@ fn series(
             UNION ALL
             SELECT s.character,s.from_at,s.opening,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_stall_credits s ON s.character=c.id
             AND s.account IS c.account_id AND s.from_at>=?2 AND s.at<?3 WHERE ?7
+            UNION ALL
+            SELECT w.character,w.at,w.balance,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_wallet_observations w ON w.character=c.id
+            AND w.account IS c.account_id AND w.at>=?2 AND w.at<?3 WHERE ?7
             UNION ALL
             SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL,NULL,NULL FROM visible c
             WHERE ?7 AND c.reported_at>=?2 AND c.reported_at<?3

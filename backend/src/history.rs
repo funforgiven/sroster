@@ -464,6 +464,7 @@ pub async fn ingest(
         let mut overlay_changed = false;
         let mut map_events_changed = false;
         let mut history_changed = false;
+        let mut gold_changed = false;
         let mut alerts_changed = false;
         let mut reminders_changed = false;
         for e in batch.events {
@@ -478,6 +479,9 @@ pub async fn ingest(
                 )?.exists(params![target, installation, account, session])? {
                     let seller = StallSeller { character: target, installation, account, session };
                     let recorded = sale.record(&tx, seller, e.id, e.at, e.balance_from_at)?;
+                    if recorded {
+                        gold_changed |= crate::gold::stall::reconcile_late(&tx, seller, e.at, e.balance_from_at)?;
+                    }
                     history_changed |= recorded;
                     alerts_changed |= recorded;
                 }
@@ -580,6 +584,7 @@ pub async fn ingest(
             overlay_changed.then_some(Change::OverlayEvent(target)),
             map_events_changed.then_some(Change::NewMapEvent),
             history_changed.then_some(Change::HistoryEvents(target)),
+            gold_changed.then_some(Change::GoldWallet(target)),
             alerts_changed.then_some(Change::AlertInbox(None)),
             reminders_changed.then_some(Change::ReminderInbox(None)),
         ])

@@ -1215,6 +1215,30 @@ CREATE TABLE IF NOT EXISTS gold_stall_credits (
 );
 CREATE INDEX IF NOT EXISTS gold_stall_credits_by_time ON gold_stall_credits(at);
 
+CREATE TABLE IF NOT EXISTS gold_stall_windows (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    from_at INTEGER NOT NULL,
+    opening INTEGER NOT NULL CHECK(opening >= 0),
+    at INTEGER NOT NULL CHECK(at-from_at BETWEEN 1 AND 90),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    attached_valid INTEGER NOT NULL CHECK(attached_valid IN (0,1)),
+    town_residual TEXT,
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_stall_windows_by_time ON gold_stall_windows(at);
+
+CREATE TABLE IF NOT EXISTS gold_wallet_observations (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_wallet_observations_by_time ON gold_wallet_observations(at);
+
 CREATE TABLE IF NOT EXISTS gold_merchant_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     at INTEGER NOT NULL,

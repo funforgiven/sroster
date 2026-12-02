@@ -125,6 +125,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_stall_credits", "SELECT character,account,from_at,opening,at,balance,amount FROM gold_stall_credits
         WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
+    ("gold_wallet_observations", "SELECT character,account,at,balance FROM gold_wallet_observations
+        WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
     ("gold_town_estimates", "SELECT character,account,at,change,balance FROM gold_town_estimates WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain

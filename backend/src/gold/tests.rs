@@ -486,6 +486,101 @@ async fn selected_gold_reconciles_exact_pickups_with_untagged_changes_and_storag
 }
 
 #[tokio::test]
+async fn late_stall_receipts_reconcile_the_closed_wallet_and_merchant_estimate() {
+    use crate::{auth, live::Change};
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let now = Utc::now();
+    let at = now.timestamp() - 30;
+    let start = (now - chrono::Duration::hours(4)).format("%H:%M").to_string();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, data: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async || {
+        let uri = format!("/api/history/gold?timezone=UTC&basis=selected&days=7&character=1&start={start}");
+        let response = api.clone().oneshot(Request::get(uri)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap();
+        data["days"][6]["components"].clone()
+    };
+    let session = "a".repeat(32);
+    let merchant = "b".repeat(32);
+    let report = |time, wallet| json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":time,
+        "game_account_id":17,"game_session":session,"gold":wallet,"gold_merchant":merchant,"stall_sale_observation":true});
+    let sale = |event_at, anchor, price: Option<i64>| json!({
+        "id":Uuid::new_v4(),"at":event_at,"kind":"stall_sale",
+        "sale_session":session,"balance_from_at":anchor,
+        "stall_sale":{"slot":2,"buyer":"Fixture buyer","listing":price.map(|gold| {
+            json!({"model":731,"name":"Fixture item","quantity":3,"total_gold":gold})
+        })}
+    });
+    let batch = |report_at, event| json!({"server":"Legion","name":"Blade","at":report_at,"events":[event]});
+    for (time, wallet) in [(at, 1000), (at + 10, 1120), (at + 20, 1100)] {
+        post("/v1/report", report(time, wallet)).await;
+    }
+    let expected = |stall_sales, town_sales, town_spend, other| json!({
+        "picked_up":0,"stall_sales":stall_sales,"town_sales":town_sales,"town_spend":town_spend,"other":other
+    });
+    assert_eq!(read().await, expected(0, 120, -20, 0));
+
+    let mut changes = app.view_changes.subscribe();
+    let late = sale(at + 5, at, Some(100));
+    post("/v1/events", batch(at + 20, late.clone())).await;
+    let mut gold_wakes = 0;
+    while let Ok(change) = changes.try_recv() {
+        if matches!(change, Change::GoldWallet(1)) { gold_wakes += 1; }
+    }
+    assert_eq!(gold_wakes, 1);
+    assert_eq!(read().await, expected(100, 20, -20, 0));
+
+    let mut attached = sale(at + 6, at, Some(20));
+    attached.as_object_mut().unwrap().remove("kind");
+    let mut next = report(at + 21, 1100);
+    next["stall_sale_events"] = json!([attached]);
+    post("/v1/report", next).await;
+    assert_eq!(read().await, expected(120, 0, -20, 0));
+
+    let mut replay = late;
+    replay["stall_sale"]["listing"]["total_gold"] = json!(600);
+    post("/v1/events", batch(at + 21, replay)).await;
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    let mut other_login = sale(at + 15, at + 10, Some(700));
+    other_login["sale_session"] = json!("c".repeat(32));
+    post("/v1/events", batch(at + 21, other_login)).await;
+    assert_eq!(read().await, expected(120, 0, -20, 0));
+
+    post("/v1/events", batch(at + 21, sale(at + 15, at + 10, None))).await;
+    assert_eq!(read().await, expected(120, 0, 0, -20));
+    app.db(move |db| {
+        let credits = db.prepare("SELECT from_at,at,amount FROM gold_stall_credits")?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(credits, vec![(at, at + 10, String::from("120"))]);
+        assert!(db.prepare("SELECT 1 FROM gold_wallet_observations WHERE character=1 AND at=?1 AND balance=1100")?
+            .exists([at + 20])?);
+        prune(db, at + 22 + 86400 + crate::telemetry::REPORT_CLOCK_SKEW)?;
+        assert!(!db.prepare("SELECT 1 FROM gold_stall_windows")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM gold_stall_credits")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM gold_wallet_observations")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn town_estimates_count_only_net_residual_across_the_same_merchant() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {
