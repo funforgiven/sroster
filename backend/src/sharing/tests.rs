@@ -914,6 +914,33 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
         &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
     publish("/v1/report", activity_report(at+4, &"c".repeat(32))).await;
     assert_eq!(frame(&mut stream, 2).await, reported_activity);
+
+    let private_read = async |path: &str| {
+        let response = owner_request("GET", path, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let before = private_read("/api/party").await;
+    assert_eq!(before["online"], 1);
+    assert_eq!(before["members"][0]["publisher_fresh"], true);
+    assert_eq!(before["training"]["nearby_monsters"], json!(["Reported monster"]));
+
+    assert_eq!(owner_request("POST", "/api/installations/1/revoke", json!({})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await, offline);
+    assert_eq!(offline, serde_json::from_slice::<Value>(
+        &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
+    let roster = private_read("/api/party").await;
+    assert_eq!(roster["online"], 0);
+    assert_eq!(roster["training"], json!({"areas":[],"nearby_monsters":[]}));
+    assert_eq!(private_read("/api/party/training").await, roster["training"]);
+    let detail = private_read("/api/characters/1").await;
+    for member in [&roster["members"][0], &detail["character"]] {
+        assert_eq!(member["name"], "Blade");
+        assert_eq!(member["publisher_fresh"], false);
+        assert_eq!(member["online"], false);
+        assert!(member["game_disconnected_at"].is_null());
+    }
+
     assert_eq!(owner_request("PUT", &activity, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
     assert_eq!(frame(&mut stream, 2).await, initial);
 

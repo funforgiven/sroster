@@ -11,7 +11,7 @@ use crate::{
     commands::mastery::AutoMastery,
     db::{ApiError, App, Result},
     live_measurements::{MAX_AGE, Measurements, TownShopsReading},
-    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS, VISIBLE},
     telemetry::label,
 };
 
@@ -466,15 +466,14 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
                  WHEN ?5 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'mastery',json_extract(f.observations,'$.mastery'))
                  WHEN ?6 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'town_shops',json_extract(f.observations,'$.town_shops'))
                 ELSE f.observations END, coalesce(c.latest->>'town_shops_live'=1,0),
-                {GAME_DISCONNECTED_AT} IS NULL AND i.id IS NOT NULL
+                {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL
          FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
-         LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
          WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only, mastery_only, town_shops_only],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     )?;
     let report_age = received_at.map(|at| chrono::Utc::now().timestamp().saturating_sub(at));
     let report_fresh = at.is_some() && report_age.is_some_and(|age| age <= ONLINE_SECONDS);
-    let mut fresh = report_fresh && (!(mastery_only || town_shops_only) || publisher_connected);
+    let mut fresh = report_fresh && publisher_connected;
     let mut observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
     let mut pets_live = false;

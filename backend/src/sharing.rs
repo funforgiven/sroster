@@ -5,7 +5,7 @@ use crate::{
     db::{ApiError, App, Result},
     live::Change,
     map::native as native_routes,
-    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
+    roster::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS},
     telemetry::label,
 };
 use axum::{
@@ -255,9 +255,9 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (link, character, name, server, raw, selected, last_report, now, disconnected) = tx.query_row(
+        let (link, character, name, server, raw, selected, last_report, now, publisher_connected) = tx.query_row(
             &format!("SELECT l.id,c.id,c.name,c.server,c.latest,l.sections,unixepoch(c.received_at),unixepoch(),
-                    {GAME_DISCONNECTED_AT} IS NOT NULL
+                    {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL
              FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
              WHERE l.digest=?1 AND l.revoked_at IS NULL"),
             [digest],
@@ -300,7 +300,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                 }
                 "activity" => {
                     let mut activity = fields(&source, &["xp_rate", "mobs"]);
-                    let online = now < offline_at && !disconnected;
+                    let online = now < offline_at && publisher_connected;
                     activity["online"] = json!(online);
                     if online {
                         next_change = next_change.into_iter().chain([offline_at]).min();

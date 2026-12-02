@@ -407,10 +407,26 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     assert_eq!(send(path, frame_data(6, json!([]))).await, 204);
     assert_eq!(frame().await["observations"]["pets"], json!([]));
 
-    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32), 18)).await, 204);
+    assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
+        {"id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+1,"disconnect_session":session}
+    ]})).await, 204);
+    let mut saved_pets = fallback.clone();
+    saved_pets["fresh"] = json!(false);
+    assert_eq!(frame().await, saved_pets);
+    assert_eq!(read(pets).await.1, saved_pets);
+    for route in [regular, "/api/characters/1/activity?quests_only=true"] {
+        let (status, activity) = read(route).await;
+        assert_eq!(status, 200);
+        assert_eq!(activity["fresh"], false);
+        assert_eq!(activity["at"], at);
+        assert_eq!(activity["observations"]["quests"][0]["name"], "Native quest");
+    }
+
+    assert_eq!(send("/v1/report", report(at + 2, &"b".repeat(32), 18)).await, 204);
     let rejoined = frame().await;
     assert!(rejoined.get("pets_live").is_none());
-    assert_eq!(rejoined["at"], at + 1);
+    assert_eq!(rejoined["at"], at + 2);
+    assert_eq!(rejoined["fresh"], true);
     assert_eq!(rejoined["observations"]["pets"][0]["kind"], "horse");
     assert_eq!(send(path, frame_data(7, json!([]))).await, 409);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();

@@ -18,6 +18,8 @@ use std::{cmp::Reverse, collections::{HashMap, HashSet}};
 mod tests;
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
+pub(crate) const INSTALLATION_ACTIVE: &str =
+    "EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)";
 pub(crate) const GAME_DISCONNECTED_AT: &str = "(SELECT f.game_disconnected_at FROM social_frames f
     WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id)";
 
@@ -55,7 +57,8 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     if let Some(gold) = row.get::<_, Option<String>>("storage_gold")? {
         record["bank_gold"] = json!(gold.parse::<u64>().ok());
     }
-    let publisher_fresh = now - seen <= ONLINE_SECONDS;
+    let installation_active: bool = row.get("installation_active")?;
+    let publisher_fresh = installation_active && now - seen <= ONLINE_SECONDS;
     let disconnected: Option<i64> = row.get("game_disconnected_at")?;
     record["publisher_fresh"] = json!(publisher_fresh);
     record["game_disconnected_at"] = json!(disconnected);
@@ -146,7 +149,7 @@ pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, vi
         "SELECT json_object('id',c.id,'zone',c.latest->'zone','region',c.latest->'region',
                             'camp',c.latest->'camp','mobs',c.latest->'mobs')
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2
-            AND {GAME_DISCONNECTED_AT} IS NULL ORDER BY c.server,c.name,c.id"
+            AND {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL ORDER BY c.server,c.name,c.id"
     ))?;
     let online = query.query_map(params![viewer, now - ONLINE_SECONDS], |row| {
         let raw: String = row.get(0)?;
@@ -158,7 +161,8 @@ pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, vi
 
 pub fn snapshot(db: &Connection, measurements: &Measurements, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},{GAME_DISCONNECTED_AT} AS game_disconnected_at
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
@@ -204,13 +208,13 @@ pub async fn detail(
 
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},{GAME_DISCONNECTED_AT} AS game_disconnected_at,
-                (SELECT c.account_id FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL) AS ping_account
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active,c.account_id
          FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
     );
     let (mut character, access, account) = db.query_row(&sql, params![viewer, id], |row| {
         Ok((member(row, Utc::now().timestamp())?, row.get::<_, String>("access")?,
-            row.get::<_, Option<i64>>("ping_account")?))
+            row.get::<_, Option<i64>>("account_id")?))
     })?;
     if character["online"] == true
         && let Some(account) = account
