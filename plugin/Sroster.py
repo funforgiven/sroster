@@ -2156,14 +2156,15 @@ def quest_observations(native, nearby_npcs):
     for quest_id, quest in native.items():
         if social_int(quest_id, 1, 2**32 - 1) is None or not isinstance(quest, dict):
             continue
-        name = social_label(quest.get("name"), 200)
+        code = social_label(quest.get("servername"))
+        name = social_label(quest.get("name"), 200) or code
         if name is None:
             continue
         npcs = quest.get("npc")
         candidates = npcs[:32] if isinstance(npcs, (list, tuple)) else ()
         models = sorted({model for model in candidates if social_int(model, 1, 2**32 - 1) is not None})[:16]
         rows.append({
-            "id": quest_id, "name": name, "code": social_label(quest.get("servername")),
+            "id": quest_id, "name": name, "code": code,
             "npcs": [{"model": model, "name": names.get(model)} for model in models],
             "objectives_completed": social_flag(quest.get("objectives_completed")),
             "completed": social_flag(quest.get("completed")),
@@ -2844,7 +2845,7 @@ def catalog_quests(db):
         encoded = payload_bytes(rows)
     if len(encoded) > 4 * 1024 * 1024 - 2048:
         return None
-    return hashlib.sha256(encoded).hexdigest(), rows, ids
+    return hashlib.sha256(encoded).hexdigest(), rows, ids, frozenset(ids.values())
 
 
 def read_quest_catalog(config, server, active):
@@ -2870,9 +2871,11 @@ def read_quest_catalog(config, server, active):
             if (after.st_mtime_ns, after.st_size) != signature[1:] or result is None:
                 return None
             quest_catalog_cache = signature, result
-        revision, rows, ids = quest_catalog_cache[1]
+        revision, rows, ids, codes = quest_catalog_cache[1]
         for quest in active or ():
-            if quest.get("code") is not None and ids.get(quest["id"]) != quest["code"]:
+            code = quest.get("code")
+            quest_id = quest["id"]
+            if code is not None and (quest_id in ids or code in codes) and ids.get(quest_id) != code:
                 return None
         return revision, rows
     except (OSError, ValueError, RuntimeError, sqlite3.Error):

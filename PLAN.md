@@ -3408,6 +3408,12 @@ The owner’s open Shared item pictures list follows issues, changes, withdrawal
 
 The written regression compares HTTP and socket snapshots, checks gameplay-friend denial, and exercises expiry, reconnect, the stable public URL and withdrawal. During final browser verification, open two owner sessions, edit the theme and name visibility in both, and verify the draft conflict and discard action. Inspect the PNG at the issued address before and after the update. Repeat through HTTP fallback and confirm removal at expiry and on revoke.
 
+#### Active quests outside the local catalog — 2026-12-02
+
+The Active list keeps phBot’s native quest code when the API supplies no display name. An active quest missing from the local Data catalog by both ID and code leaves the rest of the catalog usable. View and saved automation still match both identifiers. The publisher retains the catalog-source check for conflicts involving a known identifier. Per-quest training-area assignment depends on a populated native mapping. The reference controls were disabled. [Quest catalog API](docs/api.md#quest-catalog) · [phBot quest API](https://plugins.phbot.org/phbot-api/quests) · [Reference row actions](#active-quest-row-actions--2026-12-01)
+
+Written cases cover a missing catalog entry alongside a known active quest, an unnamed quest with a valid code, and conflicts in either identifier. In final verification, use a fixture with a lagging native catalog. Compare both Active rows, All, View, and the valid row’s saved automation. Check that the unknown row cannot use another quest’s description or write its rule.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

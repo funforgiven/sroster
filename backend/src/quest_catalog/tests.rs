@@ -58,7 +58,8 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         "quest_rules_edit":true,"quest_rules_bulk":true,
         "activity":{"quests":[
             {"id":44,"name":"Fixture","code":"Q_ALPHA","npcs":[],"completed":false},
-            {"id":71,"name":"Fixture","code":"Q_OTHER","npcs":[],"completed":false}
+            {"id":71,"name":"Fixture","code":"Q_OTHER","npcs":[],"completed":false},
+            {"id":124,"name":"Q_NEW","code":"Q_NEW","npcs":[],"completed":false}
         ]}
     });
     let quests = json!([
@@ -84,6 +85,9 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     connect.headers_mut().insert("origin", app.origin.parse().unwrap());
     connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
     let (mut socket, _) = connect_async(connect).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+    let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+    assert_eq!(roster["type"], "roster");
     socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"quest_catalog","character":1}]}).to_string().into()))
         .await.unwrap();
     assert_eq!(next_marker(&mut socket).await, json!({"status":"waiting","revision":rev,"fresh":false,
@@ -109,6 +113,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert!(active["rows"][0].get("notice").is_none());
     assert_eq!(read("?active=true&quest_id=44").await.1["rows"], json!([quests[1]]));
     assert_eq!(read("?active=true&quest_id=71").await.1["rows"], json!([]));
+    assert_eq!(read("?active=true&quest_id=124").await.1["rows"], json!([]));
     assert_eq!(read("?quest_id=0").await.1["rows"], json!([quests[0]]));
     assert_eq!(read("?quest_id=44&selection=true").await.0, 400);
     assert_eq!(read("?limit=0").await.0, 400);

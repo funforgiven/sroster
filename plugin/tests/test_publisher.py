@@ -5768,7 +5768,11 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(rows[1]["monsters"], [{"code": "MOB_WOLF", "name": "Wolf"},
                                                    {"code": "MOB_UNKNOWN", "name": None}])
             self.assertEqual(self.plugin.read_quest_catalog(config, "Legion", []), (manifest, rows))
+            active_with_uncatalogued_quest = [{"id": 44, "code": "Q_ART"}, {"id": 124, "code": "Q_NEW"}]
+            self.assertEqual(self.plugin.read_quest_catalog(config, "Legion", active_with_uncatalogued_quest),
+                             (manifest, rows))
             self.assertIsNone(self.plugin.read_quest_catalog(config, "Legion", [{"id": 44, "code": "Q_OTHER"}]))
+            self.assertIsNone(self.plugin.read_quest_catalog(config, "Legion", [{"id": 124, "code": "Q_ART"}]))
             self.assertIsNone(self.plugin.read_quest_catalog(config, "Other", []))
             self.assertIsNone(self.plugin.read_quest_catalog({"quest_catalogs": {"Legion": "../Legion.db3"}}, "Legion", []))
 
@@ -8627,6 +8631,7 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_quests", create=True, return_value={
             1044: {"name": "Primer", "npc": [34, 34, 18, "bad"], "servername": "Q_TEST",
                    "completed": False, "objectives_completed": True, "unsafe": "omit"},
+            1045: {"name": "", "servername": "Q_NEW", "objectives_completed": False},
             0: {"name": "Invalid"},
         }) as quests, patch.object(self.plugin.phBot, "get_npcs", create=True, return_value={
             500: {"model": 34, "name": "Quest manager"},
@@ -8640,7 +8645,9 @@ class PublisherTests(unittest.TestCase):
             pets.assert_called_once_with()
             self.assertEqual(report["quests"], [{"id": 1044, "name": "Primer", "code": "Q_TEST",
                 "npcs": [{"model": 18, "name": None}, {"model": 34, "name": "Quest manager"}],
-                "objectives_completed": True, "completed": False}])
+                "objectives_completed": True, "completed": False},
+                {"id": 1045, "name": "Q_NEW", "code": "Q_NEW", "npcs": [],
+                 "objectives_completed": False, "completed": None}])
             self.assertEqual([pet["kind"] for pet in report["pets"]], ["fellow", "pick"])
             self.assertEqual(report["pets"][0]["hp_max"], 450)
             self.assertIsNone(report["pets"][1]["hp"])
