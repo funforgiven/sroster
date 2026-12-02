@@ -812,9 +812,15 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("overview_since".into(), json!(since));
     }
     if measurements.get("botting").and_then(Value::as_bool) == Some(true) {
-        let since = previous_state
-            .filter(|p| p.botting == Some(true) && now - p.received <= 90 && report.at - p.at <= 90)
-            .map_or(report.at, |p| p.botting_since.unwrap_or(p.at));
+        let run = match (live, same_run, previous_id) {
+            (Some(live), Some(_), Some(id)) => live.botting_run_at_or_before(&tx, id, report.at)?,
+            _ => None,
+        };
+        let since = match run {
+            Some(run) => run.since.unwrap_or(report.at),
+            None => continuous.filter(|prior| prior.botting == Some(true))
+                .map_or(report.at, |prior| prior.botting_since.unwrap_or(prior.at)),
+        };
         measurements.insert("botting_since".into(), json!(since));
         measurements.insert("botting_seconds".into(), json!(report.at - since));
     }

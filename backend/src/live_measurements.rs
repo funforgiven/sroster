@@ -155,6 +155,7 @@ struct Sample {
     at: i64,
     observed_at: Option<i64>,
     botting_observation: Option<(i64, bool)>,
+    bot_run: Option<BotRun>,
     sequence: u64,
     teleport: u64,
     received: Instant,
@@ -173,6 +174,29 @@ struct Sample {
     town_shops: Option<Arc<LeasedObservation<TownShopsFrame>>>,
     players: Option<Arc<LeasedObservation<PlayersFrame>>>,
     values: Map<String, Value>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BotRun {
+    observed_at: i64,
+    pub(crate) since: Option<i64>,
+    received: Instant,
+}
+
+impl BotRun {
+    fn update(previous: Option<Self>, observation: Option<(i64, bool)>, report_since: Option<i64>,
+        received: Instant) -> Option<Self> {
+        let Some((at, running)) = observation else { return previous };
+        if previous.is_some_and(|run| run.observed_at > at) {
+            return previous;
+        }
+        let since = running.then(|| previous.map_or(report_since, |run| run.since).unwrap_or(at));
+        Some(Self { observed_at: at, since, received })
+    }
+
+    fn elapsed(self) -> Option<i64> {
+        self.since.map(|since| self.observed_at - since)
+    }
 }
 
 struct LeasedObservation<T> {
@@ -390,6 +414,11 @@ impl Measurements {
         })
     }
 
+    pub(crate) fn botting_run_at_or_before(&self, db: &Connection, id: i64, at: i64) -> Result<Option<BotRun>> {
+        // Keep the transition for the next report even after its live display lease ends.
+        self.bound_sample(db, id, |sample| sample.bot_run.filter(|run| run.since.unwrap_or(run.observed_at) <= at))
+    }
+
     pub(crate) fn current_values(&self, db: &Connection, id: i64) -> Result<Option<CurrentValues>> {
         self.current(db, id, |sample| Some(CurrentValues {
             values: sample.values.clone(), observed_at: sample.observed_at, expires: sample.received + MAX_AGE,
@@ -445,7 +474,7 @@ impl Measurements {
     }
 
     fn record_with(&self, id: i64, mut sample: Sample,
-        accept: impl FnOnce(&Sample, Option<&Sample>) -> Result<DeliveryChanges>,
+        accept: impl FnOnce(&mut Sample, Option<&Sample>) -> Result<DeliveryChanges>,
     ) -> Result<Changes> {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
@@ -456,7 +485,8 @@ impl Measurements {
         }) {
             return Ok(Changes::default());
         }
-        let deliveries = accept(&sample, previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter))?;
+        let same_report = previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter);
+        let deliveries = accept(&mut sample, same_report)?;
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
@@ -497,6 +527,7 @@ impl Measurements {
                 || party_roster_changed
                 || previous.nearby != sample.nearby
                 || previous.nearby_objects != sample.nearby_objects
+                || previous.bot_run.and_then(BotRun::elapsed) != sample.bot_run.and_then(BotRun::elapsed)
                 || previous.values != sample.values
         });
         latest.insert(id, sample);
@@ -538,16 +569,25 @@ impl Measurements {
     }
 
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| Some(Frame {
-            id, reported_at: sample.at, values: sample.values.clone(), party: sample.party.clone(),
-            map_observer: sample.map_observer.filter(|_| scope.focus.is_some() || sample.party.is_some()),
-            party_members: sample.party_members.clone(),
-            nearby: scope.focus.and_then(|_| sample.nearby.clone()),
-            nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
-            position: sample.point.map(|point| Position {
-                point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
-            }),
-        }))
+        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| {
+            let mut values = sample.values.clone();
+            if let Some(run) = sample.bot_run.filter(|run| run.received.elapsed() < MAX_AGE) {
+                values.insert("botting".into(), json!(run.since.is_some()));
+                values.insert("botting_seconds".into(), json!(run.elapsed()));
+            } else if values.get("botting").and_then(Value::as_bool) == Some(false) {
+                values.insert("botting_seconds".into(), Value::Null);
+            }
+            Some(Frame {
+                id, reported_at: sample.at, values, party: sample.party.clone(),
+                map_observer: sample.map_observer.filter(|_| scope.focus.is_some() || sample.party.is_some()),
+                party_members: sample.party_members.clone(),
+                nearby: scope.focus.and_then(|_| sample.nearby.clone()),
+                nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
+                position: sample.point.map(|point| Position {
+                    point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
+                }),
+            })
+        })
     }
 
     pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
@@ -645,6 +685,7 @@ struct ReportObservation {
     guild: Option<String>,
     received_at: i64,
     botting: Option<bool>,
+    botting_since: Option<i64>,
     tracks_job: bool,
     live_trace: bool,
     live_job_suit: bool,
@@ -656,7 +697,8 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
         "SELECT f.guild,unixepoch(c.received_at),
                 CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END,
                 coalesce(lower(c.latest->>'job_type')!='none',0),
-                coalesce(c.latest->>'trace_targets_live'=1,0),coalesce(c.latest->>'job_suit_live'=1,0)
+                coalesce(c.latest->>'trace_targets_live'=1,0),coalesce(c.latest->>'job_suit_live'=1,0),
+                c.latest->>'botting_since'
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
@@ -665,12 +707,14 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          AND (NOT ?6 OR c.latest->>'town_shops_live'=1)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members), upload.town_shops.is_some()],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?,
-            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, bool>(5)?)),
+            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, bool>(5)?, row.get::<_, Option<i64>>(6)?)),
     ).optional()?;
-    let Some((guild, received_at, botting, tracks_job, live_trace, live_job_suit)) = observation else {
+    let Some((guild, received_at, botting, tracks_job, live_trace, live_job_suit, since)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
-    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job, live_trace, live_job_suit })
+    let botting_since = (botting == Some(true)).then(|| since.unwrap_or(upload.target.at)).filter(|since| *since <= upload.target.at);
+    Ok(ReportObservation { character, installation, account, guild, received_at, botting, botting_since,
+        tracks_job, live_trace, live_job_suit })
 }
 
 pub async fn ingest(
@@ -775,13 +819,15 @@ pub async fn ingest(
         let changes = measurements.record_with(id, Sample {
             reporter: Reporter { installation: binding.installation, account: binding.account,
                 session: upload.game_session, credential: hash },
-            at: upload.target.at, observed_at, botting_observation, sequence: upload.sequence, teleport: upload.teleport,
+            at: upload.target.at, observed_at, botting_observation, bot_run: None, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, map_observer: upload.map_observer,
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
             guild, academy, quests, town_shops, players, values,
         }, |sample, previous| {
             let fresh = received.elapsed() < MAX_AGE;
+            sample.bot_run = BotRun::update(previous.and_then(|sample| sample.bot_run),
+                botting_observation.filter(|_| fresh), binding.botting_since, received);
             let mut previous_botting = match previous {
                 Some(previous) => previous.botting_observation
                     .filter(|(prior, _)| fresh_at.is_some_and(|at| *prior <= at))

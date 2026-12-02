@@ -7,6 +7,94 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn botting_time_follows_ordered_phbot_state_and_the_current_game_login() {
+    let (_temp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let base = chrono::Utc::now().timestamp() - 8;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [base - 31])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap()
+    };
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let report = |offset: i64, session: &str| json!({"version":1,"server":"Legion","name":"Blade",
+        "at":base+offset,"level":114,"game_account_id":17,"game_session":session,"botting":true});
+    let live = |offset: i64, seq: u64, values: Value| json!({"server":"Legion","name":"Blade",
+        "at":base,"game_session":first,"sequence":seq,"teleport":0,"observed_at":base+offset,"values":values});
+    let upload = "/v1/telemetry/live";
+    let telemetry = "/api/telemetry?focus=1";
+    let detail = "/api/characters/1";
+
+    assert_eq!(send("/v1/report", report(-30, &first)).await, 204);
+    assert_eq!(send("/v1/report", report(0, &first)).await, 204);
+    assert_eq!(read(detail).await["character"]["botting_seconds"], 30);
+    assert_eq!(send(upload, live(1, 1, json!({"botting":true,"botting_seconds":100000}))).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting_seconds"], 31);
+    assert_eq!(send(upload, live(2, 2, json!({"botting":false}))).await, 204);
+    let stopped = read(telemetry).await;
+    assert_eq!(stopped[0]["values"]["botting"], false);
+    assert_eq!(stopped[0]["values"].get("botting_seconds"), Some(&Value::Null));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket_router = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, socket_router).await.unwrap() });
+    let mut request = format!("ws://{address}/api/telemetry/live?focus=1").into_client_request().unwrap();
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap(), stopped);
+    drop(socket);
+    server.abort();
+
+    assert_eq!(send(upload, live(1, 3, json!({"botting":true}))).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting"], false);
+    assert_eq!(send(upload, live(3, 4, json!({"botting":true}))).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting_seconds"], 0);
+    assert_eq!(send(upload, live(4, 5, json!({"hp":100}))).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting_seconds"], 0);
+    assert_eq!(send(upload, live(5, 6, json!({"botting":true}))).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting_seconds"], 2);
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(read(telemetry).await, json!([]));
+    assert_eq!(send("/v1/report", report(6, &first)).await, 204);
+    assert_eq!(read(detail).await["character"]["botting_seconds"], 3);
+    assert_eq!(send("/v1/report", report(7, &second)).await, 204);
+    assert_eq!(read(detail).await["character"]["botting_seconds"], 0);
+    assert_eq!(send(upload, live(5, 7, json!({"botting":true}))).await, 409);
+
+    let second_stop = json!({"server":"Legion","name":"Blade","at":base+7,"events":[{
+        "kind":"game_disconnect","id":uuid::Uuid::new_v4(),"at":base+8,"disconnect_session":second,
+    }]});
+    assert_eq!(send("/v1/events", second_stop).await, 204);
+    assert!(read(detail).await["character"].get("botting_seconds").is_none());
+
+    let third = "c".repeat(32);
+    assert_eq!(send("/v1/report", report(9, &third)).await, 204);
+    let new_run = json!({"server":"Legion","name":"Blade","at":base+9,"game_session":third,
+        "sequence":1,"teleport":0,"observed_at":base+10,"values":{"botting":true}});
+    assert_eq!(send(upload, new_run).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["botting_seconds"], 1);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(telemetry).await, json!([]));
+}
+
+#[tokio::test]
 async fn job_suit_moves_use_the_live_native_choice_through_dispatch() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
@@ -505,7 +593,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let measurements = Measurements::default();
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
     let sample = |sequence, received| Sample {
-        reporter: reporter(), at: 25, observed_at: Some(26), botting_observation: None,
+        reporter: reporter(), at: 25, observed_at: Some(26), botting_observation: None, bot_run: None,
         sequence, teleport: 0, received, received_at: 27,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
@@ -1102,7 +1190,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
     let sample = |sequence, party, hp: Option<u8>| Sample {
         reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
-        at, observed_at: None, botting_observation: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
+        at, observed_at: None, botting_observation: None, bot_run: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: None,
         party: Some(serde_json::from_value(party).unwrap()),

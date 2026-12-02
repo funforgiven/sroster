@@ -65,6 +65,7 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["online"] = json!(publisher_fresh && disconnected.is_none());
     if record["online"] == false && let Some(fields) = record.as_object_mut() {
         fields.remove("ping");
+        fields.remove("botting_seconds");
     }
     const PERMISSIONS_INDEX: usize = 7;
     record["permissions"] = serde_json::from_str(&row.get::<_, String>(PERMISSIONS_INDEX)?)
