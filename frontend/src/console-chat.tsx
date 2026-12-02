@@ -40,7 +40,7 @@ function UniqueAnnouncements({ character, search, scope }: { character?: number;
     <h3>{t("uniques")}</h3>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending ? <p role="status">{t("loadingUniques")}</p>
-      : shown.length ? <ol className="console-entries">
+      : shown.length ? <ol className="console-entries" tabIndex={0} aria-label={t("uniques")}>
         {shown.map(({ id, at, server, name, reporters }) => <li key={id}>
           <time dateTime={new Date(at * 1000).toISOString()}>{new Date(at * 1000).toLocaleTimeString(locale)}</time>
           <strong>{name}</strong>

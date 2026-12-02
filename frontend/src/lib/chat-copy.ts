@@ -106,7 +106,10 @@ export const chatCopy = {
   waiting: ["Waiting for phBot", "phBot bekleniyor", "Wartet auf phBot", "Esperando a phBot", "Aguardando phBot"],
   loginChanged: ["The game login changed. Edit the message to start a new send.", "Oyun oturumu değişti. Yeni bir gönderim başlatmak için mesajı düzenle.", "Die Spielanmeldung hat sich geändert. Bearbeite die Nachricht, um einen neuen Versand zu starten.", "Cambió la sesión del juego. Edita el mensaje para iniciar un nuevo envío.", "A sessão do jogo mudou. Edite a mensagem para iniciar um novo envio."],
   senderUnavailable: ["Sending is unavailable on this character’s current publisher.", "Bu karakterin geçerli yayıncısında gönderim kullanılamıyor.", "Der aktuelle Publisher dieses Charakters unterstützt den Versand derzeit nicht.", "El envío no está disponible en el publicador actual del personaje.", "O envio está indisponível no publicador atual deste personagem."],
-  recentSends: ["Recent sends", "Son gönderimler", "Letzte Sendeversuche", "Envíos recientes", "Envios recentes"],
+  recentSends: [
+    "Recent sends · {status}", "Son gönderimler · {status}", "Letzte Sendeversuche · {status}",
+    "Envíos recientes · {status}", "Envios recentes · {status}",
+  ],
   receipts: ["Chat send receipts", "Sohbet gönderim durumları", "Chat-Sendestatus", "Estados de envío del chat", "Estados de envio do chat"],
 } satisfies Record<string, Translation>;
 

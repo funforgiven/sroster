@@ -114,7 +114,7 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
     <div className="chat-compose">
       {channels.length && state.session ? (
         <form className="stack" onSubmit={(event) => void send(event)}>
-          <div className="actions">
+          <div className="actions chat-compose-fields">
             <label>
               {t("sendTo")}
               <select value={channel ?? ""} disabled={sending} required onChange={(event) => {
@@ -139,7 +139,7 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
               onChange={(event) => { setText(event.target.value); edit(); }} />
           </label>
           {channel === "global" && !retry && (
-            <label className="inline">
+            <label className="checkbox-option">
               <input type="checkbox" checked={confirmGlobal} disabled={sending}
                 onChange={(event) => setConfirmGlobal(event.target.checked)} />
               {t("confirmGlobal")}
@@ -157,8 +157,8 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
       {failure && <ChatError error={failure} fallback="sendUnavailable" />}
       {receipts.length > 0 && (
         <details>
-          <summary>{t("recentSends")} · {receiptName(receipts[0].status)}</summary>
-          <ol className="console-entries" aria-label={t("receipts")}>
+          <summary>{t("recentSends", { status: receiptName(receipts[0].status) })}</summary>
+          <ol className="console-entries" tabIndex={0} aria-label={t("receipts")}>
             {receipts.map((receipt) => (
               <li key={receipt.id}>
                 <time dateTime={new Date(receipt.created * 1000).toISOString()}>

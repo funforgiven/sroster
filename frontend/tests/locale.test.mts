@@ -1195,6 +1195,20 @@ test("Chat translations preserve protocol choices and publisher acknowledgement 
   assert.equal(copyFor(chatReceiptCopy, "en")("unconfirmed"), "Send unconfirmed");
 });
 
+test("the Chat send summary renders the publisher receipt in the selected language", () => {
+  const summaries = {
+    en: "Recent sends · Accepted by phBot",
+    tr: "Son gönderimler · phBot kabul etti",
+    de: "Letzte Sendeversuche · Von phBot angenommen",
+    es: "Envíos recientes · Aceptado por phBot",
+    "pt-BR": "Envios recentes · Aceito pelo phBot",
+  } satisfies Record<Locale, string>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const status = copyFor(chatReceiptCopy, locale)("sent");
+    assert.equal(copyFor(chatCopy, locale)("recentSends", { status }), summaries[locale]);
+  }
+});
+
 test("Item-picture captions translate only the fallback name and preserve private name choices", () => {
   assert.equal(pictureItemName({ name: "Unknown item", name_known: false }, "tr"), "Bilinmeyen eşya");
   assert.equal(pictureItemName({ name: "Unknown item" }, "tr"), "Unknown item");

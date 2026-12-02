@@ -14,7 +14,7 @@ export function ChatTimeline({ rows, filter }: { rows: TimelineRow[]; filter: Ch
   if (!shown.length) {
     return <p>{t(rows.length ? "noMatches" : "noReadable")}</p>;
   }
-  return <ol className="console-entries chat-messages" aria-label={t("received")}>
+  return <ol className="console-entries chat-messages" tabIndex={0} aria-label={t("received")}>
     {shown.map((row) => <li key={row.id}>
       <time dateTime={new Date(row.at * 1000).toISOString()}>{new Date(row.at * 1000).toLocaleString(locale)}</time>
       {row.reporter && <span>{row.reporter}</span>}
