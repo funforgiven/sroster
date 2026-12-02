@@ -97,3 +97,27 @@ test("Console Unique subscriptions keep All separate from a selected reporter", 
   closeAll();
   assert.deepEqual(requests.at(-1), []);
 });
+
+test("map event subscriptions isolate the period and each category", () => {
+  const views = new LiveViews();
+  const view = { topic: "map_events", character: 42, filter: { hours: 1, deaths: true, rares: false, equipment: false } } as const;
+  const longer = { ...view, filter: { ...view.filter, hours: 6 } };
+  const rares = { ...view, filter: { ...view.filter, rares: true } };
+  const requested: unknown[] = [];
+  const recent: unknown[] = [];
+  const old: unknown[] = [];
+  const rare: unknown[] = [];
+  views.add(view, (frame) => recent.push(frame));
+  views.add(longer, (frame) => old.push(frame));
+  views.add(rares, (frame) => rare.push(frame));
+  views.connect((views) => requested.push(views));
+  assert.deepEqual(requested.at(-1), []);
+  views.connect((views) => requested.push(views), ["map_events"]);
+  assert.deepEqual(requested.at(-1), [view, longer, rares]);
+  views.receive(view, { markers: [] });
+  views.receive(longer, { markers: [{ kind: "death" }] });
+  views.receive(rares, { markers: [{ kind: "rare_drop" }] });
+  assert.deepEqual(recent, [{ markers: [] }]);
+  assert.deepEqual(old, [{ markers: [{ kind: "death" }] }]);
+  assert.deepEqual(rare, [{ markers: [{ kind: "rare_drop" }] }]);
+});

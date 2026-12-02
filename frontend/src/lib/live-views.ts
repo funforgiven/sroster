@@ -8,6 +8,7 @@ type View = { topic: "alert_inbox" | "reminder_inbox" }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
+  | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
@@ -21,7 +22,9 @@ function identity(view: View): string {
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()
         : view.topic === "commands" ? view.receipt?.toLowerCase()
-          : view.topic === "alchemy_history" ? view.range : ""].join(":");
+          : view.topic === "alchemy_history" ? view.range
+            : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
+              : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;

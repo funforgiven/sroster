@@ -636,6 +636,12 @@ Statistics Details and Overview extra measurements now read one provisional inte
 
 Regressions are written for a level baseline with rollover, same-job progress, job changes, a kill-counter reset, spent SP, losses in carried gold, an invalid sample clock, grant loss and replacement by the matching full report. In the final pass, measure the browser update delay and compare gain and elapsed-time reset windows with the reference and native readings, including a full-report stall, a different installation and a relog. [Reference Live Details](FEATURES.md#character-page-layout-and-nested-controls)
 
+#### Live World Map event layers — 2026-12-02
+
+World Map event pins now use the same scoped fast position as the selected reporter. A new positioned event or a change to the focus area refreshes the filtered layer on the dashboard socket. The HTTP read uses the same projection and falls back to the full report when a fast observation is unavailable. Pins retain the location and native zone name captured at the event. Windows, category choices and current reporter access apply on every refresh. [Map event API](docs/api.md#world-map-events) · [phBot position API](https://plugins.phbot.org/phbot-api/character#get_position)
+
+Written regressions cover a new pin, a replayed event, an exact floor transition between reports, filter isolation and revocation of another reporter on an open map. In the final pass, time a qualifying live pin and compare its native point with the reference. Exercise outdoor boundaries, cave floors, all four windows, an expired fast sample, reconnect fallback, pause and resuming the layer.
+
 #### Requested radar between full reports — 2026-12-02
 
 The publisher's HTTP decoder now accepts the radar claim response and samples the native map layers for that claim. The observer uses `get_position()` for missing actor regions when available. The API uses current scoped positions for both the focus and candidate reporters in group reads, demand, claims and result acceptance. This lets the group follow a live cave or outdoor transition between regular reports. A reporter that leaves after claiming loses eligibility for that result. [Radar contract and native sources](docs/api.md#private-2d-map)

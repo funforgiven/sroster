@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    map::{GroundDrop, Marker, MonsterMarker},
+    map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
     social::{PartyMember, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -60,6 +60,12 @@ pub(crate) struct Point {
     pub(crate) x: f64,
     pub(crate) y: f64,
     z: f64,
+}
+
+impl Point {
+    pub(crate) fn area(self) -> MapArea {
+        MapArea::new(self.region, Some(self.x), Some(self.y))
+    }
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -207,16 +213,22 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
-    fn record(&self, id: i64, sample: Sample) -> bool {
+    fn record(&self, id: i64, sample: Sample) -> (bool, bool) {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
-        if latest.get(&id).is_some_and(|previous| {
+        let previous = latest.get(&id);
+        if previous.is_some_and(|previous| {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
         }) {
-            return false;
+            return (false, false);
         }
-        let changed = latest.get(&id).is_none_or(|previous| {
+        let previous_area = previous
+            .filter(|previous| previous.current(&sample.reporter, sample.at))
+            .and_then(|previous| previous.point)
+            .map(Point::area);
+        let area_changed = previous_area != sample.point.map(Point::area);
+        let changed = previous.is_none_or(|previous| {
             !previous.current(&sample.reporter, sample.at)
                 || previous.teleport != sample.teleport
                 || previous.point != sample.point
@@ -230,7 +242,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        changed
+        (changed, area_changed)
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -341,7 +353,7 @@ pub async fn ingest(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
     let measurements = app.live_measurements.clone();
-    let (id, changed) = app.db(move |db| {
+    let (id, (changed, area_changed)) = app.db(move |db| {
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
@@ -362,6 +374,9 @@ pub async fn ingest(
     }).await?;
     if changed {
         let _ = app.view_changes.send(crate::live::Change::Overview(id));
+    }
+    if area_changed {
+        let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

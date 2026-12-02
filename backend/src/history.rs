@@ -450,6 +450,7 @@ pub async fn ingest(
         let mut alchemy_changed = false;
         let mut uniques_changed = false;
         let mut overlay_changed = false;
+        let mut map_events_changed = false;
         let mut alerts_changed = false;
         let mut reminders_changed = false;
         for e in batch.events {
@@ -513,6 +514,7 @@ pub async fn ingest(
                 let id = tx.last_insert_rowid();
                 if let Some(position) = e.position {
                     position.save(&tx, id, installation, e.position_zone.as_deref())?;
+                    map_events_changed = true;
                 }
                 if let Some(item) = e.drop_item {
                     let category = item.category();
@@ -559,6 +561,7 @@ pub async fn ingest(
             alchemy_changed.then_some(Change::Alchemy(target)),
             uniques_changed.then_some(Change::ConsoleUniques(target)),
             overlay_changed.then_some(Change::OverlayEvent(target)),
+            map_events_changed.then_some(Change::NewMapEvent),
             alerts_changed.then_some(Change::AlertInbox(None)),
             reminders_changed.then_some(Change::ReminderInbox(None)),
         ])

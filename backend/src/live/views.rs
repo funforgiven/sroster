@@ -14,7 +14,7 @@ use uuid::Uuid;
 pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
-    "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox",
+    "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -42,6 +42,10 @@ pub(super) enum View {
     Nearby {
         character: i64,
     },
+    MapEvents {
+        character: i64,
+        filter: map::events::Filter,
+    },
     Radar {
         character: i64,
         group: Uuid,
@@ -68,6 +72,8 @@ pub(crate) enum Change {
     Overview(i64),
     Social(i64),
     Map(i64),
+    MapFocus(i64),
+    NewMapEvent,
     Radar(i64),
     Commands(i64),
     ChatOutgoing(i64),
@@ -84,6 +90,7 @@ impl View {
         match self {
             Self::AlertInbox {} | Self::ReminderInbox {} => true,
             Self::ConsoleUniques { character } => character.is_none_or(|id| id > 0),
+            Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
@@ -108,7 +115,9 @@ impl View {
             | (Self::Commands { character, .. }, Change::Commands(id))
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
             | (Self::AlchemySummary { character } | Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
+            | (Self::MapEvents { character, .. }, Change::MapFocus(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
+            (Self::MapEvents { .. }, Change::NewMapEvent) => true,
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
             // Any member of an open group can supply a radar frame.
             (Self::Radar { .. }, Change::Map(_) | Change::Radar(_)) => true,
@@ -122,6 +131,7 @@ impl View {
             Self::Containers { .. }
                 | Self::Overview { live: true, .. }
                 | Self::Nearby { .. }
+                | Self::MapEvents { .. }
                 | Self::Radar { .. }
                 | Self::Commands { .. }
                 | Self::ChatOutgoing { .. }
@@ -148,6 +158,7 @@ impl View {
             }
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, viewer, character),
+            Self::MapEvents { character, filter } => map::events::snapshot(db, live_data, viewer, character, filter),
             Self::Radar { character, group } => {
                 map::radar::group_snapshot(db, live_data, viewer, character, group)
             }
@@ -166,6 +177,10 @@ impl View {
     }
 
     pub(super) fn same_snapshot(self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::MapEvents { .. }) {
+            return ["server", "region", "markers", "truncated"].into_iter()
+                .all(|key| prior.get(key) == next.get(key));
+        }
         if matches!(self, Self::Social { .. }) && prior.is_object() && next.is_object() {
             return ["at", "received_at", "fresh", "observations"]
                 .into_iter()
