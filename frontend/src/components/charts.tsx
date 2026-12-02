@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import {
   buildLineSegments,
-  formatCompactAxis,
+  formatAxisTicks,
   formatTimeTick,
   nearestBucketIndex,
   nearestTimeIndex,
@@ -9,6 +9,7 @@ import {
   pickTickIndices,
   timeWindowFraction,
   timeWindowTicks,
+  placeAxisTicks,
   type AxisFormatKind,
   type ScaleOptions,
 } from "../lib/chart-scale";
@@ -167,7 +168,7 @@ export function TimeSeriesChart<T extends { at: number }>({
   }
 
   const scale = niceScale(allValues, { tickCount: 5, ...scaleOptions });
-  const tickLabels = scale.ticks.map((tick) => formatCompactAxis(tick, locale, axisKind));
+  const tickLabels = formatAxisTicks(scale.ticks, locale, axisKind);
   const padLeft = axisGutter(tickLabels);
   const padRight = 12;
   const padTop = 10;
@@ -191,12 +192,9 @@ export function TimeSeriesChart<T extends { at: number }>({
   const spanSeconds = items.length > 1 ? Math.abs(items[items.length - 1].at - items[0].at) : 0;
   const tickCount = Math.max(3, Math.floor(plotW / 84));
   const xTicks = timeWindow
-    ? timeWindowTicks(timeWindow.start, timeWindow.end, tickCount)
-      .map((at) => ({ x: timeX(at), label: timeWindow.formatTick(at) }))
-    : pickTickIndices(items.length, tickCount).map((index) => ({
-      x: xAt(index),
-      label: formatTime ? formatTime(items[index].at) : formatTimeTick(items[index].at, spanSeconds, locale),
-    }));
+    ? placeAxisTicks(timeWindowTicks(timeWindow.start, timeWindow.end, tickCount), timeX, timeWindow.formatTick)
+    : placeAxisTicks(pickTickIndices(items.length, tickCount), xAt, (index) =>
+      formatTime ? formatTime(items[index].at) : formatTimeTick(items[index].at, spanSeconds, locale));
 
   function handlePointer(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -279,20 +277,17 @@ export function TimeSeriesChart<T extends { at: number }>({
             );
           })}
 
-          {xTicks.map(({ x, label }, pos) => {
-            const anchor = pos === 0 ? "start" : pos === xTicks.length - 1 ? "end" : "middle";
-            return (
-              <text
-                key={pos}
-                x={x}
-                y={height - 6}
-                textAnchor={anchor}
-                className="chart-tick-label"
-              >
-                {label}
-              </text>
-            );
-          })}
+          {xTicks.map(({ index, x, label, anchor }) => (
+            <text
+              key={index}
+              x={x}
+              y={height - 6}
+              textAnchor={anchor}
+              className="chart-tick-label"
+            >
+              {label}
+            </text>
+          ))}
 
           <g clipPath={`url(#${uid}-clip)`}>
             {plottedSeries.map((s) => {
@@ -438,7 +433,7 @@ export function HourlyBarChart({
   }
 
   const scale = niceScale(numeric, { zeroFloor: true, tickCount: 5 });
-  const tickLabels = scale.ticks.map((tick) => formatCompactAxis(tick, locale, "percent"));
+  const tickLabels = formatAxisTicks(scale.ticks, locale, "percent");
   const padLeft = axisGutter(tickLabels);
   const padRight = 12;
   const padTop = 10;
@@ -455,7 +450,11 @@ export function HourlyBarChart({
     const span = scale.max - scale.min || 1;
     return padTop + (1 - (value - scale.min) / span) * plotH;
   };
-  const xTickIndices = pickTickIndices(items.length, Math.max(4, Math.floor(plotW / 80)));
+  const xTicks = placeAxisTicks(
+    pickTickIndices(items.length, Math.max(4, Math.floor(plotW / 80))),
+    xCenter,
+    (idx) => formatTimeTick(items[idx].at, 24 * 3600, locale, timeZone),
+  );
 
   function handlePointer(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -558,15 +557,11 @@ export function HourlyBarChart({
             );
           })}
 
-          {xTickIndices.map((idx, pos) => {
-            const x = xCenter(idx);
-            const anchor = pos === 0 ? "start" : pos === xTickIndices.length - 1 ? "end" : "middle";
-            return (
-              <text key={idx} x={x} y={height - 6} textAnchor={anchor} className="chart-tick-label">
-                {formatTimeTick(items[idx].at, 24 * 3600, locale, timeZone)}
-              </text>
-            );
-          })}
+          {xTicks.map(({ index, x, label, anchor }) => (
+            <text key={index} x={x} y={height - 6} textAnchor={anchor} className="chart-tick-label">
+              {label}
+            </text>
+          ))}
         </svg>
 
         {activeItem && (
@@ -613,7 +608,7 @@ export function DivergingBarChart<T extends { date: string }>({
     return typeof v === "number" && Number.isFinite(v) ? [v] : [];
   });
   const scale = niceScale(numeric.length ? numeric : [0], { includeZero: true, tickCount: 5 });
-  const tickLabels = scale.ticks.map((tick) => formatCompactAxis(tick, locale, "signed"));
+  const tickLabels = formatAxisTicks(scale.ticks, locale, "signed");
   const padLeft = axisGutter(tickLabels);
   const padRight = 12;
   const padTop = 10;
@@ -630,7 +625,11 @@ export function DivergingBarChart<T extends { date: string }>({
     return padTop + (1 - (value - scale.min) / span) * plotH;
   };
   const zeroY = yAt(0);
-  const xTickIndices = pickTickIndices(items.length, Math.max(3, Math.floor(plotW / 100)));
+  const xTicks = placeAxisTicks(
+    pickTickIndices(items.length, Math.max(3, Math.floor(plotW / 100))),
+    xCenter,
+    (idx) => formatDay(items[idx].date),
+  );
 
   function handlePointer(event: PointerEvent<SVGSVGElement>) {
     if (!items.length) return;
@@ -744,15 +743,11 @@ export function DivergingBarChart<T extends { date: string }>({
           );
         })}
 
-        {xTickIndices.map((idx, pos) => {
-          const x = xCenter(idx);
-          const anchor = pos === 0 ? "start" : pos === xTickIndices.length - 1 ? "end" : "middle";
-          return (
-            <text key={idx} x={x} y={height - 6} textAnchor={anchor} className="chart-tick-label">
-              {formatDay(items[idx].date)}
-            </text>
-          );
-        })}
+        {xTicks.map(({ index, x, label, anchor }) => (
+          <text key={index} x={x} y={height - 6} textAnchor={anchor} className="chart-tick-label">
+            {label}
+          </text>
+        ))}
       </svg>
 
       {activeItem && (

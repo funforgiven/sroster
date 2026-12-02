@@ -87,7 +87,7 @@ export function niceScale(values: readonly number[], options: ScaleOptions = {})
   return { min, max, ticks };
 }
 
-export function formatCompactAxis(value: number, locale: Locale, kind: AxisFormatKind): string {
+export function formatCompactAxis(value: number, locale: Locale, kind: AxisFormatKind, compactDigits = 1): string {
   if (!Number.isFinite(value)) return "—";
   if (kind === "ms") return formatPing(value, locale);
   if (kind === "percent") {
@@ -103,7 +103,7 @@ export function formatCompactAxis(value: number, locale: Locale, kind: AxisForma
   if (abs >= 10_000) {
     return new Intl.NumberFormat(locale, {
       notation: "compact",
-      maximumFractionDigits: abs >= 1_000_000 ? 1 : 1,
+      maximumFractionDigits: compactDigits,
       signDisplay,
     }).format(value);
   }
@@ -111,6 +111,57 @@ export function formatCompactAxis(value: number, locale: Locale, kind: AxisForma
     maximumFractionDigits: Number.isInteger(value) ? 0 : 2,
     signDisplay,
   }).format(value);
+}
+
+export function formatAxisTicks(ticks: readonly number[], locale: Locale, kind: AxisFormatKind): string[] {
+  for (let digits = 1; digits <= 3; digits++) {
+    const labels = ticks.map((tick) => formatCompactAxis(tick, locale, kind, digits));
+    const uniqueValues = new Set(ticks).size;
+    if (uniqueValues <= 1 || new Set(labels).size === uniqueValues) return labels;
+  }
+  return ticks.map((tick) => formatCompactAxis(tick, locale, kind, 3));
+}
+
+export type PlacedTick = { index: number; x: number; label: string; anchor: "start" | "middle" | "end" };
+
+export function placeAxisTicks(
+  indices: readonly number[],
+  xFor: (index: number) => number,
+  labelFor: (index: number) => string,
+  minGap = 12,
+  charWidth = 6.6,
+): PlacedTick[] {
+  if (indices.length === 0) return [];
+  const lastIdx = indices.length - 1;
+  const span = (x: number, label: string, anchor: "start" | "middle" | "end") => {
+    const w = Math.max(24, label.length * charWidth);
+    if (anchor === "start") return [x, x + w] as const;
+    if (anchor === "end") return [x - w, x] as const;
+    return [x - w / 2, x + w / 2] as const;
+  };
+  const kept: Array<PlacedTick & { left: number; right: number }> = [];
+  for (let pos = 0; pos < indices.length; pos++) {
+    const index = indices[pos];
+    const anchor: "start" | "middle" | "end" = pos === 0 ? "start" : pos === lastIdx ? "end" : "middle";
+    const x = xFor(index);
+    const label = labelFor(index);
+    const [left, right] = span(x, label, anchor);
+    if (pos === 0) {
+      kept.push({ index, x, label, anchor, left, right });
+      continue;
+    }
+    if (pos === lastIdx) {
+      while (kept.length > 1 && kept[kept.length - 1].right + minGap > left) kept.pop();
+      if (kept[kept.length - 1].right + minGap <= left) {
+        kept.push({ index, x, label, anchor, left, right });
+      }
+      continue;
+    }
+    if (left >= kept[kept.length - 1].right + minGap) {
+      kept.push({ index, x, label, anchor, left, right });
+    }
+  }
+  return kept.map(({ index, x, label, anchor }) => ({ index, x, label, anchor }));
 }
 
 export function pickTickIndices(count: number, maxTicks: number): number[] {
