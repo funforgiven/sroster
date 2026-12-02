@@ -4,6 +4,7 @@ use crate::{
     item_cards::art,
     items::DROP_EVENT_KIND,
     live::Change,
+    live_measurements::Measurements,
 };
 use axum::{
     Json,
@@ -13,8 +14,8 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::collections::HashSet;
+use serde_json::{Map, Value, json};
+use std::{collections::HashSet, time::Instant};
 pub mod live;
 pub mod samples;
 
@@ -267,12 +268,46 @@ pub async fn reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+const LEVEL_AND_XP: &[&str] = &["level", "xp", "max_xp"];
+const HP_AND_MP: &[&str] = &["hp", "hp_max", "mp", "mp_max"];
+const JOB_PROGRESS: &[&str] = &["job_level", "job_xp", "job_max_xp"];
+
+pub(crate) fn panel_measurements_changed(previous: Option<&Map<String, Value>>, current: &Map<String, Value>) -> bool {
+    [LEVEL_AND_XP, HP_AND_MP, JOB_PROGRESS, &["job_type", "job_name"]].into_iter().flatten().any(|field| {
+        previous.and_then(|values| values.get(*field)) != current.get(*field)
+    })
+}
+
+fn apply_live_panel_values(report: &mut Map<String, Value>, live: &Map<String, Value>) {
+    let changed = |field| live.get(field).is_some_and(|value| Some(value) != report.get(field));
+    let new_level = changed("level");
+    let new_job_type = changed("job_type");
+    let new_job = new_job_type || changed("job_level") || changed("job_name");
+    if let Some(name) = live.get("job_name") {
+        report.insert("job_name".into(), name.clone());
+    } else if new_job_type || live.get("job_level").is_some_and(Value::is_null) {
+        report.remove("job_name");
+    }
+    for (fields, context_changed) in [(&["xp", "max_xp"][..], new_level), (&["job_xp", "job_max_xp"][..], new_job)] {
+        if context_changed || fields.iter().any(|field| live.contains_key(*field)) {
+            for field in fields {
+                report.insert((*field).into(), live.get(*field).cloned().unwrap_or(Value::Null));
+            }
+        }
+    }
+    for field in HP_AND_MP.iter().copied().chain(["level", "job_level"]) {
+        if let Some(value) = live.get(field) {
+            report.insert(field.into(), value.clone());
+        }
+    }
+}
+
 fn panel(settings: &Settings, display: &str, stats: &Value) -> Value {
     let mut panel = json!({"name":display});
     for (enabled, fields) in [
-        (settings.level_xp, &["level", "xp", "max_xp"][..]),
-        (settings.hp_mp, &["hp", "hp_max", "mp", "mp_max"][..]),
-        (settings.job, &["job_level", "job_xp", "job_max_xp"][..]),
+        (settings.level_xp, LEVEL_AND_XP),
+        (settings.hp_mp, HP_AND_MP),
+        (settings.job, JOB_PROGRESS),
     ] {
         if enabled {
             for field in fields {
@@ -295,6 +330,12 @@ enum View {
     DropSource,
 }
 
+impl View {
+    fn shows_live_panels(self, settings: &Settings) -> bool {
+        self != View::DropSource && settings.panels && (settings.level_xp || settings.hp_mp || settings.job)
+    }
+}
+
 fn data(
     db: &Connection,
     owner: i64,
@@ -302,9 +343,11 @@ fn data(
     view: View,
     (started, after_event): (i64, i64),
     art: Option<&art::Art>,
-) -> Result<Value> {
+    measurements: &Measurements,
+) -> Result<(Value, Option<Instant>)> {
     let mut panels = Vec::new();
     let mut drops = Vec::new();
+    let mut panel_expiry: Option<Instant> = None;
     let preview = view == View::Preview;
     let with_drops = settings.drops && (view != View::PanelSource || !settings.split);
     let cutoff = chrono::Utc::now().timestamp() - i64::from(settings.drop_seconds);
@@ -330,7 +373,14 @@ fn data(
             name
         };
         if view != View::DropSource && settings.panels {
-            let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
+            let mut stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
+            if view.shows_live_panels(settings)
+                && let Some(report) = stats.as_object_mut()
+                && let Some((values, expires)) = measurements.current_values(db, *id)?
+            {
+                apply_live_panel_values(report, &values);
+                panel_expiry = panel_expiry.into_iter().chain([expires]).min();
+            }
             let mut panel = panel(settings, &display, &stats);
             if settings.hide_names {
                 panel["alias_number"] = json!(ordinal + 1);
@@ -426,9 +476,10 @@ fn data(
         }
         cards.push(card);
     }
-    Ok(
+    Ok((
         json!({"corner":settings.corner,"theme":settings.theme,"scale":settings.scale,"panels":panels,"drops":cards,"drop_expires_at":next_expiry}),
-    )
+        panel_expiry,
+    ))
 }
 
 enum Viewer {
@@ -456,11 +507,14 @@ fn source_digest(token: &str) -> Result<String> {
 struct Snapshot {
     owner: i64,
     characters: Vec<i64>,
+    show_live_panels: bool,
+    panel_expiry: Option<Instant>,
     data: Value,
 }
 
 async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Snapshot> {
     let art = app.item_art.clone();
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
         let (owner, mut settings, view, session) = match viewer {
@@ -488,11 +542,12 @@ async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Snapsho
         if cards_only {
             settings.panels = false;
         }
-        let mut frame = data(&tx, owner, &settings, view, session, art.as_deref())?;
+        let (mut frame, panel_expiry) = data(&tx, owner, &settings, view, session, art.as_deref(), &measurements)?;
         if !cards_only && view == View::Preview {
             samples::include(&tx, owner, &settings, &mut frame)?;
         }
-        Ok(Snapshot { owner, characters: settings.characters, data: frame })
+        let show_live_panels = view.shows_live_panels(&settings);
+        Ok(Snapshot { owner, characters: settings.characters, show_live_panels, panel_expiry, data: frame })
     })
     .await
 }

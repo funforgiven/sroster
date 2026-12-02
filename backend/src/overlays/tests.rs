@@ -12,8 +12,26 @@ async fn response(reply: Response) -> Value {
     serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
 }
 
+#[test]
+fn live_job_name_and_progress_follow_the_overlay_settings() {
+    use super::{Settings, apply_live_panel_values, panel};
+
+    let mut report = json!({"job_type":"Hunter","job_name":"Original name","job_level":5,
+        "job_xp":14,"job_max_xp":100,"hp":15});
+    let new_job = json!({"job_type":"Trader","job_name":"Current name","job_level":6,"job_xp":0,"hp":12});
+    apply_live_panel_values(report.as_object_mut().unwrap(), new_job.as_object().unwrap());
+    let mut settings = Settings { job: true, ..Settings::default() };
+    assert_eq!(panel(&settings, "Blade", &report),
+        json!({"name":"Blade","job_name":"Current name","job_level":6,"job_xp":0}));
+    settings.hide_names = true;
+    assert_eq!(panel(&settings, "Character 1", &report), json!({"name":"Character 1","job_level":6,"job_xp":0}));
+    settings.job = false;
+    settings.hp_mp = true;
+    assert_eq!(panel(&settings, "Character 1", &report), json!({"name":"Character 1","hp":12}));
+}
+
 #[tokio::test]
-async fn public_stream_delivers_new_drops_and_expiry_without_a_full_report() {
+async fn public_stream_delivers_current_panels_and_drops_without_a_full_report() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;
     use tokio::net::{TcpListener, TcpStream};
@@ -40,10 +58,15 @@ async fn public_stream_delivers_new_drops_and_expiry_without_a_full_report() {
     let credential = format!("sroster_{}", auth::random());
     let credential_digest = auth::digest(&credential);
     let anchor = chrono::Utc::now().timestamp();
+    let login = "a".repeat(32);
+    let bound_login = login.clone();
     app.db(move |db| {
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [credential_digest])?;
-        db.execute("UPDATE sroster_character SET reported_at=?1", [anchor])?;
+        let durable = json!({"level":51,"xp":95,"max_xp":100,"hp":15,"hp_max":20,"mp":19,"mp_max":20,
+            "job_type":"Hunter","job_name":"Original job name","job_level":5,"job_xp":14,"job_max_xp":100});
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2", rusqlite::params![anchor, durable.to_string()])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&bound_login))?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -60,7 +83,7 @@ async fn public_stream_delivers_new_drops_and_expiry_without_a_full_report() {
             .body(Body::empty()).unwrap()).await.unwrap()
     };
     let settings = json!({"characters":[1],"corner":"top_left","hide_names":true,"split":true,
-        "panels":true,"level_xp":true,"hp_mp":false,"drops":true,"session_totals":false,"drop_seconds":5});
+        "panels":true,"level_xp":true,"hp_mp":true,"job":true,"drops":true,"session_totals":false,"drop_seconds":5});
     response(manage("PUT", "/api/overlay", json!({"revision":0,"settings":settings})).await).await;
     let source = response(manage("POST", "/api/overlay/links", json!({"revision":1})).await).await;
     let token = |source: &Value, kind: &str| source[kind].as_str().unwrap().split_once('#').unwrap().1.to_owned();
@@ -94,6 +117,34 @@ async fn public_stream_delivers_new_drops_and_expiry_without_a_full_report() {
     assert_eq!(empty, response(read(&drops).await).await);
     assert_eq!(empty["panels"], json!([]));
     assert_eq!(empty["drops"], json!([]));
+
+    let measure = async |sequence, session: &str, values: Value| {
+        api.clone().oneshot(Request::post("/v1/telemetry/live")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"at":anchor,"server":"Legion","name":"Blade","game_session":session,
+                "sequence":sequence,"teleport":0,"values":values}).to_string())).unwrap()).await.unwrap().status()
+    };
+    assert_eq!(measure(1, &"b".repeat(32), json!({"hp":1})).await, StatusCode::CONFLICT);
+    assert_eq!(measure(1, &login, json!({"hp":0,"hp_max":21,"mp":13,"mp_max":22,"level":52,"xp":0,
+        "max_xp":null,"job_type":"Trader","job_level":6,"job_xp":0,"job_name":"Current job name",
+        "gold":12345,"sp":6789})).await, StatusCode::NO_CONTENT);
+    let current = next_frame(&mut panel_socket, 2).await;
+    assert_eq!(current, response(read(&panel).await).await);
+    assert_eq!(current["panels"], json!([{"name":"Character 1","alias_number":1,"hp":0,"hp_max":21,
+        "mp":13,"mp_max":22,"level":52,"xp":0,"job_level":6,"job_xp":0}]));
+    assert_eq!(response(read(&drops).await).await, empty);
+    let owner_preview = response(manage("GET", "/api/overlay/preview", Value::Null).await).await;
+    assert_eq!(owner_preview["panels"], current["panels"]);
+    assert_eq!(measure(2, &login, json!({"hp":6,"hp_max":21,"level":52,"xp":8,"max_xp":500,
+        "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"job_name":null})).await, StatusCode::NO_CONTENT);
+    let after = next_frame(&mut panel_socket, 2).await;
+    assert_eq!(after["panels"][0]["xp"], 8);
+    assert_eq!(after["panels"][0]["max_xp"], 500);
+    assert!(after["panels"][0].get("job_xp").is_none());
+    assert_eq!(measure(1, &login, json!({"hp":0})).await, StatusCode::NO_CONTENT);
+    assert_eq!(response(read(&panel).await).await, after);
+    assert_eq!(next_frame(&mut panel_socket, 8).await, panel_frame);
 
     let at = chrono::Utc::now().timestamp();
     let event = json!({"at":anchor,"server":"Legion","name":"Blade",
@@ -235,6 +286,7 @@ async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
         let now = chrono::Utc::now().timestamp();
+        let measurements = crate::live_measurements::Measurements::default();
         for (label,age) in [("earlier",90),("newer",30),("recent",2)] {
             db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'rare_drop',?1,?2)",
                 rusqlite::params![label,now-age])?;
@@ -247,24 +299,24 @@ async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
         assert_eq!(json!(settings.drop_filter), "all");
         for duration in [5,8,12,15,20] {
             settings.drop_seconds=duration;
-            let frame=data(db,1,&settings,View::PanelSource,(0,0),None)?;
+            let (frame, _) = data(db, 1, &settings, View::PanelSource, (0, 0), None, &measurements)?;
             assert_eq!(frame["drops"].as_array().unwrap().len(),1);
             assert_eq!(frame["drop_expires_at"],now-2+i64::from(duration));
         }
         db.execute("DELETE FROM character_events WHERE event_key='recent'",[])?;
-        assert_eq!(data(db,1,&settings,View::PanelSource,(0,0),None)?["drops"],json!([]));
-        let preview=data(db,1,&settings,View::Preview,(0,0),None)?;
+        assert_eq!(data(db, 1, &settings, View::PanelSource, (0, 0), None, &measurements)?.0["drops"], json!([]));
+        let (preview, _) = data(db, 1, &settings, View::Preview, (0, 0), None, &measurements)?;
         assert_eq!(preview["drops"].as_array().unwrap().len(),1);
         assert_eq!(preview["drops"][0]["item"],"newer");
         assert!(preview["drop_expires_at"].is_null());
         settings.keep_drops=true;
         settings.theme=super::Theme::Light;
         settings.scale=150;
-        let frame=data(db,1,&settings,View::PanelSource,(0,0),None)?;
+        let (frame, _) = data(db, 1, &settings, View::PanelSource, (0, 0), None, &measurements)?;
         assert_eq!(frame["drops"].as_array().unwrap().len(),2);
         assert_eq!(frame["theme"],"light");
         assert_eq!(frame["scale"],150);
-        assert_eq!(data(db,1,&settings,View::Preview,(now-25,0),None)?["drops"],json!([]));
+        assert_eq!(data(db, 1, &settings, View::Preview, (now - 25, 0), None, &measurements)?.0["drops"], json!([]));
         Ok(())
     }).await.unwrap();
 }

@@ -9,10 +9,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{future::pending, time::{Duration, Instant}};
 use tokio::{
     sync::broadcast::{Receiver, error::RecvError},
-    time::{MissedTickBehavior, interval},
+    time::{MissedTickBehavior, interval, sleep_until},
 };
 
 pub async fn upgrade(
@@ -32,15 +32,23 @@ async fn unavailable(socket: &mut WebSocket) {
     }))).await;
 }
 
-async fn relevant_change(changes: &mut Receiver<Change>, owner: i64, characters: &[i64]) -> bool {
+async fn relevant_change(changes: &mut Receiver<Change>, owner: i64, characters: &[i64], show_live_panels: bool) -> bool {
     loop {
         match changes.recv().await {
             Ok(Change::OverlaySettings(id)) if id == owner => return true,
             Ok(Change::OverlayEvent(id)) if characters.contains(&id) => return true,
+            Ok(Change::OverlayMeasurements(id)) if show_live_panels && characters.contains(&id) => return true,
             Ok(_) => (),
             Err(RecvError::Lagged(_)) => return true,
             Err(RecvError::Closed) => return false,
         }
+    }
+}
+
+async fn until_panel_expiry(expiry: Option<Instant>) {
+    match expiry {
+        Some(expiry) => sleep_until(expiry.into()).await,
+        None => pending().await,
     }
 }
 
@@ -58,7 +66,8 @@ async fn stream(mut socket: WebSocket, app: App) {
     let mut previous = None;
 
     loop {
-        let Snapshot { owner, characters, data } = match snapshot(&app, Viewer::Source(digest.clone()), false).await {
+        let current = snapshot(&app, Viewer::Source(digest.clone()), false).await;
+        let Snapshot { owner, characters, show_live_panels, panel_expiry, data } = match current {
             Ok(current) => current,
             Err(ApiError(StatusCode::NOT_FOUND, _)) => {
                 unavailable(&mut socket).await;
@@ -81,11 +90,12 @@ async fn stream(mut socket: WebSocket, app: App) {
             tokio::select! {
                 _ = heartbeat.tick() => break true,
                 _ = until_unix(expires) => break false,
+                _ = until_panel_expiry(panel_expiry) => break false,
                 result = reports.changed() => {
                     if result.is_err() { return; }
                     break false;
                 }
-                changed = relevant_change(&mut changes, owner, &characters) => {
+                changed = relevant_change(&mut changes, owner, &characters, show_live_panels) => {
                     if !changed { return; }
                     break false;
                 }

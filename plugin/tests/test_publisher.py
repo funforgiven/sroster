@@ -193,10 +193,12 @@ class PublisherTests(unittest.TestCase):
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
                 "sequence": 1, "teleport": 0, "position": native, "party": [],
+                "pets": {"rows": None}, "taxi": {"rows": None},
             })
             self.assertEqual(upload["values"]["hp"], 100)
             self.assertLess(abs(upload["observed_at"] - time.time()), 2)
             self.assertEqual(upload["values"]["job_type"], "Hunter")
+            self.assertEqual(upload["values"]["job_name"], "Fixture")
             self.assertEqual(upload["values"]["xp"], 20)
             self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
             self.assertEqual(upload["values"]["buffs"], ["Shield"])
@@ -228,6 +230,7 @@ class PublisherTests(unittest.TestCase):
             me["gold_per_loop"] = 0
             me["sp_hour"] = 50
             me["job_level"] = 2
+            me["job_name"] = "Renamed fixture"
             me["job_current_exp"] = 0
             me["job_max_exp"] = 100
             publisher.tick(self.config, 8)
@@ -239,15 +242,17 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(latest["exp_ratio"], 0)
             self.assertEqual(latest["gold_per_loop"], 0)
             self.assertEqual(latest["job_level"], 2)
+            self.assertEqual(latest["job_name"], "Renamed fixture")
             self.assertEqual(latest["job_xp"], 0)
             self.assertEqual(latest["job_max_xp"], 100)
             del me["exp_ratio"], me["gold_per_loop"], me["sp_hour"]
             del me["max_exp"], me["job_level"], me["job_current_exp"], me["job_max_exp"]
             me["job_type"] = ""
+            me["job_name"] = ""
             publisher.tick(self.config, 8.25)
             latest = thread.call_args.kwargs["args"][1]["values"]
             self.assertEqual(latest["xp"], 24)
-            for field in ("native_sp", "exp_ratio", "gold_per_loop", "max_xp", "job_type", "job_level",
+            for field in ("native_sp", "exp_ratio", "gold_per_loop", "max_xp", "job_type", "job_level", "job_name",
                           "job_xp", "job_max_xp"):
                 self.assertIsNone(latest[field])
             current_calls = thread.call_count

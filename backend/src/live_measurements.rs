@@ -237,6 +237,7 @@ struct Changes {
     academy: bool,
     quests: bool,
     players: bool,
+    overlay_panels: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -268,6 +269,10 @@ impl Measurements {
 
     pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
+    }
+
+    pub(crate) fn current_values(&self, db: &Connection, id: i64) -> Result<Option<(Map<String, Value>, Instant)>> {
+        self.current(db, id, |sample| Some((sample.values.clone(), sample.received + MAX_AGE)))
     }
 
     pub(crate) fn current_pets(&self, db: &Connection, id: i64) -> Result<Option<(i64, PetFrame)>> {
@@ -319,6 +324,7 @@ impl Measurements {
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
+        let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values);
         let changed = previous.is_none_or(|previous| {
             previous.teleport != sample.teleport
                 || previous.point != sample.point
@@ -333,7 +339,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed }
+            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -390,7 +396,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
         match key.as_str() {
             "level" => valid_level(),
             "job_level" => value.is_null() || valid_level(),
-            "job_type" => value.is_null() || value.as_str().is_some_and(|job| label(job, 120)),
+            "job_type" | "job_name" => value.is_null() || value.as_str().is_some_and(|job| label(job, 120)),
             "xp" | "max_xp" | "job_xp" | "job_max_xp" => value.is_null() || valid_counter(),
             "hp" | "hp_max" | "mp" | "mp_max" | "gold" | "sp" | "kill_count" => valid_counter(),
             "dead" => value.is_boolean(),
@@ -512,6 +518,9 @@ pub async fn ingest(
     }
     if changes.players {
         let _ = app.view_changes.send(crate::live::Change::NearbyPlayers(id));
+    }
+    if changes.overlay_panels {
+        let _ = app.view_changes.send(crate::live::Change::OverlayMeasurements(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

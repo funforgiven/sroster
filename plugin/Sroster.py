@@ -9550,6 +9550,7 @@ class LiveMeasurementPublisher:
             values["level"] = level
         values["job_level"] = social_int(me.get("job_level"), 1, 255)
         values["job_type"] = social_label(me.get("job_type"))
+        values["job_name"] = social_label(me.get("job_name"))
         # An incomplete pair cannot inherit a denominator or a total from the full report.
         for field, native in (("xp", "current_exp"), ("max_xp", "max_exp"),
                               ("job_xp", "job_current_exp"), ("job_max_xp", "job_max_exp")):
