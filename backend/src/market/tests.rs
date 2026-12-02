@@ -203,8 +203,10 @@ async fn public_market_icons_require_a_current_matched_listing_and_public_art() 
 
     install_art(&mut t, true);
     let listed = t.get(MARKET, "").await.1;
+    let listing_key = listed["listings"][0]["listing_key"].as_str().unwrap();
+    assert_eq!(listing_key.len(), 43);
     assert_eq!(listed["listings"][0], json!({"seller":"Blade","name":"Native blade","category":"weapons",
-        "quantity":1,"total_gold":"100","unit_gold":100,"icon":key}));
+        "quantity":1,"total_gold":"100","unit_gold":100,"icon":key,"listing_key":listing_key}));
     assert!(listed["listings"][1].get("icon").is_none());
     assert!(listed["listings"][2].get("icon").is_none());
     for (server, name) in [("Another", "Native%20blade"), ("Legion", "Other%20blade")] {
@@ -410,6 +412,7 @@ async fn public_market_stream_updates_filtered_pages_and_withdraws_stock() {
     let native = |price| json!({"open":true,"items":[
         {"slot":0,"name":"Iron blade","model":731,"quantity":3,"total_gold":price,"tid1":1,"tid2":6},
         {"slot":1,"name":"Iron shield","model":732,"quantity":1,"total_gold":70,"tid1":1,"tid2":4},
+        {"slot":2,"name":"Iron blade","model":731,"quantity":3,"total_gold":90,"tid1":1,"tid2":6},
     ]});
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -437,32 +440,54 @@ async fn public_market_stream_updates_filtered_pages_and_withdraws_stock() {
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
     let listed = market_frame(&mut socket, 2).await;
     assert_eq!(listed, t.get(&format!("{MARKET}?{filter}"), "").await.1);
-    assert_eq!(listed["listings"], json!([{"seller":"Blade","name":"Iron blade","category":"weapons",
-        "quantity":3,"total_gold":"100","unit_gold":null}]));
+    let first_key = listed["listings"][0]["listing_key"].as_str().unwrap();
+    let second_key = listed["listings"][1]["listing_key"].as_str().unwrap();
+    assert_ne!(first_key, second_key);
+    assert_eq!(listed["listings"][0], json!({"seller":"Blade","name":"Iron blade","category":"weapons",
+        "quantity":3,"total_gold":"100","unit_gold":null,"listing_key":first_key}));
     let page = market_frame(&mut later_page, 2).await;
-    assert_eq!(page["listed_count"], 2);
-    assert_eq!(page["matching_count"], 1);
+    assert_eq!(page["listed_count"], 3);
+    assert_eq!(page["matching_count"], 2);
     assert_eq!(page["listings"], empty["listings"]);
 
-    assert_eq!(t.native(2, &session, native(121)).await, 204);
-    assert_eq!(market_frame(&mut socket, 2).await["listings"][0]["total_gold"], "121");
-    assert_eq!(t.native(3, &session, json!({"open":false,"items":[]})).await, 204);
+    assert_eq!(t.native(2, &session, native(80)).await, 204);
+    let reordered = market_frame(&mut socket, 2).await;
+    assert_eq!(reordered, t.get(&format!("{MARKET}?{filter}"), "").await.1);
+    assert_eq!(reordered["listings"][0]["listing_key"], second_key);
+    assert_eq!(reordered["listings"][1]["listing_key"], first_key);
+    assert_eq!(reordered["listings"][1]["total_gold"], "80");
+
+    let mut replaced_stock = native(80);
+    replaced_stock["items"][0]["model"] = json!(733);
+    assert_eq!(t.native(3, &session, replaced_stock).await, 204);
+    let replaced = market_frame(&mut socket, 2).await;
+    assert_eq!(replaced["listings"][0]["listing_key"], second_key);
+    assert_ne!(replaced["listings"][1]["listing_key"], first_key);
+
+    assert_eq!(t.native(4, &session, json!({"open":false,"items":[]})).await, 204);
     assert_eq!(market_frame(&mut socket, 2).await, empty);
     assert_eq!(market_frame(&mut later_page, 2).await, empty);
 
-    assert_eq!(t.native(4, &session, native(100)).await, 204);
+    assert_eq!(t.native(5, &session, native(100)).await, 204);
     assert_eq!(market_frame(&mut socket, 2).await, listed);
+    let next_session = "b".repeat(32);
+    assert_eq!(t.native(6, &next_session, native(100)).await, 204);
+    let relogged = market_frame(&mut socket, 2).await;
+    assert_ne!(relogged["listings"][0]["listing_key"], first_key);
+    assert_ne!(relogged["listings"][1]["listing_key"], second_key);
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 1, false).await, 204);
     assert_eq!(market_frame(&mut socket, 2).await, empty);
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 2, true).await, 204);
-    assert_eq!(market_frame(&mut socket, 2).await, listed);
+    let republished = market_frame(&mut socket, 2).await;
+    assert_ne!(republished["listings"][0]["listing_key"], relogged["listings"][0]["listing_key"]);
+    assert_eq!(republished, t.get(&format!("{MARKET}?{filter}"), "").await.1);
     t.sql("UPDATE character_stalls SET at=unixepoch()-87 WHERE character=1").await;
     t.app.notify();
     // No new report arrives at expiration. The next frame clears both the stock and server directory.
     assert_eq!(market_frame(&mut socket, 6).await, empty);
 
-    assert_eq!(t.native(5, &session, Value::Null).await, 204);
-    let legacy = json!({"server":"Legion","name":"Blade","at":t.at+5,"open":true,
+    assert_eq!(t.native(7, &next_session, Value::Null).await, 204);
+    let legacy = json!({"server":"Legion","name":"Blade","at":t.at+7,"open":true,
         "items":[item(0,"Iron sword","weapons",100)]});
     assert_eq!(t.report(&legacy, &t.publisher).await, 204);
     assert_eq!(market_frame(&mut socket, 2).await["listings"][0]["name"], "Iron sword");
@@ -645,10 +670,11 @@ async fn stall_privacy_consent_and_scope_follow_the_current_character() {
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, false).await, 409);
     let (status, result) = t.get("/api/public/market?q=%C3%A9P%C3%89", "").await;
     assert_eq!(status, 200);
+    let listing_key = result["listings"][0]["listing_key"].as_str().unwrap();
     assert_eq!(
         result,
         json!({"server":"Legion","servers":["Legion"],"next":null,"listed_count":1,"matching_count":1,"listings":[{
-        "name":"Épée","category":"weapons","quantity":7,"unit_gold":75,"seller":"Blade"}]})
+        "name":"Épée","category":"weapons","quantity":7,"unit_gold":75,"seller":"Blade","listing_key":listing_key}]})
     );
     t.sql("DELETE FROM sroster_friendgrant").await;
     assert_eq!(t.get(STALL, &t.friend).await.0, 404);

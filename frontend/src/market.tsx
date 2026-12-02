@@ -29,7 +29,7 @@ type Item = {
   unit_gold: number | null;
   total_gold?: string;
 };
-type Listing = Item & { seller: string; icon?: string };
+type Listing = Item & { seller: string; icon?: string; listing_key?: string };
 type Catalog = {
   server: string | null;
   servers: string[];
@@ -163,8 +163,11 @@ export default function Market() {
               </tr>
             </thead>
             <tbody>
-              {query.data.listings.map((item, i) => (
-                <tr key={i}>
+              {query.data.listings.map((item, index) => (
+                <tr key={item.listing_key ?? JSON.stringify([
+                  resultServer, item.seller, item.name, item.category, item.icon,
+                  item.quantity, item.unit_gold, item.total_gold, index,
+                ])}>
                   <td>
                     <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
                   </td>

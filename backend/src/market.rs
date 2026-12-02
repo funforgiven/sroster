@@ -14,6 +14,8 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::hmac;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -514,12 +516,14 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
 #[derive(Deserialize)]
 struct MarketRow {
     model: Option<u32>,
+    identity: Value,
     listing: Value,
 }
 
 async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>)> {
     let BrowseFilter { server, category, search, order, offset } = filter;
     let public_servers = app.public_market_servers.clone();
+    let listing_signer = app.market_listing_signer.clone();
     let art = app.item_art.clone();
     app.db(move |db| {
         // SQLite uses one clock value per statement, including for the next
@@ -536,18 +540,23 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
                 SELECT coalesce(?1,(SELECT server FROM open_servers ORDER BY server COLLATE NOCASE,server LIMIT 1),
                     (SELECT server FROM servers LIMIT 1)) AS server
              ), stock AS (
-                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,i.model,
+                SELECT s.seller,s.server,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,i.model,
+                    p.revision AS publication_revision,f.session,
                     {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction
                 FROM public_stalls s JOIN stall_items i ON i.character=s.character
+                JOIN stall_publication p ON p.character=s.character
+                LEFT JOIN social_frames f ON f.character=s.character
                 WHERE s.server=(SELECT server FROM selection)
              ), totals AS (
                 SELECT count(*) AS listed,count(*) FILTER (WHERE {MARKET_MATCH}) AS matching FROM stock i
              ), page AS (
-                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold,i.total_gold,i.model FROM stock i WHERE {MARKET_MATCH}
+                SELECT i.seller,i.server,i.character,i.slot,i.name,i.category,i.quantity,i.unit_gold,i.total_gold,
+                    i.model,i.publication_revision,i.session FROM stock i WHERE {MARKET_MATCH}
                 ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT 51 OFFSET ?4
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
-                (SELECT json_group_array(json_object('model',model,'listing',
+                (SELECT json_group_array(json_object('model',model,
+                    'identity',json_array(server,character,slot,model,name,category,publication_revision,session),'listing',
                     json_patch(json_object('seller',seller,'name',name,'category',category,
                         'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT))))) FROM page),
                 (SELECT min(min(s.at,s.received,unixepoch(c.received_at)))+91 FROM public_stalls p
@@ -560,7 +569,9 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
         let servers: Vec<String> = serde_json::from_str(&servers).map_err(unavailable)?;
         let rows: Vec<MarketRow> = serde_json::from_str(&page).map_err(unavailable)?;
         let next = (rows.len() > 50).then(|| u64::from(offset) + 50);
-        let listings: Vec<Value> = rows.into_iter().take(50).map(|MarketRow { model, mut listing }| {
+        let listings: Vec<Value> = rows.into_iter().take(50).map(|MarketRow { model, identity, mut listing }| {
+            let signature = hmac::sign(&listing_signer, identity.to_string().as_bytes());
+            listing["listing_key"] = json!(URL_SAFE_NO_PAD.encode(signature.as_ref()));
             if let (Some(art), Some(server), Some(model)) = (&art, server.as_deref(), model)
                 && let Some(key) = art.key(server, model, None, listing["name"].as_str(), true) {
                 listing["icon"] = json!(key);
