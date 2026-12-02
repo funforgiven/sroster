@@ -134,6 +134,95 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
 }
 
 #[tokio::test]
+async fn a_single_character_schedule_requires_review_after_an_account_change() {
+    let (_temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let report = async |offset: i64, account: i64, session: &str| {
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"version":1,"server":"Legion","name":"Blade",
+                "at":at+offset,"level":114,"game_account_id":account,"game_session":session,"bot_controls":true})
+                .to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let id = Uuid::new_v4().to_string();
+    let path = format!("/api/schedules/{id}");
+    let call = async |method: &str, route: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::builder().method(method).uri(route)
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let edit = |revision| json!({"revision":revision,"scope":"character","character":1,
+        "action":"stop_bot","time":"00:00","days":[1,2,3,4,5,6,7],"timezone":"UTC","enabled":true});
+    let state = async || {
+        let (status, state) = call("GET", "/api/schedules", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        state
+    };
+    let account = async || {
+        let schedule = id.clone();
+        app.db(move |db| {
+            Ok(db.query_row("SELECT a.number FROM schedule_accounts b JOIN sroster_gameaccount a ON a.id=b.account
+                WHERE b.schedule=?1", [schedule], |row| row.get::<_, i64>(0))?)
+        }).await.unwrap()
+    };
+    let run = async |offset: i64| {
+        let schedule = id.clone();
+        app.db(move |db| {
+            let now = chrono::Utc::now().timestamp() + offset;
+            db.execute("UPDATE schedules SET next_at=?1 WHERE id=?2", params![now,schedule])?;
+            Ok(tick(db, now)?.targets)
+        }).await.unwrap()
+    };
+
+    report(0, 17, &"a".repeat(32)).await;
+    assert_eq!(call("PUT", &path, edit(0)).await.0, StatusCode::OK);
+    assert_eq!(account().await, 17);
+    assert_eq!(run(0).await.into_iter().collect::<Vec<_>>(), [1]);
+
+    report(1, 17, &"b".repeat(32)).await;
+    let same_account = state().await;
+    assert_eq!(same_account["schedules"][0]["revision"], 1);
+    assert_eq!(same_account["schedules"][0]["enabled"], true);
+    assert_eq!(same_account["schedules"][0]["available"], true);
+
+    report(2, 18, &"c".repeat(32)).await;
+    let paused = state().await;
+    assert_eq!(paused["schedules"][0]["revision"], 2);
+    assert_eq!(paused["schedules"][0]["enabled"], false);
+    assert_eq!(paused["schedules"][0]["available"], false);
+    assert!(paused["schedules"][0]["character"].is_null());
+    assert_eq!(paused["characters"], json!([{"id":1,"name":"Blade","server":"Legion"}]));
+    assert_eq!(account().await, 17);
+    assert!(run(1).await.is_empty());
+    assert_eq!(call("PUT", &path, edit(1)).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("PATCH", &path, json!({"revision":2,"enabled":true})).await.0, StatusCode::NOT_FOUND);
+    app.db(|db| {
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE status='cancelled' AND target=1")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+
+    assert_eq!(call("PUT", &path, edit(2)).await.0, StatusCode::OK);
+    assert_eq!(state().await["schedules"][0]["available"], true);
+    assert_eq!(account().await, 18);
+    assert_eq!(run(2).await.into_iter().collect::<Vec<_>>(), [1]);
+}
+
+#[tokio::test]
 async fn schedule_changes_withdraw_unpermitted_dispatches() {
     let (_temp, app, _) = fixture().await;
     let owner = auth::random();
@@ -724,6 +813,7 @@ async fn receipts_follow_the_last_run_and_current_target_access() {
             db.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
                 VALUES(?1,2,?2,'start_bot',0,127,'UTC',1,1,?3)",params![schedule.to_string(),target,now])?;
         }
+        db.execute("INSERT INTO schedule_accounts(schedule,account) VALUES(?1,1)", [selected.to_string()])?;
         Ok(())
     }).await.unwrap();
     let read = |id: Uuid, session: &str| {

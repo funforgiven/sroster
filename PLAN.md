@@ -3828,6 +3828,12 @@ An offline reminder created during a confirmed native logout waits for the next 
 
 The written regression creates one reminder before a buffered logout arrives and another after the logout is accepted. It observes an in-flight same-login report, then a new login and the 90- and 91-second timeout boundaries. It checks both receipts and their cause through Notifications. During final verification, compare both native and missing-report cases with the Notes editor and live inbox open, including a linked read friend whose grant ends before delivery.
 
+#### Single-character schedule account binding — 2026-12-02
+
+Schema 139 records the linked game account on each individual schedule, including the current account of any existing individual schedule during upgrade. An accepted report with a different account pauses those schedules and withdraws queued actions and claims awaiting native authorization. The saved schedule revision advances, so an open edit must be reviewed again. The editor lets the creator choose a currently eligible target explicitly before saving. Timed all-owned occurrences resolve the owner's current fleet. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
+Written regressions cover the v138 upgrade, an unlinked or fleet schedule, a shared character's account handoff, a withdrawn command, stale edit and Resume refusal, and explicit retargeting followed by a scheduled run. In final verification, keep the editor and receipt view open in two provisioned browsers. Compare account rebinding with an ordinary relog, publisher reconnect and grant downgrade. Verify the older authorized command outcome, a disabled schedule, unchanged fleet scope and the localized stale-edit message.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 138;
+const SCHEMA_VERSION: i64 = 139;
 
 #[derive(Clone)]
 pub struct App {
@@ -440,6 +440,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
             UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch()
             WHERE status='queued';")?;
     }
+    if version < 139 {
+        tx.execute_batch("INSERT INTO schedule_accounts(schedule,account)
+            SELECT s.id,c.account_id FROM schedules s JOIN sroster_character c ON c.id=s.character
+            WHERE c.account_id IS NOT NULL ON CONFLICT(schedule) DO NOTHING;")?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -533,6 +538,35 @@ mod tests {
         assert!(db.prepare("SELECT 1 FROM command_dispatch WHERE command='browser' AND authorized=1").unwrap().exists([]).unwrap());
         assert!(db.prepare("SELECT 1 FROM schedule_commands WHERE command='scheduled' AND schedule='schedule'").unwrap().exists([]).unwrap());
         assert!(!db.prepare("SELECT 1 FROM command_browser_sessions").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_139_binds_existing_individual_schedules_to_their_current_accounts_once() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE schedule_accounts;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(17,'Legion',17,1),(18,'Legion',18,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,17,1,CURRENT_TIMESTAMP,1,'{}','[]'),
+                      (2,'Legacy','Legion',1,NULL,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('selected',1,1,'stop_bot',60,127,'UTC',1,5,20),
+                      ('unlinked',1,2,'stop_bot',60,127,'UTC',1,6,20),
+                      ('fleet',1,NULL,'stop_bot',60,127,'UTC',1,7,20);
+            PRAGMA user_version=138;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let binding = |db: &Connection| db.query_row("SELECT account FROM schedule_accounts WHERE schedule='selected'",
+            [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(binding(&db), 17);
+        assert_eq!(db.query_row("SELECT count(*) FROM schedule_accounts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert!(db.prepare("SELECT 1 FROM schedules WHERE id='selected' AND revision=5 AND enabled=1").unwrap().exists([]).unwrap());
+        db.execute("UPDATE sroster_character SET account_id=18 WHERE id=1", []).unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(binding(&db), 17);
         assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
     }
 

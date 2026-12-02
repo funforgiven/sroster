@@ -825,6 +825,9 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         account_id=excluded.account_id, reported_at=excluded.reported_at,received_at=excluded.received_at,
         latest=excluded.latest,xp_samples=excluded.xp_samples RETURNING id",
         params![owner,report.server,report.name,install,account,report.at,now,measurements.to_string(),json!(samples).to_string()],|r|r.get(0))?;
+    if previous.as_ref().is_some_and(|prior| prior.account != account) {
+        crate::schedules::pause_on_account_change(&tx, target)?;
+    }
     crate::social::bind_report(
         &tx, target, install, account, measurements["guild"].as_str(),
         report.measurements.get("game_session").and_then(Value::as_str),

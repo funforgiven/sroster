@@ -235,13 +235,15 @@ export function Schedules({ csrf }: { csrf: string }) {
   }
   const targetAllowed = draft.target === "all" || (!result.isError
     && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
+  const editChanged = draft.revision > 0 && result.data != null
+    && result.data.schedules.find((saved) => saved.id === draft.id)?.revision !== draft.revision;
   const draftBody = JSON.stringify(scheduleFields(draft));
   const [previewBody, setPreviewBody] = useState(draftBody);
   useEffect(() => {
     const timer = window.setTimeout(() => setPreviewBody(draftBody), 250);
     return () => window.clearTimeout(timer);
   }, [draftBody]);
-  const completeDraft = scope !== null && canWrite && targetAllowed && scheduleClockPattern.test(draft.time)
+  const completeDraft = scope !== null && canWrite && !editChanged && targetAllowed && scheduleClockPattern.test(draft.time)
     && draft.days.length > 0 && draft.timezone.trim().length > 0;
   const previewReady = completeDraft && draftBody === previewBody;
   const preview = useQuery({
@@ -259,7 +261,7 @@ export function Schedules({ csrf }: { csrf: string }) {
     : previewData?.character ? `${previewData.character.server} · ${previewData.character.name}` : t("missingCharacter");
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (canWrite && targetAllowed && !change.isPending && draft.days.length)
+    if (canWrite && !editChanged && targetAllowed && !change.isPending && draft.days.length)
       change.mutate({ kind: "save", data: draft });
   }
   const preset = schedulePreset(draft.days);
@@ -292,6 +294,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           </label>
           {draft.target && !targetAllowed && result.isSuccess &&
             <p role="status">{t("controlTarget")}</p>}
+          {editChanged && <p role="status">{t("editChanged")}</p>}
           <label>
             {t("what")}
             <select
@@ -393,7 +396,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           <div className="actions">
             <Button
               type="submit"
-              disabled={!canWrite || change.isPending || !targetAllowed || !draft.days.length}
+              disabled={!canWrite || editChanged || change.isPending || !targetAllowed || !draft.days.length}
             >
               {t(draft.revision ? "saveChanges" : "addSchedule")}
             </Button>
@@ -474,7 +477,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!canWrite || !s.available || change.isPending}
+                          disabled={!canWrite || change.isPending}
                           onClick={() => {
                             setDraft(fromSchedule(s));
                             setNotice(null);

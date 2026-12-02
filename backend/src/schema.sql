@@ -542,6 +542,11 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS due_schedules ON schedules(next_at) WHERE enabled=1;
 CREATE INDEX IF NOT EXISTS schedules_by_actor ON schedules(actor);
+CREATE INDEX IF NOT EXISTS schedules_by_character ON schedules(character) WHERE character IS NOT NULL;
+CREATE TABLE IF NOT EXISTS schedule_accounts (
+    schedule TEXT PRIMARY KEY REFERENCES schedules(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id)
+);
 CREATE TABLE IF NOT EXISTS schedule_commands (
     schedule TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE
