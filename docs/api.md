@@ -1175,6 +1175,8 @@ To move, resize or show an advanced block, submit its new rectangle or visibilit
 
 An unknown personal layout returns 404. A changed revision returns 409. A Simple board, hidden block or invalid layout placement returns 400. Save through the corresponding `PUT` with the same anchor and rectangle to persist the result. The server validates that write independently against the current revision.
 
+For a pointer move or resize in the editor, the final rectangle keeps the revision captured at pointer-down. The editor saves after it receives a successful preview for that exact placement. A failed preview leaves the saved board intact and shows the error. Cancel, Escape, loss of window focus, a device or layout change and a changed settings revision discard a placement still awaiting preview.
+
 ### Layout gallery
 
 `GET /api/layout-gallery` is public. Filter by `surface=overview|roster`, optionally `device=computer|phone`, and `sort=liked|newest|used`. The defaults are Overview, either device, and most liked. Results are `{entries, next_offset}` in pages of 24. Send the returned `next_offset` as `offset` for the next page. Ties use newest creation time and then publication ID. The list includes public publications. `GET /api/layout-gallery/{id}` also resolves a link-only publication for a visitor with its randomly generated ID. Switching visibility retains that URL. Withdrawal invalidates it.

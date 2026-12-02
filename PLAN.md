@@ -3758,6 +3758,12 @@ The vSRO publisher reads the native HP and MP tenths from member snapshots and u
 
 Written cases cover options arriving before the member list, handover without clearing known rows, valid and unsupported HP and MP values, native API precedence, absence, name mismatch, and a different party or login. The existing live publisher fixture checks the outgoing HP and MP fields. In final verification, compare a direct invite and a matching join on a disposable party, including one member outside spawn range whose HP and MP differ. Check Party and Overview while holding full reports, then repeat with HTTP fallback and revoked access.
 
+#### Save the released Advanced layout placement — 2026-12-02
+
+The shared roster and Overview grid waits for the exact release rectangle's collision preview before saving a pointer move or resize. A previous preview can keep the board visible while the next one loads. Cancel, Escape, window blur, a changed settings revision, or switching device or layout discards an outstanding drop. A rejected preview stays visible as an error and preserves the saved board. [Placement API](docs/api.md#advanced-placement-preview)
+
+Written cases compare every release coordinate, separate gestures at the same position, two previews on the same settings revision, and the saved geometry and displaced blocks. In final browser verification, delay the second preview and move or resize into its cell immediately before releasing. Confirm only the exact release persists. Repeat with a rejected preview, Cancel and Escape after release, a phone preview switch and a competing save in another tab. Compare keyboard coordinate entry and mouse, pen and touch on both layout editors.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

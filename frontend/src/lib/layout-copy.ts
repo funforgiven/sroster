@@ -157,6 +157,7 @@ export const layoutEditorCopy = {
   show: ["Show {name}", "{name} göster", "{name} einblenden", "Mostrar {name}", "Mostrar {name}"],
   resize: ["Resize {name}", "{name} boyutunu değiştir", "{name} skalieren", "Cambiar tamaño de {name}", "Redimensionar {name}"],
   previewFailed: ["Layout preview unavailable.", "Düzen önizlemesi kullanılamıyor.", "Layoutvorschau nicht verfügbar.", "Vista previa del diseño no disponible.", "Prévia do layout indisponível."],
+  checkingPlacement: ["Checking placement…", "Yerleşim kontrol ediliyor…", "Platzierung wird geprüft…", "Comprobando la colocación…", "Verificando a posição…"],
   drag: ["Drag {name} to reorder", "{name} öğesini taşımak için sürükle", "{name} zum Umsortieren ziehen", "Arrastra {name} para reordenar", "Arraste {name} para reordenar"],
   up: ["Move {name} up", "{name} öğesini yukarı taşı", "{name} nach oben verschieben", "Subir {name}", "Mover {name} para cima"],
   down: ["Move {name} down", "{name} öğesini aşağı taşı", "{name} nach unten verschieben", "Bajar {name}", "Mover {name} para baixo"],
