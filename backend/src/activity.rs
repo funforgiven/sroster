@@ -24,6 +24,16 @@ struct QuestNpc {
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+struct QuestObjective {
+    id: u32,
+    code: Option<String>,
+    notice: Option<String>,
+    progress: Option<u32>,
+    completed: Option<bool>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Quest {
     pub(crate) id: NonZeroU32,
     name: String,
@@ -31,6 +41,8 @@ pub(crate) struct Quest {
     npcs: Vec<QuestNpc>,
     objectives_completed: Option<bool>,
     completed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    objectives: Option<Vec<QuestObjective>>,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -256,6 +268,13 @@ fn valid_quests(rows: Option<&[Quest]>) -> bool {
             && quest.npcs.len() <= 16 && quest.npcs.iter().all(|npc| {
                 npcs.insert(npc.model) && optional_label(&npc.name)
             })
+            && quest.objectives.as_ref().is_none_or(|rows| {
+                let mut keys = HashSet::new();
+                rows.len() <= 16 && rows.iter().all(|objective| {
+                    keys.insert((objective.id, objective.code.as_deref())) && optional_label(&objective.code)
+                        && objective.notice.as_deref().is_none_or(|notice| label(notice, 300))
+                })
+            })
     }))
 }
 
@@ -271,7 +290,11 @@ impl Observation {
 // it on omission also covers older publishers and a change of native account.
 pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Value>) -> Result<()> {
     let snapshot = value.and_then(|raw| serde_json::from_value::<Observation>(raw.clone()).ok());
-    if let Some(snapshot) = snapshot.filter(Observation::valid) {
+    if let Some(mut snapshot) = snapshot.filter(Observation::valid) {
+        // Objective counters belong to the leased native read and expire with it.
+        for quest in snapshot.quests.iter_mut().flatten() {
+            quest.objectives = None;
+        }
         db.execute(
             "INSERT INTO activity_frames(character,at,observations) VALUES(?1,?2,?3)
              ON CONFLICT(character) DO UPDATE SET at=excluded.at,observations=excluded.observations",

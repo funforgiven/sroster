@@ -13,6 +13,13 @@ import { RequestErrorText } from "./request-error-text";
 
 type QuestTarget = { code: string; name: string | null };
 export type ActiveQuestNpc = { model: number; name: string | null };
+export type ActiveQuestObjective = {
+  id: number;
+  code: string | null;
+  notice: string | null;
+  progress: number | null;
+  completed: boolean | null;
+};
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
 export type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
 type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[]; notice?: string };
@@ -534,10 +541,10 @@ export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active
   </Menu.Root>;
 }
 
-export function QuestDetails({ id, character, quest, npcModels, active, activityScope, close }: {
+export function QuestDetails({ id, character, quest, npcModels, objectives, active, activityScope, close }: {
   id: string; character: Character;
   quest: { id: number; code: string | null; name: string } | null;
-  npcModels?: ActiveQuestNpc[]; active?: boolean; activityScope?: string; close: () => void;
+  npcModels?: ActiveQuestNpc[]; objectives?: ActiveQuestObjective[]; active?: boolean; activityScope?: string; close: () => void;
 }) {
   const t = useCopy(questCopy);
   const locale = useLocale();
@@ -571,6 +578,18 @@ export function QuestDetails({ id, character, quest, npcModels, active, activity
               <dt>{t("script")}</dt><dd>{flagLabel(details.automation?.has_script, t("assigned"), t("none"))}</dd>
             </>}
           </dl>
+          {objectives && <section>
+            <h3>{t("objectives")}</h3>
+            {objectives.length === 0 ? <p>{t("noObjectives")}</p> : <ul className="divided-list">
+              {objectives.map((objective) => (
+                <li key={JSON.stringify([objective.id, objective.code])}>
+                  <strong>{objective.notice ?? objective.code ?? t("objectiveId", { id: String(objective.id) })}</strong>
+                  {objective.progress !== null && <> · {t("objectiveProgress", { count: objective.progress.toLocaleString(locale) })}</>}
+                  {objective.completed !== null && <> · {t(objective.completed ? "complete" : "incomplete")}</>}
+                </li>
+              ))}
+            </ul>}
+          </section>}
           <Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close>
         </>}
       </Dialog.Popup>

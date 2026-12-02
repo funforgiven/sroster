@@ -447,6 +447,7 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     let accepted = send("/v1/report", report(at, &session)).await;
     assert_eq!(accepted.status(), 204);
     assert_eq!(accepted.headers()["x-sroster-live-quests"].to_str().unwrap(), "1");
+    assert_eq!(accepted.headers()["x-sroster-quest-objectives"].to_str().unwrap(), "1");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -472,6 +473,7 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     let fallback = view().await;
     assert_eq!(fallback["observations"]["quests"][0]["id"], 5);
     assert_eq!(fallback["observations"]["quests"][0]["npcs"], regular["npcs"]);
+    assert!(fallback["observations"]["quests"][0].get("objectives").is_none());
     assert!(fallback["observations"]["pets"].is_null());
     let fast = "/v1/telemetry/live";
     let frame = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
@@ -495,17 +497,38 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
     assert_eq!(response["observations"], changed["observations"]);
     assert_eq!(response["quests_live"], true);
+    let objective = json!({"id":0,"code":"Q_STEP_1","notice":"Collect a quest item",
+        "progress":0,"completed":false});
+    let mut with_objectives = renamed.clone();
+    with_objectives["objectives"] = json!([objective, objective]);
+    assert_eq!(send(fast, frame(4, json!([with_objectives]))).await.status(), 400);
+    with_objectives["objectives"] = json!([objective, {"id":9,"code":null,"notice":null,
+        "progress":null,"completed":null}]);
+    assert_eq!(send(fast, frame(4, json!([with_objectives]))).await.status(), 204);
+    assert_eq!(view().await["observations"]["quests"], json!([with_objectives]));
+    with_objectives["objectives"][0]["progress"] = json!(3);
+    with_objectives["objectives"][0]["completed"] = json!(true);
+    assert_eq!(send(fast, frame(5, json!([with_objectives]))).await.status(), 204);
+    let progressed = view().await;
+    assert_eq!(progressed["observations"]["quests"], json!([with_objectives]));
+    let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
+    assert_eq!(response, progressed);
+    with_objectives["objectives"] = json!([]);
+    assert_eq!(send(fast, frame(6, json!([with_objectives]))).await.status(), 204);
+    assert_eq!(view().await["observations"]["quests"], json!([with_objectives]));
+
     assert_eq!(send(fast, frame(1, json!([]))).await.status(), 204);
-    assert_eq!(send(fast, frame(4, Value::Null)).await.status(), 204);
+    assert_eq!(send(fast, frame(7, Value::Null)).await.status(), 204);
     assert!(view().await["observations"]["quests"].is_null());
-    assert_eq!(send(fast, frame(5, json!([]))).await.status(), 204);
+    assert_eq!(send(fast, frame(8, json!([]))).await.status(), 204);
     assert_eq!(view().await["observations"]["quests"], json!([]));
 
     assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
     let rejoined = view().await;
     assert!(rejoined.get("quests_live").is_none());
     assert_eq!(rejoined["observations"]["quests"][0]["id"], 5);
-    assert_eq!(send(fast, frame(6, json!([]))).await.status(), 409);
+    assert!(rejoined["observations"]["quests"][0].get("objectives").is_none());
+    assert_eq!(send(fast, frame(9, json!([]))).await.status(), 409);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert!(view().await.is_null());

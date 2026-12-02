@@ -1014,6 +1014,7 @@ pub async fn ingest(
         ("x-sroster-live-guild", "1"),
         ("x-sroster-live-academy", "1"),
         ("x-sroster-live-quests", "1"),
+        ("x-sroster-quest-objectives", "1"),
         ("x-sroster-live-town-shops", "1"),
         ("x-sroster-live-players", "1"),
         ("x-sroster-party-regions", "1"),

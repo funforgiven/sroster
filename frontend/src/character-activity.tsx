@@ -12,7 +12,7 @@ import { ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
 import {
   AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, questNpcLabel, targetLabel,
-  useQuestCatalog, useQuestRuleSave, type ActiveQuestNpc, type Changes, type QuestEditorProps, type QuestSelection,
+  useQuestCatalog, useQuestRuleSave, type ActiveQuestNpc, type ActiveQuestObjective, type Changes, type QuestEditorProps, type QuestSelection,
   type ScriptEdit,
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
@@ -26,6 +26,7 @@ type Quest = {
   npcs: ActiveQuestNpc[];
   objectives_completed: boolean | null;
   completed: boolean | null;
+  objectives?: ActiveQuestObjective[];
 };
 type PetKind = "attack" | "wolf" | "transport" | "horse" | "pick" | "fellow" | "unknown";
 type Pet = {
@@ -231,7 +232,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       blocked={saved.blocked || Boolean(review.script && !scriptChoices) || Boolean(scriptSelection && !scriptChoice)}
       confirm={confirm} close={() => setEditing(null)} />}
     {canWrite && <ProfileSaveFeedback save={saved} label={t("save")} />}
-    <QuestDetails id={id} character={character} quest={openedQuest} npcModels={openedQuest?.npcs}
+    <QuestDetails id={id} character={character} quest={openedQuest} npcModels={openedQuest?.npcs} objectives={openedQuest?.objectives}
       active activityScope={catalogScope} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}
       choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}

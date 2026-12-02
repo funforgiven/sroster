@@ -2412,7 +2412,25 @@ def quest_npc_model_name(scope, model):
     return None
 
 
-def quest_observations(native, nearby_npcs, server):
+def quest_objectives(native):
+    if not isinstance(native, (list, tuple)) or len(native) > 16:
+        return None
+    seen, rows = set(), []
+    for objective in native:
+        if not isinstance(objective, dict):
+            return None
+        identifier = social_int(objective.get("id"), 0, 2**32 - 1)
+        code = social_label(objective.get("servername"))
+        if identifier is None or (identifier, code) in seen:
+            return None
+        seen.add((identifier, code))
+        rows.append({"id": identifier, "code": code, "notice": social_label(objective.get("notice"), 300),
+                     "progress": social_int(objective.get("progress"), 0, 2**32 - 1),
+                     "completed": social_flag(objective.get("completed"))})
+    return rows
+
+
+def quest_observations(native, nearby_npcs, server, *, objectives=False):
     if not isinstance(native, dict) or len(native) > 128:
         return None
     scope = server, game_epoch
@@ -2441,6 +2459,8 @@ def quest_observations(native, nearby_npcs, server):
             "objectives_completed": social_flag(quest.get("objectives_completed")),
             "completed": social_flag(quest.get("completed")),
         })
+        if objectives and (details := quest_objectives(quest.get("objectives"))) is not None:
+            rows[-1]["objectives"] = details
     return sorted(rows, key=lambda quest: quest["id"]) if rows or not native else None
 
 
@@ -4732,8 +4752,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments",
-                                defaults=(False,) * 14)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments quest_objectives",
+                                defaults=(False,) * 15)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4784,6 +4804,10 @@ def post(config, data, route="report", expected_credential=None):
                 if field == "town_shops" and len(candidate) > 32 * 1024:
                     value = fit_live_town_shops(core, value, 32 * 1024)
                     candidate = payload_bytes(dict(core, town_shops=value))
+                if field == "quests" and len(candidate) > 32 * 1024 and value["rows"] is not None:
+                    value = {"rows": [{key: entry for key, entry in row.items() if key != "objectives"}
+                                      for row in value["rows"]]}
+                    candidate = payload_bytes(dict(core, quests=value))
                 if len(candidate) <= 32 * 1024:
                     core[field] = value
                     body = candidate
@@ -4910,7 +4934,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Avatar") == "1",
                                           response.getheader("X-Sroster-Condition-Functions") == "1",
                                           response.getheader("X-Sroster-Condition-Job-Suit") == "1",
-                                          response.getheader("X-Sroster-Training-Script-Assignments") == "1")
+                                          response.getheader("X-Sroster-Training-Script-Assignments") == "1",
+                                          response.getheader("X-Sroster-Quest-Objectives") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -10161,6 +10186,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.guild_name = social_label(data.get("guild"))
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
     live_measurements.quests_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.quests else None
+    live_measurements.quest_objectives_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                                and capabilities.quest_objectives else None)
     live_measurements.town_shops_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
                                           and capabilities.town_shops and data.get("town_shops_live") is True else None)
     live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
@@ -10641,6 +10668,7 @@ class LiveMeasurementPublisher:
         self.sent_academy = None
         self.next_academy_refresh = 0
         self.quests_frame = None
+        self.quest_objectives_frame = None
         self.quests = None
         self.sent_quests = None
         self.next_quests_refresh = 0
@@ -10718,7 +10746,8 @@ class LiveMeasurementPublisher:
             self.taxi = taxi_passengers(optional_read("get_taxi"))
             npcs = optional_read("get_npcs") if position is not None or self.quests_frame == confirmed else None
             if self.quests_frame == confirmed:
-                self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs, me["server"])}
+                self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs, me["server"],
+                                                         objectives=self.quest_objectives_frame == confirmed)}
             locale = native_pick_locale(me)
             pet_deaths.observe(confirmed, pets, locale, now)
             if self.academy_frame == confirmed:

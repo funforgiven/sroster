@@ -63,6 +63,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Console-Navigation": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
+            "X-Sroster-Quest-Objectives": "1",
             "X-Sroster-Live-Town-Shops": "1",
             "X-Sroster-Live-Storage": "1",
             "X-Sroster-Live-Avatar": "1",
@@ -78,7 +79,7 @@ class PublisherTests(unittest.TestCase):
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
-                                                                    training_script_assignments=True))
+                                                                    training_script_assignments=True, quest_objectives=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -1157,7 +1158,9 @@ class PublisherTests(unittest.TestCase):
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
         publisher = plugin.LiveMeasurementPublisher()
         quest = {"name": "Native quest", "servername": "Q_LIVE", "npc": [2914],
-                 "objectives_completed": False, "completed": False}
+                 "objectives_completed": False, "completed": False,
+                 "objectives": [{"id": 0, "servername": "Q_STEP_1", "notice": "Collect a quest item",
+                                 "progress": 0, "completed": False}]}
         with patch.object(plugin.phBot, "get_quests", create=True, return_value={22: quest}) as source, \
              patch.object(plugin.phBot, "get_npcs", create=True, return_value={9: {"model": 2914, "name": "Native NPC"}}) as nearby, \
              patch.object(plugin.phBot, "get_monster", create=True, return_value={"servername": "NPC_FIXTURE", "name": "Native NPC"}) as models, \
@@ -1175,11 +1178,15 @@ class PublisherTests(unittest.TestCase):
             models.assert_not_called()
             nearby.return_value = {}
             quest["objectives_completed"] = True
+            publisher.quest_objectives_frame = confirmed
             publisher.tick(self.config, 3)
             changed = thread.call_args.kwargs["args"][1]
             self.assertEqual(changed["at"], 50)
             self.assertTrue(changed["quests"]["rows"][0]["objectives_completed"])
             self.assertEqual(changed["quests"]["rows"][0]["npcs"], [{"model": 2914, "name": "Native NPC"}])
+            self.assertEqual(changed["quests"]["rows"][0]["objectives"], [
+                {"id": 0, "code": "Q_STEP_1", "notice": "Collect a quest item", "progress": 0, "completed": False},
+            ])
             models.assert_called_once_with(2914)
             source.return_value = {}
             publisher.tick(self.config, 4)
@@ -1192,6 +1199,28 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+
+    def test_quest_objectives_keep_native_order_and_distinguish_empty_and_unavailable(self):
+        read = self.plugin.quest_objectives
+        self.assertIsNone(read(None))
+        self.assertEqual(read([]), [])
+        self.assertEqual(read([{"id": 4, "progress": -1}, {"id": 0, "progress": 7, "completed": True}]), [
+            {"id": 4, "code": None, "notice": None, "progress": None, "completed": None},
+            {"id": 0, "code": None, "notice": None, "progress": 7, "completed": True},
+        ])
+        self.assertIsNone(read([{"id": 0}, {"id": 0}]))
+
+    def test_over_budget_quest_objectives_leave_the_base_rows_readable(self):
+        core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}}
+        base = {"id": 22, "name": "Native quest", "npcs": []}
+        objectives = [{"id": idx, "notice": "標" * 300} for idx in range(16)]
+        quests = {"rows": [dict(base, id=quest_id, objectives=objectives) for quest_id in (1, 2, 3)]}
+        client = MagicMock()
+        client.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin, "publisher_client", return_value=client):
+            self.plugin.post(self.config, dict(core, quests=quests), "telemetry/live")
+        sent = json.loads(client.open.call_args.args[0].data)
+        self.assertEqual(sent, dict(core, quests={"rows": [dict(base, id=idx) for idx in (1, 2, 3)]}))
 
     def test_quest_target_names_are_resolved_per_native_model_and_server(self):
         plugin = self.plugin
