@@ -1,5 +1,5 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { createContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { Character, Measurement } from "./api";
 
 export type LivePosition = {
@@ -135,6 +135,20 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
 
 export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "reported_at">, frame: LiveFrame | undefined) {
   if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
+}
+
+export function currentCharacterPosition(character: Character, frame: LiveFrame | undefined) {
+  if (!character.online) return;
+  const { region, x, y, z } = matchingLiveFrame(character, frame)?.position ?? character;
+  const coordinate = (value: unknown): value is number => typeof value === "number" && Math.abs(value) <= 1_000_000;
+  if (typeof region !== "number" || !Number.isInteger(region) || region < 1 || region > 65_535
+    || !coordinate(x) || !coordinate(y)) return;
+  return { region, x, y, z: coordinate(z) ? z : undefined };
+}
+
+export function useCharacterPosition(character: Character) {
+  const frames = useContext(LiveMeasurementsContext);
+  return currentCharacterPosition(character, frames.get(character.id));
 }
 
 export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {

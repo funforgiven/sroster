@@ -5,6 +5,7 @@ import { outdoorRegion, terrainMatches } from "./lib/map-coordinates";
 
 type TerrainFocus = { id: number; server: string; region: number; x: number; y: number; z?: unknown };
 type TrainingTerrain = { kind: "training"; profile: string; area: string };
+type FlowerTerrain = { kind: "flower"; profile: string; slot: number };
 type RouteTerrain = { kind: "route"; request: string; expires_at: number; leg: number; waypoint: number };
 type Bounds = { left: number; bottom: number; right: number; top: number };
 type Tile = { id: string; bounds: Bounds };
@@ -37,7 +38,7 @@ function viewportBounds(x: number, y: number, factor: number, width: number, hei
 
 export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, projectY, size = [800, 400] }: {
   focus: TerrainFocus;
-  source?: RouteTerrain | TrainingTerrain;
+  source?: RouteTerrain | TrainingTerrain | FlowerTerrain;
   centerX: number;
   centerY: number;
   factor: number;
@@ -49,11 +50,14 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
   const z = !outdoor && typeof focus.z === "number" ? focus.z : null;
   const bounds = viewportBounds(centerX, centerY, factor, ...size);
   const training = source?.kind === "training" ? source : undefined;
+  const flower = source?.kind === "flower" ? source : undefined;
   const route = source?.kind === "route" ? source : undefined;
   const characterPath = `/api/characters/${focus.id}`;
   const path = route ? `${characterPath}/routes/calculations/${encodeURIComponent(route.request)}/terrain/${route.leg}/${route.waypoint}`
-    : training ? `${characterPath}/training/area-map/terrain` : `${characterPath}/map/terrain`;
-  const selection = training ? new URLSearchParams({ profile: training.profile, area: training.area }).toString() : "";
+    : training ? `${characterPath}/training/area-map/terrain`
+      : flower ? `${characterPath}/training/flowers/${flower.slot}/terrain` : `${characterPath}/map/terrain`;
+  const selection = training ? new URLSearchParams({ profile: training.profile, area: training.area }).toString()
+    : flower ? new URLSearchParams({ profile: flower.profile }).toString() : "";
   const query = new URLSearchParams(selection);
   for (const [key, value] of Object.entries(bounds)) query.set(key, String(value));
   const expires = route?.expires_at;

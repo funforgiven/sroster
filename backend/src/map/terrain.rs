@@ -19,7 +19,8 @@ use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use super::{coordinates::{SECTION_WIDTH, outdoor_region}, native};
-use crate::{auth, db::{ApiError, App, Result}, native_assets, profile_settings::area_map, roster::VISIBLE, telemetry::label};
+use crate::{auth, db::{ApiError, App, Result}, native_assets, profile_settings::{area_map, flowers},
+    roster::VISIBLE, telemetry::label};
 
 const MAX_TILES: usize = 64;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
@@ -173,6 +174,21 @@ pub struct Bounds {
 pub(crate) struct TrainingBounds {
     #[serde(flatten)]
     selection: area_map::Selection,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    top: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FlowerSelection {
+    profile: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FlowerBounds {
+    #[serde(flatten)]
+    selection: FlowerSelection,
     left: f64,
     bottom: f64,
     right: f64,
@@ -558,6 +574,33 @@ pub(crate) async fn training_image(
     State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap, Query(selection): Query<area_map::Selection>,
 ) -> Result<Response> {
     let scope = training_scope(&app, &headers, id, selection).await?;
+    tile_image(&app, &scope, &tile).await
+}
+
+async fn flower_scope(app: &App, headers: &HeaderMap, id: i64, slot: usize, selection: FlowerSelection) -> Result<Scope> {
+    let viewer = auth::user(app, headers).await?.id;
+    app.db(move |db| {
+        let (server, spot) = flowers::terrain_position(db, viewer, id, &selection.profile, slot)?;
+        if outdoor_region(spot.x, spot.y) != Some(spot.region) {
+            return Err(unavailable());
+        }
+        Ok(Scope { viewer, character: id, server, region: Some(spot.region), outdoor: true, z: None, live: false })
+    }).await
+}
+
+pub(crate) async fn flower_list(
+    State(app): State<App>, Path((id, slot)): Path<(i64, usize)>, headers: HeaderMap, Query(query): Query<FlowerBounds>,
+) -> Result<Json<Value>> {
+    let FlowerBounds { selection, left, bottom, right, top } = query;
+    let scope = flower_scope(&app, &headers, id, slot, selection).await?;
+    list_tiles(&app, &scope, Bounds { left, bottom, right, top }).await
+}
+
+pub(crate) async fn flower_image(
+    State(app): State<App>, Path((id, slot, tile)): Path<(i64, usize, String)>, headers: HeaderMap,
+    Query(selection): Query<FlowerSelection>,
+) -> Result<Response> {
+    let scope = flower_scope(&app, &headers, id, slot, selection).await?;
     tile_image(&app, &scope, &tile).await
 }
 

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightInRange, inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
+import { flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
   const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };
@@ -51,6 +51,28 @@ test("a cached floor query is compatible only with a known height inside its int
   assert.equal(heightInRange(8, range), false);
   assert.equal(heightInRange(null, range), false);
   assert.equal(heightInRange(4, null), false);
+});
+
+test("flower placement selects the outdoor section at the chosen coordinate and keeps a cave region", () => {
+  const outdoor = { region: 25000, x: 6527.99, y: 1086.5 };
+  assert.deepEqual(flowerSpotAt(outdoor, 6528, 1086.5), { region: 25001, x: 6528, y: 1086.5 });
+  assert.deepEqual(flowerSpotAt(outdoor, 6400, 1152), { region: 25256, x: 6400, y: 1152 });
+  const cave = { ...outdoor, region: 32769 };
+  assert.deepEqual(flowerSpotAt(cave, 6528, 1086.5), { region: 32769, x: 6528, y: 1086.5 });
+  assert.equal(flowerSpotAt(outdoor, 1_000_001, 1086.5), undefined);
+  assert.equal(flowerSpotAt(outdoor, 100_000, 1086.5), undefined);
+});
+
+test("current character coordinates use a matching live observation and retain legacy planar positions", () => {
+  const report = { id: 42, name: "Blade", server: "Legion", level: 114, online: true, received_at: 10,
+    reported_at: 10, region: 25000, x: 6527, y: 1086 };
+  const frame: LiveFrame = { id: 42, reported_at: 10, position: {
+    region: 25001, x: 6528, y: 1086, z: 0, motion: "session:0",
+  }, values: {} };
+  assert.deepEqual(currentCharacterPosition(report, frame), { region: 25001, x: 6528, y: 1086, z: 0 });
+  assert.deepEqual(currentCharacterPosition({ ...report, reported_at: 11 }, frame),
+    { region: 25000, x: 6527, y: 1086, z: undefined });
+  assert.equal(currentCharacterPosition({ ...report, online: false }, frame), undefined);
 });
 
 test("live measurements update zero HP and EXP without changing report freshness or reusing the old level's pace", () => {

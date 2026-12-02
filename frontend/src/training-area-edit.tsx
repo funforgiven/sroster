@@ -1,9 +1,9 @@
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { commandReceiptStatus } from "./lib/console-events";
-import { LiveMeasurementsContext, matchingLiveFrame } from "./lib/live-measurements";
+import { useCharacterPosition } from "./lib/live-measurements";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel } from "./native-selection";
@@ -52,16 +52,8 @@ function validNumber(field: NumericField, raw: string | number | null | undefine
 }
 
 export function useTrainingPosition(character: Character): Position | undefined {
-  const frames = useContext(LiveMeasurementsContext);
-  if (!character.online) return;
-  const readings = matchingLiveFrame(character, frames.get(character.id))?.position ?? character;
-  const [region, x, y, z] = coordinates.map((field) => {
-    const measurement = readings[field];
-    return typeof measurement === "number" ? validNumber(field, measurement) : undefined;
-  });
-  if (region !== undefined && x !== undefined && y !== undefined && z !== undefined) {
-    return { region, x, y, z };
-  }
+  const position = useCharacterPosition(character);
+  if (position?.z !== undefined) return { ...position, z: position.z };
 }
 
 type CoordinateSource = { text: string } | { current: true };

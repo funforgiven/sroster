@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     db::{ApiError, Result},
+    roster::VISIBLE,
     telemetry::{hex_revision, label, profile_name},
 };
 
@@ -42,10 +43,10 @@ fn known_item(value: &str) -> bool {
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Position {
-    region: u16,
-    x: f64,
-    y: f64,
+pub(crate) struct Position {
+    pub(crate) region: u16,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 impl Position {
@@ -217,6 +218,28 @@ pub(super) fn matches_saved_edit(db: &Connection, character: i64, parameters: &V
     let state: State = serde_json::from_str(&raw)
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved flower configuration unavailable."))?;
     Ok(edit.could_change(&state))
+}
+
+pub(crate) fn terrain_position(
+    db: &Connection, viewer: i64, character: i64, profile: &str, slot: usize,
+) -> Result<(String, Position)> {
+    let unavailable = || ApiError(StatusCode::NOT_FOUND, "Flower spot unavailable.");
+    if !profile_name(profile) || !(1..=SLOTS).contains(&slot) {
+        return Err(unavailable());
+    }
+    let (server, raw): (String, String) = db.query_row(&format!(
+        "SELECT c.server,f.flowers FROM sroster_character c
+         JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+         JOIN training_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+             AND f.profile=json_extract(c.latest,'$.profile') AND f.profile=?3 AND f.flowers IS NOT NULL
+         WHERE c.id=?2 AND {VISIBLE}"),
+        params![viewer, character, profile], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let state: State = serde_json::from_str(&raw)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved flower configuration unavailable."))?;
+    let position = state.slots.and_then(|slots| slots[slot - 1].as_ref().and_then(|slot| slot.position))
+        .filter(|position| position.valid()).ok_or_else(unavailable)?;
+    Ok((server, position))
 }
 
 #[cfg(test)]

@@ -78,6 +78,12 @@ export function outdoorRegion(x: number, y: number): number | null {
   return ((row << 8) | column) || null;
 }
 
+export function flowerSpotAt(origin: RegionPosition, x: number, y: number): RegionPosition | undefined {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1_000_000 || Math.abs(y) > 1_000_000) return;
+  const region = outdoorRegion(origin.x, origin.y) === origin.region ? outdoorRegion(x, y) : origin.region;
+  if (region !== null) return { region, x, y };
+}
+
 export function inMapArea(focus: RegionPosition, point: RegionPosition): boolean {
   if (focus.region === point.region) return true;
   return outdoorRegion(focus.x, focus.y) === focus.region

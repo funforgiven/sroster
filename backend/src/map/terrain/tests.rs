@@ -158,6 +158,68 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
 }
 
 #[tokio::test]
+async fn flower_terrain_uses_the_saved_outdoor_spot_and_current_scope() {
+    let (temp, mut app, friend) = fixture().await;
+    let manifest = json!({"version":1,"tiles":[
+        tile("Legion","outdoor",None,6336),
+        tile("Legion","cave",Some(32769),6336),
+        tile("Other","other_server",None,6336)
+    ]});
+    std::fs::write(temp.path().join("manifest.json"), manifest.to_string()).unwrap();
+    let png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+    for id in ["outdoor", "cave", "other_server"] {
+        std::fs::write(temp.path().join(format!("{id}.png")), &png).unwrap();
+    }
+    app.terrain = Some(Arc::new(Terrain::load(temp.path()).unwrap()));
+    let state = json!({"enabled":true,"slots":[
+        {"enabled":true,"item":"","position":{"region":25000,"x":6428.2,"y":1086.7}},
+        null,
+        {"enabled":false,"item":"","position":{"region":32769,"x":6428.2,"y":1086.7}},
+        {"enabled":false,"item":"","position":{"region":25001,"x":6428.2,"y":1086.7}},
+        {"enabled":false,"item":"","position":null}
+    ]});
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('profile','Hunt','region',32769,'x',6428.2,'y',1086.7),
+            received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,flowers)
+            SELECT id,installation_id,account_id,'Hunt',reported_at,?1 FROM sroster_character WHERE id=1",
+            [state.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let path = "/api/characters/1/training/flowers";
+    let listing = format!("{path}/1/terrain{VIEW}&profile=Hunt");
+    let image = format!("{path}/1/terrain/outdoor?profile=Hunt");
+    assert_eq!(read(&app, "", &listing).await.status(), 401);
+    let response = read(&app, &friend, &listing).await;
+    assert_eq!(response.status(), 200);
+    let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(data["region"], 25000);
+    assert_eq!(data["outdoor"], true);
+    assert_eq!(data["tiles"].as_array().unwrap().len(), 1);
+    assert_eq!(data["tiles"][0]["id"], "outdoor");
+    assert_eq!(&to_bytes(read(&app, &friend, &image).await.into_body(), 1024).await.unwrap()[..], png.as_slice());
+    for slot in [0, 2, 3, 4, 5, 6] {
+        let request = format!("{path}/{slot}/terrain{VIEW}&profile=Hunt");
+        assert_eq!(read(&app, &friend, &request).await.status(), 404);
+    }
+    for id in ["cave", "other_server"] {
+        assert_eq!(read(&app, &friend, &format!("{path}/1/terrain/{id}?profile=Hunt")).await.status(), 404);
+    }
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Changed') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &image).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Hunt') WHERE id=1", [])?;
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &listing).await.status(), 404);
+    assert_eq!(read(&app, &friend, &image).await.status(), 404);
+}
+
+#[tokio::test]
 async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access() {
     let (temp, mut app, friend) = fixture().await;
     let mut cave = tile("Legion", "cave", Some(32769), 6336);
