@@ -690,7 +690,8 @@ impl View {
             return ["fresh", "observations", "search_locale"].into_iter().all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::TownShops { .. }) {
-            return ["fresh", "observations", "town_shops_live"].into_iter().all(|key| prior.get(key) == next.get(key));
+            return ["fresh", "observations", "town_shops_live", "search_locale"]
+                .into_iter().all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::ProfileSettings { .. })
             && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
@@ -809,6 +810,18 @@ mod tests {
         changed["counts"]["carried"]["groups"][0]["quantity_total"] = json!("2");
         assert!(view.same_snapshot(&initial, &initial));
         assert!(!view.same_snapshot(&initial, &changed));
+    }
+
+    #[test]
+    fn town_shops_refresh_native_search_locale_without_stock_changes() {
+        let view = View::TownShops { character: 1 };
+        let initial = json!({"at":17,"fresh":true,"town_shops_live":true,
+            "observations":{"town_shops":{"shops":[],"limited":false}},"search_locale":null});
+        let mut next = initial.clone();
+        next["at"] = json!(18);
+        assert!(view.same_snapshot(&initial, &next));
+        next["search_locale"] = json!("tr");
+        assert!(!view.same_snapshot(&initial, &next));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowsSkill, nativeSkillMatcher, unavailableSkillAdditions, type SkillOption } from "../src/lib/skill-choices.ts";
+import { nativeNameMatcher } from "../src/lib/native-labels.ts";
+import { allowsSkill, unavailableSkillAdditions, type SkillOption } from "../src/lib/skill-choices.ts";
 
 const options: SkillOption[] = [
   { name: "Normal Attack", level: 0, normal_only: true, groups: ["attack"] },
@@ -10,7 +11,7 @@ const options: SkillOption[] = [
 ];
 
 test("native skill search preserves exact add values and eligible action groups", () => {
-  const matches = nativeSkillMatcher("ışık", "tr");
+  const matches = nativeNameMatcher("ışık", "tr");
   assert.deepEqual(options.filter((option) => matches(option.name)).map(({ name }) => name), ["IŞIK "]);
   assert.equal(allowsSkill(options[0], "attack"), true);
   assert.equal(allowsSkill(options[0], "healing"), false);

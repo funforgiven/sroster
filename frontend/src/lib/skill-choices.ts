@@ -1,12 +1,6 @@
 export type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 export type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
-export function nativeSkillMatcher(search: string, searchLocale?: "tr" | null) {
-  const lower = searchLocale === "tr" ? (value: string) => value.toLocaleLowerCase("tr") : (value: string) => value.toLowerCase();
-  const term = lower(search.trim());
-  return (name: string) => lower(name).includes(term);
-}
-
 export function allowsSkill(option: SkillOption, group: SkillGroup) {
   return option.normal_only || group === "resurrect" || group === "imbue" ? option.groups.includes(group) : true;
 }

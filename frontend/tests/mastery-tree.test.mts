@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
-import { nativeSkillMatcher } from "../src/lib/skill-choices.ts";
+import { nativeNameMatcher } from "../src/lib/native-labels.ts";
 
 test("books stay scoped to a mastery and series zero uses unlock order", () => {
   const books = masteryBooks([
@@ -50,14 +50,15 @@ test("partial book catalogs retain observed skill names and match book identity 
   assert.deepEqual(byMastery.get(4)?.map(({ id }) => id), [11]);
   assert.equal(byMastery.size, 2);
   assert.deepEqual(learnedSkillsOutsideBooks(skills, null).get(3)?.map(({ id }) => id), [10, 12, 13]);
-  const matched = byMastery.get(3)?.filter(({ name }) => nativeSkillMatcher("ışık", "tr")(name)) ?? [];
+  const matches = nativeNameMatcher("ışık", "tr");
+  const matched = byMastery.get(3)?.filter(({ name }) => matches(name)) ?? [];
   assert.deepEqual(applyAutoNames(["Legacy"], matched.map(({ name }) => name), true), ["Legacy", "IŞIK "]);
 });
 
 test("skill search distinguishes Turkish native names independently of browser locale", () => {
   const names = ["IŞIK", "İŞİK", "I\u0307ŞİK", "Other"];
-  assert.deepEqual(names.filter(nativeSkillMatcher("  ışık ", "tr")), ["IŞIK"]);
-  assert.deepEqual(names.filter(nativeSkillMatcher("işik", "tr")), ["İŞİK", "I\u0307ŞİK"]);
-  assert.deepEqual(names.filter(nativeSkillMatcher("işik", null)), ["IŞIK"]);
-  assert.deepEqual(names.filter(nativeSkillMatcher(" ")), names);
+  assert.deepEqual(names.filter(nativeNameMatcher("  ışık ", "tr")), ["IŞIK"]);
+  assert.deepEqual(names.filter(nativeNameMatcher("işik", "tr")), ["İŞİK", "I\u0307ŞİK"]);
+  assert.deepEqual(names.filter(nativeNameMatcher("işik", null)), ["IŞIK"]);
+  assert.deepEqual(names.filter(nativeNameMatcher(" ")), names);
 });

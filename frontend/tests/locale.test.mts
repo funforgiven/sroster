@@ -353,6 +353,11 @@ test("Town and Trade captions preserve purchase targets and localize numeric lim
   }
   assert.equal(copyFor(commerceCopy, "tr")("editItem", { name: "HP Recovery Potion", id: "365" }), "HP Recovery Potion (365) eşyasını düzenle");
   assert.equal(copyFor(commerceCopy, "de")("buyLimit", { limit: "100.000" }), "Gib ganze Zahlen von 0 bis 100.000 ein.");
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(commerceCopy, locale);
+    assert.notEqual(t("shopUnavailable"), t("allShops"));
+    assert.equal(new Set([t("shopNotReported"), t("noGoods"), t("noGoodsSource"), t("noGoodsMatch")]).size, 4);
+  }
 });
 
 test("training area and map copy preserves region IDs and coordinate paste syntax", () => {

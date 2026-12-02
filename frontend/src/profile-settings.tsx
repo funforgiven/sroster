@@ -8,7 +8,8 @@ import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-view
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileFieldLabel } from "./lib/profile-field-copy";
-import { allowsSkill, nativeSkillMatcher, unavailableSkillAdditions, type SkillGroup, type SkillOption } from "./lib/skill-choices";
+import { nativeNameMatcher, type NativeSearchLocale } from "./lib/native-labels";
+import { allowsSkill, unavailableSkillAdditions, type SkillGroup, type SkillOption } from "./lib/skill-choices";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
@@ -101,7 +102,7 @@ type Profile = {
   skill_options?: SkillOption[];
   skill_options_available?: boolean;
   skill_groups_available?: boolean;
-  search_locale?: "tr" | null;
+  search_locale?: NativeSearchLocale;
   party_buff_ranks?: Record<string, PartyBuffRank[]> | null;
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
@@ -313,7 +314,7 @@ function ProfileFieldList({
 function OrderedSettings({ field, names, pending, skillOptions, skillGroupsAvailable, searchLocale,
   playerSuggestions, groupSwitcher, onChange }: {
   field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[];
-  skillGroupsAvailable?: boolean; searchLocale?: "tr" | null;
+  skillGroupsAvailable?: boolean; searchLocale?: NativeSearchLocale;
   playerSuggestions?: Map<string, string>; groupSwitcher?: ReactNode; onChange: (names: string[]) => void;
 }) {
   const locale = useLocale();
@@ -328,7 +329,7 @@ function OrderedSettings({ field, names, pending, skillOptions, skillGroupsAvail
   const group = field.skill_group;
   const allowAll = group !== "resurrect" && group !== "imbue";
   const all = allowAll && showAll;
-  const matchesSkill = nativeSkillMatcher(search, searchLocale);
+  const matchesSkill = nativeNameMatcher(search, searchLocale);
   const available = skillNames && group ? (skillOptions ?? []).filter((skill) => !names.includes(skill.name)
     && allowsSkill(skill, group) && (all || skill.groups.includes(group)) && matchesSkill(skill.name)) : [];
   const skillSourceMessage = skillOptions === undefined ? "choicesUnavailable"

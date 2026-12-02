@@ -5,7 +5,9 @@ import { Button } from "./components/ui/button";
 import { activityCopy } from "./lib/activity-copy";
 import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
+import type { NativeSearchLocale } from "./lib/native-labels";
 import { questCopy } from "./lib/quest-copy";
+import type { TownShops } from "./lib/town-goods";
 import { api, type Character } from "./lib/api";
 import { display, useCharacterContainers } from "./measurements";
 import { ItemCountSummary, SlotGrid } from "./inventory-grid";
@@ -39,12 +41,10 @@ type Pet = {
   level: number | null;
   mounted: boolean | null;
 };
-type ShopItem = { page: number; slot: number; model: number; name: string };
-type TownShops = { shops: { model: number; name: string; items: ShopItem[] }[]; limited: boolean };
 type Activity = {
   at: number | null;
   fresh: boolean;
-  search_locale?: "tr" | null;
+  search_locale?: NativeSearchLocale;
   observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery; town_shops?: TownShops } | null;
 };
 export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };

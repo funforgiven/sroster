@@ -8,7 +8,7 @@ import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
 import { missingAutoNames } from "./lib/mastery-tree";
-import { nativeSkillMatcher } from "./lib/skill-choices";
+import { nativeNameMatcher } from "./lib/native-labels";
 import { MasteryTree } from "./mastery-tree";
 import { display, ReportedBuffs } from "./measurements";
 import { profileLabel } from "./native-selection";
@@ -132,7 +132,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const disciplines = snapshot?.disciplines ?? [];
   const disciplineNames = new Map(disciplines.map(({ id, name }) => [id, name]));
   const disciplineName = (value: number | null) => value === null ? undefined : disciplineNames.get(value);
-  const matchesLabel = nativeSkillMatcher(search, result.data?.search_locale);
+  const matchesLabel = nativeNameMatcher(search, result.data?.search_locale);
   const matches = (name: string, mastery: number | null) => {
     if (school && String(mastery) !== school) return false;
     const discipline = disciplineName(mastery);

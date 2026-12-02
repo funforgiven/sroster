@@ -138,8 +138,9 @@ async fn town_shops_follow_live_region_teleport_and_access() {
     let stock = json!({"limited":false,"shops":[{"model":13,"name":"Herbalist","items":[
         {"page":0,"slot":2,"model":132,"name":"Potion"},{"page":1,"slot":3,"model":132,"name":"Potion"}
     ]}]});
-    let report = |time, live| json!({"version":1,"at":time,"level":114,"server":"Legion","name":"Blade",
+    let report = |time, live, game_locale: Option<i64>| json!({"version":1,"at":time,"level":114,"server":"Legion","name":"Blade",
         "game_account_id":17,"game_session":session,"town_shops_live":live,
+        "game_locale":game_locale,
         "activity":{"quests":[],"pets":[],"town_shops":stock}});
     let sample = |report_at, sequence, teleport, region, shops: Option<Value>| {
         let mut value = json!({"server":"Legion","name":"Blade","at":report_at,"game_session":session,
@@ -148,15 +149,18 @@ async fn town_shops_follow_live_region_teleport_and_access() {
         if let Some(shops) = shops { value["town_shops"] = json!({"rows":shops}); }
         value
     };
-    assert_eq!(publish("/v1/report", report(at, false)).await.status(), 204);
-    assert_eq!(read().await.1["observations"]["town_shops"], stock);
+    assert_eq!(publish("/v1/report", report(at, false, None)).await.status(), 204);
+    let legacy = read().await.1;
+    assert_eq!(legacy["observations"]["town_shops"], stock);
+    assert_eq!(legacy["search_locale"], Value::Null);
     let live_path = "/v1/telemetry/live";
     assert_eq!(publish(live_path, sample(at, 1, 0, 12, Some(stock.clone()))).await.status(), 409);
-    let accepted = publish("/v1/report", report(at + 1, true)).await;
+    let accepted = publish("/v1/report", report(at + 1, true, Some(crate::native_labels::TRSRO_LOCALE))).await;
     assert_eq!(accepted.status(), 204);
     assert_eq!(accepted.headers()["x-sroster-live-town-shops"], "1");
     let bootstrap = read().await.1;
     assert_eq!(bootstrap["observations"]["town_shops"], stock);
+    assert_eq!(bootstrap["search_locale"], "tr");
     assert!(bootstrap.get("town_shops_live").is_none());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -185,6 +189,7 @@ async fn town_shops_follow_live_region_teleport_and_access() {
     assert_eq!(live, read().await.1);
     assert_eq!(live["observations"]["town_shops"], stock);
     assert!(live["observations"]["pets"].is_null());
+    assert_eq!(live["search_locale"], "tr");
     assert_eq!(live["town_shops_live"], true);
 
     assert_eq!(publish(live_path, sample(at + 1, 3, 0, 12, None)).await.status(), 204);
@@ -200,6 +205,7 @@ async fn town_shops_follow_live_region_teleport_and_access() {
     assert_eq!(publish(live_path, sample(at + 1, 6, 1, 13, Some(Value::Null))).await.status(), 204);
     let unavailable = next(&mut socket).await;
     assert!(unavailable["observations"].get("town_shops").is_none());
+    assert!(unavailable.get("search_locale").is_none());
     assert_eq!(unavailable["town_shops_live"], true);
 
     assert_eq!(publish(live_path, sample(at + 1, 7, 1, 13, Some(stock))).await.status(), 204);
