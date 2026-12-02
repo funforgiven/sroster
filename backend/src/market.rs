@@ -2,7 +2,9 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     items::{CATEGORIES, EquipmentInstance, Facts, equipment_category},
+    live::Change,
     roster::VISIBLE,
+    social::valid_session,
     telemetry::{Report, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -159,6 +161,7 @@ impl NativeStock {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Scope {
     id: i64,
     installation: i64,
@@ -172,7 +175,7 @@ fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<boo
          SELECT ?1,?2,?3,?4,?5,unixepoch(received_at),?6 FROM sroster_character WHERE id=?1
          ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,
              account=excluded.account,at=excluded.at,open=excluded.open,received=excluded.received,native=excluded.native
-         WHERE excluded.at>character_stalls.at",
+         WHERE excluded.at>character_stalls.at OR (excluded.native=1 AND excluded.at=character_stalls.at)",
         params![scope.id, scope.installation, scope.account, scope.at, stock.open, native],
     )?;
     if updated != 0 {
@@ -190,6 +193,26 @@ fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<boo
     Ok(updated != 0)
 }
 
+fn advance_revision(db: &Connection, scope: Scope, session: &str, revision: u32) -> Result<bool> {
+    let changed = db.execute(
+        "INSERT INTO stall_native_revisions(character,installation,account,session,revision) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
+            session=excluded.session,revision=excluded.revision
+         WHERE excluded.installation<>stall_native_revisions.installation
+            OR excluded.account<>stall_native_revisions.account OR excluded.session<>stall_native_revisions.session
+            OR excluded.revision>stall_native_revisions.revision",
+        params![scope.id, scope.installation, scope.account, session, revision],
+    )?;
+    Ok(changed != 0)
+}
+
+fn replace_native(db: &Connection, scope: Scope, stock: Option<Stock>) -> Result<bool> {
+    match stock {
+        Some(stock) => save(db, scope, stock, true),
+        None => Ok(db.execute("DELETE FROM character_stalls WHERE character=?1 AND native=1", [scope.id])? != 0),
+    }
+}
+
 pub(crate) fn record_native(
     db: &Connection,
     id: i64,
@@ -198,16 +221,78 @@ pub(crate) fn record_native(
     report: &Report,
     session: Option<&str>,
 ) -> Result<()> {
-    let stock = report.measurements.get("stall_stock").filter(|_| account.is_some() && session.is_some())
+    let scope = Scope { id, installation, account, at: report.at };
+    let ordered = report.measurements.get("stall_stock_revision").and_then(Value::as_u64)
+        .and_then(|revision| u32::try_from(revision).ok())
+        .zip(session).filter(|_| account.is_some()
+            && report.measurements.get("stall_stock_observation").and_then(Value::as_bool) == Some(true));
+    if let Some((revision, session)) = ordered {
+        // Keep an observation that committed while this full report was in flight.
+        let newer = db.prepare("SELECT 1 FROM stall_native_revisions WHERE character=?1
+            AND installation=?2 AND account=?3 AND session=?4 AND revision>=?5")?
+            .exists(params![id, installation, account, session, revision])?;
+        if newer {
+            db.execute("UPDATE character_stalls SET at=?2,received=(SELECT unixepoch(received_at)
+                FROM sroster_character WHERE id=?1) WHERE character=?1 AND native=1", params![id, report.at])?;
+            return Ok(());
+        }
+        if revision != 0 {
+            advance_revision(db, scope, session, revision)?;
+        } else {
+            db.execute("DELETE FROM stall_native_revisions WHERE character=?1", [id])?;
+        }
+    } else {
+        db.execute("DELETE FROM stall_native_revisions WHERE character=?1", [id])?;
+    }
+    let disabled = report.measurements.get("stall_stock_observation").and_then(Value::as_bool) == Some(false);
+    let stock = report.measurements.get("stall_stock").filter(|_| !disabled && account.is_some() && session.is_some())
         .and_then(|raw| NativeStock::deserialize(raw).ok())
         .and_then(|stock| stock.checked(report.measurements.get("stall_item_details")));
-    if let Some(stock) = stock {
-        save(db, Scope { id, installation, account, at: report.at }, stock, true)?;
-        Ok(())
-    } else {
-        db.execute("DELETE FROM character_stalls WHERE character=?1 AND native=1", [id])?;
-        Ok(())
+    replace_native(db, scope, stock)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct NativeUpload {
+    #[serde(flatten)]
+    target: ReportTarget,
+    game_session: String,
+    revision: u32,
+    stock: Value,
+    details: Option<Value>,
+}
+
+pub async fn ingest_native(
+    State(app): State<App>, headers: HeaderMap, Json(upload): Json<NativeUpload>,
+) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid native stall observation.");
+    if upload.revision == 0 || !valid_session(&upload.game_session) {
+        return Err(invalid());
     }
+    let stock = if upload.stock.is_null() { None } else {
+        Some(NativeStock::deserialize(upload.stock).ok()
+            .and_then(|stock| stock.checked(upload.details.as_ref())).ok_or_else(invalid)?)
+    };
+    let changed = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
+        if account.is_none() || !tx.prepare("SELECT 1 FROM sroster_character c JOIN social_frames s
+            ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
+            WHERE c.id=?1 AND s.session=?2 AND json_extract(c.latest,'$.stall_stock_observation')=1")?
+            .exists(params![id, upload.game_session])? {
+            return Err(ApiError(StatusCode::CONFLICT, "Stall observation requires the active enabled game session."));
+        }
+        let scope = Scope { id, installation, account, at: upload.target.at };
+        let changed = advance_revision(&tx, scope, &upload.game_session, upload.revision)?
+            && replace_native(&tx, scope, stock)?;
+        tx.commit()?;
+        Ok(changed.then_some(id))
+    }).await?;
+    if let Some(id) = changed {
+        let _ = app.view_changes.send(Change::StallStock(id));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -237,7 +322,7 @@ pub async fn ingest(
         Ok(changed.then_some(id))
     }).await?;
     if let Some(id) = changed {
-        let _ = app.view_changes.send(crate::live::Change::StallStock(id));
+        let _ = app.view_changes.send(Change::StallStock(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -261,28 +346,29 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
-        let tx = db.transaction()?;
-        let (owner, revision, enabled): (bool, i64, bool) = tx.query_row(
-            &format!("SELECT c.owner_id=?1, coalesce(p.revision,0), coalesce(p.enabled,0)
-                      FROM sroster_character c LEFT JOIN stall_publication p ON p.character=c.id
-                      WHERE {VISIBLE} AND c.id=?2"),
-            params![viewer, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        let latest = tx.query_row(
-            "SELECT s.at,s.open,s.received>=unixepoch()-90 AND s.at>=unixepoch()-90
-                    AND unixepoch(c.received_at)>=unixepoch()-90 AND i.revoked_at IS NULL
-             FROM character_stalls s JOIN sroster_character c ON c.id=s.character
-                    AND c.account_id IS s.account AND c.installation_id=s.installation
-             JOIN sroster_installation i ON i.id=s.installation WHERE c.id=?1",
-            [id], |r| Ok(json!({"at": r.get::<_,i64>(0)?, "open": r.get::<_,bool>(1)?, "fresh": r.get::<_,bool>(2)?})),
-        ).optional()?;
-        let mut query = tx.prepare(&format!("SELECT {} FROM stall_items i WHERE character=?1 ORDER BY slot", private_item()))?;
-        let items = query.query_map([id], |r| r.get::<_,String>(0))?.map(|row| {
-            serde_json::from_str::<Value>(&row?).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Stall data unavailable."))
-        }).collect::<Result<Vec<_>>>()?;
-        Ok(Json(json!({"latest": latest, "items": items, "publication": owner.then(|| json!({"revision": revision, "enabled": enabled}))})))
-    }).await
+    app.db(move |db| stall_snapshot(&db.transaction()?, viewer, id).map(Json)).await
+}
+
+pub(crate) fn stall_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
+    let (owner, revision, enabled): (bool, i64, bool) = db.query_row(
+        &format!("SELECT c.owner_id=?1, coalesce(p.revision,0), coalesce(p.enabled,0)
+                  FROM sroster_character c LEFT JOIN stall_publication p ON p.character=c.id
+                  WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let latest = db.query_row(
+        "SELECT s.at,s.open,s.received>=unixepoch()-90 AND s.at>=unixepoch()-90
+                AND unixepoch(c.received_at)>=unixepoch()-90 AND i.revoked_at IS NULL
+         FROM character_stalls s JOIN sroster_character c ON c.id=s.character
+                AND c.account_id IS s.account AND c.installation_id=s.installation
+         JOIN sroster_installation i ON i.id=s.installation WHERE c.id=?1",
+        [id], |r| Ok(json!({"at": r.get::<_,i64>(0)?, "open": r.get::<_,bool>(1)?, "fresh": r.get::<_,bool>(2)?})),
+    ).optional()?;
+    let mut query = db.prepare(&format!("SELECT {} FROM stall_items i WHERE character=?1 ORDER BY slot", private_item()))?;
+    let items = query.query_map([id], |r| r.get::<_,String>(0))?.map(|row| {
+        serde_json::from_str::<Value>(&row?).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Stall data unavailable."))
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"latest": latest, "items": items, "publication": owner.then(|| json!({"revision": revision, "enabled": enabled}))}))
 }
 
 #[derive(Deserialize)]

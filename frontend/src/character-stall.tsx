@@ -8,6 +8,7 @@ import { historyCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import type { HistoryEvent } from "./lib/history-events";
 import type { ItemCategory } from "./lib/item-categories";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { stallCopy } from "./lib/stall-copy";
 import { stackPrice, unitPrice } from "./lib/stall-price";
@@ -31,11 +32,13 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   const cache = useQueryClient();
   const path = `/api/characters/${id}/stall`;
   const key = ["character-stall", id];
+  const live = useLiveView({ topic: "stall_stock", character: id }, key, true);
   const query = useQuery({
     queryKey: key,
+    enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Stall>(path, { signal }),
-    refetchInterval: 10000,
+    refetchInterval: live ? false : 10000,
   });
   const consent = useMutation({
     mutationFn: (next: { revision: number; enabled: boolean }) => api<void>(path, {

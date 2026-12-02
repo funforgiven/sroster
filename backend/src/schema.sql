@@ -1319,6 +1319,18 @@ CREATE TABLE IF NOT EXISTS stall_publication (
     revision INTEGER NOT NULL,
     enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS stall_native_revisions (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id),
+    session TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision>0)
+);
+CREATE TRIGGER IF NOT EXISTS reset_stall_native_revision AFTER UPDATE OF account_id,installation_id,owner_id ON sroster_character
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id OR OLD.owner_id != NEW.owner_id
+BEGIN
+    DELETE FROM stall_native_revisions WHERE character=NEW.id;
+END;
 CREATE TRIGGER IF NOT EXISTS reset_stall_scope AFTER UPDATE OF account_id,installation_id,owner_id ON sroster_character
 WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id OR OLD.owner_id != NEW.owner_id
 BEGIN

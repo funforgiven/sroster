@@ -249,6 +249,7 @@ fn clean_with_instances(
         "radar_sampling",
         "message_alerts",
         "stall_sale_observation",
+        "stall_stock_observation",
         "party_loot_observation",
         "item_watch_observation",
         "guild_can_invite",

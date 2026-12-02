@@ -4209,11 +4209,18 @@ def post(config, data, route="report", expected_credential=None):
                     core[field] = data[field]
                     body = candidate
     if route == "report" and len(body) > 65536 and "stall_item_details" in data:
-        data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
-        body = payload_bytes(data)
-        if len(body) > 65536:
+        if data.get("stall_stock_revision"):
+            # Let the standalone update carry a complete revision with its item details.
+            data = {**data, "stall_stock_revision": 0}
             data.pop("stall_item_details")
+            data.pop("stall_stock", None)
             body = payload_bytes(data)
+        else:
+            data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
+            body = payload_bytes(data)
+            if len(body) > 65536:
+                data.pop("stall_item_details")
+                body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and isinstance(data.get("avatar"), dict):
         avatar = data["avatar"]
         trimmed = without_inventory_source_fields(avatar["items"], "blue_attributes")
@@ -6032,6 +6039,8 @@ def stall_listing_rows(data, *, visitor_tail=False, owned=False):
 
 class StallSales:
     def __init__(self):
+        self.stock_revision = 0
+        self.open = None
         self.reset()
 
     def reset(self):
@@ -6040,10 +6049,14 @@ class StallSales:
         self.close(observed=False)
 
     def close(self, observed=True):
+        open_state = False if observed else None
+        changed = self.open is not open_state
         self.owned = False
-        self.open = False if observed else None
+        self.open = open_state
         self.listings = None
         self.sold = set()
+        if changed:
+            self.stock_revision += 1
 
     def sample(self, session, config, me, locale):
         sales = reports_character(config, me, "stall_sale_characters")
@@ -6060,6 +6073,20 @@ class StallSales:
 
     def stock(self):
         return self.stock_report()[0]
+
+    def publisher_state(self):
+        session = self.frame[0] if self.stock_enabled and self.frame else None
+        return session, self.stock_revision
+
+    def publisher_frame(self, config, server):
+        state = self.publisher_state()
+        stock, details = self.stock_report(config, server)
+        if self.publisher_state() != state:
+            return 0, {"stock": None}
+        fields = {"stock": stock}
+        if details:
+            fields["details"] = details
+        return state[1], fields
 
     def stock_report(self, config=None, server=None):
         if not self.stock_enabled or self.open is None:
@@ -6107,21 +6134,30 @@ class StallSales:
                     self.sold.difference_update(self.listings)
             elif kind == 1 and self.listings is not None:
                 listing = self.listings.get(data[2]) if len(data) == 15 else None
-                if listing is None or not self.update_price(data[3:13], listing):
+                updated = self.repriced_listing(data[3:13], listing) if listing is not None else None
+                if updated is None:
                     self.listings = None
+                else:
+                    self.listings = {**self.listings, data[2]: updated}
             elif kind == 5:
                 self.open = bool(data[2]) if len(data) == 5 and data[2] in (0, 1) else None
+            else:
+                return
+            self.stock_revision += 1
         elif self.owned and opcode == 0x30B7 and data[:1] == b"\x03":
-            return self.receipt(data)
+            previous = self.listings
+            receipt = self.receipt(data)
+            if self.listings is not previous:
+                self.stock_revision += 1
+            return receipt
 
     @staticmethod
-    def update_price(data, listing):
+    def repriced_listing(data, listing):
         quantity = int.from_bytes(data[:2], "little")
         total = int.from_bytes(data[2:], "little")
         if quantity != listing["quantity"] or total >= 2**63:
-            return False
-        listing["total_gold"] = total
-        return True
+            return None
+        return {**listing, "total_gold": total}
 
     def receipt(self, data):
         if len(data) < 6:
@@ -6302,6 +6338,14 @@ class ConsignmentObserver:
     def snapshot(self):
         return self.report()[1]
 
+    def publisher_state(self):
+        observation = self.observation
+        return self.session, observation[0] if observation is not None else 0
+
+    def publisher_frame(self, config, server):
+        revision, observation = self.report()
+        return revision, {"observation": observation}
+
     def register_request(self, session, data):
         if self.session is None or self.session != session:
             return
@@ -6388,33 +6432,33 @@ class ConsignmentObserver:
 consignment = ConsignmentObserver()
 
 
-class ConsignmentPublisher:
-    def __init__(self):
+class NativeStockPublisher:
+    def __init__(self, route, observer):
+        self.route = route
+        self.observer = observer
         self.worker = None
         self.sent = None
         self.retry_at = 0
 
     def tick(self, config, now):
         confirmed = last_confirmed_game_frame
-        session = consignment.session
+        session, revision = self.observer.publisher_state()
         if (not confirmed or active_game_frame != confirmed or session != (confirmed[0], game_epoch)
+                or not revision or self.sent == (session, revision)
                 or now < self.retry_at or (self.worker and self.worker.is_alive())):
             return
-        observation = consignment.observation
-        if observation is None or self.sent == (session, observation[0]):
-            return
         scope, report_at = confirmed
-        revision, frame = consignment.report()
-        if not revision or consignment.session != session or active_game_frame != confirmed:
+        projected_revision, fields = self.observer.publisher_frame(config, scope[0])
+        if projected_revision != revision or self.observer.publisher_state() != (session, revision) or active_game_frame != confirmed:
             return
         body = {"name": scope[1], "server": scope[0], "at": report_at, "game_session": game_session_id(session[1]),
-                "revision": revision, "observation": frame}
+                "revision": revision, **fields}
         self.worker = threading.Thread(target=self.send, args=(config, body, session), daemon=True)
         self.worker.start()
 
     def send(self, config, body, session):
         try:
-            post(config, body, "telemetry/consignment", session[0][-1])
+            post(config, body, self.route, session[0][-1])
             self.sent = (session, body["revision"])
         except error.HTTPError as exc:
             backoff = {404: 30, 409: 1}.get(exc.code, 2)
@@ -6424,7 +6468,8 @@ class ConsignmentPublisher:
             self.retry_at = time.monotonic() + 2
 
 
-consignment_publisher = ConsignmentPublisher()
+consignment_publisher = NativeStockPublisher("telemetry/consignment", consignment)
+stall_stock_publisher = NativeStockPublisher("telemetry/stall", stall_sales)
 
 
 EXCHANGE_ACCEPTED = 0xB081
@@ -11774,11 +11819,14 @@ def event_loop():
                         if consignment_stock is not None:
                             payload["consignment"] = consignment_stock
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
-                    stock, stall_details = stall_sales.stock_report(active_config, me["server"])
-                    if stock is not None:
-                        payload["stall_stock"] = stock
-                        if stall_details:
-                            payload["stall_item_details"] = stall_details
+                    payload["stall_stock_observation"] = stall_sales.stock_enabled
+                    if stall_sales.stock_enabled:
+                        revision, stock_frame = stall_sales.publisher_frame(active_config, me["server"])
+                        payload["stall_stock_revision"] = revision
+                        if stock_frame["stock"] is not None:
+                            payload["stall_stock"] = stock_frame["stock"]
+                            if "details" in stock_frame:
+                                payload["stall_item_details"] = stock_frame["details"]
                     if payload["stall_sale_observation"]:
                         sales = sample_stall_sales(session[0], payload)
                         if sales:
@@ -11871,6 +11919,7 @@ def event_loop():
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
     consignment_publisher.tick(active_config, now)
+    stall_stock_publisher.tick(active_config, now)
     native_console.tick(active_config, now)
     live_game_events.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll

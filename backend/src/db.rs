@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 119;
+const SCHEMA_VERSION: i64 = 120;
 
 #[derive(Clone)]
 pub struct App {
@@ -448,6 +448,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_119_preserves_native_stock_and_publication_when_adding_revisions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER reset_stall_native_revision;
+            DROP TABLE stall_native_revisions;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO character_stalls(character,installation,account,at,received,open,native)
+                VALUES(1,1,1,unixepoch(),unixepoch(),1,1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,total_gold,model)
+                VALUES(1,2,'Native blade','native blade','weapons',3,101,731);
+            INSERT INTO stall_publication VALUES(1,4,1);
+            PRAGMA user_version=119;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM public_stalls s JOIN stall_items i ON s.character=i.character
+            WHERE s.character=1 AND i.slot=2 AND i.total_gold=101").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM stall_native_revisions").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_118_preserves_the_confirmed_consignment_list() {

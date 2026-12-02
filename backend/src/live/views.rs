@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, progress, reminders, roster, schedules, social,
+    map, market, progress, reminders, roster, schedules, social,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -31,6 +31,9 @@ pub(super) enum View {
         character: i64,
     },
     Consignment {
+        character: i64,
+    },
+    StallStock {
         character: i64,
     },
     ConsoleUniques {
@@ -110,6 +113,7 @@ impl View {
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Consignment { character }
+            | Self::StallStock { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::Social { character }
@@ -135,6 +139,7 @@ impl View {
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Consignment { character }, Change::Consignment(id))
+            | (Self::StallStock { character }, Change::StallStock(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
@@ -159,6 +164,7 @@ impl View {
             self,
             Self::Containers { .. }
                 | Self::Consignment { .. }
+                | Self::StallStock { .. }
                 | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
                 | Self::Nearby { .. }
@@ -183,6 +189,7 @@ impl View {
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
+            Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::Containers {
