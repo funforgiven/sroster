@@ -55,6 +55,7 @@ import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, scheduleOccurrence, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { stallCategoryCopy, stallCopy } from "../src/lib/stall-copy.ts";
+import { standaloneConditionCopy } from "../src/lib/standalone-condition-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { shellCopy } from "../src/lib/shell-copy.ts";
 import { guildDonationCopy, guildInviteCopy, guildReceiptKey, partyListCopy,
@@ -205,6 +206,22 @@ test("layout copy keeps titles, block identity and audiences available in every 
   assert.equal(copyFor(overviewBlockCopy, "pt-BR")("now"), "Agora");
   assert.deepEqual(Object.keys(layoutLabels(rosterBlockCopy, "tr")), Object.keys(layoutLabels(rosterBlockCopy, "de")));
   assert.equal(copyFor(layoutEditorCopy, "es")("copiedOverview", { name: "Legion" }), "Copia de Legion");
+});
+
+test("standalone condition picker labels and row validation cover every locale", () => {
+  const numberedKeys = ["conditionNumber", "actionNumber", "missingTime", "missingPredicate",
+    "missingAction", "missingScript", "missingFunction"] as const;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(standaloneConditionCopy, locale);
+    const number = (12).toLocaleString(locale);
+    const messages = numberedKeys.map((key) => t(key, { number }));
+    assert.equal(new Set(messages).size, messages.length);
+    assert.ok(messages.every((message) => message.includes(number) && !message.includes("{number}")));
+    const field = t("conditionNumber", { number });
+    assert.ok(t("searchOptions", { field }).includes(field));
+    assert.ok(t("noMatchingOptions").trim());
+    assert.notEqual(t("ruleChoicesChanged"), t("changed"));
+  }
 });
 
 test("Pick Filter localizes all backend facet and EZ group labels and keeps unknown labels intact", () => {

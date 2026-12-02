@@ -1,5 +1,7 @@
+import { Combobox } from "@base-ui/react/combobox";
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
@@ -82,20 +84,65 @@ const blankTime: ConditionDraftPredicate = { kind: "time", clock: "", comparison
 type Row<T> = { id: string; step: T };
 const newRow = <T,>(step: T): Row<T> => ({ id: crypto.randomUUID(), step });
 
-function ConditionInput({ step, jobSuit, change }: {
-  step: ConditionDraftPredicate; jobSuit: boolean; change: (step: ConditionDraftPredicate) => void;
+type Choice<Key extends string> = { id: Key; label: string; disabled?: boolean };
+
+function BuilderPicker<Key extends string>({ label, placeholder, choices, value, disabled, invalidBy, change }: {
+  label: string; placeholder: string; choices: Choice<Key>[]; value: Key; disabled: boolean;
+  invalidBy?: string; change: (value: Key) => void;
 }) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
-  const kinds = predicateKinds.filter((kind) => kind !== "job_suit_not_equipped" || jobSuit || kind === step.kind);
+  const triggerId = useId();
+  const labelId = useId();
+  const valueId = useId();
+  const [open, setOpen] = useState(false);
+  const selected = choices.find((choice) => choice.id === value) ?? null;
+  const search = t("searchOptions", { field: label });
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+
+  return <div className="condition-picker">
+    <Combobox.Root<Choice<Key>> items={choices} value={selected} disabled={disabled} open={open && !disabled} onOpenChange={setOpen}
+      locale={locale} autoHighlight isItemEqualToValue={(item, current) => item.id === current.id} itemToStringLabel={(item) => item.label}
+      onValueChange={(choice) => { if (!disabled && choice && !choice.disabled) change(choice.id); }}>
+      <label id={labelId} htmlFor={triggerId}>{label}</label>
+      <Combobox.Trigger id={triggerId} aria-labelledby={`${labelId} ${valueId}`} aria-describedby={invalidBy} aria-invalid={!!invalidBy}
+        render={<Button type="button" variant="outline" />}>
+        <span id={valueId}>{selected?.label ?? placeholder}</span><ChevronDown aria-hidden="true" />
+      </Combobox.Trigger>
+      <Combobox.Portal>
+        <Combobox.Positioner className="theme-positioner" align="start" sideOffset={4} collisionPadding={8}>
+          <Combobox.Popup className="theme-menu condition-picker-popup" aria-label={label}>
+            <Combobox.Input type="search" aria-label={search} placeholder={search} />
+            <Combobox.Empty className="muted">{t("noMatchingOptions")}</Combobox.Empty>
+            <Combobox.List className="condition-picker-results">{(choice: Choice<Key>) =>
+              <Combobox.Item key={choice.id} value={choice} disabled={choice.disabled} className="theme-menu-item">
+                <span>{choice.label}</span>
+                <Combobox.ItemIndicator><Check size={16} aria-hidden="true" /></Combobox.ItemIndicator>
+              </Combobox.Item>}
+            </Combobox.List>
+          </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
+  </div>;
+}
+
+function ConditionInput({ step, number, jobSuit, disabled, invalidBy, change }: {
+  step: ConditionDraftPredicate; number: string; jobSuit: boolean; disabled: boolean;
+  invalidBy?: string; change: (step: ConditionDraftPredicate) => void;
+}) {
+  const t = useCopy(standaloneConditionCopy);
+  const locale = useLocale();
+  const kinds = predicateKinds.filter((kind) => kind !== "job_suit_not_equipped" || jobSuit || kind === step.kind)
+    .map((kind) => ({ id: kind, label: t(kind), disabled: kind === "job_suit_not_equipped" && !jobSuit }));
   return <>
-    <label>{t("selectPredicate")}{" "}<select value={step.kind} onChange={(event) => {
-      const kind = kinds.find((choice) => choice === event.target.value);
-      if (kind === "time") change(blankTime);
-      else if (kind === "weekday") change({ kind, day: 1 });
-      else if (kind && (kind !== "job_suit_not_equipped" || jobSuit)) change({ kind });
-    }}>{kinds.map((kind) => <option key={kind} value={kind} disabled={kind === "job_suit_not_equipped" && !jobSuit}>
-      {t(kind)}</option>)}</select></label>
+    <BuilderPicker label={t("conditionNumber", { number })} placeholder={t("selectPredicate")} choices={kinds}
+      value={step.kind} disabled={disabled} invalidBy={step.kind === "time" ? undefined : invalidBy} change={(kind) => {
+        if (kind === step.kind) return;
+        if (kind === "time") change(blankTime);
+        else if (kind === "weekday") change({ kind, day: 1 });
+        else if (kind !== "job_suit_not_equipped" || jobSuit) change({ kind });
+      }} />
     {step.kind === "weekday" && <label>{t("weekday")}{" "}<select value={step.day}
       onChange={(event) => change({ ...step, day: Number(event.target.value) })}>
       {weekdays.map((day) => <option key={day} value={day}>{weekdayName(day, locale, "long")}</option>)}
@@ -106,38 +153,43 @@ function ConditionInput({ step, jobSuit, change }: {
         <option value="at_or_after">{t("lowerBound")}</option>
         <option value="at_or_before">{t("upperBound")}</option>
       </select></label>
-      <label>{t("time")}{" "}<input type="time" value={step.clock} onChange={(event) => change({ ...step, clock: event.target.value })} /></label>
+      <label>{t("time")}{" "}<input type="time" value={step.clock} aria-invalid={!!invalidBy} aria-describedby={invalidBy}
+        onChange={(event) => change({ ...step, clock: event.target.value })} /></label>
     </>}
   </>;
 }
 
-function ActionInput({ step, catalog, change }: {
-  step: ConditionDraftAction | null; catalog?: LocalChoices; change: (step: ConditionDraftAction | null) => void;
+function ActionInput({ step, number, catalog, disabled, invalidBy, change }: {
+  step: ConditionDraftAction | null; number: string; catalog?: LocalChoices; disabled: boolean;
+  invalidBy?: string; change: (step: ConditionDraftAction | null) => void;
 }) {
   const t = useCopy(standaloneConditionCopy);
   const selected = step && localActionId(step);
   const python = step?.kind === "local_python";
-  const choices = (python ? catalog?.functions : catalog?.scripts) ?? [];
+  const field = t(python ? "functionField" : "scriptField");
   const placeholder = t(python ? "chooseFunction" : "chooseScript");
+  const kinds = [
+    { id: "", label: t("chooseAction") },
+    { id: "script", label: t("script"), disabled: !catalog?.scripts.length },
+    { id: "local_python", label: t("local_python"), disabled: !catalog?.functions?.length },
+    { id: "disable_all", label: t("disable_all") },
+  ];
+  const choices: Choice<string>[] = [{ id: "", label: placeholder }, ...((python ? catalog?.functions : catalog?.scripts) ?? [])];
+  if (selected && !choices.some((choice) => choice.id === selected)) {
+    choices.push({ id: selected, label: t(python ? "functionUnavailable" : "scriptUnavailable"), disabled: true });
+  }
   return <>
-    <label>{t("selectAction")}{" "}<select value={step?.kind ?? ""} onChange={(event) => {
-      if (event.target.value === "script") change({ kind: "script", script_id: "" });
-      else if (event.target.value === "local_python") change({ kind: "local_python", function_id: "" });
-      else if (event.target.value === "disable_all") change({ kind: "disable_all" });
-      else change(null);
-    }}>
-      <option value="">—</option>
-      <option value="script" disabled={!catalog?.scripts.length}>{t("script")}</option>
-      <option value="local_python" disabled={!catalog?.functions?.length}>{t("local_python")}</option>
-      <option value="disable_all">{t("disable_all")}</option>
-    </select></label>
-    {selected !== null && <label>{placeholder}{" "}<select value={selected} onChange={(event) =>
-      change(python ? { kind: "local_python", function_id: event.target.value } : { kind: "script", script_id: event.target.value })}>
-      <option value="">{placeholder}</option>
-      {selected && !choices.some((choice) => choice.id === selected) &&
-        <option value={selected} disabled>{t(python ? "functionUnavailable" : "scriptUnavailable")}</option>}
-      {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-    </select></label>}
+    <BuilderPicker label={t("actionNumber", { number })} placeholder={t("chooseAction")} choices={kinds}
+      value={step?.kind ?? ""} disabled={disabled} invalidBy={step ? undefined : invalidBy} change={(kind) => {
+        if (kind === step?.kind) return;
+        if (kind === "script") change({ kind, script_id: "" });
+        else if (kind === "local_python") change({ kind, function_id: "" });
+        else if (kind === "disable_all") change({ kind });
+        else change(null);
+      }} />
+    {selected !== null && <BuilderPicker label={field} placeholder={placeholder} choices={choices}
+      value={selected} disabled={disabled} invalidBy={invalidBy} change={(choice) =>
+        change(python ? { kind: "local_python", function_id: choice } : { kind: "script", script_id: choice })} />}
   </>;
 }
 
@@ -166,18 +218,23 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const completed = save.status === "done";
   const ready = !!scope && published && scope.profile === profile && scope.revision === revision && sameTarget && !atLimit && !completed;
   const draft = { predicates: predicates.map(({ step }) => step), actions: actions.flatMap(({ step }) => step ? [step] : []) };
+  const predicateIssue = (step: ConditionDraftPredicate): "missingTime" | "missingPredicate" | null => {
+    if (step.kind === "time" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock)) return "missingTime";
+    if (step.kind === "job_suit_not_equipped" && !jobSuit) return "missingPredicate";
+    return null;
+  };
+  const actionIssue = (step: ConditionDraftAction | null): "missingAction" | "missingScript" | "missingFunction" | null => {
+    if (!step) return "missingAction";
+    if (step.kind === "disable_all") return null;
+    const choices = step.kind === "script" ? catalog?.scripts : catalog?.functions;
+    if (choices?.some((choice) => choice.id === localActionId(step))) return null;
+    return step.kind === "script" ? "missingScript" : "missingFunction";
+  };
   const validDraft = (rule: ConditionDraft) => rule.predicates.length > 0 && rule.actions.length > 0 &&
-    rule.predicates.every((step) => {
-      if (step.kind === "time") return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock);
-      return step.kind !== "job_suit_not_equipped" || jobSuit;
-    }) &&
-    rule.actions.every((step) => {
-      if (step.kind === "disable_all") return true;
-      const choices = step.kind === "script" ? catalog?.scripts : catalog?.functions;
-      return choices?.some((choice) => choice.id === localActionId(step)) === true;
-    });
+    rule.predicates.every((step) => predicateIssue(step) === null) && rule.actions.every((step) => actionIssue(step) === null);
   const complete = actions.length === draft.actions.length && validDraft(draft);
   const valid = complete && (!target || JSON.stringify(target.rule) !== JSON.stringify(draft));
+  const blocked = !ready || save.blocked;
 
   useEffect(() => {
     if (scope === null && published && profile != null && revision != null) setScope({ profile, revision });
@@ -215,32 +272,48 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
       : scope === null ? <p>{t("buildUnavailable")}</p> : <>
         {!ready && !completed && <p role="status">{t(atLimit ? "limit" : "changed")}</p>}
         <div className="columns">
-          <fieldset className="stack" disabled={!ready || save.blocked}>
+          <fieldset className="stack" disabled={blocked}>
             <legend>{t("conditions")}</legend>
-            {predicates.map(({ id, step }) => <div key={id} className="actions">
-              <ConditionInput step={step} jobSuit={jobSuit}
-                change={(next) => setPredicates((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
-              <Button type="button" variant="outline" disabled={predicates.length === 1}
-                onClick={() => setPredicates((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
-            </div>)}
+            {predicates.map(({ id, step }, index) => {
+              const issue = ready ? predicateIssue(step) : null;
+              const issueId = issue ? `condition-issue-${id}` : undefined;
+              const number = (index + 1).toLocaleString(locale);
+              return <div key={id} className="condition-builder-row">
+                <div className="actions">
+                  <ConditionInput step={step} number={number} jobSuit={jobSuit} disabled={blocked} invalidBy={issueId}
+                    change={(next) => setPredicates((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
+                  <Button type="button" variant="outline" disabled={predicates.length === 1}
+                    onClick={() => setPredicates((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
+                </div>
+                {issue && <p className="muted" id={issueId}>{t(issue, { number })}</p>}
+              </div>;
+            })}
             <Button type="button" variant="outline" disabled={predicates.length >= stepLimit}
               onClick={() => setPredicates((rows) => [...rows, newRow(blankTime)])}>{t("addPredicate")}</Button>
           </fieldset>
-          <fieldset className="stack" disabled={!ready || save.blocked}>
+          <fieldset className="stack" disabled={blocked}>
             <legend>{t("actions")}</legend>
-            {actions.map(({ id, step }, index) => <div key={id} className="actions">
-              <ActionInput step={step} catalog={catalog}
-                change={(next) => setActions((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
-              <Button type="button" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{t("moveUp")}</Button>
-              <Button type="button" variant="outline" disabled={index === actions.length - 1} onClick={() => move(index, 1)}>{t("moveDown")}</Button>
-              <Button type="button" variant="outline" onClick={() => setActions((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
-            </div>)}
+            {actions.map(({ id, step }, index) => {
+              const issue = ready ? actionIssue(step) : null;
+              const issueId = issue ? `action-issue-${id}` : undefined;
+              const number = (index + 1).toLocaleString(locale);
+              return <div key={id} className="condition-builder-row">
+                <div className="actions">
+                  <ActionInput step={step} number={number} catalog={catalog} disabled={blocked} invalidBy={issueId}
+                    change={(next) => setActions((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
+                  <Button type="button" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{t("moveUp")}</Button>
+                  <Button type="button" variant="outline" disabled={index === actions.length - 1} onClick={() => move(index, 1)}>{t("moveDown")}</Button>
+                  <Button type="button" variant="outline" onClick={() => setActions((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
+                </div>
+                {issue && <p className="muted" id={issueId}>{t(issue, { number })}</p>}
+              </div>;
+            })}
+            {ready && actions.length === 0 && <p className="muted">{t("addFirstAction")}</p>}
             <Button type="button" variant="outline" disabled={actions.length >= stepLimit}
               onClick={() => setActions((rows) => [...rows, newRow(null)])}>{t("addAction")}</Button>
           </fieldset>
         </div>
         <ConditionSteps {...draft} catalog={catalog} />
-        {ready && !complete && <p className="muted">{t("buildNeedsSteps")}</p>}
         <div className="actions"><Button ref={reviewButton} type="button" aria-haspopup="dialog" disabled={!ready || !valid || save.blocked}
           onClick={() => setReview(draft)}>{t("review")}</Button></div>
       </>}
@@ -252,7 +325,8 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
           <Dialog.Title>{t("saveDisabled")}</Dialog.Title>
           {review && <>
             <ConditionSteps {...review} catalog={catalog} />
-            {!ready && <p role="status">{t("changed")}</p>}
+            {!ready ? <p role="status">{t("changed")}</p>
+              : !validDraft(review) && <p role="status">{t("ruleChoicesChanged")}</p>}
             <div className="actions">
               <Button type="button" disabled={!ready || !validDraft(review) || save.blocked} onClick={confirm}>{t("confirm")}</Button>
               <Dialog.Close render={<Button type="button" variant="outline" disabled={save.pending} />}>{t("cancel")}</Dialog.Close>
