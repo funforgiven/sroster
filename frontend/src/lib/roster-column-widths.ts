@@ -32,9 +32,9 @@ const defaultWidths: Record<string, number> = {
   character: 164,
   server: 110,
   status: 112,
-  level: 72,
+  level: 82,
   hp: 106,
-  xp_rate: 94,
+  xp_rate: 114,
   camp: 128,
   last_report: 104,
   zone: 138,
@@ -56,6 +56,54 @@ const defaultWidths: Record<string, number> = {
   ping: 90,
   inventory: 122,
 };
+
+const growthWeights: Record<string, number> = {
+  character: 2.4,
+  camp: 2.0,
+  zone: 1.6,
+  vitals: 1.5,
+  job_goods: 1.5,
+  server: 1.4,
+  gold: 1.4,
+  xp_rate: 1.5,
+  hp: 1.2,
+  inventory: 1.1,
+  status: 0.5,
+  level: 0.35,
+  ping: 0.4,
+  kill_count: 0.5,
+  session_deaths: 0.45,
+};
+
+export function distributeRosterColumns(
+  tracks: readonly ColumnTrack[],
+  available: number | null,
+  controls: number,
+): readonly ColumnTrack[] {
+  if (available === null || compactRosterWidth(available) || tracks.length === 0) return tracks;
+  const total = tracks.reduce((sum, track) => sum + track.width, controls);
+  const surplus = Math.floor(available - total);
+  if (surplus <= 0) return tracks;
+  const weights = tracks.map(({ column }) => (Object.hasOwn(growthWeights, column) ? growthWeights[column] : 1));
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+  let assigned = 0;
+  const expanded = tracks.map((track, index) => {
+    const share = Math.floor((surplus * weights[index]) / weightSum);
+    assigned += share;
+    return { column: track.column, width: track.width + share };
+  });
+  let remainder = surplus - assigned;
+  if (remainder > 0) {
+    const order = weights
+      .map((weight, index) => ({ weight, index }))
+      .sort((a, b) => b.weight - a.weight);
+    for (let i = 0; i < order.length && remainder > 0; i++) {
+      expanded[order[i].index].width += 1;
+      remainder -= 1;
+    }
+  }
+  return expanded;
+}
 
 export function defaultColumnWidth(column: string) {
   return Object.hasOwn(defaultWidths, column) ? defaultWidths[column] : 112;

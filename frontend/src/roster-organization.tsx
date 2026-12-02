@@ -9,7 +9,9 @@ import {
   columnCell,
 } from "./roster-columns";
 import { ColumnResize } from "./roster-column-resize";
-import { compactRosterWidth, defaultColumnWidth, fitRosterColumns } from "./lib/roster-column-widths";
+import {
+  compactRosterWidth, defaultColumnWidth, distributeRosterColumns, fitRosterColumns,
+} from "./lib/roster-column-widths";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
@@ -56,6 +58,11 @@ function PickRows({
   );
 }
 
+const numericRosterColumns = new Set([
+  "level", "xp_rate", "xp_per_hour", "xp_percent", "gold", "gold_per_hour", "sp_per_hour",
+  "kill_count", "kills_per_hour", "session_deaths", "ping",
+]);
+
 function RosterTable({
   members,
   now,
@@ -86,7 +93,8 @@ function RosterTable({
     column, width: controls.widths[column] ?? defaultColumnWidth(column),
   }));
   const fixedWidth = selectionWidth + moveWidth;
-  const dimensions = fitRosterColumns(configured, settings?.required ?? ["character", "status"], availableWidth, fixedWidth);
+  const fitted = fitRosterColumns(configured, settings?.required ?? ["character", "status"], availableWidth, fixedWidth);
+  const dimensions = distributeRosterColumns(fitted, availableWidth, fixedWidth);
   const width = dimensions.reduce((sum, track) => sum + track.width, fixedWidth);
   const showServerWithName = compact && configured.some(({ column }) => column === "server")
     && !dimensions.some(({ column }) => column === "server");
@@ -101,17 +109,23 @@ function RosterTable({
         <thead>
           <tr>
             {selection && <th scope="col" aria-label={t("selection")} />}
-            {dimensions.map(({ column, width }) => (
-              <th key={column} scope="col" className={resizeColumns ? "resizable-column" : undefined}>
-                {columnTitle(column, locale)}
-                {resizeColumns && settings && limits && <ColumnResize
-                  label={columnTitle(column, locale)} table={tableId} width={width} limits={limits}
-                  revision={settings.revision} disabled={controls.save.isPending}
-                  preview={(next, revision) => controls.previewWidth(column, next, revision)}
-                  commit={(next, revision) => controls.commitWidth(column, next, revision)}
-                />}
-              </th>
-            ))}
+            {dimensions.map(({ column, width }) => {
+              const classes = [
+                resizeColumns ? "resizable-column" : "",
+                numericRosterColumns.has(column) ? "num" : "",
+              ].filter(Boolean).join(" ") || undefined;
+              return (
+                <th key={column} scope="col" className={classes}>
+                  {columnTitle(column, locale)}
+                  {resizeColumns && settings && limits && <ColumnResize
+                    label={columnTitle(column, locale)} table={tableId} width={width} limits={limits}
+                    revision={settings.revision} disabled={controls.save.isPending}
+                    preview={(next, revision) => controls.previewWidth(column, next, revision)}
+                    commit={(next, revision) => controls.commitWidth(column, next, revision)}
+                  />}
+                </th>
+              );
+            })}
             {move && <th>{t("order")}</th>}
           </tr>
         </thead>
@@ -128,7 +142,7 @@ function RosterTable({
                 </td>
               )}
               {dimensions.map(({ column }) => (
-                <td key={column}>
+                <td key={column} className={numericRosterColumns.has(column) ? "num" : undefined}>
                   {columnCell(column, m, now, locale)}
                   {column === "character" && showServerWithName && <small className="roster-inline-server">{m.server}</small>}
                 </td>
@@ -181,16 +195,17 @@ function GroupEditor({
   return (
     <form
       aria-label={t("groupEditor")}
-      className="panel roster-editor"
+      className="panel roster-editor stack"
       onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && !stale && group.name.trim())
           save({ ...group, name: group.name.trim() });
       }}
     >
-      <label>
-        {t("groupName")}{" "}
+      <label className="form-narrow">
+        {t("groupName")}
         <input
+          autoFocus
           value={group.name}
           maxLength={80}
           required
@@ -465,7 +480,7 @@ export function OrganizedRoster({
           </Button>
         </p>
       )}
-      {editor && (
+      {editor && !org.groups.some((g) => g.id === editor.group.id) && (
         <GroupEditor
           key={editor.group.id}
           group={editor.group}
@@ -478,6 +493,7 @@ export function OrganizedRoster({
         />
       )}
       {groups.map(({ group, members: rows }) => {
+        const editingThisGroup = editor?.group.id === group.id;
         return (
           <section
             className="roster-group"
@@ -485,35 +501,37 @@ export function OrganizedRoster({
             aria-label={group.name}
           >
             <div className="roster-group-heading">
-              <PickRows
-                rows={rows}
-                label={t("pickGroup", { name: group.name })}
-                selection={selection}
-              />
-              <h2>
-                <button
-                  className="group-title"
-                  title={group.name}
-                  aria-expanded={!group.collapsed}
-                  disabled={store.isPending || !!editor}
-                  onClick={() =>
-                    store.mutate({
-                      ...org,
-                      groups: org.groups.map((g) =>
-                        g.id === group.id
-                          ? { ...g, collapsed: !g.collapsed }
-                          : g,
-                      ),
-                    })
-                  }
-                >
-                  <span aria-hidden="true">{group.collapsed ? "▸" : "▾"}</span>
-                  <span className="group-title-name">{group.name}</span>
-                </button>
-              </h2>
-              <span className="badge">
-                {t("onlineCount", { online: rows.filter((m) => m.online).length.toLocaleString(locale), total: rows.length.toLocaleString(locale) })}
-              </span>
+              <div className="roster-group-heading-main">
+                <PickRows
+                  rows={rows}
+                  label={t("pickGroup", { name: group.name })}
+                  selection={selection}
+                />
+                <h2>
+                  <button
+                    className="group-title"
+                    title={group.name}
+                    aria-expanded={!group.collapsed}
+                    disabled={store.isPending || !!editor}
+                    onClick={() =>
+                      store.mutate({
+                        ...org,
+                        groups: org.groups.map((g) =>
+                          g.id === group.id
+                            ? { ...g, collapsed: !g.collapsed }
+                            : g,
+                        ),
+                      })
+                    }
+                  >
+                    <span aria-hidden="true">{group.collapsed ? "▸" : "▾"}</span>
+                    <span className="group-title-name">{group.name}</span>
+                  </button>
+                </h2>
+                <span className="badge">
+                  {t("onlineCount", { online: rows.filter((m) => m.online).length.toLocaleString(locale), total: rows.length.toLocaleString(locale) })}
+                </span>
+              </div>
               <div className="actions">
                 <RosterGroupActions id={group.id} name={group.name} count={group.members.length} members={rows}
                   csrf={csrf} pick={() => {
@@ -523,45 +541,59 @@ export function OrganizedRoster({
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-expanded={editingThisGroup}
                   disabled={!!editor || store.isPending}
                   onClick={() => setEditor({ revision: org.revision, group })}
                 >
                   {t("editGroup")}
                 </Button>
-                {remove?.id === group.id ? (
-                  <>
-                    {remove.revision === org.revision ? <span>{t("removeQuestion")}</span>
-                      : <span role="status">{t("groupReviewChanged")}</span>}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={store.isPending || !!editor || remove.revision !== org.revision}
-                      onClick={() =>
-                        store.mutate({
-                          ...org,
-                          revision: remove.revision,
-                          groups: org.groups.filter((g) => g.id !== group.id),
-                        })
-                      }
-                    >
-                      {t("confirmRemoval")}
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => setRemove(null)}>
-                      {t("cancel")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!!editor || store.isPending}
-                    onClick={() => setRemove({ id: group.id, revision: org.revision })}
-                  >
-                    {t("remove")}
-                  </Button>
-                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!!editor || store.isPending || remove?.id === group.id}
+                  onClick={() => setRemove({ id: group.id, revision: org.revision })}
+                >
+                  {t("remove")}
+                </Button>
               </div>
             </div>
+            {remove?.id === group.id && (
+              <div className="panel row" role="region" aria-label={t("remove")}>
+                {remove.revision === org.revision ? <span>{t("removeQuestion")}</span>
+                  : <span role="status">{t("groupReviewChanged")}</span>}
+                <div className="actions">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={store.isPending || !!editor || remove.revision !== org.revision}
+                    onClick={() =>
+                      store.mutate({
+                        ...org,
+                        revision: remove.revision,
+                        groups: org.groups.filter((g) => g.id !== group.id),
+                      })
+                    }
+                  >
+                    {t("confirmRemoval")}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setRemove(null)}>
+                    {t("cancel")}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {editingThisGroup && editor && (
+              <GroupEditor
+                key={editor.group.id}
+                group={editor.group}
+                members={ordered}
+                disabled={store.isPending}
+                stale={editor.revision !== org.revision}
+                edit={(change) => setEditor((draft) => draft && { ...draft, group: { ...draft.group, ...change } })}
+                save={saveGroup}
+                cancel={() => setEditor(null)}
+              />
+            )}
             {!group.collapsed &&
               (rows.length ? (
                 <RosterTable

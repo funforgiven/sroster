@@ -5,6 +5,7 @@ import {
   clampColumnWidth,
   compactRosterWidth,
   defaultColumnWidth,
+  distributeRosterColumns,
   fitRosterColumns,
   keyboardColumnWidth,
   withColumnWidth,
@@ -71,4 +72,16 @@ test("a late preference response cannot roll back column widths or visibility", 
 
   const catalogUpdate = { ...current, available: ["character", "status", "gold", "inventory"] };
   assert.equal(latestPreferenceRevision(current, catalogUpdate), catalogUpdate);
+});
+
+test("wide rosters distribute surplus container space across visible columns without leaving a right-hand void", () => {
+  const expanded = distributeRosterColumns(tracks, 1380, 44);
+  const sum = expanded.reduce((total, track) => total + track.width, 44);
+  assert.equal(sum, 1380);
+  const charTrack = expanded.find((t) => t.column === "character")!;
+  const levelTrack = expanded.find((t) => t.column === "level")!;
+  assert.ok(charTrack.width > defaultColumnWidth("character"));
+  assert.ok(charTrack.width - defaultColumnWidth("character") > levelTrack.width - defaultColumnWidth("level"));
+  assert.strictEqual(distributeRosterColumns(tracks, 760, 44), tracks);
+  assert.strictEqual(distributeRosterColumns(tracks, 820, 44), tracks);
 });
