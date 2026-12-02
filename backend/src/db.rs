@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 123;
+const SCHEMA_VERSION: i64 = 124;
 
 #[derive(Clone)]
 pub struct App {
@@ -475,6 +475,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_123_keeps_existing_command_receipts_and_claims() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE command_dispatch;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed)
+                VALUES('past','request-1',1,1,1,'start_bot','done',5,65,6),
+                      ('waiting','request-2',1,1,1,'stop_bot','dispatched',10,70,NULL);
+            PRAGMA user_version=123;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='past' AND status='done' AND completed=6")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='waiting' AND status='dispatched'
+            AND NOT EXISTS(SELECT 1 FROM command_dispatch WHERE command='waiting')").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_122_keeps_live_cargo_slots_without_inventing_counts() {

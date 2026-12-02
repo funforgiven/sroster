@@ -9084,7 +9084,7 @@ def report_interval_seconds(config):
 
 def poll_command(config, target, session):
     try:
-        claim = dict(target, game_session=game_session_id(session[1]))
+        claim = dict(target, game_session=game_session_id(session[1]), authorize_dispatch=True)
         response = post(config, claim, "commands/next", expected_credential=session[0][-1])
         command = response.get("command")
         if command is not None and isinstance(command, dict):
@@ -9092,6 +9092,21 @@ def poll_command(config, target, session):
             pending.put_nowait((config, target, command))
     except (OSError, ValueError, AttributeError, queue.Full):
         # Polling resumes on the next tick. Never log credentials or response bodies.
+        pass
+
+
+COMMAND_AUTHORIZATION_SECONDS = 5
+
+
+def authorize_command(config, target, command):
+    scope, epoch = command["_local_session"]
+    until = time.monotonic() + COMMAND_AUTHORIZATION_SECONDS
+    body = dict(target, game_session=game_session_id(epoch))
+    try:
+        post(config, body, "commands/" + command["id"] + "/authorize", expected_credential=scope[-1])
+        pending.put_nowait((config, target, {**command, "_dispatch_until": until}))
+    except (OSError, ValueError, queue.Full):
+        # A denial, timeout or lost response cannot authorize execution.
         pass
 
 
@@ -11915,7 +11930,7 @@ def change_radius(config, me, parameters):
 
 
 def handle_command():
-    global disconnect_request, next_report
+    global command_worker, disconnect_request, next_report
     try:
         config, target, cmd = pending.get_nowait()
     except queue.Empty:
@@ -11931,11 +11946,17 @@ def handle_command():
         actions = {"start_bot": start_bot, "stop_bot": stop_bot}
         name = cmd.get("action")
         action = actions.get(name)
+        dispatch_until = cmd.get("_dispatch_until")
         if (not game_loading and cfg == config and same_character and selected(cfg, me)
                 and type(cmd.get("expires")) is int and time.time() < cmd["expires"]
+                and (dispatch_until is None or time.monotonic() < dispatch_until)
                 and same_game_session(cfg, me, cmd)
                 and (pick_rule_access(cfg, me) == "edit" if name == "edit_pick_rules"
                      else command_enabled(cfg, me))):
+            if cmd.get("authorize_dispatch") is True and dispatch_until is None:
+                command_worker = threading.Thread(target=authorize_command, args=(config, target, cmd), daemon=True)
+                command_worker.start()
+                return
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
@@ -12232,7 +12253,7 @@ def event_loop():
     live_game_events.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
-                      and not (command_worker and command_worker.is_alive()))
+                      and not (command_worker and command_worker.is_alive()) and pending.empty())
     check_routes = (any_reporters_allowed(active_config, "route_characters")
                     and now >= next_route_poll and now - last_route_attempt >= 5
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())

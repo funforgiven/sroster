@@ -602,6 +602,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/chat/send/next", post(chat::outgoing::next))
         .route("/v1/chat/send/{id}/ack", post(chat::outgoing::ack))
         .route("/v1/commands/next", post(commands::next).layer(middleware::from_fn(response_headers)))
+        .route("/v1/commands/{id}/authorize", post(commands::authorize).layer(middleware::from_fn(response_headers)))
         .route("/v1/commands/{id}/ack", post(commands::ack))
         .route("/v1/routes/next", post(map::native::next))
         .route(

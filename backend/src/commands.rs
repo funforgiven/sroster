@@ -56,6 +56,15 @@ pub struct ClaimTarget {
     #[serde(flatten)]
     target: Target,
     game_session: Option<String>,
+    #[serde(default)]
+    authorize_dispatch: bool,
+}
+
+#[derive(Deserialize)]
+pub struct DispatchTarget {
+    #[serde(flatten)]
+    target: Target,
+    game_session: String,
 }
 
 #[derive(Deserialize)]
@@ -274,28 +283,46 @@ pub(crate) fn target(db: &Connection, hash: &str, server: &str, name: &str) -> R
     Ok((install, id))
 }
 
+fn check_game_session(db: &Connection, character: i64, installation: i64, session: &str) -> Result<()> {
+    let current: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM social_frames f JOIN sroster_character c ON c.id=f.character
+         WHERE c.id=?1 AND f.installation=?2 AND f.account IS c.account_id AND f.session=?3)",
+        params![character, installation, session], |row| row.get(0),
+    )?;
+    if !current {
+        return Err(ApiError(StatusCode::CONFLICT, "The publisher game session has not been accepted."));
+    }
+    Ok(())
+}
+
+fn can_dispatch(db: &Connection, command: &str, actor: i64, character: i64, action: &str, parameters: &Value) -> Result<bool> {
+    let access = command_access(action, parameters);
+    let latest = db.query_row(
+        &format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
+          AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
+        params![actor, character, command], |row| stored_json(row.get(0)?),
+    ).optional()?;
+    Ok(latest.is_some_and(|report| actions::enabled(action, parameters, &report))
+        && matches_saved_frame(db, action, actor, character, parameters)?)
+}
+
 pub async fn next(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(ClaimTarget { target: me, game_session }): Json<ClaimTarget>,
+    Json(ClaimTarget { target: me, game_session, authorize_dispatch }): Json<ClaimTarget>,
 ) -> Result<Json<Value>> {
     let hash = crate::telemetry::installation_hash(&headers)?;
-    if game_session.as_deref().is_some_and(|session| !crate::social::valid_session(session)) {
+    if (authorize_dispatch && game_session.is_none())
+        || game_session.as_deref().is_some_and(|session| !crate::social::valid_session(session))
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid gameplay command session."));
     }
     let secrets = app.matching_passwords.clone();
     let (id, updated, command)=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
-        if let Some(session) = game_session {
-            let current: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM social_frames f JOIN sroster_character c ON c.id=f.character
-                 WHERE c.id=?1 AND f.installation=?2 AND f.account IS c.account_id AND f.session=?3)",
-                params![id, installation, session], |row| row.get(0),
-            )?;
-            if !current {
-                return Err(ApiError(StatusCode::CONFLICT, "Gameplay command polling requires the accepted game session."));
-            }
+        if let Some(session) = game_session.as_deref() {
+            check_game_session(&tx, id, installation, session)?;
         }
         // Failed deliveries never re-run. A later request can explicitly queue a new command.
         let mut updated = false;
@@ -306,13 +333,7 @@ pub async fn next(
             let Some((cmd,action,actor,expires,mut parameters))=row else {tx.commit()?; return Ok((id, updated, Value::Null));};
             updated = true;
             let password_change = matching_password::is_edit(&parameters);
-            let access = command_access(&action, &parameters);
-            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
-                AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
-                params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
-            if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
-                || !matches_saved_frame(&tx, &action, actor, id, &parameters)?
-            {
+            if !can_dispatch(&tx, &cmd, actor, id, &action, &parameters)? {
                 if password_change { secrets.discard(&cmd); }
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
@@ -336,8 +357,15 @@ pub async fn next(
                 }
             } else { None };
             tx.execute("UPDATE gameplay_commands SET status='dispatched' WHERE id=?1",[&cmd])?;
+            let dispatch_session = game_session.as_deref().filter(|_| authorize_dispatch);
+            if let Some(session) = dispatch_session {
+                tx.execute("INSERT INTO command_dispatch(command,game_session) VALUES(?1,?2)", params![cmd,session])?;
+            }
             tx.commit()?;
             let mut result=json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name});
+            if dispatch_session.is_some() {
+                result["authorize_dispatch"] = json!(true);
+            }
             if let Some(script) = script {
                 result["script"]=json!(script);
             }
@@ -351,6 +379,50 @@ pub async fn next(
         notify_changed(&app, [id]);
     }
     Ok(Json(json!({"command":command})))
+}
+
+pub async fn authorize(
+    State(app): State<App>,
+    Path(cmd): Path<uuid::Uuid>,
+    headers: HeaderMap,
+    Json(DispatchTarget { target: me, game_session }): Json<DispatchTarget>,
+) -> Result<StatusCode> {
+    let hash = crate::telemetry::installation_hash(&headers)?;
+    if !crate::social::valid_session(&game_session) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid gameplay command session."));
+    }
+    let cmd = cmd.to_string();
+    let (id, allowed) = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (installation, id) = target(&tx, &hash, &me.server, &me.name)?;
+        check_game_session(&tx, id, installation, &game_session)?;
+        let (actor, action, parameters): (i64, String, Value) = tx.query_row(
+            "SELECT g.actor,g.action,g.parameters FROM gameplay_commands g JOIN command_dispatch d ON d.command=g.id
+             WHERE g.id=?1 AND g.target=?2 AND g.installation=?3 AND g.status='dispatched'
+               AND g.expires>unixepoch() AND d.game_session=?4 AND d.authorized=0",
+            params![cmd, id, installation, game_session], |row| Ok((row.get(0)?, row.get(1)?, stored_json(row.get(2)?)?)),
+        ).optional()?.ok_or_else(hidden)?;
+        let mut allowed = can_dispatch(&tx, &cmd, actor, id, &action, &parameters)?;
+        if allowed && action == training_script::ACTION {
+            match training_script::source(&tx, actor, id, &parameters) {
+                Ok(_) => {},
+                Err(error) if matches!(error.0, StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND) => allowed = false,
+                Err(error) => return Err(error),
+            }
+        }
+        if allowed {
+            tx.execute("UPDATE command_dispatch SET authorized=1 WHERE command=?1", [&cmd])?;
+        } else {
+            tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1", [&cmd])?;
+        }
+        tx.commit()?;
+        Ok((id, allowed))
+    }).await?;
+    if !allowed {
+        notify_changed(&app, [id]);
+        return Err(ApiError(StatusCode::FORBIDDEN, "Gameplay command is no longer authorized."));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn ack(
@@ -370,6 +442,7 @@ pub async fn ack(
         let action:Option<String> = tx.query_row(
             "UPDATE gameplay_commands SET status=?1,completed=unixepoch(),arrival_observed=?7
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
+                AND (?1='failed' OR NOT EXISTS(SELECT 1 FROM command_dispatch d WHERE d.command=?2 AND d.authorized=0))
                 AND (NOT ?7 OR (action='reverse_return' AND json_extract(parameters,'$.mode')='place' AND expires>unixepoch()))
                 AND ((action NOT IN (?5,?6,'reverse_return') AND json_type(parameters,'$.password_change') IS NULL)
                     OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c

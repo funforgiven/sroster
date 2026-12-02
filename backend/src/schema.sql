@@ -176,6 +176,12 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
 );
 CREATE INDEX IF NOT EXISTS commands_by_target ON gameplay_commands(target, created);
 
+CREATE TABLE IF NOT EXISTS command_dispatch (
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
+    game_session TEXT NOT NULL,
+    authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1))
+);
+
 CREATE TABLE IF NOT EXISTS inventory_containers (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,

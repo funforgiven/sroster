@@ -848,7 +848,7 @@ class PublisherTests(unittest.TestCase):
         client = MagicMock()
         client.open.return_value.__enter__.return_value.status = 204
         with patch.object(self.plugin.request, "build_opener", return_value=client) as build:
-            for route in ("report", "containers", "commands/next", "chat/send/next"):
+            for route in ("report", "containers", "commands/next", "commands/id/authorize", "chat/send/next"):
                 self.plugin.post(self.config, {"name":"Blade"}, route)
                 proxy, redirect, handler = build.call_args.args
                 self.assertEqual(proxy.proxies, {})
@@ -4310,7 +4310,8 @@ class PublisherTests(unittest.TestCase):
                 cmd = {**target, "action": action, "id": str(uuid4()), "expires": int(time.time()) + 30}
                 post.return_value = {"command": cmd}
                 plugin.poll_command(cfg, target, session)
-                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1])},
+                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1]),
+                                             "authorize_dispatch": True},
                                         "commands/next", expected_credential=scope[-1])
 
             claim("start_bot")
@@ -4342,6 +4343,50 @@ class PublisherTests(unittest.TestCase):
             plugin.stop_bot.assert_not_called()
             self.assertFalse(worker.call_args.kwargs["args"][-1])
             self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+
+    def test_native_dispatch_waits_for_fresh_one_time_authorization(self):
+        from uuid import uuid4
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        target = {"name": me["name"], "server": me["server"]}
+        cfg = {**self.config, "command_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(cfg))
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+
+        with patch.object(plugin.threading, "Thread") as worker, patch.object(plugin, "post") as post:
+            def begin():
+                command = {**target, "action": "start_bot", "id": str(uuid4()), "expires": int(time.time()) + 30,
+                           "_local_session": session, "authorize_dispatch": True}
+                plugin.pending.put_nowait((cfg, target, command))
+                plugin.handle_command()
+                plugin.start_bot.assert_not_called()
+                self.assertIs(worker.call_args.kwargs["target"], plugin.authorize_command)
+                worker.call_args.kwargs["target"](*worker.call_args.kwargs["args"])
+                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1])},
+                                        f"commands/{command['id']}/authorize", expected_credential=scope[-1])
+
+            post.side_effect = plugin.error.HTTPError(None, 403, "permission changed", None, None)
+            begin()
+            self.assertTrue(plugin.pending.empty())
+            plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+
+            post.side_effect = None
+            post.return_value = None
+            with patch.object(plugin.time, "monotonic", return_value=100):
+                begin()
+            with patch.object(plugin.time, "monotonic", return_value=100 + plugin.COMMAND_AUTHORIZATION_SECONDS):
+                plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+
+            begin()
+            plugin.handle_command()
+            plugin.handle_command()
+            plugin.start_bot.assert_called_once_with()
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
 
     def test_radius_changes_only_for_the_opted_in_character_and_unchanged_camp(self):
         from uuid import uuid4
