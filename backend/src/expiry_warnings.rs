@@ -38,8 +38,8 @@ pub struct Options {
     styles: [Style; 2],
 }
 
-fn options(settings: Settings) -> Json<Options> {
-    Json(Options { settings, days: DAYS, styles: STYLES })
+fn options(settings: Settings) -> Options {
+    Options { settings, days: DAYS, styles: STYLES }
 }
 
 fn load(db: &Connection, player: i64) -> Result<Settings> {
@@ -57,7 +57,11 @@ fn load(db: &Connection, player: i64) -> Result<Settings> {
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Options>> {
     let player = auth::user(&app, &headers).await?.id;
-    Ok(options(app.db(move |db| load(db, player)).await?))
+    Ok(Json(app.db(move |db| snapshot(db, player)).await?))
+}
+
+pub(crate) fn snapshot(db: &Connection, player: i64) -> Result<Options> {
+    load(db, player).map(options)
 }
 
 pub async fn save(
@@ -81,7 +85,8 @@ pub async fn save(
         tx.commit()?;
         Ok(settings)
     }).await?;
-    Ok(options(saved))
+    let _ = app.view_changes.send(crate::live::Change::ExpiryWarningPreferences(player));
+    Ok(Json(options(saved)))
 }
 
 #[cfg(test)]

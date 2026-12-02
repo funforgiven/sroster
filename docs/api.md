@@ -76,6 +76,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `roster_organization` | Uses the current signed-in viewer | `/api/roster/organization` |
 | `roster_columns` | Uses the current signed-in viewer | `/api/roster/columns` |
 | `appearance` | Uses the current signed-in viewer | `/api/preferences/appearance` |
+| `expiry_warning_preferences` | Uses the current signed-in viewer | `/api/preferences/expiry-warnings` |
 | `map_preferences` | Uses the current signed-in viewer | `/api/map/preferences` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
@@ -1193,6 +1194,8 @@ The same appearance read returns `locale` when the player has chosen a language.
 `GET /api/preferences/expiry-warnings` returns `{settings:{revision,days,style},days,styles}` to the signed-in player. The ordered choices are 1, 3 and 7 days, and `color` or `pulsing`. The default is one day and `color` at revision 0. `PUT` takes the complete `settings` object and returns the new settings and choices. It requires an unlocked session and CSRF. A stale revision returns 409 and the browser refreshes the saved values. The Preferences → Features card saves each change while preserving the other selection. The preference belongs to the viewer across sessions and is included in their account export once saved.
 
 These settings govern the visual warnings in the optional Premium and VIP roster columns, Overview → Details and Live Statistics. An active period within the selected threshold uses a colored warning icon. Pulsing animates the icon when reduced motion is off. Gameplay alert delivery uses its own rules and thresholds. [Reference evidence](../PLAN.md#premium-and-vip-warning-preferences--2026-12-01)
+
+The private `expiry_warning_preferences` subscription sends the same options as GET, scoped to the subscribing player’s signed-in session. Committed changes update open views for that player. The browser polls the HTTP endpoint while the subscription is unavailable and keeps the newest settings revision across both transports. Shared character views use the viewer’s own preferences.
 
 ### Native Premium Gold Time
 

@@ -162,6 +162,12 @@ The reference’s 3-day warning persisted across a reload while In color stayed 
 
 During final verification, check the v92 upgrade, each choice and account export, separate sessions and accounts, a stale revision, a locked dashboard, and language changes while the panel is open. Compare both timers in roster and Overview at 1, 3 and 7 days, including absent data, a measured expiration and a renewed entitlement. Compare In color and Pulsing with reduced motion enabled. Verify that these display settings leave push, Discord and in-app alert thresholds unchanged.
 
+#### Live Premium and VIP warning preferences — 2026-12-02
+
+The Features card and active Premium and VIP timers now share the viewer’s private preference stream. A save emits the committed settings to that player’s open sessions. HTTP fallback uses the same projection, with revision checks that keep the newest settings. Timers read the native Premium and VIP periods. The Features card takes its allowed choices from the API and renders their labels in the viewer’s saved language. [Warning preference API](docs/api.md#premium-and-vip-warning-preferences)
+
+Written cases compare HTTP and socket defaults, changes to Warn and Show, a stale write, a different player’s socket, and a reconnect. The frontend regression checks a delayed older response with a different choice list. In the final pass, run `npm --prefix frontend run test:expiry-warnings` and the backend suite. Keep the Roster, Overview and Live Statistics timers open as one player while saving from another browser. Compare a friend’s chosen warning while they view the same character, then repeat with HTTP fallback, both palettes and reduced motion. Check that live preference changes preserve current character selection and affect only the visual warning.
+
 #### Premium Gold Time and expiry alerts — 2026-12-01
 
 The native `0x3206` Gold Time frame reports the calendar period and the sampled previous-day and current-day bonus quota separately. The opt-in vSRO adapter resolves the reference item through phBot and validates the current session. The private Premium column and Overview use the period for the countdown and preserve the quota as its own observed field. Schema v98 tracks 3-day and 1-day alert crossings by character, linked game account and period, including relog and renewal. [Native Premium API](docs/api.md#native-premium-gold-time) · [Alerts API](docs/api.md#in-app-gameplay-alerts)

@@ -1,6 +1,6 @@
 use crate::{
     activity, admissions, alerts, appearance, auth, chat, combat, commands, consignment, console, containers, guild_storage,
-    db::{ApiError, App, Result},
+    db::{ApiError, App, Result}, expiry_warnings,
     gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
     organization::{self, gallery::{Device, Surface}},
@@ -24,7 +24,7 @@ pub(super) const TOPICS: &[&str] = &[
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
     "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
-    "map_preferences",
+    "map_preferences", "expiry_warning_preferences",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -55,6 +55,7 @@ pub(super) enum View {
     RosterColumns {},
     Appearance {},
     MapPreferences {},
+    ExpiryWarningPreferences {},
     ReminderInbox {},
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
@@ -255,6 +256,7 @@ pub(crate) enum Change {
     RosterColumns(i64),
     Appearance(i64),
     MapPreferences(i64),
+    ExpiryWarningPreferences(i64),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
@@ -277,7 +279,7 @@ impl View {
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
-            | Self::RosterColumns {} | Self::MapPreferences {}
+            | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
             | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
@@ -349,6 +351,7 @@ impl View {
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::Appearance {}, Change::Appearance(player))
             | (Self::RosterColumns {}, Change::RosterColumns(player))
+            | (Self::ExpiryWarningPreferences {}, Change::ExpiryWarningPreferences(player))
             | (Self::MapPreferences {}, Change::MapPreferences(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
@@ -581,6 +584,7 @@ impl View {
             Self::RosterColumns {} => organization::columns::snapshot(db, viewer),
             Self::Appearance {} => appearance::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::MapPreferences {} => map::preferences::snapshot(db, viewer),
+            Self::ExpiryWarningPreferences {} => expiry_warnings::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
