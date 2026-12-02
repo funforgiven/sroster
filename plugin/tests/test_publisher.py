@@ -1769,14 +1769,19 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(updated["at"], 50)
             self.assertEqual(updated["pets"]["rows"][0]["hp"], 0)
             self.assertTrue(updated["pets"]["rows"][0]["mounted"])
-            read.return_value = {}
+            read.return_value = {67003: {"type": "none"}}
             publisher.tick(self.config, 3)
+            unidentified = thread.call_args.kwargs["args"][1]
+            self.assertEqual(unidentified["pets"]["rows"][0]["kind"], "unknown")
+            self.assertNotIn("67003", json.dumps(unidentified["pets"]))
+            read.return_value = {}
+            publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": []})
             self.assertNotIn("pet_model_names", thread.call_args.kwargs["args"][1])
             read.return_value = None
-            publisher.tick(self.config, 4)
+            publisher.tick(self.config, 5)
             self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": None})
-            self.assertEqual(read.call_count, 4)
+            self.assertEqual(read.call_count, 5)
             model_read.assert_called_once_with(831)
 
     def test_pet_model_names_require_the_native_code_and_stay_with_the_game_scope(self):

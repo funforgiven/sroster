@@ -42,6 +42,7 @@ import { masteryCopy } from "../src/lib/mastery-copy.ts";
 import { notesCopy, reminderDescription } from "../src/lib/notes-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-filter-copy.ts";
+import { identifiablePetCargo, observedPetPresence, type PetKind } from "../src/lib/pet-observations.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
 import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
@@ -282,6 +283,28 @@ test("pet model labels preserve the separate native instance name in all five la
     assert.deepEqual(petLabels({ ...named, name: model }, locale), { name: model, model: null });
     assert.deepEqual(petLabels({ name: null, code: named.code }, locale), { name: named.code, model: null });
     assert.equal(petLabels({ name: null, code: null }, locale).name, copyFor(activityCopy, locale)("unnamedPet"));
+  }
+});
+
+test("pet views keep unidentified summons, empty groups and unavailable cargo distinct", () => {
+  const rows = (...kinds: PetKind[]) => kinds.map((kind) => ({ kind }));
+  const transportKinds = ["horse", "transport"] as const;
+  const partial = rows("pick", "unknown");
+  assert.equal(observedPetPresence(undefined, partial, ["pick"]), true);
+  assert.equal(observedPetPresence(undefined, partial, transportKinds), null);
+  assert.equal(observedPetPresence(undefined, rows("horse"), transportKinds), true);
+  assert.equal(observedPetPresence(undefined, [], transportKinds), false);
+  assert.equal(observedPetPresence(undefined, null, transportKinds), null);
+  assert.equal(observedPetPresence(null, rows("horse"), transportKinds), null);
+  assert.equal(identifiablePetCargo(rows("horse"), "transport"), false);
+  assert.equal(identifiablePetCargo(partial, "pick"), false);
+  assert.equal(identifiablePetCargo(rows("pick", "pick"), "pick"), false);
+  assert.equal(identifiablePetCargo(rows("pick", "horse"), "pick"), true);
+  assert.equal(identifiablePetCargo(rows("horse", "transport"), "transport"), true);
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(activityCopy, locale);
+    assert.equal(new Set([t("summonUnknown"), t("notSummoned"), t("unavailable"), t("petTypeUncertain")]).size, 4);
+    assert.ok(t("slots", { used: (0).toLocaleString(locale), total: (28).toLocaleString(locale) }).startsWith("0 / 28"));
   }
 });
 

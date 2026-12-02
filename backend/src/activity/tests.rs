@@ -371,6 +371,9 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     assert_eq!(fallback["observations"]["pets"][0]["kind"], "horse");
     assert_eq!(fallback["observations"]["pets"][0]["name"], "Native horse");
     assert_eq!(fallback["observations"]["pets"][0]["model_name"], "Yağız at");
+    assert_eq!(fallback["pet_presence"], json!({
+        "attack":false,"transport":true,"pickup":false,"fellow":false,"unknown":false
+    }));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -414,6 +417,7 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     let other_activity = read(regular).await.1;
     assert_eq!(other_activity["observations"]["quests"][0]["name"], "Native quest");
     assert_eq!(other_activity["observations"]["pets"], current["observations"]["pets"]);
+    assert_eq!(other_activity["pet_presence"], current["pet_presence"]);
     assert!(!read("/api/telemetry").await.1.to_string().contains("pets"));
 
     assert_eq!(send(path, frame_data(1, json!([]))).await, 204);
@@ -425,17 +429,32 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     let conflicting = frame().await;
     assert!(conflicting["observations"]["pets"][0].get("model_name").is_none());
     assert_eq!(conflicting["observations"]["pets"][0]["hp"], 0);
-    assert_eq!(send(path, frame_data(4, Value::Null)).await, 204);
-    assert!(frame().await["observations"]["pets"].is_null());
-    assert_eq!(send(path, frame_data(5, json!([]))).await, 204);
-    assert_eq!(frame().await["observations"]["pets"], json!([]));
+    let mixed = json!([{"kind":"pick","model":7493},{"kind":"unknown"}]);
+    assert_eq!(send(path, frame_data(4, mixed)).await, 204);
+    let partial = frame().await;
+    assert_eq!(partial["pet_presence"], json!({
+        "attack":null,"transport":null,"pickup":true,"fellow":null,"unknown":true
+    }));
+    assert_eq!(partial, read(pets).await.1);
+    assert_eq!(send(path, frame_data(5, Value::Null)).await, 204);
+    let unavailable = frame().await;
+    assert!(unavailable["observations"]["pets"].is_null());
+    assert_eq!(unavailable["pet_presence"], json!({
+        "attack":null,"transport":null,"pickup":null,"fellow":null,"unknown":null
+    }));
+    assert_eq!(send(path, frame_data(6, json!([]))).await, 204);
+    let empty = frame().await;
+    assert_eq!(empty["observations"]["pets"], json!([]));
+    assert_eq!(empty["pet_presence"], json!({
+        "attack":false,"transport":false,"pickup":false,"fellow":false,"unknown":false
+    }));
 
-    let mut older_publisher = frame_data(6, Value::Null);
+    let mut older_publisher = frame_data(7, Value::Null);
     older_publisher.as_object_mut().unwrap().remove("pets");
     older_publisher["values"] = json!({"hp":100});
     assert_eq!(send(path, older_publisher).await, 204);
     assert_eq!(frame().await, fallback);
-    assert_eq!(send(path, frame_data(7, json!([]))).await, 204);
+    assert_eq!(send(path, frame_data(8, json!([]))).await, 204);
     assert_eq!(frame().await["observations"]["pets"], json!([]));
 
     assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
@@ -459,8 +478,9 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     assert_eq!(rejoined["at"], at + 2);
     assert_eq!(rejoined["fresh"], true);
     assert_eq!(rejoined["observations"]["pets"][0]["kind"], "horse");
+    assert_eq!(rejoined["pet_presence"], fallback["pet_presence"]);
     assert!(rejoined["observations"]["pets"][0].get("model_name").is_none());
-    assert_eq!(send(path, frame_data(8, json!([]))).await, 409);
+    assert_eq!(send(path, frame_data(9, json!([]))).await, 409);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert!(frame().await.is_null());

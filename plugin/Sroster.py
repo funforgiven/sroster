@@ -2519,6 +2519,7 @@ def pet_observations(native):
         if not isinstance(pet, dict):
             return None
         kind = pet.get("type")
+        # phBot's "none" means the summoned pet's type could not be identified.
         if kind not in PET_KINDS:
             kind = "unknown"
         hp = social_int(pet.get("hp"), 0, 2**32 - 1)

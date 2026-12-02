@@ -6,6 +6,7 @@ import { activityCopy, petLabels } from "./lib/activity-copy";
 import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import type { NativeSearchLocale } from "./lib/native-labels";
+import { identifiablePetCargo, observedPetPresence, type PetKind } from "./lib/pet-observations";
 import { questCopy } from "./lib/quest-copy";
 import { activeQuestMatcher, questNpcLabel, targetLabel, type ActiveQuestNpc } from "./lib/quest-labels";
 import type { TownShops } from "./lib/town-goods";
@@ -31,7 +32,6 @@ type Quest = {
   completed: boolean | null;
   objectives?: ActiveQuestObjective[];
 };
-type PetKind = "attack" | "wolf" | "transport" | "horse" | "pick" | "fellow" | "unknown";
 type Pet = {
   kind: PetKind;
   name: string | null;
@@ -47,6 +47,7 @@ type Activity = {
   at: number | null;
   fresh: boolean;
   search_locale?: NativeSearchLocale;
+  pet_presence?: Record<"attack" | "transport" | "pickup" | "fellow" | "unknown", boolean | null>;
   observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery; town_shops?: TownShops } | null;
 };
 export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };
@@ -265,19 +266,30 @@ export function CharacterPets(props: CharacterPetsProps) {
   const result = useActivity(id, "pets");
   const [selected, setSelected] = useCharacterTab(id, "pet");
   const group = petGroups.find((category) => category.label === selected) ?? petGroups[0];
-  const inventory = useCharacterContainers(id, compact || group.inventory !== null, { includeCounts: !compact && group.inventory !== null });
   const pets = result.error ? null : result.data?.observations?.pets;
+  const reportedPresence = result.error ? undefined : result.data?.pet_presence;
+  const pickupCargo = identifiablePetCargo(pets, "pick");
+  const transportCargo = identifiablePetCargo(pets, "transport");
+  const cargo = { pickup_pet: pickupCargo, transport: transportCargo };
+  const loadCargo = group.inventory !== null && cargo[group.inventory];
+  const cargoKind = group.inventory === "pickup_pet" ? "pick" : "transport";
+  const showCargo = group.inventory !== null && pets?.some((pet) => pet.kind === cargoKind);
+  const inventory = useCharacterContainers(id, compact ? pickupCargo || transportCargo : loadCargo, { includeCounts: !compact && loadCargo });
   const visible = matchingPets(pets, group.kinds);
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
+  const presence = observedPetPresence(reportedPresence?.[group.label], pets, group.kinds);
 
   if (props.compact) return <section className="panel">
     <h2 className="card-label">{t("petAndTransport")}</h2>
     <ActivityStatus result={result} />
     <dl>{petGroups.slice(0, 4).map((category) => {
       const summons = matchingPets(pets, category.kinds);
-      const stock = category.inventory && !inventory.error ? inventory.data?.containers[category.inventory]?.contents : null;
+      const stock = category.inventory && cargo[category.inventory] && !inventory.error
+        ? inventory.data?.containers[category.inventory]?.contents : null;
       const names = summons?.map((pet) => petLabels(pet, locale).name);
-      const state = names?.length ? new Intl.ListFormat(locale).format(names) : t(names ? "notSummoned" : "unavailable");
+      const observed = observedPetPresence(reportedPresence?.[category.label], pets, category.kinds);
+      const state = names?.length ? new Intl.ListFormat(locale).format(names)
+        : t(observed === false ? "notSummoned" : pets ? "summonUnknown" : "unavailable");
       return <div key={category.label}><dt>{t(category.label)}</dt>
         <dd>{state}{stock && <> · {t("slots", {
           used: stock.items.length.toLocaleString(locale), total: display(stock.size, locale),
@@ -293,7 +305,7 @@ export function CharacterPets(props: CharacterPetsProps) {
       <ActivityStatus result={result} />
       {group.label === "fellow" && <p className="muted">{t("fellowClientless")}</p>}
       {!result.error && result.data?.at != null && (visible == null ? <p>{t("noPetReport")}</p>
-        : visible.length === 0 ? <p>{t(group.empty)}</p>
+        : visible.length === 0 ? <p>{t(presence === null ? "petTypeUncertain" : group.empty)}</p>
         : <ul className="divided-list">{visible.map((pet, index) => {
           const labels = petLabels(pet, locale);
           return <li key={`${pet.kind}:${pet.model ?? ""}:${pet.name || pet.code || ""}:${index}`}>
@@ -325,8 +337,9 @@ export function CharacterPets(props: CharacterPetsProps) {
     ) : (
       <div className="stack">
         {statusCard}
-        {group.inventory && (
-          inventory.error ? <p role="alert"><RequestErrorText error={inventory.error} /></p>
+        {group.inventory && showCargo && (
+          !loadCargo ? <section className="panel empty"><p>{t("missingInventory")}</p></section>
+            : inventory.error ? <p role="alert"><RequestErrorText error={inventory.error} /></p>
             : !sample ? <section className="panel empty"><p>{t("awaitingInventory")}</p></section>
             : sample.contents == null ? <section className="panel empty"><p>{t("missingInventory")}</p></section>
             : <div className="sro-inventory-workspace">

@@ -370,12 +370,38 @@ pub(crate) fn job_transport_present(db: &Connection, character: i64) -> Result<O
 }
 
 fn transport_present(pets: &[Pet]) -> Option<bool> {
-    if pets.iter().any(|pet| matches!(pet.kind, PetKind::Transport)) {
+    pet_kind_present(pets, &[PetKind::Transport])
+}
+
+fn pet_kind_present(pets: &[Pet], kinds: &[PetKind]) -> Option<bool> {
+    if pets.iter().any(|pet| kinds.contains(&pet.kind)) {
         Some(true)
     } else if pets.iter().any(|pet| matches!(pet.kind, PetKind::Unknown)) {
         None
     } else {
         Some(false)
+    }
+}
+
+#[derive(Serialize)]
+struct PetPresence {
+    attack: Option<bool>,
+    transport: Option<bool>,
+    pickup: Option<bool>,
+    fellow: Option<bool>,
+    unknown: Option<bool>,
+}
+
+impl PetPresence {
+    fn observed(pets: Option<&[Pet]>) -> Self {
+        let present = |kinds: &[PetKind]| pets.and_then(|pets| pet_kind_present(pets, kinds));
+        Self {
+            attack: present(&[PetKind::Attack, PetKind::Wolf]),
+            transport: present(&[PetKind::Horse, PetKind::Transport]),
+            pickup: present(&[PetKind::Pick]),
+            fellow: present(&[PetKind::Fellow]),
+            unknown: present(&[PetKind::Unknown]),
+        }
     }
 }
 
@@ -574,7 +600,12 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
     }
     let has_searchable_labels = observations.as_ref()
         .is_some_and(|reading| reading.quests.is_some() || reading.mastery.is_some() || reading.town_shops.is_some());
+    let pet_presence = matches!(focus, Focus::All | Focus::Pets)
+        .then(|| PetPresence::observed(observations.as_ref().and_then(|reading| reading.pets.as_deref())));
     let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
+    if let Some(presence) = pet_presence {
+        data["pet_presence"] = json!(presence);
+    }
     if has_searchable_labels {
         data["search_locale"] = json!(crate::native_labels::search_locale(game_locale));
     }
