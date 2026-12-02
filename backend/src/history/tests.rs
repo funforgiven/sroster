@@ -998,7 +998,7 @@ async fn message_arrivals_require_the_current_publisher_session_and_stay_owner_o
 
 #[tokio::test]
 async fn disconnect_retries_use_the_exact_last_report_without_refreshing_presence() {
-    use crate::{auth, router, tests::fixture};
+    use crate::{auth, live::Change, router, tests::fixture};
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
@@ -1040,8 +1040,12 @@ async fn disconnect_retries_use_the_exact_last_report_without_refreshing_presenc
         send(last, "game_disconnect", Some("Unexpected label")).await,
         400
     );
+    let mut changes = app.view_changes.subscribe();
     assert_eq!(send(last, "game_disconnect", None).await, 204);
+    assert!(matches!(changes.try_recv(), Ok(Change::HistoryEvents(1))));
+    assert!(matches!(changes.try_recv(), Ok(Change::AlertInbox(None))));
     assert_eq!(send(last, "game_disconnect", None).await, 204);
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
     app.db(move |db| {
         assert_eq!(
             db.query_row(

@@ -9239,6 +9239,63 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("position", sent[3])
         self.assertNotIn("position", sent[4])
 
+    def test_disconnect_upload_can_retry_during_a_busy_full_report_and_native_work(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, attempted_at = plugin.active_game_frame
+        confirmed_at = attempted_at - 20
+        plugin.last_confirmed_game_frame = (scope, confirmed_at)
+        plugin.active_config = self.config
+        plugin.worker = MagicMock()
+        plugin.worker.is_alive.return_value = True
+        publisher.worker = MagicMock()
+        publisher.worker.is_alive.return_value = True
+        plugin.disconnected()
+        plugin.disconnected()
+        event = plugin.event_buffer[0][1]
+        self.assertTrue(plugin.game_loading)
+        self.assertEqual(len(plugin.event_buffer), 1)
+
+        with patch.object(plugin.profile_writer, "tick", return_value=True), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            publisher.tick_disconnects(dict(self.config, characters=[]), 10)
+            publisher.tick_disconnects(dict(self.config, endpoint="https://other.example/v1/report"), 10)
+            publisher.tick_disconnects(dict(self.config, token_file=None), 10)
+            thread.assert_not_called()
+            plugin.event_loop()
+            thread.assert_called_once()
+            self.assertIsNot(publisher.disconnect_worker, plugin.worker)
+            self.assertIsNot(publisher.disconnect_worker, publisher.worker)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"], (self.config,))
+            post.side_effect = [plugin.error.HTTPError("", 409, "Report not accepted", None, None), OSError]
+            pending["target"](*pending["args"])
+            self.assertEqual([call.args[1]["at"] for call in post.call_args_list], [attempted_at, confirmed_at])
+            self.assertTrue(all(call.args[1]["events"] == [event] and call.kwargs["expected_credential"] == scope[-1]
+                                for call in post.call_args_list))
+
+            clock.return_value = 10.5
+            thread.return_value.is_alive.return_value = False
+            plugin.event_loop()
+            thread.assert_called_once()
+            clock.return_value = 11
+            plugin.event_loop()
+            thread.return_value.is_alive.return_value = True
+            clock.return_value = 12
+            plugin.event_loop()
+            self.assertEqual(thread.call_count, 2)
+            pending = thread.call_args.kwargs
+            post.side_effect = [plugin.error.HTTPError("", 409, "Report not accepted", None, None), None]
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1], {"server": "Legion", "name": "Blade", "at": confirmed_at, "events": [event]})
+            self.assertFalse(plugin.event_buffer)
+            thread.return_value.is_alive.return_value = False
+            plugin.event_loop()
+            self.assertEqual(thread.call_count, 2)
+
     def test_disconnect_retries_offline_and_recovery_requires_the_same_selected_identity(self):
         plugin = self.plugin
         report = plugin.collect(plugin.get_character_data())

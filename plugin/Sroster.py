@@ -8632,11 +8632,12 @@ def deliver_events(config, target, report_at, batch):
         exc.close()
         # The last native sample can have failed to reach the API. Fall back
         # only to a confirmed report for this exact installation and character.
-        if (code != 409 or not last_confirmed_game_frame or last_confirmed_game_frame[0] != target
-                or last_confirmed_game_frame[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
+        confirmed = last_confirmed_game_frame
+        if (code != 409 or confirmed is None or confirmed[0] != target
+                or confirmed[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
             return
         try:
-            post(config, dict(envelope, at=last_confirmed_game_frame[1], events=batch), "events", expected_credential=target[-1])
+            post(config, dict(envelope, at=confirmed[1], events=batch), "events", expected_credential=target[-1])
         except (OSError, ValueError):
             return
     except (OSError, ValueError):
@@ -8674,6 +8675,10 @@ def event_within_retention(event, now):
     return now - age <= event["at"] <= now + 75
 
 
+def event_reporter_selected(config, scope):
+    return scope[3] == config.get("endpoint") and selected(config, {"server": scope[0], "name": scope[1]})
+
+
 def allows_alchemy_attempt(config, scope, session, event):
     if session is None or event.get("alchemy_session") != session:
         return False
@@ -8708,7 +8713,7 @@ def publish_events(config, report=None, target=None):
             continue
         if scope == target:
             at = report["at"]
-        elif anchor is not None and scope[3] == config["endpoint"] and selected(config, {"server":scope[0], "name":scope[1]}):
+        elif anchor is not None and event_reporter_selected(config, scope):
             # The last report still identifies the character while it is offline.
             at = anchor
         else:
@@ -8726,10 +8731,28 @@ class LiveGameEvents:
     def __init__(self):
         self.worker = None
         self.next_attempt = 0
+        self.disconnect_worker = None
+        self.next_disconnect_attempt = 0
         self.stall_sale_frame = None
         self.level_frame = None
         self.alchemy_frame = None
         self.scoped_frame = None
+
+    def tick_disconnects(self, config, now):
+        token_file = (config or {}).get("token_file")
+        if not isinstance(token_file, str) or not token_file or now < self.next_disconnect_attempt:
+            return
+        if self.disconnect_worker and self.disconnect_worker.is_alive():
+            return
+        wall_time = int(time.time())
+        with event_lock:
+            pending = any(anchor is not None and event_within_retention(event, wall_time)
+                          and event_reporter_selected(config, scope) for scope, event, anchor in event_buffer)
+        if not pending:
+            return
+        self.next_disconnect_attempt = now + 1
+        self.disconnect_worker = threading.Thread(target=publish_events, args=(config,), daemon=True)
+        self.disconnect_worker.start()
 
     def accept_report(self, frame, report):
         fields = ("item_watch_observation", "party_loot_observation", "message_alerts")
@@ -8774,7 +8797,7 @@ class LiveGameEvents:
         if frame is None or frame != active_game_frame:
             return
         scope, at = frame
-        if scope[3] != config["endpoint"] or not selected(config, {"server": scope[0], "name": scope[1]}):
+        if not event_reporter_selected(config, scope):
             return
         wall_time = int(time.time())
         session = game_session_id(game_epoch)
@@ -12474,6 +12497,8 @@ def event_loop():
         publisher_socket.reported = True
     global active_game_frame, lost_game_scope, disconnect_request
     global next_route_poll, route_worker
+    # Native disconnects can arrive while the full report and live upload workers are still busy.
+    live_game_events.tick_disconnects(active_config, time.monotonic())
     if network_panel is not None:
         network_panel.update()
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
@@ -12646,11 +12671,6 @@ def event_loop():
                     premium.reset()
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
-                    with event_lock:
-                        pending_disconnect = any(anchor is not None for _, _, anchor in event_buffer)
-                    if pending_disconnect:
-                        worker = threading.Thread(target=publish_events, args=(active_config,), daemon=True)
-                        worker.start()
             else:
                 gold_log.source = None
                 stall_sales.reset()
