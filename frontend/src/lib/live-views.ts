@@ -41,7 +41,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "profile_settings"; panel: ProfileSettingsPanel }
   | { topic: "saved_item_rules"; catalog: SavedItemRuleCatalog }
   | { topic: "pick_rule_catalog" | "quest_catalog" }
-  | { topic: "route_library" | "picture_links" }
+  | { topic: "route_library" | "picture_links" | "public_links" }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "masteries" | "town_shops" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }

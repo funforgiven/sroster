@@ -2,6 +2,7 @@ use crate::{
     auth,
     containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
     db::{ApiError, App, Result},
+    live::Change,
     roster::ONLINE_SECONDS,
     telemetry::label,
 };
@@ -26,22 +27,37 @@ fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Resource unavailable.")
 }
 
+pub(crate) fn link_snapshot(db: &Connection, owner: i64, character: i64) -> Result<Value> {
+    db.query_row(
+        "SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",
+        params![character, owner], |_| Ok(()),
+    )?;
+    let mut statement = db.prepare(
+        "SELECT id,label,sections,unixepoch(revoked_at)
+         FROM sroster_publiclink WHERE character_id=?1 ORDER BY id",
+    )?;
+    let links = statement.query_map([character], |row| {
+        let sections: String = row.get(2)?;
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?,
+            "label": row.get::<_, String>(1)?,
+            "sections": serde_json::from_str::<Vec<String>>(&sections).unwrap_or_default(),
+            "revoked_at": row.get::<_, Option<i64>>(3)?,
+        }))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"available_sections": SECTIONS, "links": links}))
+}
+
 pub async fn list_links(
     State(app): State<App>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let u = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
-        db.query_row("SELECT id FROM sroster_character WHERE id=?1 AND owner_id=?2",params![id,u.id],|_|Ok(()))?;
-        let mut stm=db.prepare("SELECT id,label,sections,unixepoch(revoked_at) FROM sroster_publiclink WHERE character_id=?1 ORDER BY id")?;
-        let rows=stm.query_map([id],|r|{
-            let sections:String=r.get(2)?;
-            Ok(json!({"id":r.get::<_,i64>(0)?,"label":r.get::<_,String>(1)?,
-                "sections":serde_json::from_str::<Vec<String>>(&sections).unwrap_or_default(),"revoked_at":r.get::<_,Option<i64>>(3)?}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"available_sections":SECTIONS,"links":rows}))
-    }).await?))
+    let owner = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        link_snapshot(&tx, owner, id).map(Json)
+    }).await
 }
 #[derive(Deserialize)]
 pub struct LinkRequest {
@@ -71,6 +87,7 @@ pub async fn issue_link(
         if inserted==0{return Err(missing())}
         Ok(db.last_insert_rowid())
     }).await?;
+    let _ = app.view_changes.send(Change::PublicProfileLink(link, id));
     Ok((
         StatusCode::CREATED,
         Json(json!({"id":link,"url":format!("{}/shared/#{token}",app.origin)})),
@@ -82,12 +99,17 @@ pub async fn revoke_link(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let u = auth::writer(&app, &headers).await?;
-    app.db(move|db|{
-        if db.execute("UPDATE sroster_publiclink SET revoked_at=coalesce(revoked_at,CURRENT_TIMESTAMP) WHERE id=?1
-            AND character_id IN (SELECT id FROM sroster_character WHERE owner_id=?2)",params![id,u.id])?==0{return Err(missing())}
-        Ok(())
+    let character = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let character: i64 = tx.query_row(
+            "UPDATE sroster_publiclink SET revoked_at=coalesce(revoked_at,CURRENT_TIMESTAMP) WHERE id=?1
+             AND character_id IN (SELECT id FROM sroster_character WHERE owner_id=?2) RETURNING character_id",
+            params![id, u.id], |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok(character)
     }).await?;
-    let _ = app.view_changes.send(crate::live::Change::PublicProfileLink(id));
+    let _ = app.view_changes.send(Change::PublicProfileLink(id, character));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -107,14 +129,14 @@ pub async fn set_link_section(
     if !SECTIONS.contains(&section.as_str()) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown public section."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let raw: String = tx.query_row(
-            "SELECT l.sections FROM sroster_publiclink l
+        let (raw, character): (String, i64) = tx.query_row(
+            "SELECT l.sections,l.character_id FROM sroster_publiclink l
              JOIN sroster_character c ON c.id=l.character_id
              WHERE l.id=?1 AND c.owner_id=?2 AND l.revoked_at IS NULL",
             params![id, owner.id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let mut selected: BTreeSet<String> = serde_json::from_str(&raw).map_err(|_| missing())?;
         if setting.included {
@@ -127,10 +149,10 @@ pub async fn set_link_section(
             params![id, json!(selected).to_string()],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(character)
     })
     .await?;
-    let _ = app.view_changes.send(crate::live::Change::PublicProfileLink(id));
+    let _ = app.view_changes.send(Change::PublicProfileLink(id, character));
     Ok(StatusCode::NO_CONTENT)
 }
 

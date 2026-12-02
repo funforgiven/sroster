@@ -378,7 +378,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "sharing": return <>
         {unlocked && <GrantForm scope="character" targets={[character]} csrf={csrf} fromRoster />}
         <fieldset className="character-link-controls" disabled={!unlocked}>
-          <CharacterLinks id={id} csrf={csrf} />
+          <CharacterLinks key={id} id={id} csrf={csrf} />
         </fieldset>
       </>;
       case "stall": return <CharacterStall key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} canPublish={owner && unlocked} />;

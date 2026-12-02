@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ComponentProps, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
 const ReceivedGrants = lazy(() => import("./received-grants"));
 const PictureLinks = lazy(() =>
@@ -446,15 +446,21 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
   const session = useSession();
   const client = useQueryClient();
   const canWrite = !!csrf && !session.data?.user?.locked;
-  const key = ["links", id];
+  const scope = session.data?.cache_scope;
+  const key = ["links", id, scope ?? ""];
   const path = `/api/characters/${encodeURIComponent(id)}/links`;
+  const live = useLiveView({ topic: "public_links", character: Number(id) }, key, !!scope);
   const list = useQuery({
     meta: { characterAccess: true },
     queryKey: key,
-    queryFn: () =>
-      api<{ links: PublicLink[]; available_sections: string[] }>(path),
+    enabled: !!scope,
+    queryFn: ({ signal }) =>
+      api<{ links: PublicLink[]; available_sections: string[] }>(path, { signal }),
+    refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
-  const available = list.data?.available_sections.filter(isPublicSection) ?? [];
+  const data = list.error ? undefined : list.data;
+  const available = data?.available_sections.filter(isPublicSection) ?? [];
   const issue = useMutation({
     gcTime: 0,
     mutationFn: (body: { label: string; sections: PublicSection[] }) =>
@@ -472,9 +478,13 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
       { onSuccess: () => form.reset() },
     );
   }
-  const issued = canWrite && issue.data
-    && !list.data?.links.some((link) => link.id === issue.data?.id && link.revoked_at !== null)
-    ? issue.data : null;
+  const { data: issued, reset: hideIssued } = issue;
+  const issuedLink = data?.links.find((link) => link.id === issued?.id);
+  const revoked = issuedLink?.revoked_at != null;
+  const accessLost = list.error instanceof ApiError && list.error.status === 404;
+  useEffect(() => {
+    if (issued && (revoked || accessLost)) hideIssued();
+  }, [accessLost, hideIssued, issued, revoked]);
   return (
     <section className="panel" lang={locale}>
       <h2>{t("title")}</h2>
@@ -482,14 +492,14 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
         <PictureLinks character={id} csrf={csrf} />
       </Suspense>
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
-      {list.data?.links.map((l) => (
+      {data?.links.map((l) => (
         <div key={l.id} className="row">
           <p>
             <strong>{l.label}</strong>{" · "}
             {new Intl.ListFormat(locale).format([t("profile"), ...l.sections.filter(isPublicSection).map((section) => sectionLabel(section))])}
             {l.revoked_at !== null && ` · ${t("revoked")}`}
           </p>
-          {!l.revoked_at && (
+          {l.revoked_at === null && (
             <>
               <LinkSections
                 link={l}
@@ -524,7 +534,8 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
         </Button>
       </form>
       {issue.error && <p role="alert"><RequestErrorText error={issue.error} /></p>}
-      {issued && <IssuedCharacterLink key={issued.id} url={issued.url} hide={issue.reset} />}
+      {issued && canWrite && issuedLink?.revoked_at === null
+        && <IssuedCharacterLink key={issued.id} url={issued.url} hide={hideIssued} />}
     </section>
   );
 }

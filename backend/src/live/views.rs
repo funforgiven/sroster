@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "picture_links",
+    "layout_settings", "item_card", "route_library", "picture_links", "public_links",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -44,6 +44,7 @@ pub(super) enum View {
     NoteCharacters {},
     RouteLibrary { character: i64 },
     PictureLinks { character: i64 },
+    PublicLinks { character: i64 },
     Character {
         character: i64,
     },
@@ -210,7 +211,7 @@ pub(crate) enum Change {
     OverlayEvent(i64),
     OverlayMeasurements(i64),
     OverlaySettings(i64),
-    PublicProfileLink(i64),
+    PublicProfileLink(i64, i64),
     SharingNames,
     LayoutSettings(i64, Surface),
     LayoutPublication(Uuid),
@@ -268,6 +269,7 @@ impl View {
             | Self::PickRuleCatalog { character }
             | Self::RouteLibrary { character }
             | Self::PictureLinks { character }
+            | Self::PublicLinks { character }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -288,6 +290,7 @@ impl View {
             (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
             (Self::RouteLibrary { .. }, Change::RouteLibrary(author)) => author == viewer,
             (Self::PictureLinks { character }, Change::PictureLinks(id)) => *character == id,
+            (Self::PublicLinks { character }, Change::PublicProfileLink(_, id)) => *character == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
@@ -468,6 +471,7 @@ impl View {
             Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
             Self::RouteLibrary { character } => map::scripts::snapshot(db, viewer, character),
             Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),
+            Self::PublicLinks { character } => sharing::link_snapshot(db, viewer, character),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),

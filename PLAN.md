@@ -3438,6 +3438,12 @@ Discord, Web Push and Telegram check the event, queue-entry and dispatch times. 
 
 Written regressions cover a delayed job crossing the quiet window, both occurrences of a daylight-saving repeat, a settings edit before dispatch, gameplay events and note reminders in all three queues, an exception, a test and a separate recipient. During final verification, use the test destinations to delay and release a provider queue after a quiet period and confirm the visible receipt states.
 
+#### Live owner management of public character links — 2026-12-02
+
+The public link manager now follows issues, section edits and revocations from another owner session. It uses the same owner-only metadata over HTTP and WebSocket. The page shows a copyable issuance address after the owner list confirms the link is active and clears it on observed revocation or loss of access. The anonymous guest stream still resolves each individual token and its selected sections. [Sharing API](docs/api.md#sharing)
+
+The written regression compares HTTP with an owner subscription in a separate browser session. It checks gameplay-friend denial, section edits, revocation, character deletion and the continued validity of a separate guest link. During final verification, open two owner sessions and two guest links. Compare immediate removal of Copy and Open with the revoked guest view, and repeat with the dashboard socket unavailable.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

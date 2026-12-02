@@ -281,18 +281,64 @@ async fn independent_grants_combine_capabilities_and_recheck_every_field_at_clai
 
 #[tokio::test]
 async fn issued_public_character_links_project_independent_sections_and_hide_saved_addresses() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    async fn links_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        while let Some(message) = socket.next().await {
+            let Message::Text(text) = message.unwrap() else { continue };
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["view"]["topic"] == "public_links" {
+                assert_eq!(frame["view"]["character"], 1);
+                return frame["data"].clone();
+            }
+        }
+        panic!("Public link list subscription closed");
+    }
+
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();
-    let owner_hash = auth::digest(&owner);
+    let watcher = auth::random();
+    let owner_hashes = [auth::digest(&owner), auth::digest(&watcher)];
     app.db(move |db| {
-        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600),
+            (?2,1,'watcher-csrf',unixepoch()+600)", owner_hashes)?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-100 seconds'),latest=?1 WHERE id=1",
             [json!({"level":114,"role":"Blade","zone":"Donwhang","x":0,"y":1234.25,
                 "weapon":"Dragon Blade","xp_rate":0,"mobs":[],
                 "game_session":"private-native-frame","gold":500}).to_string()])?;
         Ok(())
     }).await.unwrap();
-    let service = router(app);
+    let service = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket_service = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, socket_service).await.unwrap() });
+    let subscribe = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
+        let views = json!({"type":"subscribe","views":[{"topic":"public_links","character":1}]});
+        socket.send(Message::Text(views.to_string().into())).await.unwrap();
+        socket
+    };
+    let next = async |socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>| {
+        tokio::time::timeout(Duration::from_secs(3), links_frame(socket)).await.unwrap()
+    };
+    let mut owner_view = subscribe(&watcher).await;
+    let mut friend_view = subscribe(&friend).await;
+    assert_eq!(next(&mut owner_view).await["links"], json!([]));
+    assert_eq!(next(&mut friend_view).await, Value::Null);
     let request = async |method: &str, path: &str, session: &str, token: &str, body: Value| {
         let reply = service.clone().oneshot(Request::builder()
             .method(method).uri(path)
@@ -312,10 +358,12 @@ async fn issued_public_character_links_project_independent_sections_and_hide_sav
     assert_eq!(request("POST", links, &friend, "", base.clone()).await.0, 404);
     let (status, basic) = request("POST", links, &owner, "", base).await;
     assert_eq!(status, 201);
+    assert_eq!(next(&mut owner_view).await["links"][0]["id"], basic["id"]);
     let (status, map) = request("POST", links, &owner, "", json!({
         "label":"Map guest", "sections":["location","activity"]
     })).await;
     assert_eq!(status, 201);
+    let listed = next(&mut owner_view).await;
     let address = |link: &Value| link["url"].as_str().unwrap().to_owned();
     let basic_address = address(&basic);
     let map_address = address(&map);
@@ -325,8 +373,10 @@ async fn issued_public_character_links_project_independent_sections_and_hide_sav
     assert_ne!(basic_token, map_token);
     assert_eq!(request("GET", profile, &owner, "", Value::Null).await.0, 404);
 
-    let (status, saved) = request("GET", links, &owner, "", Value::Null).await;
+    let (status, saved) = request("GET", links, &watcher, "", Value::Null).await;
     assert_eq!(status, 200);
+    assert_eq!(listed, saved);
+    assert_eq!(request("GET", links, &friend, "", Value::Null).await.0, 404);
     let entries = saved["links"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
     for entry in entries {
@@ -342,10 +392,25 @@ async fn issued_public_character_links_project_independent_sections_and_hide_sav
     assert_eq!(request("GET", profile, "", &map_token, Value::Null).await.1, json!({"character":&character,
         "sections":{"location":{"zone":"Donwhang","x":0,"y":1234.25},
             "activity":{"online":false,"xp_rate":0,"mobs":[]}}}));
-    let revoke = format!("/api/links/{}/revoke", map["id"].as_i64().unwrap());
+    let map_id = map["id"].as_i64().unwrap();
+    let location = format!("/api/links/{map_id}/sections/location");
+    assert_eq!(request("PUT", &location, &owner, "", json!({"included":false})).await.0, 204);
+    assert_eq!(next(&mut owner_view).await["links"][1]["sections"], json!(["activity"]));
+    let revoke = format!("/api/links/{map_id}/revoke");
     assert_eq!(request("POST", &revoke, &owner, "", json!({})).await.0, 204);
+    let revoked = next(&mut owner_view).await;
+    assert!(revoked["links"][1]["revoked_at"].is_i64());
+    assert_eq!(revoked["links"][1]["id"], map_id);
     assert_eq!(request("GET", profile, "", &map_token, Value::Null).await.0, 404);
     assert_eq!(request("GET", profile, "", &basic_token, Value::Null).await.0, 200);
+    assert!(tokio::time::timeout(Duration::from_millis(250), links_frame(&mut friend_view)).await.is_err());
+
+    assert_eq!(request("POST", "/api/account/characters/delete", &owner, "", json!({
+        "mode":"delete","characters":[1],"confirmation":"DELETE"
+    })).await.0, 204);
+    assert_eq!(next(&mut owner_view).await, Value::Null);
+    assert_eq!(request("GET", profile, "", &basic_token, Value::Null).await.0, 404);
+    server.abort();
 }
 
 #[tokio::test]
