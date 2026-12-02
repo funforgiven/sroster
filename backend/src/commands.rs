@@ -24,11 +24,15 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub(crate) const TRADE_LOOP_EDIT_LIMIT: u32 = 128;
-pub(crate) const RECEIPT_STATUS: &str =
-    "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
-          WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";
+pub(crate) const AWAITING_DISPATCH: &str = "(g.status='queued' OR (g.status='dispatched' AND EXISTS (
+    SELECT 1 FROM command_dispatch d WHERE d.command=g.id AND d.authorized=0)))";
 pub(crate) const SHARED_PICK_RECEIPT: &str =
     "(g.action='edit_pick_rules' AND json_extract(g.parameters,'$.scope') IS 'locale_shared')";
+
+pub(crate) fn receipt_status_sql() -> String {
+    format!("CASE WHEN g.expires<=unixepoch() AND {AWAITING_DISPATCH} THEN 'expired'
+                  WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END")
+}
 
 pub(crate) fn notify_changed(app: &App, targets: impl IntoIterator<Item = i64>) {
     for target in targets {
@@ -94,11 +98,10 @@ fn command_access(action: &str, parameters: &Value) -> String {
 
 pub(crate) fn cancel_without_grant(db: &Connection, owner: i64, actor: i64) -> Result<Vec<(String, i64)>> {
     let mut query = db.prepare(
-        "SELECT g.id,g.target,g.action,g.parameters
+        &format!("SELECT g.id,g.target,g.action,g.parameters
          FROM sroster_character c JOIN gameplay_commands g ON g.target=c.id
          WHERE c.owner_id=?1 AND g.actor=?2 AND g.expires>unixepoch()
-           AND (g.status='queued' OR (g.status='dispatched' AND EXISTS(
-                SELECT 1 FROM command_dispatch d WHERE d.command=g.id AND d.authorized=0)))",
+           AND {AWAITING_DISPATCH}"),
     )?;
     let pending = query.query_map(params![owner, actor], |row| Ok((
         row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?,
@@ -182,7 +185,8 @@ pub async fn list(
 
 pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, receipt: Option<uuid::Uuid>) -> Result<Value> {
         let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
+        let status = receipt_status_sql();
+        let mut q=tx.prepare(&format!("SELECT id,action,{status},
             created,completed,json_remove(parameters,'$.password_proof'),arrival_observed FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
               (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
               AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4))

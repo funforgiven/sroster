@@ -134,6 +134,127 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
 }
 
 #[tokio::test]
+async fn schedule_changes_withdraw_unpermitted_dispatches() {
+    let (_temp, app, _) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_digest = auth::digest(&owner);
+    let installation_digest = auth::digest(&credential);
+    let login = "0123456789abcdef0123456789abcdef";
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute_batch(r#"
+            UPDATE sroster_character SET latest=json_set(latest,'$.bot_controls',json('true')) WHERE id=1;
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES (2,'Runner','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{"bot_controls":true}','[]'),
+                   (3,'Scout','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{"bot_controls":true}','[]'),
+                   (4,'Archer','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{"bot_controls":true}','[]');
+        "#)?;
+        for character in 1..=4 {
+            crate::social::bind_report(db, character, 1, None, None, Some(login))?;
+        }
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let browser = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let publisher = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let claim = async |name: &str| {
+        let response = publisher("/v1/commands/next", json!({"server":"Legion","name":name,
+            "game_session":login,"authorize_dispatch":true})).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let authorize = async |id: &str, name: &str| {
+        publisher(&format!("/v1/commands/{id}/authorize"),
+            json!({"server":"Legion","name":name,"game_session":login})).await.status()
+    };
+    let receipts = async |path: &str| {
+        let response = browser("GET", path, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let expire = async |id: &str| {
+        let id = id.to_string();
+        app.db(move |db| {
+            db.execute("UPDATE gameplay_commands SET expires=unixepoch() WHERE id=?1", [id])?;
+            Ok(())
+        }).await.unwrap();
+    };
+    let draft = json!({"revision":0,"scope":"all_owned","character":null,"action":"stop_bot",
+        "days":[1,2,3,4,5,6,7],"time":"01:30","timezone":"UTC","enabled":true});
+
+    for method in ["PATCH", "PUT", "DELETE"] {
+        let schedule = Uuid::new_v4();
+        let path = format!("/api/schedules/{schedule}");
+        let run_path = format!("{path}/receipts");
+        assert_eq!(browser("PUT", &path, draft.clone()).await.status(), StatusCode::OK);
+        app.db(move |db| {
+            let now = chrono::Utc::now().timestamp();
+            db.execute("UPDATE schedules SET next_at=?1 WHERE id=?2", params![now, schedule.to_string()])?;
+            tick(db, now)?;
+            Ok(())
+        }).await.unwrap();
+        let run = receipts(&run_path).await;
+        let commands = run["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 4);
+        let command = |name: &str| {
+            commands.iter().find(|row| row["name"] == name).unwrap()["id"].as_str().unwrap()
+        };
+        let (blade, runner, scout, archer) = (command("Blade"), command("Runner"), command("Scout"), command("Archer"));
+        assert_eq!(claim("Blade").await["command"]["id"], blade);
+        assert_eq!(claim("Runner").await["command"]["id"], runner);
+        assert_eq!(authorize(runner, "Runner").await, StatusCode::NO_CONTENT);
+        assert_eq!(claim("Archer").await["command"]["id"], archer);
+        expire(archer).await;
+
+        let response = match method {
+            "PATCH" => browser("PATCH", &path, json!({"revision":1,"enabled":false})).await,
+            "PUT" => {
+                let mut edit = draft.clone();
+                edit["revision"] = json!(1);
+                edit["time"] = json!("02:30");
+                browser("PUT", &path, edit).await
+            }
+            _ => browser("DELETE", &format!("{path}?revision=1"), Value::Null).await,
+        };
+        assert_eq!(response.status(), if method == "DELETE" { StatusCode::NO_CONTENT } else { StatusCode::OK });
+        let batch_path = format!("/api/commands/receipts?ids={blade},{runner},{scout},{archer}");
+        let statuses = receipts(&batch_path).await;
+        assert_eq!(statuses["commands"][0]["status"], "cancelled");
+        assert_eq!(statuses["commands"][1]["status"], "dispatched");
+        assert_eq!(statuses["commands"][2]["status"], "cancelled");
+        assert_eq!(statuses["commands"][3]["status"], "expired");
+        if method != "DELETE" {
+            let run = receipts(&run_path).await;
+            assert_eq!(run["commands"][0]["status"], "expired"); // Archer sorts first.
+            assert_eq!(run["commands"][1]["status"], "cancelled");
+        }
+        assert!(claim("Scout").await["command"].is_null());
+        assert_eq!(authorize(blade, "Blade").await, StatusCode::NOT_FOUND);
+
+        expire(runner).await;
+        let individual = format!("/api/characters/2/commands?id={runner}");
+        assert_eq!(receipts(&individual).await["commands"][0]["status"], "unconfirmed");
+        let ack = publisher(&format!("/v1/commands/{runner}/ack"),
+            json!({"server":"Legion","name":"Runner","success":true})).await;
+        assert_eq!(ack.status(), StatusCode::NO_CONTENT);
+        assert_eq!(receipts(&individual).await["commands"][0]["status"], "done");
+    }
+}
+
+#[tokio::test]
 async fn open_schedule_views_follow_runs_and_current_author_access() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;

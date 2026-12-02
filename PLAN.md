@@ -3692,6 +3692,12 @@ Schema v138 binds new single and batch browser commands to their originating unl
 
 Written cases cover a claimed command and queued batch at lock, an independent browser, explicit logout, natural expiry, a native result that already obtained authorization and a due schedule with no active browser. The migration case preserves existing receipts and schedule associations. During final verification, use the Blade and dedicated identities to repeat with two open browsers, Account → Sign out other browsers, a matching password review and a live command receipt. Restore the Blade’s original state after any native action.
 
+#### Withdraw pending scheduled actions — 2026-12-02
+
+Pausing, saving or deleting a schedule withdraws its unexpired queued commands and claims that are awaiting native authorization. Schedule changes and authorization use serialized database writes. Claims already authorized and older publisher dispatches can still acknowledge. The shared receipt projection classifies commands awaiting authorization at the deadline as expired in the schedule, individual and batch receipts, Console and owner export. [Schedules API](docs/api.md#recurring-gameplay-schedules)
+
+Written API cases cover all three schedule changes with a queued action, a claim awaiting authorization, an authorized claim and a claim that expired before authorization. They check the old claim is rejected, the queued action cannot be claimed, the expired claim stays expired and the authorized action keeps its receipt and can acknowledge. During final verification, repeat on the Blade with a reversible action and compare the open schedule result and individual command receipt. Restore the Blade’s original state afterward.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

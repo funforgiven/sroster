@@ -1,4 +1,4 @@
-use super::{RECEIPT_STATUS, actions, enqueue, notify_changed};
+use super::{actions, enqueue, notify_changed, receipt_status_sql};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -110,7 +110,8 @@ pub async fn receipts(
     }
     let receipts=app.db(move |db| {
         let tx=db.transaction()?;
-        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{RECEIPT_STATUS},g.arrival_observed
+        let status = receipt_status_sql();
+        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{status},g.arrival_observed
             FROM gameplay_commands g JOIN sroster_character c ON c.id=g.target
             WHERE {} AND g.id=?2 AND (c.owner_id=?1 OR EXISTS(
               SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))

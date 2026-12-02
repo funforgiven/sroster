@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    commands::{RECEIPT_STATUS, SHARED_PICK_RECEIPT},
+    commands::{SHARED_PICK_RECEIPT, receipt_status_sql},
     db::{ApiError, App, Result},
     items::DROP_EVENT_KIND,
     live::{Change, send},
@@ -152,6 +152,7 @@ impl FilterQuery {
 
 async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
     let FilterQuery { character, events, commands, log_categories, cursor: (at, sequence) } = filter;
+    let receipt_status = receipt_status_sql();
     // Keep existing event and command cursor IDs. Native log IDs occupy the negative range.
     let sql=format!("WITH visible AS (
         SELECT c.id,c.name,c.server,c.account_id,c.installation_id,c.owner_id,c.owner_id=?1 AS owned FROM sroster_character c
@@ -166,7 +167,7 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending','party_loot')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL,g.arrival_observed
+        {receipt_status},NULL,NULL,NULL,NULL,NULL,NULL,NULL,g.arrival_observed
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))

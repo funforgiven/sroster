@@ -809,7 +809,7 @@ test("Console copy covers the command and receipt IDs used by the server", () =>
   assert.deepEqual(Object.keys(commandActionCopy).sort(), ids(actions).sort());
 
   const commands = readFileSync(new URL("../../backend/src/commands.rs", import.meta.url), "utf8");
-  const statusCase = commands.split("pub(crate) const RECEIPT_STATUS")[1]?.split(";")[0];
+  const statusCase = commands.split("pub(crate) fn receipt_status_sql()")[1]?.split("\n}")[0];
   assert.ok(statusCase);
   const calculatedStatuses = [...statusCase.matchAll(/THEN '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(commandStatusCopy).sort(),

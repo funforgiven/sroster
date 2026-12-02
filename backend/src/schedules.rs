@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    commands::{RECEIPT_STATUS, notify_changed},
+    commands::{AWAITING_DISPATCH, notify_changed, receipt_status_sql},
     db::{ApiError, App, Result},
     live::Change,
     roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
@@ -150,8 +150,10 @@ pub(crate) fn list_snapshot(db: &Connection, actor: i64) -> Result<Value> {
 }
 
 fn cancel_pending(db: &Connection, id: &str) -> Result<BTreeSet<i64>> {
-    let mut update = db.prepare("UPDATE gameplay_commands SET status='cancelled', completed=unixepoch()
-        WHERE status='queued' AND id IN (SELECT command FROM schedule_commands WHERE schedule=?1) RETURNING target")?;
+    let mut update = db.prepare(&format!("UPDATE gameplay_commands AS g SET status='cancelled',completed=unixepoch()
+        WHERE g.expires>unixepoch() AND {AWAITING_DISPATCH}
+          AND g.id IN (SELECT command FROM schedule_commands WHERE schedule=?1)
+        RETURNING target"))?;
     Ok(update.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -178,8 +180,9 @@ pub(crate) fn receipt_snapshot(db: &Connection, actor: i64, id: Uuid) -> Result<
     let Some(at) = last else {
         return Ok(json!({"at": null, "commands": []}));
     };
+    let status = receipt_status_sql();
     let mut query = db.prepare(&format!(
-        "SELECT g.id,c.id,c.name,c.server,g.action,{RECEIPT_STATUS},g.completed
+        "SELECT g.id,c.id,c.name,c.server,g.action,{status},g.completed
          FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
          JOIN sroster_character c ON c.id=g.target
          JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
