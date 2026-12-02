@@ -1,4 +1,4 @@
-"""Unit tests for Silkroad Online 3D binary asset decoders and region bundles."""
+"""Unit tests for Silkroad Online 3D binary asset decoders, catalogs, model kits and region bundles."""
 
 import base64
 import io
@@ -27,6 +27,7 @@ from silkroad_3d import (
     MAP_T_SIGNATURE,
     MAP_VERTEX,
     MAP_WATER,
+    build_model_kit,
     build_outdoor_region_bundle,
     decode_ban,
     decode_bms_render,
@@ -39,6 +40,7 @@ from silkroad_3d import (
     decode_map_t,
     decode_tile2d_ifo,
 )
+from world3d_catalog import MediaCatalog, resolve_catalog_key
 from world3d_terrain import bake_surface
 from test_route_dungeon import definition
 from test_route_objects import mesh_bytes, reference
@@ -63,7 +65,7 @@ def _ddj(color):
 def _make_map_m() -> bytes:
     buf = bytearray(MAP_M_SIGNATURE)
     for b in range(MAP_BLOCK_COUNT):
-        block = bytearray(b"BLK000")
+        block = bytearray(struct.pack("<IH", 0, 7))
         for v in range(17 * 17):
             packed_tile = (b % 4) | (16 << 10 if b == 0 and v == 1 else 0)
             block.extend(MAP_VERTEX.pack(float(b + (v % 17)), packed_tile, 200))
@@ -86,36 +88,86 @@ def _make_map_o2() -> bytes:
     return bytes(buf)
 
 
-def _make_bsr(*meshes) -> bytes:
+def _make_bsr(*meshes, skeleton=None, attach_bone=None, anims=()) -> bytes:
     mtrl_off = 96
     mtrl_blk = struct.pack("<II", 1, 0) + _pack_text("prim/mtrl/gate.bmt")
     mesh_off = mtrl_off + len(mtrl_blk)
     mesh_blk = struct.pack("<I", len(meshes)) + b"".join(_pack_text(mesh) + bytes(4) for mesh in meshes)
-    header = BSR_SIGNATURE + struct.pack("<8II", mtrl_off, mesh_off, *([0] * 6), 1)
-    return header.ljust(mtrl_off, b"\x00") + mtrl_blk + mesh_blk
+    cursor = mesh_off + len(mesh_blk)
+    skel_off = 0
+    skel_blk = b""
+    if skeleton:
+        skel_off = cursor
+        skel_blk = struct.pack("<I", 1) + _pack_text(skeleton)
+        if attach_bone:
+            skel_blk += _pack_text(attach_bone)
+        cursor += len(skel_blk)
+    anim_off = 0
+    anim_blk = b""
+    if anims:
+        anim_off = cursor
+        anim_blk = struct.pack("<III", 0x1000, 0, len(anims)) + b"".join(_pack_text(a) for a in anims)
+        cursor += len(anim_blk)
+    header = BSR_SIGNATURE + struct.pack("<8II", mtrl_off, mesh_off, skel_off, anim_off, 0, 0, 0, 0, 1)
+    return header.ljust(mtrl_off, b"\x00") + mtrl_blk + mesh_blk + skel_blk + anim_blk
 
 
-def _make_bmt(texture="gate.ddj", absolute=False) -> bytes:
+def _make_bmt(texture="gate.ddj", absolute=False, flags=0x341) -> bytes:
     return (
         BMT_SIGNATURE + struct.pack("<I", 1) + _pack_text("GateMat")
-        + struct.pack("<16ffI", 0.25, 0.5, 0.75, 0, *([1.0] * 12), 32.0, 0)
-        + _pack_text(texture) + struct.pack("<fBBB", 1, 0, 0, int(absolute))
+        + struct.pack("<16ffI", 0.25, 0.5, 0.75, 1.0, *([1.0] * 8), 0.0, 0.0, 0.0, 1.0, 32.0, flags)
+        + _pack_text(texture) + struct.pack("<fBBB", 1.0, 0x20, 0x08, int(absolute))
     )
 
 
-def _make_static_mesh() -> bytes:
-    header_end = 12 + 48
+def _make_static_mesh(*, lightmap: str | None = None, skinned: bool = False) -> bytes:
     names = _pack_text("GateMesh") + _pack_text("GateMat") + bytes(4)
     vert_off = 72 + len(names)
-    vertices = struct.pack("<I", 3)
-    for point in ((0, 0, 0), (20, 0, 0), (0, 10, 5)):
-        vertices += struct.pack("<8f", *point, 0, 0, 1, 0.25, 0.75) + bytes(12)
+    vert_flags = 0x400 if lightmap else 0
+    vertices = bytearray(struct.pack("<I", 3))
+    for i, point in enumerate(((0, 0, 0), (20, 0, 0), (0, 10, 5))):
+        vertices.extend(struct.pack("<8f", *point, 0, 0, 1, 0.25, 0.75))
+        if lightmap:
+            vertices.extend(struct.pack("<2f", i * 0.25, 0.5))
+        vertices.extend(bytes(12))
+    if lightmap:
+        vertices.extend(_pack_text(lightmap))
     groups_off = vert_off + len(vertices)
-    faces_off = groups_off + 4
+    if skinned:
+        skin_blk = struct.pack("<I", 2) + _pack_text("Bip01") + _pack_text("Bip01 Spine")
+        skin_blk += b"".join(struct.pack("<BHBH", 0, 50000, 1, 15535) for _ in range(3))
+    else:
+        skin_blk = bytes(4)
+    faces_off = groups_off + len(skin_blk)
     offsets = [vert_off, groups_off, faces_off, *([0] * 9)]
+    hdr_tail = struct.pack("<3I", 1, vert_flags, 0)
     return (
-        BMS_SIGNATURE + struct.pack("<12I", *offsets) + bytes(72 - header_end)
-        + names + vertices + bytes(4) + struct.pack("<IHHH", 1, 0, 1, 2)
+        BMS_SIGNATURE + struct.pack("<12I", *offsets) + hdr_tail
+        + names + bytes(vertices) + skin_blk + struct.pack("<IHHH", 1, 0, 1, 2)
+    )
+
+
+def _make_bsk() -> bytes:
+    ident = struct.pack("<4f3f", 0, 0, 0, 1, 0, 10, 0)
+    b0 = struct.pack("<B", 0) + _pack_text("Bip01") + _pack_text("") + ident * 3 + struct.pack("<I", 1) + _pack_text("ai_end")
+    tip = struct.pack("<4f3f", 0, 0, 0, 1, 0, 22, 0)
+    b1 = struct.pack("<B", 0) + _pack_text("ai_end") + _pack_text("Bip01") + tip * 3 + struct.pack("<I", 0)
+    return BSK_SIGNATURE + struct.pack("<I", 2) + b0 + b1 + bytes(8)
+
+
+def _make_ban() -> bytes:
+    k0 = struct.pack("<4f3f", 0, 0, 0, 1, 0, 10, 0)
+    k1 = struct.pack("<4f3f", 0, 0.3827, 0, 0.9239, 0, 10.5, 0)
+    return (
+        BAN_SIGNATURE
+        + struct.pack("<II", 0, 0)
+        + _pack_text("stand")
+        + struct.pack("<IIII", 1000, 30, 1, 2)
+        + struct.pack("<II", 0, 1000)
+        + struct.pack("<I", 1)
+        + _pack_text("Bip01")
+        + struct.pack("<I", 2)
+        + k0 + k1
     )
 
 
@@ -129,6 +181,7 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         self.assertEqual(decoded_m["water"][0]["height"], 12.5)
         self.assertEqual(decoded_m["textures"][1], 0)
         self.assertEqual(decoded_m["texture_scales"][1], 16)
+        self.assertEqual(decoded_m["env_id"], 7)
 
         placements = decode_map_o2(_make_map_o2())
         self.assertEqual(len(placements), 2)
@@ -190,50 +243,98 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         with Image.open(io.BytesIO(base64.b64decode(lit["jpeg"]))) as image:
             self.assertLess(image.getpixel((0, 8))[0], left[0] - 60)
 
-    def test_decode_bms_render_mesh(self):
-        header_end = 12 + 48
-        names = _pack_text("GateMesh") + _pack_text("GateMat")
-        vert_off = 72 + len(names)
-        verts = struct.pack("<I", 3)
-        for p in ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)):
-            verts += struct.pack("<8f", p[0], p[1], p[2], 0.0, 0.0, 1.0, 0.0, 0.0) + b"\x00" * 12
-        face_off = vert_off + len(verts)
-        faces = struct.pack("<IHHH", 1, 0, 1, 2)
-        offsets = [vert_off, 0, face_off, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        raw = BMS_SIGNATURE + struct.pack("<12I", *offsets) + b"\x00" * (72 - header_end) + names + verts + faces
-        mesh = decode_bms_render(raw)
-        self.assertEqual(mesh["name"], "GateMesh")
-        self.assertEqual(mesh["material"], "GateMat")
-        self.assertEqual(len(mesh["positions"]), 9)
-        self.assertEqual(mesh["indices"], [0, 1, 2])
+    def test_decode_bms_skinned_and_lightmapped_meshes(self):
+        skinned = decode_bms_render(_make_static_mesh(skinned=True))
+        self.assertEqual(skinned["name"], "GateMesh")
+        self.assertEqual(skinned["material"], "GateMat")
+        self.assertEqual(skinned["vertex_count"], 3)
+        self.assertEqual(skinned["bones"], ["Bip01", "Bip01 Spine"])
+        skin_recs = list(struct.iter_unpack("<BHBH", base64.b64decode(skinned["skin"])))
+        self.assertEqual(skin_recs[0], (0, 50000, 1, 15535))
 
-    def test_decode_bsr_bmt_bsk_ban_efp(self):
-        bsr = decode_bsr_render(_make_bsr("prim/mesh/gate.bms", "prim/mesh/arch.bms"))
+        lit = decode_bms_render(_make_static_mesh(lightmap="prim\\lightmap\\room_lm.ddj"))
+        self.assertEqual(lit["lightmap"], "prim/lightmap/room_lm.ddj")
+        self.assertEqual(len(base64.b64decode(lit["uv2"])), 3 * 8)
+
+    def test_decode_bsr_bmt_bsk_ban_efp_and_model_kit(self):
+        bsr_raw = _make_bsr(
+            "prim/mesh/gate.bms",
+            skeleton="prim/skel/gate.bsk",
+            attach_bone="Bip01 R HandMid",
+            anims=("prim/ani/stand.ban",),
+        )
+        bsr = decode_bsr_render(bsr_raw)
         self.assertEqual(bsr["materials"], ["prim/mtrl/gate.bmt"])
-        self.assertEqual(bsr["meshes"], ["prim/mesh/gate.bms", "prim/mesh/arch.bms"])
+        self.assertEqual(bsr["meshes"], ["prim/mesh/gate.bms"])
+        self.assertEqual(bsr["attach_bone"], "Bip01 R HandMid")
+        self.assertEqual(bsr["animations"], ["prim/ani/stand.ban"])
 
-        bmt = decode_bmt(_make_bmt("prim/mtrl/gate.ddj", absolute=True))
+        bmt = decode_bmt(_make_bmt("prim/mtrl/gate.ddj", absolute=True, flags=0x341))
         self.assertEqual(bmt["materials"][0]["texture"], "prim/mtrl/gate.ddj")
         self.assertTrue(bmt["materials"][0]["texture_absolute"])
+        self.assertTrue(bmt["materials"][0]["double_sided"])
+        self.assertTrue(bmt["materials"][0]["alpha_blend"])
 
-        raw_bsk = BSK_SIGNATURE + struct.pack("<IB", 1, 0) + _pack_text("Bip01") + _pack_text("") + struct.pack("<7f", 0, 0, 0, 1, 0, 10, 0)
-        bsk = decode_bsk(raw_bsk)
-        self.assertEqual(bsk["bones"][0]["name"], "Bip01")
+        bsk = decode_bsk(_make_bsk())
+        self.assertEqual([b["name"] for b in bsk["bones"]], ["Bip01", "ai_end"])
+        self.assertEqual(bsk["bones"][1]["parent"], "Bip01")
 
-        raw_ban = (
-            BAN_SIGNATURE
-            + _pack_text("stand")
-            + struct.pack("<III", 1000, 30, 1)
-            + _pack_text("Bip01")
-            + struct.pack("<II7f", 1, 0, 0, 0, 0, 1, 0, 10, 0)
-        )
-        ban = decode_ban(raw_ban)
+        ban = decode_ban(_make_ban())
         self.assertEqual(ban["duration_ms"], 1000)
-        self.assertEqual(len(ban["tracks"][0]["keys"]), 1)
+        self.assertEqual(ban["times"], [0, 1000])
+        self.assertEqual(ban["tracks"][0]["count"], 2)
+        self.assertEqual(len(base64.b64decode(ban["tracks"][0]["keys"])), 2 * 28)
 
-        efp = decode_efp(b"JMXVEFP\x00textures/fireball.ddj\x00meshes/cone.bms\x00")
+        efp = decode_efp(b"JMXVEFF 0011\x00NormalTimeLife\x00StaticEmit\x00\x00\x00\x00\x08\x00\x00\x00\x01\x00\x00\x00RenderPlate\x00ViewBillboard\x00textures/fireball.ddj\x00meshes/cone.bms")
         self.assertEqual(efp["textures"], ["textures/fireball.ddj"])
         self.assertEqual(efp["meshes"], ["meshes/cone.bms"])
+        self.assertEqual(efp["emitters"][0]["render"], "plate")
+        self.assertEqual(efp["emitters"][0]["view"], "billboard")
+
+        assets = {
+            "res/gate.bsr": bsr_raw,
+            "prim/mtrl/gate.bmt": _make_bmt(),
+            "prim/mesh/gate.bms": _make_static_mesh(skinned=True),
+            "prim/skel/gate.bsk": _make_bsk(),
+        }
+        kit = build_model_kit(PurePosixPath("res/gate.bsr"), lambda p, _l: assets[p.as_posix()])
+        self.assertEqual(kit["attach_bone"], "Bip01 R HandMid")
+        self.assertEqual(kit["parts"][0]["texture"], "prim/mtrl/gate.ddj")
+        self.assertEqual(kit["animations"]["default"]["idle"], "prim/ani/stand.ban")
+
+    def test_media_catalog_resolves_characters_clones_items_and_skills(self):
+        char_row = ["0"] * 60
+        char_row[0], char_row[1], char_row[2], char_row[4] = "1", "2111", "MOB_KK_ISHADE", "xxx"
+        char_row[9], char_row[10], char_row[11], char_row[52] = "1", "2", "1", "mob\\karakoram\\ishade.bsr"
+        clone_row = list(char_row)
+        clone_row[1], clone_row[2], clone_row[4], clone_row[52] = "2112", "MOB_KK_ISHADE_CLON", "MOB_KK_ISHADE", "xxx"
+
+        item_row = ["0"] * 56
+        item_row[0], item_row[1], item_row[2] = "1", "4085", "ITEM_CH_BLADE_12_C_RARE"
+        item_row[9], item_row[10], item_row[11], item_row[12] = "3", "1", "6", "3"
+        item_row[52], item_row[53], item_row[54] = "item\\china\\weapon\\blade_12.bsr", "item\\etc\\drop_ch_equip_rare.bsr", "item\\china\\weapon\\blade_12.ddj"
+
+        skill_row = ["0"] * 66
+        skill_row[0], skill_row[1], skill_row[3], skill_row[5], skill_row[61] = "1", "6", "SKILL_CH_SWORD_CHAIN_A_01", "SKILL_CH_SWORD_CHAIN_A", "skill\\china\\sword_chain_a.ddj"
+
+        files = {
+            "server_dep/silkroad/textdata/characterdata.txt": b"characterdata_5000.txt\n",
+            "server_dep/silkroad/textdata/characterdata_5000.txt": ("\t".join(char_row) + "\n" + "\t".join(clone_row)).encode("cp949"),
+            "server_dep/silkroad/textdata/itemdata.txt": b"itemdata_5000.txt\n",
+            "server_dep/silkroad/textdata/itemdata_5000.txt": "\t".join(item_row).encode("cp949"),
+            "server_dep/silkroad/textdata/itemrare.txt": b"ITEM_CH_BLADE_12_C_RARE\tsystem\\system_raretype_a_step3.efp\t130\tai_end\tnone\n",
+            "server_dep/silkroad/textdata/skilldata_5000.txt": "\t".join(skill_row).encode("cp949"),
+            "server_dep/silkroad/textdata/skilleffect.txt": b"#section\tskilleffectset\n-\tSKILL_CH_SWORD_CHAIN_A\tSHOT\t1\tFALSE\tNOR\tnone\t0\t0\t0\t0\t1\t0,0\tAT_ONE\tMOV_NONE\t0,0,0\tfalse\thiteffect\\\thit_1_cut_chain.efp\n",
+        }
+        cat = MediaCatalog(lambda p, _l: files[p.as_posix()])
+        self.assertEqual(resolve_catalog_key(cat, "char-2112")["bsr"], "res/mob/karakoram/ishade.bsr")
+        self.assertEqual(resolve_catalog_key(cat, "char-2112")["variant"], 1)
+        blade = resolve_catalog_key(cat, "item-4085")
+        self.assertEqual(blade["bsr"], "res/item/china/weapon/blade_12.bsr")
+        self.assertEqual(blade["rare_efp"], "system/system_raretype_a_step3.efp")
+        skill = resolve_catalog_key(cat, "skill-6")
+        self.assertEqual(skill["icon"], "icon/skill/china/sword_chain_a.ddj")
+        self.assertEqual(skill["efp_cast"], "hiteffect/hit_1_cut_chain.efp")
 
     def test_import_outdoor_regions_cli_helper(self):
         with tempfile.TemporaryDirectory() as tmp:

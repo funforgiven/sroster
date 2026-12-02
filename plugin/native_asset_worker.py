@@ -309,6 +309,7 @@ def extract_world3d(source, jobs):
     from route_terrain import decode_section
     from silkroad_3d import (
         build_cave_region_bundle,
+        build_model_kit,
         build_outdoor_region_bundle,
         decode_ban,
         decode_bms_render,
@@ -322,6 +323,7 @@ def extract_world3d(source, jobs):
         decode_tile2d_ifo,
         encode_ddj_to_png_base64,
     )
+    from world3d_catalog import MediaCatalog, resolve_catalog_key
 
     def current_inputs():
         paths = [source["media"], source["data"]]
@@ -392,6 +394,11 @@ def extract_world3d(source, jobs):
         def read_map_asset(path, limit):
             return archive_bytes(map_pk2, path, limit)
 
+        def read_media_asset(path, limit):
+            return archive_bytes(media, path, limit)
+
+        media_catalog = MediaCatalog(read_media_asset)
+
         for job in jobs:
             if source["build"] != job.get("build"):
                 continue
@@ -407,8 +414,9 @@ def extract_world3d(source, jobs):
                             table_path.write_bytes(archive_bytes(native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
                         resource = dungeon_paths(table_path).get(reg)
                         if resource is not None:
-                            dungeon = decode_dungeon(archive_bytes(native, resource, MAX_DUNGEON_BYTES), reg)
-                            encoded = encode_json(build_cave_region_bundle(dungeon, read_asset=read_scenery_asset))
+                            raw_dof = archive_bytes(native, resource, MAX_DUNGEON_BYTES)
+                            dungeon = decode_dungeon(raw_dof, reg)
+                            encoded = encode_json(build_cave_region_bundle(dungeon, read_asset=read_scenery_asset, raw_dof=raw_dof))
                     elif 1 <= reg < 0x8000:
                         sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
                         map_m = None
@@ -451,14 +459,34 @@ def extract_world3d(source, jobs):
                             )
                             encoded = encode_json(bundle)
                 elif kind == "mesh" and isinstance(key, str) and native is not None:
-                    ref = client_path(key)
-                    raw = archive_bytes(native, ref, MAX_ASSET_BYTES)
-                    if ref.suffix == ".bms":
-                        encoded = encode_json(decode_bms_render(raw))
-                    elif ref.suffix == ".bsr":
-                        encoded = encode_json(decode_bsr_render(raw))
+                    variant = 0
+                    clean_key = key
+                    if ".v" in key and key.rsplit(".v", 1)[1].isdecimal():
+                        base_key, var_txt = key.rsplit(".v", 1)
+                        if base_key.endswith((".bsr", ".cpd")):
+                            clean_key = base_key
+                            variant = int(var_txt)
+                    ref = client_path(clean_key)
+                    if ref.suffix in (".bsr", ".cpd"):
+                        encoded = encode_json(build_model_kit(ref, read_scenery_asset, variant=variant))
+                    elif ref.suffix == ".bms":
+                        raw = None
+                        for arch in (native, particles):
+                            if arch is None:
+                                continue
+                            try:
+                                raw = archive_bytes(arch, ref, MAX_ASSET_BYTES)
+                                break
+                            except (FileNotFoundError, ValueError):
+                                continue
+                        if raw is not None:
+                            encoded = encode_json(decode_bms_render(raw))
                     elif ref.suffix == ".bmt":
-                        encoded = encode_json(decode_bmt(raw))
+                        encoded = encode_json(decode_bmt(archive_bytes(native, ref, MAX_ASSET_BYTES)))
+                elif kind == "catalog" and isinstance(key, str):
+                    entry = resolve_catalog_key(media_catalog, key)
+                    if entry is not None:
+                        encoded = encode_json(entry)
                 elif kind == "skeleton" and isinstance(key, str) and native is not None:
                     ref = client_path(key)
                     if ref.suffix == ".bsk":
@@ -481,7 +509,7 @@ def extract_world3d(source, jobs):
                             encoded = base64.b64encode(png).decode("ascii")
                     else:
                         ref = client_path(key)
-                        for arch in (map_pk2, native, particles, media):
+                        for arch in (native, map_pk2, particles, media):
                             if arch is None:
                                 continue
                             try:

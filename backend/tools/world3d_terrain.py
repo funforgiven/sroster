@@ -14,7 +14,18 @@ MAX_TILE_LAYERS = 128
 MAX_SURFACE_BYTES = 768 * 1024
 
 
-def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None):
+def _tile_crops(image, step, repeat):
+    from PIL import Image
+
+    period = step * repeat
+    layer = image.resize((period, period), Image.Resampling.LANCZOS)
+    return [
+        layer.crop((x, y, x + step, y + step))
+        for y in range(0, period, step) for x in range(0, period, step)
+    ]
+
+
+def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None, texture_scales=None):
     from PIL import Image, ImageChops
 
     if not 2 <= grid_size <= 97 or len(tile_ids) != grid_size ** 2:
@@ -22,8 +33,11 @@ def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None):
 
     step = PIXELS_PER_CELL
     repeat = TEXTURE_REPEAT_CELLS
-    period = step * repeat
+    use_scales = isinstance(texture_scales, list) and len(texture_scales) == grid_size ** 2
+
+    # Base repeat=8 plus optional denser repeat=4 when native upper texture-scale bits are nonzero.
     tiles = {}
+    scaled_tiles = {}
     for tile_id, _count in Counter(tile_ids).most_common(MAX_TILE_LAYERS):
         source = tile_refs.get(str(tile_id))
         if source is None:
@@ -31,14 +45,11 @@ def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None):
         try:
             raw = read_tile(PurePosixPath(source), MAX_DDJ_BYTES)
             image = ddj_image(raw, max_edge=1024).convert("RGB")
-            layer = image.resize((period, period), Image.Resampling.LANCZOS)
         except (OSError, ValueError):
             continue
-        # A layer repeats every eight cells, with a common origin throughout the region.
-        tiles[tile_id] = [
-            layer.crop((x, y, x + step, y + step))
-            for y in range(0, period, step) for x in range(0, period, step)
-        ]
+        tiles[tile_id] = _tile_crops(image, step, repeat)
+        if use_scales:
+            scaled_tiles[tile_id] = _tile_crops(image, step, repeat // 2)
     if not tiles:
         return None
 
@@ -52,13 +63,25 @@ def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None):
     for y in range(cells):
         for x in range(cells):
             at = y * grid_size + x
-            corner_ids = (tile_ids[at], tile_ids[at + 1], tile_ids[at + grid_size], tile_ids[at + grid_size + 1])
-            layers = [tiles.get(tile_id) for tile_id in corner_ids]
-            fallback = next((layer for layer in layers if layer is not None), None)
+            corner_indices = (at, at + 1, at + grid_size, at + grid_size + 1)
+            corner_ids = [tile_ids[idx] for idx in corner_indices]
+            corner_crops = []
+            fallback = None
+            for idx, tid in zip(corner_indices, corner_ids):
+                dense = use_scales and texture_scales[idx] >= 16 and tid in scaled_tiles
+                if dense:
+                    rep = repeat // 2
+                    crop = scaled_tiles[tid][(y % rep) * rep + (x % rep)]
+                elif tid in tiles:
+                    crop = tiles[tid][(y % repeat) * repeat + (x % repeat)]
+                else:
+                    crop = None
+                if crop is not None and fallback is None:
+                    fallback = crop
+                corner_crops.append(crop)
             if fallback is None:
                 continue
-            phase = (y % repeat) * repeat + x % repeat
-            a, b, c, d = [(layer or fallback)[phase] for layer in layers]
+            a, b, c, d = [crop or fallback for crop in corner_crops]
             if a is b is c is d:
                 cell = a
             else:
@@ -72,8 +95,8 @@ def bake_surface(grid_size, tile_ids, tile_refs, read_tile, lightmap_dds=None):
         try:
             light = dds_image(lightmap_dds, max_edge=512).convert("L")
             light = light.resize(surface.size, Image.Resampling.BILINEAR)
-            # Preserve ambient visibility when combining the baked shadow with live illumination.
-            light = light.point(lambda value: round(97 + value * (158 / 255)))
+            # Preserve warm ambient floor while keeping Silkroad's directional sun-shadow contrast.
+            light = light.point(lambda value: round(92 + value * (163 / 255)))
             surface = ImageChops.multiply(surface, light.convert("RGB"))
             baked_light = True
         except (OSError, ValueError):
