@@ -58,6 +58,53 @@ async fn news_changelog_and_guide_endpoints_are_retired() {
 }
 
 #[tokio::test]
+async fn trade_transport_choices_are_native_and_require_current_character_access() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |offset: i64, locale: i64, choices: Value| {
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({"version":1,"at":at+offset,"server":"Legion","name":"Blade",
+                "level":114,"game_locale":locale,"trade_transport_choices":choices}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        (response.status(), serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap())
+    };
+    let choices = serde_json::json!([{"model":400,"name":"Binek"},{"model":401,"name":"Binek"}]);
+    let mut reported = choices.clone();
+    reported[0]["path"] = serde_json::json!("Local source");
+    publish(0, 22, reported).await;
+    assert_eq!(read("/api/characters/1").await.1["character"]["trade_transport_choices"], choices);
+    assert_eq!(read("/api/party").await.1["members"][0]["trade_transport_choices"], choices);
+    publish(1, 56, choices.clone()).await;
+    assert!(read("/api/characters/1").await.1["character"].get("trade_transport_choices").is_none());
+    publish(2, 22, serde_json::json!([choices[0], choices[0]])).await;
+    assert!(read("/api/characters/1").await.1["character"].get("trade_transport_choices").is_none());
+    publish(3, 22, serde_json::json!([])).await;
+    assert_eq!(read("/api/characters/1").await.1["character"]["trade_transport_choices"], serde_json::json!([]));
+    publish(4, 22, choices).await;
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/characters/1").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read("/api/party").await.1["members"], serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn private_session_events_preserve_zero_and_clear_missing_or_invalid_observations() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

@@ -1,7 +1,9 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
+import { useRef } from "react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
-import type { Character } from "./lib/api";
+import type { Character, TradeTransportChoice } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { commerceCopy } from "./lib/commerce-copy";
@@ -12,6 +14,30 @@ import { TradeItems } from "./trade-items";
 import { RequestErrorText } from "./request-error-text";
 
 const cargoSections = ["transport", "job_pouch"] as const;
+
+function TradeTransports({ choices }: { choices: TradeTransportChoice[] | undefined }) {
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
+  const title = useRef<HTMLHeadingElement>(null);
+  return <Dialog.Root>
+    <Dialog.Trigger render={<Button variant="outline" size="sm" />}>{t("tradeTransports")}</Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog stack" initialFocus={title}>
+        <Dialog.Title ref={title} tabIndex={-1}>{t("tradeTransports")}</Dialog.Title>
+        {choices === undefined ? <p>{t("tradeTransportsUnavailable")}</p> : choices.length ? (
+          <div className="table-scroll"><table>
+            <thead><tr><th scope="col">{t("name")}</th><th scope="col">{t("itemId")}</th></tr></thead>
+            <tbody>{choices.map(({ model, name }) => <tr key={model}>
+              <th scope="row">{name}</th><td>{model.toLocaleString(locale, { useGrouping: false })}</td>
+            </tr>)}</tbody>
+          </table></div>
+        ) : <p>{t("noTradeTransports")}</p>}
+        <div className="actions"><Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close></div>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
 
 export default function CharacterTrade({ id, character, canWrite, canOperateTrade, csrf }: {
   id: string;
@@ -48,6 +74,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
           <div><dt>{t("savedRuns")}</dt><dd>{character.trade_loop?.runs.toLocaleString(locale) ?? t("unavailable")}</dd></div>
         </dl>
         {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
+        {tab === "loop" && <TradeTransports choices={character.trade_transport_choices} />}
       </section>
       {(jobType || nickname || level !== null || progress) ? <section className="panel">
         <h2 className="card-label">{t("jobProgress")}</h2>

@@ -49,6 +49,18 @@ fn number(v: &Value) -> bool {
 fn stock_count(v: &Value) -> bool {
     v.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991)
 }
+
+fn trade_transport_choices(input: &Value) -> Option<Vec<Value>> {
+    let rows = input.as_array().filter(|rows| rows.len() <= 128)?;
+    let mut models = BTreeSet::new();
+    rows.iter().map(|row| {
+        let model = row["model"].as_u64().and_then(|id| u32::try_from(id).ok())
+            .filter(|&id| id > 0 && models.insert(id))?;
+        let name = row["name"].as_str().filter(|name| label(name, 120))?;
+        Some(json!({"model":model,"name":name}))
+    }).collect()
+}
+
 type Sample = (i64, i64, f64, Option<f64>, f64);
 pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
@@ -231,6 +243,11 @@ fn clean_with_instances(
         && let Some(revision) = loop_state["revision"].as_str().filter(|revision| hex_revision(revision))
     {
         out.insert("trade_loop".into(), json!({"runs":runs,"revision":revision}));
+    }
+    if out.get("game_locale").and_then(Value::as_u64) == Some(22)
+        && let Some(choices) = input.get("trade_transport_choices").and_then(trade_transport_choices)
+    {
+        out.insert("trade_transport_choices".into(), json!(choices));
     }
     if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
         let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();

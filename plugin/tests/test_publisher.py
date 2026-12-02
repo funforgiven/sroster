@@ -3507,6 +3507,38 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             self.assertEqual(len(plugin.event_buffer), 3)
 
+    def test_trade_transports_use_the_current_native_catalog_and_distinct_model_ids(self):
+        plugin = self.plugin
+        catalog_path = self.root / "Legion.db3"
+        with closing(sqlite3.connect(catalog_path)) as db:
+            db.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER,
+                    tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                INSERT INTO items VALUES (400,'ITEM_FIXTURE_TRADE_1',0,3,3,2),
+                    (401,'ITEM_FIXTURE_TRADE_2',0,3,3,2),(402,'ITEM_FIXTURE_REGULAR_HORSE',0,3,3,1);
+            """)
+            db.commit()
+        items = {
+            model: dict(servername=code, name="Binek", tid1=3, tid2=3, tid3=2)
+            for model, code in ((400, "ITEM_FIXTURE_TRADE_1"), (401, "ITEM_FIXTURE_TRADE_2"))
+        }
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        with patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO), \
+             patch.object(plugin, "native_catalog_path", return_value=catalog_path), \
+             patch.object(plugin.phBot, "get_item", create=True, side_effect=items.get):
+            payload = plugin.collect(me, publisher_config=self.config)
+            self.assertEqual(payload["trade_transport_choices"], [
+                {"model": 400, "name": "Binek"}, {"model": 401, "name": "Binek"},
+            ])
+            plugin.item_models.clear()
+            items[401]["servername"] = "ITEM_OTHER_SERVER"
+            self.assertNotIn("trade_transport_choices", plugin.collect(me, publisher_config=self.config))
+            with closing(sqlite3.connect(catalog_path)) as db:
+                db.execute("DELETE FROM items WHERE tid3=2")
+                db.commit()
+            plugin.item_catalog_cache = None
+            self.assertEqual(plugin.collect(me, publisher_config=self.config)["trade_transport_choices"], [])
+
     def test_blue_quality_uses_the_native_class_and_matching_catalog_revision(self):
         plugin = self.plugin
         catalog_path = self.root / "Legion.db3"

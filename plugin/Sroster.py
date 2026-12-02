@@ -2247,10 +2247,14 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers", defaults=(None, None))
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers trade_transports",
+                         defaults=(None, None, None))
 ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades", defaults=(None,))
 MAX_ITEM_ATTRIBUTES = 32
 MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
+# vSRO: the native item type for trade transport summon items.
+TRADE_TRANSPORT_TYPE = (3, 3, 2)
+MAX_TRADE_TRANSPORTS = 128
 
 # Zero-based positions in the 43-field vSRO items.combat column. Attack
 # and weapon reinforcement use the outer bounds of two native pairs.
@@ -2429,7 +2433,8 @@ def read_item_catalog(config, server):
             columns = db.execute("PRAGMA table_info(items)").fetchall()
             if [row[1] for row in columns if row[5]] != ["id"]:
                 return None
-            has_combat = {"tid1", "tid2", "combat"} <= {row[1] for row in columns}
+            column_names = {row[1] for row in columns}
+            has_combat = {"tid1", "tid2", "combat"} <= column_names
             combat_columns = "tid1,tid2,combat" if has_combat else "NULL,NULL,NULL"
             rarities = {}
             combat = {}
@@ -2444,6 +2449,13 @@ def read_item_catalog(config, server):
                     rarities[(model, code)] = bool(rare)
                 if kind == 1 and family in EQUIPMENT_BASE_STATS and isinstance(raw, str) and 0 < len(raw) <= 1024:
                     combat[(model, code)] = (family, raw)
+            trade_transports = None
+            if {"tid1", "tid2", "tid3"} <= column_names:
+                rows = db.execute("SELECT id,servername FROM items WHERE tid1=? AND tid2=? AND tid3=? ORDER BY id LIMIT ?",
+                                  (*TRADE_TRANSPORT_TYPE, MAX_TRADE_TRANSPORTS + 1)).fetchall()
+                if len(rows) <= MAX_TRADE_TRANSPORTS and all(
+                        social_int(model, 1, 2**32 - 1) is not None and valid_label(code, 128) for model, code in rows):
+                    trade_transports = tuple(rows)
             try:
                 magic_options, modifiers = read_magic_options(db)
             except sqlite3.Error:
@@ -2454,11 +2466,24 @@ def read_item_catalog(config, server):
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size, item_quality_file(path)) != signature[2:]:
             return None
-        catalog = ItemCatalog(rarities, magic_options, combat, quality, modifiers)
+        catalog = ItemCatalog(rarities, magic_options, combat, quality, modifiers, trade_transports)
         item_catalog_cache = signature, catalog
         return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
+
+
+def trade_transport_choices(catalog):
+    if catalog is None or catalog.trade_transports is None:
+        return None
+    choices = []
+    for model, code in catalog.trade_transports:
+        native = item_model(model)
+        native_type = tuple(native.get(field) for field in ("tid1", "tid2", "tid3"))
+        if native.get("code") != code or native_type != TRADE_TRANSPORT_TYPE or not (name := native.get("name")):
+            return None
+        choices.append({"model": model, "name": name})
+    return choices
 
 
 def native_magic_attributes(catalog, model, code, records):
@@ -4056,6 +4081,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         data["region"], data["x"], data["y"], data["z"] = position
     if (locale := native_pick_locale(me)) is not None:
         data["game_locale"] = locale
+    if locale == VSRO and (choices := trade_transport_choices(catalog)) is not None:
+        data["trade_transport_choices"] = choices
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
