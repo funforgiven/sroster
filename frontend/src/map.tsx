@@ -919,7 +919,7 @@ function Scene({
             {plottedTriggers.map(({ line, point, name }) => (
               <path key={line} className="map-route-trigger" d="M 0 -6 L 6 0 L 0 6 L -6 0 Z"
                 transform={`translate(${projectX(point.x)} ${projectY(point.y)})`}>
-                <title>{t("walkOnPortal")} · {name} · {portalCoordinates(point)}</title>
+                <title>{t("walkOnPortalAt", { name, point: portalCoordinates(point) })}</title>
               </path>
             ))}
             {plottedArrivals.map(({ line, point, name }) => (

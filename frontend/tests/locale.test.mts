@@ -47,7 +47,7 @@ import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
-import { formatRouteDuration, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { formatRouteDuration, formatRouteFareCount, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, scheduleOccurrence, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
@@ -713,6 +713,28 @@ test("route duration localizes complete units at the second, minute and hour bou
   assert.equal(formatRouteDuration(65, "en"), "1m 05s");
   assert.equal(formatRouteDuration(3660, "pt-BR"), "1 h 01 min");
   assert.equal(formatRouteDuration(3600000, "de"), "1.000 Std. 00 Min.");
+});
+
+test("route fare counts and contextual portal labels use the selected language", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  const name = "Donwhang $& {point}";
+  assert.deepEqual(locales.map((locale) => formatRouteFareCount(12345, locale)), [
+    "Teleport fares (12,345)", "Işınlanma ücretleri (12.345)", "Teleportkosten (12.345)",
+    "Costes de teletransporte (12.345)", "Custos de teleporte (12.345)",
+  ]);
+  assert.equal(formatRouteFareCount(0, "tr"), "Işınlanma ücretleri (0)");
+  assert.deepEqual(locales.map((locale) => {
+    const point = mapPointFormatter(locale, true)({ x: 1.5, y: 0, z: -2.25 });
+    return copyFor(routeCopy, locale)("viewPortalArrivalAt", { area: name, point });
+  }), [
+    `View arrival on map · ${name} · X 1.5 · Y 0 · Z -2.25`,
+    `Varışı haritada göster · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ankunft auf der Karte anzeigen · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ver llegada en el mapa · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ver chegada no mapa · ${name} · X 1,5 · Y 0 · Z -2,25`,
+  ]);
+  assert.equal(copyFor(mapCopy, "de")("walkOnPortalAt", { name, point: "X 0 · Y 0 · Z 0" }),
+    `Portal zum Durchlaufen · ${name} · X 0 · Y 0 · Z 0`);
 });
 
 test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {

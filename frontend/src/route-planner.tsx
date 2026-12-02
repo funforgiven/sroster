@@ -10,7 +10,7 @@ import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { itineraryArea, routeArrivalLeg, routePointArea } from "./lib/map-coordinates";
 import { nextRouteDispatch, type NativeRouteAttempt } from "./lib/route-calculation";
-import { formatRouteDuration, routeCopy, routeStatusCopy } from "./lib/route-copy";
+import { formatRouteDuration, formatRouteFareCount, routeCopy, routeStatusCopy } from "./lib/route-copy";
 import {
   draftRequest, maxStops, orderedPoints, routedDraft,
   type CaveChoice, type Coordinates, type DraftRequest, type MapScriptDraft, type Placement,
@@ -28,8 +28,7 @@ function pointSummary(point: WaypointDraft, locale: Locale) {
   const x = Number(point.x);
   const y = Number(point.y);
   if (point.x.trim() && point.y.trim() && Number.isFinite(x) && Number.isFinite(y)) {
-    const fmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-    return `${fmt.format(x)}, ${fmt.format(y)}`;
+    return mapPointFormatter(locale)({ x, y });
   }
   return "—";
 }
@@ -456,18 +455,18 @@ export function RoutePlanner({
         </Button>
       </div>
 
-      <div className="planner-kpis" aria-live="polite">
-        <div className="planner-kpi">
-          <span>{t("distanceLabel")}</span>
-          <strong>{route ? Math.round(route.distance).toLocaleString(locale) : "—"}</strong>
+      <div className="kpi-grid planner-kpis" aria-live="polite">
+        <div className="kpi">
+          <span className="kpi-label">{t("distanceLabel")}</span>
+          <strong className="kpi-value">{route ? Math.round(route.distance).toLocaleString(locale) : "—"}</strong>
         </div>
-        <div className="planner-kpi">
-          <span>{t("timeLabel")}</span>
-          <strong>{route ? formatRouteDuration(route.estimated_seconds, locale) : "—"}</strong>
+        <div className="kpi">
+          <span className="kpi-label">{t("timeLabel")}</span>
+          <strong className="kpi-value">{route ? formatRouteDuration(route.estimated_seconds, locale) : "—"}</strong>
         </div>
-        <div className="planner-kpi">
-          <span>{t("teleportsLabel")}</span>
-          <strong>{route ? route.teleports.toLocaleString(locale) : "—"}</strong>
+        <div className="kpi">
+          <span className="kpi-label">{t("teleportsLabel")}</span>
+          <strong className="kpi-value">{route ? route.teleports.toLocaleString(locale) : "—"}</strong>
         </div>
       </div>
 
@@ -489,7 +488,7 @@ export function RoutePlanner({
       {!!route?.teleport_steps?.length && (
         <details className="planner-fares">
           <summary>
-            <span>{t("fares")} ({route.teleport_steps.length})</span>
+            <span>{formatRouteFareCount(route.teleport_steps.length, locale)}</span>
             <span className="planner-fares-summary-meta">
               {route.estimated_gold != null
                 ? t("estimate", { amount: route.estimated_gold.toLocaleString(locale) })
@@ -520,9 +519,9 @@ export function RoutePlanner({
                       {t("portalArrival", { area, point })}
                     </div>
                   )}
-                  {leg !== null && (
+                  {leg !== null && point !== null && (
                     <Button type="button" size="sm" variant="outline" onClick={() => onViewArrival(leg)}
-                      aria-label={`${t("viewPortalArrival")} · ${area} · ${point}`}>
+                      aria-label={t("viewPortalArrivalAt", { area, point })}>
                       {t("viewPortalArrival")}
                     </Button>
                   )}

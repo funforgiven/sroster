@@ -65,6 +65,8 @@ export const mapCopy = {
   outdoorArea: ["Outdoors", "Açık dünya", "Außenwelt", "Exterior", "Exterior"],
   routeAreaPreview: ["Route preview", "Rota önizlemesi", "Routenvorschau", "Vista previa de la ruta", "Prévia da rota"],
   walkOnPortal: ["Walk-on portal", "Üzerine yürüyerek girilen geçit", "Portal zum Durchlaufen", "Portal a pie", "Portal a pé"],
+  walkOnPortalAt: ["Walk-on portal · {name} · {point}", "Üzerine yürüyerek girilen geçit · {name} · {point}",
+    "Portal zum Durchlaufen · {name} · {point}", "Portal a pie · {name} · {point}", "Portal a pé · {name} · {point}"],
   portalLanding: ["Portal arrival · {name} · {point}", "Geçit varışı · {name} · {point}", "Portalankunft · {name} · {point}",
     "Llegada del portal · {name} · {point}", "Chegada do portal · {name} · {point}"],
   scriptLine: ["Line {line}", "Satır {line}", "Zeile {line}", "Línea {line}", "Linha {line}"],

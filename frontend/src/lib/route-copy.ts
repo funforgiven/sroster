@@ -5,7 +5,8 @@ import { mapCopy } from "./map-copy.ts";
 export const routeCopy = {
   estimate: ["{amount} gold estimated", "Tahmini {amount} altın", "Geschätzt {amount} Gold", "{amount} de oro estimado", "{amount} de ouro estimado"],
   unknownTotal: ["Teleport fare unknown", "Işınlanma ücreti bilinmiyor", "Teleportkosten unbekannt", "Coste de teletransporte desconocido", "Custo de teleporte desconhecido"],
-  fares: ["Teleport fares", "Işınlanma ücretleri", "Teleportkosten", "Costes de teletransporte", "Custos de teleporte"],
+  fares: ["Teleport fares ({count})", "Işınlanma ücretleri ({count})", "Teleportkosten ({count})",
+    "Costes de teletransporte ({count})", "Custos de teleporte ({count})"],
   gold: ["{amount} gold", "{amount} altın", "{amount} Gold", "{amount} de oro", "{amount} de ouro"],
   unknown: ["Fare unknown", "Ücret bilinmiyor", "Kosten unbekannt", "Coste desconocido", "Custo desconhecido"],
   observed: ["Estimated on {date}", "{date} tarihinde tahmin edildi", "Geschätzt am {date}", "Estimación del {date}", "Estimativa de {date}"],
@@ -20,6 +21,9 @@ export const routeCopy = {
   portalArrival: ["Arrival · {area} · {point}", "Varış · {area} · {point}", "Ankunft · {area} · {point}", "Llegada · {area} · {point}", "Chegada · {area} · {point}"],
   viewPortalArrival: ["View arrival on map", "Varışı haritada göster", "Ankunft auf der Karte anzeigen",
     "Ver llegada en el mapa", "Ver chegada no mapa"],
+  viewPortalArrivalAt: ["View arrival on map · {area} · {point}", "Varışı haritada göster · {area} · {point}",
+    "Ankunft auf der Karte anzeigen · {area} · {point}", "Ver llegada en el mapa · {area} · {point}",
+    "Ver chegada no mapa · {area} · {point}"],
   clearScript: ["Clear script", "Betiği temizle", "Skript leeren", "Borrar script", "Limpar script"],
   distance: ["{number} units", "{number} birim", "{number} Einheiten", "{number} unidades", "{number} unidades"],
   durationSeconds: ["{seconds}s", "{seconds} sn.", "{seconds} Sek.", "{seconds} s", "{seconds} s"],
@@ -109,6 +113,10 @@ export const routeCopy = {
   clear: ["Clear", "Temizle", "Leeren", "Limpiar", "Limpar"],
   pasteHelp: ["Paste a phBot walk script (walk,x,y,z or walk,rx,ry,x,y,z with teleport and wait lines).", "Bir phBot yürüme betiği yapıştır (teleport ve wait satırlarıyla walk,x,y,z veya walk,rx,ry,x,y,z).", "Füge ein phBot-Laufskript ein (walk,x,y,z oder walk,rx,ry,x,y,z mit Teleport- und Wartezeilen).", "Pega un script de caminata de phBot (walk,x,y,z o walk,rx,ry,x,y,z con líneas de teleport y wait).", "Cole um script de caminhada do phBot (walk,x,y,z ou walk,rx,ry,x,y,z com linhas de teleport e wait)."],
 } satisfies Record<string, Translation>;
+
+export function formatRouteFareCount(count: number, locale: Locale) {
+  return copyFor(routeCopy, locale)("fares", { count: count.toLocaleString(locale) });
+}
 
 export function formatRouteDuration(seconds: number, locale: Locale) {
   const total = Math.max(0, Math.round(seconds));
