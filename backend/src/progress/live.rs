@@ -39,12 +39,14 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, day: Calend
             return;
         };
         let viewer = viewer.id;
+        let now = Utc::now();
+        let current = now.timestamp() < day.end;
         let measurements = app.live_measurements.clone();
         let Ok((visible, data)) = app.db(move |db| {
             let tx = db.transaction()?;
             let visible: BTreeSet<_> = roster::access_scope(&tx, viewer)?
                 .into_iter().map(|(id, _, _, _)| id).collect();
-            Ok((visible, daily_snapshot(&tx, &measurements, viewer, day, Utc::now())?))
+            Ok((visible, daily_snapshot(&tx, &measurements, viewer, day, now)?))
         }).await else { return; };
         if previous.as_ref() != Some(&data) {
             if !send(&mut socket, Message::Text(data.to_string().into())).await { return; }
@@ -53,12 +55,15 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, day: Calend
         loop {
             tokio::select! {
                 _ = recheck.tick() => break,
-                result = reports.changed() => {
+                // Closed days can settle late. The periodic check coalesces
+                // ordinary reports, while scoped journal changes still wake the view.
+                result = reports.changed(), if current => {
                     if result.is_err() { return; }
                     break;
                 },
                 change = changes.recv() => match change {
-                    Ok(Change::Overview(id) | Change::HistoryEvents(id) | Change::GoldWallet(id))
+                    Ok(Change::Overview(id)) if current && day.live && visible.contains(&id) => break,
+                    Ok(Change::HistoryEvents(id) | Change::GoldWallet(id))
                         if visible.contains(&id) => break,
                     Ok(Change::GoldHistorySettings(id) | Change::RosterOrganization(id)) if id == viewer => break,
                     Err(RecvError::Lagged(_)) => break,

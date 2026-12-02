@@ -1002,7 +1002,7 @@ test("History localizes coverage without rewriting the observer or counted amoun
     "Légion {time} $& hat diesen Inhalt erstmals am 31.03.2024 beobachtet.");
   assert.equal(guild("occupied", { used: "0", capacity: "128" }), "Belegte Plätze 0/128");
   const day = copyFor(dailyCopy, "pt-BR");
-  assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
+  assert.equal(day("oneReport", { count: "1", time: "14:00" }), "1 relatório às 14:00");
   assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
   const midnightLabels = (Object.keys(localeNames) as Locale[]).map((locale) => {
     const summary = copyFor(dailyCopy, locale);

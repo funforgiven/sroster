@@ -1012,6 +1012,12 @@ Today and History → Summary now use qualified native running and stopped obser
 
 Written regressions cover a stop followed by an idle sample and restart, provisional and settled totals, exact day splitting, a day with botting time alone, the v147 migration and the localized caption. During final verification, compare both dashboard views and the direct API during a reversible Blade stop and restart. Hold a complete snapshot across a stop and repeat through an expiry and receiver restart. Compare adjacent local dates around midnight and verify the new caption in both themes and at phone width.
 
+#### Daily Summary after midnight — 2026-12-02
+
+An explicitly selected date stays live when it becomes yesterday. Yesterday receives committed updates, including the first after-midnight report settling the previous day's observed botting time. EXP and kills remain on the closing report's day. The server coalesces ordinary report checks for past days and still responds to scoped changes in the journal, Gold and access. Older dates use the ordinary History read. Report times now use the same IANA zone as the selected summary and include local UTC offsets, so repeated hours remain distinguishable in all five languages. [Summary API](docs/api.md#daily-summary)
+
+Written cases cover the closed-day socket and HTTP snapshots, a settled interval with zero previous-day report samples, the new day's independent gains, friend revocation, leap day, year rollover, and the two occurrences of a repeated hour. During final verification, hold the first full report across midnight with the previous date open. Compare both days against the native reporter and the reference. Disable the socket while enough time settles, then restore it. Check that the selected URL, browser history and the previous-date card stay correct after localization, and verify long time labels at phone width in both themes.
+
 #### Live Gold History — 2026-12-02
 
 Gold History subscribes to the same authorized projection as its HTTP endpoint for fleet, private group and character scopes. The chart and totals use the existing five-minute samples and accepted-report component reconciliation. The selected-components view can include the latest accepted report after its bucket’s stored sample. Saving Gold preferences or roster group changes wakes only that viewer’s Gold subscriptions. An unavailable group or revoked character clears its projection. The browser uses its existing 15-second HTTP fallback until the subscription is available. [Gold API](docs/api.md#gold-history)

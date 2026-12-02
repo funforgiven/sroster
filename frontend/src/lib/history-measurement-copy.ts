@@ -22,7 +22,8 @@ export const dailyCopy = {
   summaryDate: ["Summary date", "Özet tarihi", "Datum der Übersicht", "Fecha del resumen", "Data do resumo"],
   noActivity: ["No character activity recorded for this day.", "Bu gün için karakter etkinliği kaydedilmedi.", "Für diesen Tag wurde keine Charakteraktivität erfasst.", "No se registró actividad de personajes ese día.", "Nenhuma atividade de personagem registrada neste dia."],
   fleetTotals: ["Fleet totals", "Tüm karakterlerin toplamı", "Gesamtwerte aller Charaktere", "Totales de los personajes", "Totais dos personagens"],
-  oneReport: ["{count} report · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldung · {first} – {last}", "{count} informe · {first} – {last}", "{count} relatório · {first} – {last}"],
+  levelRange: ["Level {first} → {last}", "Seviye {first} → {last}", "Stufe {first} → {last}", "Nivel {first} → {last}", "Nível {first} → {last}"],
+  oneReport: ["{count} report at {time}", "{time} saatinde {count} rapor", "{count} Meldung um {time}", "{count} informe a las {time}", "{count} relatório às {time}"],
   multipleReports: ["{count} reports · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldungen · {first} – {last}", "{count} informes · {first} – {last}", "{count} relatórios · {first} – {last}"],
   eventsOnly: ["Event history only", "Yalnızca olay geçmişi", "Nur Ereignisverlauf", "Solo historial de eventos", "Apenas histórico de eventos"],
   botTimeAfterMidnight: [

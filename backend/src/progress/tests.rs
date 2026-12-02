@@ -177,6 +177,69 @@ async fn summary_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, 
 }
 
 #[tokio::test]
+async fn closed_daily_summary_receives_settled_botting_without_moving_gains_to_yesterday() {
+    let (_tmp, app, friend) = fixture().await;
+    let now = Utc::now();
+    let today = now.date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let (_, midnight) = limits(yesterday, chrono_tz::UTC, now).unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let read = async |date: NaiveDate, live| {
+        let response = api.clone().oneshot(
+            Request::get(format!("/api/history/summary?date={date}&timezone=UTC&live={live}"))
+                .header("cookie", format!("sroster_session={friend}"))
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let mut request = format!("ws://{address}/api/history/summary/live?date={yesterday}&timezone=UTC&live=false")
+        .into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let initial = summary_frame(&mut socket, 5).await;
+    assert_eq!(initial, read(yesterday, false).await);
+    assert_eq!(initial["characters"], json!([]));
+    app.db(move |db| {
+        let prior = Previous {
+            at: midnight - 15, level: Some(10), xp: Some(30.0), kills: Some(7),
+            botting: Some(true), ..Default::default()
+        };
+        record(db, 1, None, midnight + 5, Some(&prior),
+            &json!({"level":10,"xp":45.0,"kill_count":8}), None, None)?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let settled = summary_frame(&mut socket, 5).await;
+    assert_eq!(settled, read(yesterday, false).await);
+    assert_eq!(settled, read(yesterday, true).await);
+    assert_eq!(settled["characters"][0]["samples"], 0);
+    assert!(settled["characters"][0].get("observed_at").is_none());
+    assert_eq!(settled["totals"]["bot_seconds"], 15);
+    assert!(settled["totals"]["xp_change"].is_null());
+    assert!(settled["totals"]["kills"].is_null());
+    let todays = read(today, false).await;
+    assert_eq!(todays["totals"]["bot_seconds"], 5);
+    assert_eq!(todays["totals"]["xp_change"], 15.0);
+    assert_eq!(todays["totals"]["kills"], 1);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let revoked = summary_frame(&mut socket, 5).await;
+    assert_eq!(revoked["characters"], json!([]));
+    assert_eq!(revoked, read(yesterday, false).await);
+    server.abort();
+}
+
+#[tokio::test]
 async fn open_daily_summary_delivers_native_gains_falls_back_and_preserves_visibility() {
     let (_temp, app, friend) = fixture().await;
     let now = Utc::now();

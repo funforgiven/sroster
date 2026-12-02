@@ -20,7 +20,18 @@ export function offsetHistoryDay(day: string, offset: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+export function observesDailySummary(day: string, today: string): boolean {
+  return day === today || day === offsetHistoryDay(today, -1);
+}
+
 export function formatHistoryDay(day: string, locale: Locale): string {
   if (!historyDayParam(day)) return day;
   return new Date(`${day}T00:00:00Z`).toLocaleDateString(locale, { dateStyle: "medium", timeZone: "UTC" });
+}
+
+export function historySampleTime(timeZone: string, locale: Locale): (at: number) => string {
+  const format = new Intl.DateTimeFormat(locale, {
+    hour: "numeric", minute: "2-digit", second: "2-digit", timeZone, timeZoneName: "shortOffset",
+  });
+  return (at) => format.format(at * 1000);
 }

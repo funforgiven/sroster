@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { goldAmount, useTodayGold } from "./lib/gold";
-import { historyDayParam, localDay, offsetHistoryDay } from "./lib/history-day";
-import { eventDetailCopy } from "./lib/history-copy";
+import { historyDayParam, historySampleTime, localDay, observesDailySummary, offsetHistoryDay } from "./lib/history-day";
 import { levelDuration } from "./lib/history-events";
 import { dailyCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
@@ -86,16 +85,17 @@ function useDay(day: string, today: string) {
   const namespace = "daily-summary";
   const scope = useSession().data?.cache_scope ?? null;
   const current = day === today;
+  const observing = observesDailySummary(day, today);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ date: day, timezone, live: String(current) }).toString();
   const live = useFilteredLiveRead({ path: "/api/history/summary/live", namespace, scope, query: params,
-    enabled: current, valid: validSummary, heartbeat: true, characterAccess: true });
+    enabled: observing, valid: validSummary, heartbeat: true, characterAccess: true });
   const result = useQuery<Summary>({
     meta: { characterAccess: true },
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryKey: [namespace, scope, params],
     queryFn: ({ signal }) => api<Summary>("/api/history/summary?" + params, { signal }),
-    refetchInterval: current && !live ? 15000 : false,
+    refetchInterval: observing && !live ? 15000 : false,
   });
   return { result, timezone };
 }
@@ -166,10 +166,10 @@ export function TodayPanel() {
 export function DailySummary({ date, onDateChange }: { date?: string; onDateChange: (date: string) => void }) {
   const locale = useLocale();
   const t = useCopy(dailyCopy);
-  const detail = useCopy(eventDetailCopy);
   const today = useLocalDay();
   const day = date && date <= today ? date : today;
   const { result, timezone } = useDay(day, today);
+  const sampleTime = useMemo(() => historySampleTime(timezone, locale), [timezone, locale]);
   const gold = new Map<number, number | null>(
     result.data?.gold.characters.map((row) => [row.id, row.change]),
   );
@@ -243,7 +243,7 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
                   {c.server}
                   {c.from_level != null &&
                     c.to_level != null &&
-                    ` · ${detail("level", { number: `${c.from_level} → ${c.to_level}` })}`}
+                    ` · ${t("levelRange", { first: number(c.from_level, locale), last: number(c.to_level, locale) })}`}
                 </p>
                 <dl>
                   {[
@@ -264,11 +264,16 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
                 </dl>
                 <small>
                   {c.samples > 0 && c.first_at != null && c.last_at != null
-                    ? t(c.samples === 1 ? "oneReport" : "multipleReports", {
-                      count: c.samples.toLocaleString(locale),
-                      first: new Date(c.first_at * 1000).toLocaleTimeString(locale),
-                      last: new Date(c.last_at * 1000).toLocaleTimeString(locale),
-                    })
+                    ? c.samples === 1
+                      ? t("oneReport", {
+                        count: c.samples.toLocaleString(locale),
+                        time: sampleTime(c.first_at),
+                      })
+                      : t("multipleReports", {
+                        count: c.samples.toLocaleString(locale),
+                        first: sampleTime(c.first_at),
+                        last: sampleTime(c.last_at),
+                      })
                     : t((c.bot_seconds ?? 0) > 0 ? "botTimeAfterMidnight" : "eventsOnly")}
                 </small>
               </section>

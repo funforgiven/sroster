@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { historyMarkDraftKey, historyMarkScopeMatches, historyMarkTargetIds } from "../src/lib/history-mark.ts";
 import { journalRefreshDelay } from "../src/lib/history-page.ts";
 import { historyCopy } from "../src/lib/history-copy.ts";
+import { historySampleTime, observesDailySummary } from "../src/lib/history-day.ts";
+import { dailyCopy } from "../src/lib/history-measurement-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 
 test("mark review accepts a reorder and requires review when a character is replaced or lost", () => {
@@ -69,4 +71,31 @@ test("marked and all-time journals have no moving deadline", () => {
   const page = { now: 100_000, expires_at: 100_006, receivedAt: 15_000, events: [{ at: 13_605 }] };
   assert.equal(journalRefreshDelay([page], "24h", true, 19_000), false);
   assert.equal(journalRefreshDelay([page], "all", false, 19_000), false);
+});
+
+test("a selected closed day stays observable when the local calendar rolls over", () => {
+  assert.equal(observesDailySummary("2026-12-02", "2026-12-02"), true);
+  assert.equal(observesDailySummary("2026-12-02", "2026-12-03"), true);
+  assert.equal(observesDailySummary("2026-12-02", "2026-12-04"), false);
+  assert.equal(observesDailySummary("2028-02-29", "2028-03-01"), true);
+  assert.equal(observesDailySummary("2026-12-31", "2027-01-01"), true);
+  assert.equal(observesDailySummary("2026-12-03", "2026-12-02"), false);
+});
+
+test("daily summary report windows distinguish both occurrences of a repeated hour", () => {
+  const first = Date.parse("2026-11-01T05:30:00Z") / 1000;
+  const second = Date.parse("2026-11-01T06:30:00Z") / 1000;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(dailyCopy, locale);
+    const localTime = historySampleTime("America/New_York", locale);
+    const a = localTime(first);
+    const b = localTime(second);
+    assert.notEqual(a, b);
+    assert.ok(t("oneReport", { count: "1", time: a }).includes(a));
+    const range = t("multipleReports", { count: "2", first: a, last: b });
+    assert.ok(range.includes(a) && range.includes(b));
+  }
+  const localTime = historySampleTime("America/New_York", "en");
+  assert.match(localTime(first), /1:30:00.*GMT-4/);
+  assert.match(localTime(second), /1:30:00.*GMT-5/);
 });
