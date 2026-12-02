@@ -74,6 +74,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `gold_today` | IANA `timezone` and `character` ID or null for the viewer’s fleet | `/api/history/gold/today` with the same scope |
 | `gold_preferences` | Uses the current signed-in viewer | `/api/preferences/gold` |
 | `roster_organization` | Uses the current signed-in viewer | `/api/roster/organization` |
+| `appearance` | Uses the current signed-in viewer | `/api/preferences/appearance` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
 | `admissions` | | `/api/admissions` for the signed-in owner |
@@ -1119,6 +1120,8 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 ## Appearance preferences
 
 `GET /api/preferences/appearance` returns the signed-in player’s `revision`, `character_page` (`full` or `simple`), `icon_style` (`standard`, `soft_color` or `color_badge`) and `theme` (`light`, `dark` or `system`). A new player starts at revision 0 with `full`, `standard` and `system`. The icon style applies to the main navigation and character tabs. `PUT /api/preferences/appearance` takes the current revision and one or more of those settings. An omitted or null setting keeps the saved value, including the theme when an older client saves a page or icon choice. The write requires an unlocked session and CSRF and returns the complete saved preference at the next revision. A stale revision returns 409. All sessions for the same player read their saved choices. A friend’s choices apply to their own view of a shared character. Character and gameplay APIs continue to enforce the current grant independently of the layout. Account exports include the appearance settings.
+
+The authenticated `appearance` subscription sends the same projection as GET after a committed edit and on reconnect. The dashboard reads GET at startup and polls when the topic is unavailable. Its editor submits the navigation fields edited in its draft and uses the latest revision when their saved values still match the reviewed or requested choices. A competing change to the same field keeps the draft visible and asks the player to review the latest saved settings.
 
 The same endpoint accepts `alchemy_show_all_items` as a Boolean. `GET` includes the field when true. Its default is false, which is represented by an omitted field. An explicit false restores the eligible-gear filter. A null or missing value in `PUT` preserves the preference. This display preference is private to the signed-in player and applies across their sessions, including when they view a shared character. Character grants continue to govern access to inventory and commands. The account export includes its saved Boolean value.
 

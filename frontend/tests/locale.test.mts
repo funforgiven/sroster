@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
 import { activityCopy } from "../src/lib/activity-copy.ts";
+import { appearanceDraftUpdate, type AppearanceDraft } from "../src/lib/appearance-draft.ts";
+import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
 import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
@@ -485,6 +487,21 @@ test("roster, character navigation and appearance keep five translations and sta
   assert.equal(copyFor(characterCopy, "de")("lastReport", { time: "2.12.2026, 14:03:12" }),
     "Letzter Bericht: 2.12.2026, 14:03:12");
 });
+
+test("navigation drafts retain their edits across locale, theme and unrelated navigation changes", () => {
+  const original: Appearance = {
+    revision: 1, character_page: "full", icon_style: "standard", locale: "en", theme: "system",
+  };
+  const draft: AppearanceDraft = { base: original, changes: { icon_style: "color_badge" } };
+  const latest: Appearance = { ...original, revision: 4, character_page: "simple", locale: "de", theme: "dark" };
+  assert.deepEqual(appearanceDraftUpdate(latest, draft), { revision: 4, icon_style: "color_badge" });
+  assert.deepEqual(appearanceDraftUpdate({ ...latest, icon_style: "color_badge" }, draft),
+    { revision: 4, icon_style: "color_badge" });
+  assert.equal(appearanceDraftUpdate({ ...latest, icon_style: "soft_color" }, draft), null);
+  assert.equal(appearanceDraftUpdate(latest, { ...draft, changes: { ...draft.changes, character_page: "full" } }), null);
+  assert.deepEqual(draft.changes, { icon_style: "color_badge" });
+});
+
 
 test("inventory and item search localize containers, results, accessibility and sort receipts", () => {
   for (const dictionary of [containerCopy, containerTabCopy, equipmentSlotCopy, inventorySortCopy, itemSearchCopy]) {

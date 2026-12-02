@@ -404,6 +404,12 @@ Console Log now uses the saved language for its tabs, filters, clear and restore
 
 Console Chat and character chat now localize search and categories, Unique sightings, key management, send controls, client validation, and acknowledgements. Reporter and channel IDs, decrypted messages, the active search and the draft stay as entered. In the final pass, change between the five locales with multiple reporter keys, a missing or invalid key, an older loaded page, a channel filter, and a global confirmation or failed send visible. Compare native names and text with the same ciphertext, confirm the outgoing API keeps its sealed envelope, and exercise revocation and an account lock while a message draft is open. Native Party Union and Note attribution remain open. [Chat display preferences](docs/api.md#chat-display-preferences) · [Outgoing encrypted chat](docs/api.md#outgoing-encrypted-chat)
 
+#### Live account appearance — 2026-12-02
+
+The dashboard receives the player's saved language, theme, navigation choices and Alchemy display preference from one private stream with HTTP fallback. A delayed response cannot roll back a newer revision in the browser. The navigation form keeps an unsaved choice through a language, theme or unrelated navigation change and submits only the fields the player edited. A conflicting edit to the same field retains the draft and shows localized review guidance. [Appearance API](docs/api.md#appearance-preferences)
+
+Written regressions cover HTTP and socket agreement, a separate account, a stale write, reconnect and navigation drafts through unrelated and conflicting changes. In the final browser pass, use two sessions to change language and theme while editing Notes, holding an Alchemy selection and editing navigation. Check the existing URL, drafts, focus, document language, both System palettes, an offline recovery and the five translations of the conflict message.
+
 #### Full translation coverage — 2026-12-02
 
 Completion requires English, Turkish, German, Spanish and Brazilian Portuguese copy across every user-facing route, dialog, form, live state, accessible name, error and delivered output. Preserve native game names and text, user input, IDs and literal confirmation words. [Standing rule](AGENTS.md#repository-structure-and-engineering-principles)

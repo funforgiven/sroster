@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
     locale::Locale,
 };
 
@@ -97,7 +98,7 @@ pub struct AppearanceUpdate {
     alchemy_show_all_items: Option<bool>,
 }
 
-fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
+pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Preferences> {
     Ok(db
         .query_row(
             "SELECT revision,character_page,icon_style,theme,locale,alchemy_show_all_items FROM appearance_preferences WHERE player=?1",
@@ -126,7 +127,7 @@ fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Preferences>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| load(db, viewer)).await?))
+    Ok(Json(app.db(move |db| snapshot(db, viewer)).await?))
 }
 
 pub async fn save(
@@ -142,7 +143,7 @@ pub async fn save(
     }
     let saved = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current = load(&tx, viewer)?;
+        let current = snapshot(&tx, viewer)?;
         if current.revision != value.revision {
             return Err(ApiError(
                 StatusCode::CONFLICT,
@@ -173,6 +174,7 @@ pub async fn save(
         tx.commit()?;
         Ok(next)
     }).await?;
+    let _ = app.view_changes.send(Change::Appearance(viewer));
     Ok(Json(saved))
 }
 

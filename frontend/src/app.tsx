@@ -54,13 +54,32 @@ function DashboardLayout() {
   const session = useSession();
   const user = session.data?.user;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const publicPage = pathname.replace(/\/$/, "") === "/shared";
+  const scope = user && !publicPage ? session.data?.cache_scope ?? null : null;
+  const { online, views } = useLiveRoster(scope);
+  const measurements = useLiveMeasurements(scope);
+  return (
+    <LiveMeasurementsContext.Provider value={measurements}>
+      <LiveRosterContext.Provider value={online}>
+        <LiveViewsContext.Provider value={views}>
+          <DashboardContent session={session} pathname={pathname} publicPage={publicPage} online={online} />
+        </LiveViewsContext.Provider>
+      </LiveRosterContext.Provider>
+    </LiveMeasurementsContext.Provider>
+  );
+}
+
+function DashboardContent({ session, pathname, publicPage, online }: {
+  session: ReturnType<typeof useSession>;
+  pathname: string;
+  publicPage: boolean;
+  online: boolean;
+}) {
+  const user = session.data?.user;
   const marketPage = pathname.replace(/\/$/, "") === "/market";
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
-  const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const standalonePage = marketPage || galleryPage || feedbackReviewPage || publicPage;
-  const { online, views } = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
-  const measurements = useLiveMeasurements(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
   const language = useDashboardLanguage(session.data, appearance.data);
@@ -113,9 +132,6 @@ function DashboardLayout() {
     </div>
   </footer>;
   return (
-    <LiveMeasurementsContext.Provider value={measurements}>
-    <LiveRosterContext.Provider value={online}>
-    <LiveViewsContext.Provider value={views}>
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
         <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
@@ -129,9 +145,6 @@ function DashboardLayout() {
         {footer}
       </>}
     </LocaleContext.Provider>
-    </LiveViewsContext.Provider>
-    </LiveRosterContext.Provider>
-    </LiveMeasurementsContext.Provider>
   );
 }
 function PageProblem({ error, reset }: { error?: unknown; reset?: () => void }) {
