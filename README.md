@@ -24,6 +24,10 @@ From `frontend/`, run `npm ci` and `npm run dev`. Vite serves `http://localhost:
 
 From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and creates or opens the local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
 
+### Advertise empty public markets
+
+Set `SROSTER_PUBLIC_MARKET_SERVERS` to an optional JSON array of exact phBot server names that should appear publicly even without a current listing. Leave it unset to discover servers through fresh, opted-in stalls alone. Add only names approved for public display. [Market API](docs/api.md#stalls-and-the-public-market)
+
 ## Install the dashboard
 
 Choose **Install Sroster** in the header when your browser offers it. On iPhone or iPad, open the home page in Safari, use **Share → Add to Home Screen**, enable **Open as Web App** if shown, and tap **Add**. Browsers can also offer installation in their own menu. The launcher opens the Sroster home page. To receive push alerts on that device, enroll it from **Alerts**. [Browser installation guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app) · [Apple’s Safari guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)

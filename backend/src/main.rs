@@ -85,6 +85,7 @@ async fn main() -> anyhow::Result<()> {
     let mut state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
+    state.public_market_servers = market::configured_servers()?;
     state.discord = alerts::discord::configured()?;
     if state.discord.is_some() {
         tokio::spawn(alerts::discord::run(state.clone()));

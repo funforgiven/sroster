@@ -13,7 +13,11 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env::{VarError, var},
+    sync::Arc,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -320,6 +324,25 @@ pub struct Browse {
 
 const MARKET_MATCH: &str = "(?2='all' OR i.category=?2) AND instr(i.search_name,?3)>0";
 
+fn parse_server_names(raw: &str) -> anyhow::Result<Arc<[String]>> {
+    let names = serde_json::from_str::<Vec<String>>(raw).map_err(|_| {
+        anyhow::anyhow!("SROSTER_PUBLIC_MARKET_SERVERS must be a JSON array of server names")
+    })?;
+    anyhow::ensure!(
+        names.iter().all(|name| label(name, 120)),
+        "SROSTER_PUBLIC_MARKET_SERVERS contains an invalid server name"
+    );
+    Ok(names.into())
+}
+
+pub(crate) fn configured_servers() -> anyhow::Result<Arc<[String]>> {
+    match var("SROSTER_PUBLIC_MARKET_SERVERS") {
+        Ok(raw) => parse_server_names(&raw),
+        Err(VarError::NotPresent) => Ok(Arc::default()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Result<Json<Value>> {
     let search = filter.q.unwrap_or_default();
     let category = filter.category.unwrap_or_else(|| "all".into());
@@ -337,15 +360,21 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown market sort.")),
     };
     let offset = filter.offset.unwrap_or(0);
+    let public_servers = app.public_market_servers.clone();
     app.db(move |db| {
         let search = search.trim().to_lowercase();
         // The view checks freshness using unixepoch(). Keep the counts and page in
         // the same statement so a stall cannot age out between the observations.
         let (servers, server, listed_count, matching_count, page): (String, Option<String>, i64, i64, String) = db.query_row(
-            &format!("WITH servers AS (
-                SELECT DISTINCT server FROM public_stalls ORDER BY server COLLATE NOCASE,server
+            &format!("WITH open_servers AS (
+                SELECT DISTINCT server FROM public_stalls
+             ), server_names AS (
+                SELECT server FROM open_servers UNION SELECT value FROM json_each(?5)
+             ), servers AS (
+                SELECT server FROM server_names ORDER BY server COLLATE NOCASE,server
              ), selection AS (
-                SELECT coalesce(?1,(SELECT server FROM servers LIMIT 1)) AS server
+                SELECT coalesce(?1,(SELECT server FROM open_servers ORDER BY server COLLATE NOCASE,server LIMIT 1),
+                    (SELECT server FROM servers LIMIT 1)) AS server
              ), stock AS (
                 SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,
                     {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction
@@ -361,7 +390,7 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
                 (SELECT json_group_array(json_patch(json_object('seller',seller,'name',name,'category',category,
                     'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT)))) FROM page)
              FROM selection CROSS JOIN totals"),
-            params![filter.server, category, search, offset],
+            params![filter.server, category, search, offset, json!(&*public_servers).to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
         let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");

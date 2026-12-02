@@ -382,6 +382,55 @@ async fn stall_frames_require_a_matching_report_and_expire_independently() {
 }
 
 #[tokio::test]
+async fn public_market_discovery_keeps_advertised_empty_servers_and_hides_private_reporters() {
+    let mut t = MarketTest::new().await;
+    t.app.public_market_servers =
+        parse_server_names(r#"["Zeta, EU","Açık Realm","Açık Realm"]"#).unwrap();
+    t.api = router(t.app.clone());
+
+    let empty = t.get(MARKET, "").await.1;
+    assert_eq!(empty, json!({
+        "servers":["Açık Realm","Zeta, EU"],"server":"Açık Realm",
+        "listings":[],"next":null,"listed_count":0,"matching_count":0
+    }));
+    assert_eq!(t.get(MARKET, &t.friend).await.1, empty);
+    let queried_empty = t.get("/api/public/market?server=Zeta%2C%20EU", "").await.1;
+    assert_eq!(queried_empty["server"], "Zeta, EU");
+    assert_eq!(queried_empty["listed_count"], 0);
+
+    let stock = t.frame(json!([item(1, "Verified item", "weapons", 100)]));
+    assert_eq!(t.report(&stock, &t.publisher).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1, empty);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    let open = t.get(MARKET, "").await.1;
+    assert_eq!(open["servers"], json!(["Açık Realm", "Legion", "Zeta, EU"]));
+    assert_eq!(open["server"], "Legion");
+    assert_eq!(open["listings"][0]["name"], "Verified item");
+    let still_empty = t.get("/api/public/market?server=Zeta%2C%20EU", "").await.1;
+    assert_eq!(still_empty["servers"], open["servers"]);
+    for field in ["server", "listings", "listed_count", "matching_count", "next"] {
+        assert_eq!(still_empty[field], queried_empty[field]);
+    }
+
+    // Expiry and explicit withdrawal both remove a server discovered only through public stock.
+    t.sql("UPDATE character_stalls SET received=unixepoch()-91 WHERE character=1;").await;
+    assert_eq!(t.get(MARKET, "").await.1, empty);
+    t.sql("UPDATE character_stalls SET received=unixepoch() WHERE character=1;").await;
+    assert_eq!(t.get(MARKET, "").await.1["server"], "Legion");
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 1, false).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1, empty);
+}
+
+#[test]
+fn public_market_configuration_requires_api_compatible_server_names() {
+    assert!(parse_server_names("[]").unwrap().is_empty());
+    for invalid in [r#""Legion""#, r#"[" "]"#, r#"["Bad\u0000name"]"#, "[4]"] {
+        assert!(parse_server_names(invalid).is_err(), "{invalid}");
+    }
+    assert!(parse_server_names(&json!(["x".repeat(121)]).to_string()).is_err());
+}
+
+#[tokio::test]
 async fn anonymous_market_sorts_filters_and_paginates() {
     let t = MarketTest::new().await;
     let mut items: Vec<_> = (0..52)
