@@ -1997,7 +1997,8 @@ def optional_read(name, *args):
 
 @lru_cache(maxsize=2048)
 def native_model_record(_scope, method, model):
-    return optional_read(method, model)
+    record = optional_read(method, model)
+    return deepcopy(record) if isinstance(record, dict) else record
 
 
 def social_label(value, limit=120):
