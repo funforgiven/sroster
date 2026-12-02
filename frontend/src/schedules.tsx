@@ -127,6 +127,7 @@ interface ScheduleReceipt {
   server: string;
   action: string;
   status: string;
+  arrival_observed?: boolean;
 }
 
 function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: string | null }) {
@@ -156,7 +157,7 @@ function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: st
         <li key={command.id}>
           {command.server} · {command.name} — {Object.hasOwn(commandActionCopy, command.action)
             ? actionLabel(command.action as keyof typeof commandActionCopy) : t("unknownAction")} (
-          {commandReceiptStatus(command.action, command.status, locale)})
+          {commandReceiptStatus(command.action, command.status, locale, command.arrival_observed)})
         </li>
       ))}
     </ul>

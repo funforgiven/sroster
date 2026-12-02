@@ -5226,6 +5226,68 @@ class PublisherTests(unittest.TestCase):
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"","camp":None},"radius":37}})
             native.assert_called_with(37.0)
 
+    def test_ordinary_town_return_requires_native_use_debit_and_teleport_in_one_login(self):
+        from uuid import uuid4
+
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        me["locale"] = 22
+        reporter = {"server": me["server"], "name": me["name"]}
+        config = {**self.config, "command_characters": [{**reporter, "actions": ["return_to_town"]}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, int(time.time()))
+        slots = plugin.get_inventory()["items"]
+        origin = {"region": 25001, "x": 6410, "y": 970, "z": 0}
+        destination = {"region": 25000, "x": 6337, "y": 961, "z": 0}
+
+        def enqueue():
+            command = {**reporter, "id": str(uuid4()), "action": "return_to_town",
+                       "observe_return_arrival": True, "expires": int(time.time()) + 50,
+                       "_local_session": (scope, plugin.game_epoch)}
+            slots[14] = {"servername": plugin.ORDINARY_RETURN_SCROLL, "quantity": 2}
+            position.return_value = origin
+            plugin.pending.put((config, reporter, command))
+            plugin.handle_command()
+            return command["id"]
+
+        with patch.object(plugin.phBot, "get_position", create=True) as position, \
+             patch.object(plugin.phBot, "use_return_scroll", create=True, return_value=True) as native, \
+             patch.object(plugin.threading, "Thread") as worker:
+            command = enqueue()
+            worker.assert_not_called()
+            plugin.teleported()
+            position.return_value = destination
+            # An unrelated slot, refusal and malformed success cannot prove an ordinary scroll debit.
+            for use in (b"\x01\x0d\x01\x00\xec\x08", b"\x02\x0e\x00", b"\x01\x0e"):
+                plugin.observe_town_scroll_use(plugin.active_game_frame, use)
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            plugin.observe_town_scroll_use(plugin.active_game_frame, b"\x01\x0e\x01\x00\xec\x08")
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            slots[14]["quantity"] = 1
+            plugin.check_town_arrival()
+            plugin.check_town_arrival()
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.kwargs["args"][2:], (command, True))
+            self.assertTrue(worker.call_args.kwargs["kwargs"]["arrival_observed"])
+
+            worker.reset_mock()
+            command = enqueue()
+            plugin.town_arrival = plugin.town_arrival._replace(deadline=0)
+            plugin.check_town_arrival()
+            self.assertEqual(worker.call_args.kwargs["args"][2:], (command, True))
+            self.assertFalse(worker.call_args.kwargs["kwargs"]["arrival_observed"])
+
+            worker.reset_mock()
+            enqueue()
+            plugin.game_epoch += 1
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            self.assertIsNone(plugin.town_arrival)
+            self.assertEqual(native.call_count, 3)
+
     def test_travel_actions_require_explicit_native_scope_and_disconnect_confirmation(self):
         from uuid import uuid4
         me = {"server": "Legion", "name": "Blade"}
@@ -5415,8 +5477,8 @@ class PublisherTests(unittest.TestCase):
                              ["West Gate", "Cave Floor", "East Gate"])
             cave = self.plugin.reverse_destination_point("-32767", "1115", "-935", "20")
             self.assertEqual(cave, (32769, -24272.5, -93.5, 2.0))
-            self.assertTrue(self.plugin.at_reverse_destination((32769, -24272.5, -93.5, 2.0), cave))
-            self.assertFalse(self.plugin.at_reverse_destination((32770, -24272.5, -93.5, 2.0), cave))
+            self.assertTrue(self.plugin.near_travel_position((32769, -24272.5, -93.5, 2.0), cave))
+            self.assertFalse(self.plugin.near_travel_position((32770, -24272.5, -93.5, 2.0), cave))
             for level, expected in [(49, False), (50, True), (80, True), (81, False)]:
                 places = self.plugin.reverse_options(config, {**me, "level": level})["reverse_places"]
                 self.assertEqual("Cave Floor" in places, expected)

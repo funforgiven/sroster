@@ -477,6 +477,9 @@ pub async fn next(
             let mut result=json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name});
             if dispatch_session.is_some() {
                 result["authorize_dispatch"] = json!(true);
+                if action == "return_to_town" {
+                    result["observe_return_arrival"] = json!(true);
+                }
             }
             if let Some(script) = script {
                 result["script"]=json!(script);
@@ -556,7 +559,16 @@ pub async fn ack(
             "UPDATE gameplay_commands SET status=?1,completed=unixepoch(),arrival_observed=?7
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
                 AND (?1='failed' OR NOT EXISTS(SELECT 1 FROM command_dispatch d WHERE d.command=?2 AND d.authorized=0))
-                AND (NOT ?7 OR (action='reverse_return' AND json_extract(parameters,'$.mode')='place' AND expires>unixepoch()))
+                AND (NOT ?7 OR (expires>unixepoch() AND (
+                    (action='reverse_return' AND json_extract(parameters,'$.mode')='place')
+                    OR (action='return_to_town' AND EXISTS(
+                        SELECT 1 FROM command_dispatch d
+                        JOIN social_frames f ON f.character=?3 AND f.installation=?4 AND f.session=d.game_session
+                        JOIN sroster_character c ON c.id=f.character AND c.account_id IS f.account
+                        JOIN command_accounts a ON a.command=d.command AND a.account IS f.account
+                        WHERE d.command=?2 AND d.authorized=1 AND f.game_disconnected_at IS NULL
+                    ))
+                )))
                 AND ((action NOT IN (?5,?6,'reverse_return') AND json_type(parameters,'$.password_change') IS NULL)
                     OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?3 AND c.account_id IS a.account WHERE a.command=?2)) RETURNING action",
@@ -576,7 +588,8 @@ pub async fn ack(
             None => {
                 let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
                     WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4 AND arrival_observed=?7
-                    AND (action NOT IN (?5,?6,'reverse_return') OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                    AND ((action NOT IN (?5,?6,'reverse_return') AND NOT (?7 AND action='return_to_town'))
+                    OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                         ON c.id=?2 AND c.account_id IS a.account WHERE a.command=?1)))",
                     params![cmd,id,install,state,guild_donation::ACTION,guild_invite::ACTION,result.arrival_observed],|r|r.get(0))?;
                 if !already{return Err(hidden());}

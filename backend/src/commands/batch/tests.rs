@@ -8,6 +8,64 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let session = "a".repeat(32);
+    let bound = session.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1",
+            [json!({"bot_controls":true,"return_controls":true}).to_string()])?;
+        db.execute("INSERT INTO social_frames(character,installation,account,session)
+            SELECT id,installation_id,account_id,?1 FROM sroster_character WHERE id=1", [bound])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let browser = |uri: &str, payload: Option<Value>| service.clone().oneshot(
+        Request::builder().method(if payload.is_some() { "POST" } else { "GET" }).uri(uri)
+            .header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(payload.map_or_else(String::new, |body| body.to_string()))).unwrap(),
+    );
+    let native = |uri: &str, payload: Value| service.clone().oneshot(
+        Request::post(uri).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap(),
+    );
+    let dispatch = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let readback = json!({"server":"Legion","name":"Blade","success":true,"arrival_observed":true});
+    for retired in [false, true] {
+        let response = browser("/api/characters/1/commands", Some(
+            json!({"action":"return_to_town","request_id":Uuid::new_v4()}))).await.unwrap();
+        assert_eq!(response.status(), 202);
+        let receipt: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        let id = receipt["id"].as_str().unwrap();
+        let response = native("/v1/commands/next", dispatch.clone()).await.unwrap();
+        let claim: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(claim["command"]["id"], id);
+        assert_eq!(claim["command"]["observe_return_arrival"], true);
+        let acknowledge = format!("/v1/commands/{id}/ack");
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), 404);
+        let authorize = format!("/v1/commands/{id}/authorize");
+        assert_eq!(native(&authorize, dispatch.clone()).await.unwrap().status(), 204);
+        if retired {
+            app.db(|db| {
+                db.execute("UPDATE social_frames SET session=?1 WHERE character=1", ["b".repeat(32)])?;
+                Ok(())
+            }).await.unwrap();
+        }
+        let expected = if retired { 404 } else { 204 };
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), expected);
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), expected);
+        let response = browser(&format!("/api/commands/receipts?ids={id}"), None).await.unwrap();
+        let receipts: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(receipts["commands"][0]["arrival_observed"], !retired);
+    }
+}
+
+#[tokio::test]
 async fn reverse_batches_validate_each_scroll_count_and_recheck_eligible_targets() {
     let (_tmp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

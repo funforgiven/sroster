@@ -96,6 +96,7 @@ next_route_poll = 0
 last_route_attempt = float("-inf")
 next_reverse = 0
 reverse_arrival = None
+town_arrival = None
 active_config = None
 last_containers = None
 last_social = None
@@ -4290,6 +4291,16 @@ def nearby_monster_names(monsters):
     return sorted(counts, key=counts.get, reverse=True)[:4]
 
 
+ORDINARY_RETURN_SCROLL = "ITEM_ETC_SCROLL_RETURN_01"
+
+
+def carried_item_code(item):
+    code = item.get("servername")
+    if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
+        code = item_model(model).get("code")
+    return code if valid_label(code, 128) else None
+
+
 def carried_supplies(slots, capacity, locale=None):
     durability = None
     if len(slots) > OFF_HAND_SLOT:
@@ -4313,17 +4324,15 @@ def carried_supplies(slots, capacity, locale=None):
     if reports_extra_supplies:
         counts.update(vigor=0, scrolls=0)
     for item in occupied:
-        code = item.get("servername")
-        if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
-            code = item_model(model).get("code")
-        if not valid_label(code, 128):
+        code = carried_item_code(item)
+        if code is None:
             return supplies
         potion = re.match(r"^ITEM_(?:ETC_(HP|MP)_POTION|(?:MALL|EVENT)_(HP|MP)_SUPERSET)_", code)
         if potion is not None:
             key = (potion[1] or potion[2]).lower()
         elif reports_extra_supplies and code.startswith("ITEM_ETC_ALL_POTION_"):
             key = "vigor"
-        elif reports_extra_supplies and code == "ITEM_ETC_SCROLL_RETURN_01":
+        elif reports_extra_supplies and code == ORDINARY_RETURN_SCROLL:
             key = "scrolls"
         else:
             continue
@@ -8702,6 +8711,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if opcode == 0xB04C and town_arrival is not None:
+        observe_town_scroll_use(frame, data)
     if opcode in ALCHEMY_INVENTORY_CHANGES:
         remote_alchemy.inventory_changed(frame, opcode, data)
     if opcode in (ENTITY_STATE, ENTITY_DESPAWN) and frame is not None:
@@ -11354,7 +11365,7 @@ def native_position():
     return (region, *coords) if all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in coords) else None
 
 
-def at_reverse_destination(position, point):
+def near_travel_position(position, point):
     return (position is not None and position[0] == point[0]
             and math.hypot(position[1] - point[1], position[2] - point[2]) <= 6
             and abs(position[3] - point[3]) <= 3)
@@ -11363,7 +11374,7 @@ def at_reverse_destination(position, point):
 def use_reverse(config, me, cmd):
     global next_reverse, next_report, reverse_arrival
     parameters = cmd.get("parameters")
-    if not isinstance(parameters, dict) or me.get("dead") is True:
+    if not isinstance(parameters, dict) or me.get("dead") is True or town_arrival is not None:
         return False
     mode = parameters.get("mode")
     if not isinstance(mode, str) or mode not in REVERSE_MODES:
@@ -11394,7 +11405,7 @@ def use_reverse(config, me, cmd):
         next_reverse = 0
     if result is not True:
         return False
-    if point is not None and origin is not None and not at_reverse_destination(origin, point):
+    if point is not None and origin is not None and not near_travel_position(origin, point):
         wait = min(REVERSE_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
         if wait > 0:
             entry = action_entry(config, me, "reverse_return")
@@ -11429,10 +11440,103 @@ def check_reverse_arrival():
     if scope != waiting.session[0]:
         reverse_arrival = None
         return
-    arrived = (not expired and teleports == 1 and at_reverse_destination(native_position(), waiting.point)
+    arrived = (not expired and teleports == 1 and near_travel_position(native_position(), waiting.point)
                and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
     if arrived or expired or teleports > 1:
         reverse_arrival = None
+        next_report = time.monotonic() + 1
+        target = {"server": scope[0], "name": scope[1]}
+        threading.Thread(target=acknowledge, args=(waiting.config, target, waiting.command, True),
+                         kwargs={"expected_credential": scope[-1], "arrival_observed": arrived}, daemon=True).start()
+
+
+TOWN_ARRIVAL_WAIT = 25
+TownArrival = namedtuple("TownArrival", "config command session deadline teleport_epoch origin stacks uses")
+
+
+def ordinary_return_stacks():
+    bag = optional_read("get_inventory")
+    if not isinstance(bag, dict):
+        return None
+    slots = bag.get("items")
+    capacity = social_int(bag.get("size"), BAG_START, 256)
+    if not isinstance(slots, list) or capacity is None or len(slots) < capacity:
+        return None
+    stacks = {}
+    for slot in range(BAG_START, capacity):
+        item = slots[slot]
+        if empty_inventory_slot(item):
+            continue
+        code = carried_item_code(item) if isinstance(item, dict) else None
+        if code is None:
+            return None
+        if code == ORDINARY_RETURN_SCROLL:
+            count = social_int(item.get("quantity"), 1, 65535)
+            if count is None:
+                return None
+            stacks[slot] = count
+    return stacks
+
+
+def use_town_return(config, me, cmd):
+    global town_arrival
+    if town_arrival is not None or reverse_arrival is not None:
+        return False
+    wait = min(TOWN_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
+    if (cmd.get("observe_return_arrival") is True and native_pick_locale(me) == VSRO and wait > 0
+            and (stacks := ordinary_return_stacks()) and (origin := native_position()) is not None):
+        town_arrival = TownArrival(config, cmd["id"], cmd["_local_session"], time.monotonic() + wait,
+                                   gold_location_epoch, origin, stacks, 0)
+    try:
+        accepted = phBot.use_return_scroll() is True
+    except Exception:
+        town_arrival = None
+        raise
+    if not accepted:
+        town_arrival = None
+        return False
+    return None if town_arrival is not None else True
+
+
+def observe_town_scroll_use(frame, data):
+    global town_arrival
+    waiting = town_arrival
+    if (waiting is None or frame is None or waiting.session != (frame[0], game_epoch) or time.monotonic() >= waiting.deadline
+            or not isinstance(data, (bytes, bytearray)) or len(data) != 6 or data[0] != 1):
+        return
+    count = waiting.stacks.get(data[1])
+    if count is not None and int.from_bytes(data[2:4], "little") == count - 1:
+        town_arrival = waiting._replace(uses=waiting.uses + 1)
+
+
+def check_town_arrival():
+    global town_arrival, next_report
+    waiting = town_arrival
+    if waiting is None:
+        return
+    if game_loading or active_game_frame is None or (active_game_frame[0], game_epoch) != waiting.session:
+        town_arrival = None
+        return
+    expired = time.monotonic() >= waiting.deadline
+    teleports = gold_location_epoch - waiting.teleport_epoch
+    paired = teleports == 1 and waiting.uses == 1
+    ambiguous = teleports > 1 or waiting.uses > 1
+    if not expired and not paired and not ambiguous:
+        return
+    me = optional_read("get_character_data") or {}
+    scope = waiting.session[0]
+    account = social_int(me.get("account_id"), 1, 2**63 - 1)
+    if scope[:3] != (me.get("server"), me.get("name"), account):
+        if expired:
+            town_arrival = None
+        return
+    position = native_position() if not expired and paired else None
+    arrived = False
+    if position is not None and not near_travel_position(position, waiting.origin):
+        stacks = ordinary_return_stacks()
+        arrived = stacks is not None and sum(stacks.values()) == sum(waiting.stacks.values()) - 1
+    if arrived or expired or ambiguous:
+        town_arrival = None
         next_report = time.monotonic() + 1
         target = {"server": scope[0], "name": scope[1]}
         threading.Thread(target=acknowledge, args=(waiting.config, target, waiting.command, True),
@@ -13479,7 +13583,9 @@ def handle_command():
                         # phBot acknowledges the request before its sorting worker finishes.
                         success = phBot.sort_inventory() is True
                     elif name == "return_to_town":
-                        success = phBot.use_return_scroll() is True
+                        success = use_town_return(cfg, me, cmd)
+                        if success is None:
+                            return
                     elif name == "disconnect" and disconnect_request is None:
                         # The native call returns None. Only the scoped disconnect callback confirms it.
                         scope, epoch = cmd["_local_session"]
@@ -13516,6 +13622,7 @@ def event_loop():
         disconnect_request = None
     check_native_transitions()
     check_reverse_arrival()
+    check_town_arrival()
     guild_invite.tick()
     frame = active_game_frame
     native_assets.tick(frame, game_epoch)

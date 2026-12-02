@@ -182,7 +182,7 @@ pub(crate) fn receipt_snapshot(db: &Connection, actor: i64, id: Uuid) -> Result<
     };
     let status = receipt_status_sql();
     let mut query = db.prepare(&format!(
-        "SELECT g.id,c.id,c.name,c.server,g.action,{status},g.completed
+        "SELECT g.id,c.id,c.name,c.server,g.action,{status},g.completed,g.arrival_observed
          FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
          JOIN sroster_character c ON c.id=g.target
          JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
@@ -194,7 +194,7 @@ pub(crate) fn receipt_snapshot(db: &Connection, actor: i64, id: Uuid) -> Result<
             Ok(json!({"id":row.get::<_,String>(0)?, "character":row.get::<_,i64>(1)?,
                 "name":row.get::<_,String>(2)?, "server":row.get::<_,String>(3)?,
                 "action":row.get::<_,String>(4)?, "status":row.get::<_,String>(5)?,
-                "completed":row.get::<_,Option<i64>>(6)?}))
+                "completed":row.get::<_,Option<i64>>(6)?, "arrival_observed":row.get::<_,bool>(7)?}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"at": at, "commands": commands}))

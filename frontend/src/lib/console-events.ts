@@ -52,7 +52,7 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
 }
 
 export function commandReceiptStatus(action: string, status: string, locale: Locale, arrived?: boolean): string {
-  const state = action === "reverse_return" && status === "done"
+  const state = (action === "reverse_return" || action === "return_to_town") && status === "done"
     ? (arrived ? "arrivalObserved" : "requestedInPhBot")
     : status;
   return Object.hasOwn(commandStatusCopy, state)
