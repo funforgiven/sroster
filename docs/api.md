@@ -2463,5 +2463,7 @@ Outdoor and cave cache entries from before their current region geometry use ear
 
 ### 3D ground walking and teleport commands
 
+Standard credential-only publishers advertise `walk_controls` and `teleport_controls` when phBot supplies the corresponding native APIs. The receiver still checks the dashboard grant and current character state for each command.
+
 - `walk_to` via `POST /api/characters/{id}/commands` accepts `{expected_region, x, y, z?}`. Server queue and claim checks require `RUN_BOT` permission, `walk_controls: true`, `botting: false`, alive state, same outdoor/cave area, and horizontal distance ≤ 500 units. The phBot plugin re-verifies all conditions before calling `phBot.move_to(x, y, z)`.
 - `use_teleport` via `POST /api/characters/{id}/commands` accepts `{expected_region, source_id, destination_id, label}`. Server queue and claim checks require `RUN_BOT` permission, `teleport_controls: true`, alive state, and a fresh live `world3d_frames` observation matching the exact `source_id` and `destination_id`. The phBot plugin re-verifies session/state before calling `phBot.use_teleport(source_id, destination_id)`. NPC and stall interactions are intentionally unsupported and have no command action.
