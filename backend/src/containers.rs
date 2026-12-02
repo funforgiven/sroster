@@ -198,7 +198,7 @@ pub async fn ingest(
             "Invalid container snapshot.",
         ));
     }
-    let (character, changed) = app.db(move |db| {
+    let (character, changed, guild_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let mut containers = report.containers;
@@ -216,12 +216,14 @@ pub async fn ingest(
             containers.insert(JOB_EQUIPMENT.to_owned(), job);
         }
         let mut changed = false;
+        let mut guild_changed = false;
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let publish_rolls = has_roll_scope && roll_kind(&kind) && (kind != "guild" || has_guild_scope);
             let contents = container.map(|container| container.contents(&kind, publish_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
             changed |= accepted;
+            guild_changed |= accepted && kind == "guild";
             if accepted && observed_guild {
                 tx.execute(
                     "INSERT INTO guild_store_observations(character,installation,account,guild,at,changed_at,contents)
@@ -235,10 +237,13 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok((character, changed))
+        Ok((character, changed, guild_changed))
     }).await?;
     if changed {
         let _ = app.view_changes.send(crate::live::Change::Containers(character));
+    }
+    if guild_changed {
+        let _ = app.view_changes.send(crate::live::Change::GuildStorage(character));
     }
     Ok(StatusCode::NO_CONTENT)
 }

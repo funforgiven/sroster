@@ -6,6 +6,7 @@ export type AlchemyRange = "24h" | "7d" | "30d";
 type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "console_uniques" | "history_head"; character: number | null }
+  | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
@@ -26,7 +27,8 @@ function identity(view: View): string {
           : view.topic === "alchemy_history" ? view.range
             : view.topic === "schedule_run" ? view.schedule.toLowerCase()
               : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
-                : ""].join(":");
+                : view.topic === "guild_storage" ? view.same_guild
+                  : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;

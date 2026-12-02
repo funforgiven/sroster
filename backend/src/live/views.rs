@@ -1,5 +1,5 @@
 use crate::{
-    alerts, chat, commands, consignment, console, containers,
+    alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -38,6 +38,10 @@ pub(super) enum View {
     },
     StallSales {
         character: i64,
+    },
+    GuildStorage {
+        character: Option<i64>,
+        same_guild: bool,
     },
     ConsoleUniques {
         character: Option<i64>,
@@ -86,6 +90,7 @@ pub(super) enum View {
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
     Containers(i64),
+    GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
     Overview(i64),
@@ -113,6 +118,9 @@ impl View {
         match self {
             Self::AlertInbox {} | Self::ReminderInbox {} | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
+            Self::GuildStorage { character, same_guild } => {
+                character.map_or(!same_guild, |id| id > 0)
+            }
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Consignment { character }
@@ -136,6 +144,9 @@ impl View {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
+            (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
+                same_guild || character.is_none_or(|target| target == id)
+            }
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
                     commands.iter().any(|command| command["character"].as_i64() == Some(id))
@@ -170,6 +181,7 @@ impl View {
             Self::Containers { .. }
                 | Self::Consignment { .. }
                 | Self::StallStock { .. }
+                | Self::GuildStorage { .. }
                 | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
                 | Self::Nearby { .. }
@@ -196,6 +208,7 @@ impl View {
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
             Self::StallSales { character } => history::stall_sales_version(db, viewer, character),
+            Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::Containers {

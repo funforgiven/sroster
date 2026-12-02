@@ -45,6 +45,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `consignment` | | `/api/characters/{id}/consignment` |
 | `stall_stock` | | `/api/characters/{id}/stall` |
 | `stall_sales` | | Change marker for `/api/history?character={id}&kind=stall_sale` |
+| `guild_storage` | `character` ID or null, `same_guild` Boolean | `/api/history/guild-storage` with the same scope |
 
 Inventory renewal alone and the social response’s wall clock alone do not send a new snapshot. Container changes, source transitions, grant changes and cache expiration still update the stream. The Character page subscribes to full report changes while open and uses the ordinary HTTP read and polling before the subscription is ready or after disconnect. `chat_changed` tells the owner’s open inbox to fetch the scoped ciphertext over HTTP. Writes and radar sampling requests continue to use their CSRF-protected HTTP endpoints.
 
@@ -1807,7 +1808,9 @@ The adapter allows up to two seconds and keeps the latest 64 confirmations await
 
 ## Guild storage observations
 
-`GET /api/history/guild-storage` returns guild storage snapshots from the current player's accessible characters. Supply `?character=<id>` to restrict the view to one reporter. Each guild includes `server`, `guild` and its `observers` in descending report time. Observations from separate owners remain separate even when their server and guild names coincide. Reads recheck current grants and current guild membership.
+`GET /api/history/guild-storage` returns guild storage snapshots from the current player's accessible characters. Supply `?character=<id>` to restrict the view to one reporter. With `?character=<id>&same_guild=true`, the character’s Guild views can compare all accessible reporters with the same owner, exact server and current native guild name. Every observer still requires its own current character access. This lets a viewer read a guild observation when the selected character has yet to open the storage. Each guild includes `server`, `guild` and its `observers` in descending report time. Observations from separate owners remain separate even when their server and guild names coincide. Reads recheck current grants and current guild membership. phBot’s storage reader supplies the observing character’s slot data and can return no items before a character opens the chest. [phBot inventory readers](https://plugins.phbot.org/phbot-api/inventory#get_guild_storage)
+
+Subscribe to `{"topic":"guild_storage","character":id,"same_guild":true}` for the character view, or use `character: null` and `same_guild: false` for History. The WebSocket sends the same projection and refreshes it on a new observation, an availability transition or a grant change. A revoked character selection receives a null projection. The browser falls back to HTTP and retains an explicitly selected observer while that observer remains in scope, including when their retained observation is stale.
 
 Each observer includes `character_id`, `character`, the last confirmed report time in `at`, the first observation of its current contents in `changed_at`, `available`, and `contents` with capacity, slot items and optional gold. A missing balance means unknown. A temporary loss of access to native storage retains the last confirmed stock for that reporter. Changing owner, game account, installation or guild clears that character's guild evidence.
 

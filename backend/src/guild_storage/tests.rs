@@ -3,9 +3,29 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
+use futures_util::{SinkExt, StreamExt};
 use rusqlite::params;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+async fn guild_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let wire: Value = serde_json::from_str(text.as_str()).unwrap();
+                if wire["type"] == "view" {
+                    assert_eq!(wire["view"], json!({"topic":"guild_storage","character":1,"same_guild":true}));
+                    return wire["data"].clone();
+                }
+            }
+        }
+        panic!("Guild storage subscription closed");
+    }).await.unwrap()
+}
 
 #[tokio::test]
 async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
@@ -61,11 +81,30 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(send(1, "Blade", 0, unknown.clone()).await, 204);
     assert_eq!(read(&owner, "").await.1["guilds"], json!([]));
     assert_eq!(read("", "").await.0, 401);
+    assert_eq!(read(&owner, "?same_guild=true").await.0, 400);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"guild_storage","character":1,"same_guild":true}
+    ]}).to_string().into())).await.unwrap();
+    assert_eq!(guild_frame(&mut socket).await["guilds"], json!([]));
     let populated = json!({"size":4,"items":[
         {"slot":1,"name":"Willow","quantity":4},
         {"slot":2,"name":"Shield","quantity":1,"model":41,"plus":7,"roll_source":{"family":4,"variance":31 << 15}}
     ],"gold":42,"observed":true});
     assert_eq!(send(1, "Blade", 1, populated.clone()).await, 204);
+    let blade_storage = guild_frame(&mut socket).await;
+    assert_eq!(blade_storage, read(&friend, "?character=1&same_guild=true").await.1);
+    assert_eq!(read(&owner, "?character=2").await.1["guilds"], json!([]));
+    assert_eq!(read(&owner, "?character=2&same_guild=true").await.1, blade_storage);
+    assert_eq!(read(&friend, "?character=2&same_guild=true").await.0, 404);
     assert_eq!(
         send(
             2,
@@ -89,6 +128,8 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(shield["stat_rolls"]["block_rate"], 100);
     assert!(shield.get("roll_source").is_none());
     let friend_view = read(&friend, "").await.1;
+    assert_eq!(read(&friend, "?character=1&same_guild=true").await.1, blade_storage);
+    assert_eq!(read(&owner, "?character=1&same_guild=true").await.1, initial);
     assert_eq!(
         friend_view["guilds"][0]["observers"]
             .as_array()
@@ -110,10 +151,12 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     );
     assert_eq!(send(1, "Blade", 3, populated.clone()).await, 204);
     let repeat = read(&friend, "").await.1;
+    assert_eq!(guild_frame(&mut socket).await, repeat);
     assert_eq!(repeat["guilds"][0]["observers"][0]["changed_at"], now + 1);
     assert_eq!(repeat["guilds"][0]["observers"][0]["at"], now + 3);
     assert_eq!(send(1, "Blade", 4, Value::Null).await, 204);
     let unavailable = read(&friend, "").await.1;
+    assert_eq!(guild_frame(&mut socket).await, unavailable);
     assert_eq!(unavailable["guilds"][0]["observers"][0]["available"], false);
     assert_eq!(
         unavailable["guilds"][0]["observers"][0]["contents"]["gold"],
@@ -132,6 +175,7 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
         204
     );
     let cleared = read(&friend, "").await.1;
+    assert_eq!(guild_frame(&mut socket).await, cleared);
     assert_eq!(
         cleared["guilds"][0]["observers"][0]["contents"]["items"],
         json!([])
@@ -140,6 +184,8 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(cleared["guilds"][0]["observers"][0]["available"], true);
     app.db(|db| {db.execute_batch("DELETE FROM sroster_friendgrant; UPDATE sroster_character SET latest=json_set(latest,'$.guild','Other') WHERE id=1;
         UPDATE sroster_character SET latest=json_set(latest,'$.guild','Birch') WHERE id=1")?;Ok(())}).await.unwrap();
+    app.notify();
+    assert!(guild_frame(&mut socket).await.is_null());
     assert_eq!(read(&friend, "").await.1["guilds"], json!([]));
     assert_eq!(read(&owner, "?character=1").await.1["guilds"], json!([]));
 
@@ -163,8 +209,21 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
             .iter()
             .all(|g| g["observers"].as_array().unwrap().len() == 1)
     );
+    let bard = read(&friend, "?character=2&same_guild=true").await.1;
+    assert_eq!(bard["guilds"].as_array().unwrap().len(), 1);
+    assert_eq!(bard["guilds"][0]["observers"][0]["character"], "Bard");
+    assert_eq!(bard["guilds"][0]["observers"].as_array().unwrap().len(), 1);
     assert_eq!(
         read(&owner, "").await.1["guilds"].as_array().unwrap().len(),
         1
     );
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_character(id,name,server,reported_at,received_at,latest,xp_samples,owner_id,installation_id)
+              SELECT 4,'Other server','Second',reported_at,received_at,latest,xp_samples,owner_id,installation_id FROM sroster_character WHERE id=2;
+            INSERT INTO guild_store_observations SELECT 4,1,NULL,guild,at,changed_at,contents FROM guild_store_observations WHERE character=2;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&owner, "?character=2&same_guild=true").await.1, bard);
+    assert_eq!(read(&owner, "").await.1["guilds"].as_array().unwrap().len(), 2);
+    server.abort();
 }
