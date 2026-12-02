@@ -24,6 +24,7 @@ import {
   type NativeTransitionAction, type TransitionParameters,
 } from "./native-transition";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterHeaderMore } from "./character-header-more";
 
 interface Command {
   id: string;
@@ -178,6 +179,7 @@ export function Gameplay({
   canUseItems = canWrite,
   character,
   variant,
+  ownerActions,
 }: {
   id: string;
   csrf: string;
@@ -186,6 +188,7 @@ export function Gameplay({
   canUseItems?: boolean;
   character: Character;
   variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
+  ownerActions?: { unlocked: boolean };
 }) {
   const t = useCopy(gameplayCopy);
   const locale = useLocale();
@@ -269,9 +272,9 @@ export function Gameplay({
       aria-label={t(profile ? "activeProfile" : trade ? "autoTrade" : players ? "tracking" : "controls")}
     >
       {!recentOnly && <h2>{t(players ? "players" : "controls")}</h2>}
-      {!players && !party && !trade && !profile && canOperate && (
+      {!players && !party && !trade && !profile && (canOperate || ownerActions) && (
         <div className={overview ? "overview-controls-grid" : "actions"}>
-          {actions.map((action) => (
+          {canOperate && actions.map((action) => (
             <Button
               key={action}
               variant={action === "start_bot" ? "default" : action === "stop_bot" ? "destructive" : "outline"}
@@ -285,11 +288,16 @@ export function Gameplay({
               {commandActionLabel(action, locale)}
             </Button>
           ))}
+          {compact && ownerActions && <CharacterHeaderMore character={character}
+            canDisconnect={canOperate && character.online && available("disconnect", character) && !submit.isPending}
+            canRemove={ownerActions.unlocked && !submit.isPending} onReview={setConfirm} />}
         </div>
       )}
       {canOperate && confirm && available(confirm, character) && (
         <div className="actions">
-          <span>{travelDescription(confirm, 1, locale)}</span>
+          <span>{confirm === "disconnect" && compact
+            ? t("disconnectNamed", { name: character.name, server: character.server })
+            : travelDescription(confirm, 1, locale)}</span>
           <Button
             disabled={!character.online || submit.isPending}
             onClick={() => {

@@ -118,6 +118,8 @@ The file includes the player’s profile, admission and display settings, person
 
 A character that qualifies again receives a fresh ID. Buffered events stamped before its first accepted report are discarded. Account-wide grants cover the new ID when it qualifies. A retry with already-deleted IDs returns 404.
 
+The owner reaches deletion through Account → Characters or through More → Remove character in the selected character’s header. Both entries review exact character IDs and use this endpoint. More → Disconnect queues the separate `disconnect` character command.
+
 ## Quiet hours
 
 `GET /api/alerts/quiet-hours` returns `settings`, `available_exceptions` and the current `quiet_now` flag. `PUT` takes the settings with their last-read revision, an unlocked session and CSRF. The fields are `revision`, `enabled`, IANA `timezone`, local minute-of-day `starts` and `ends`, and an array of `exceptions`. A stale revision returns 409. The daily start is inclusive and the end exclusive. An earlier end wraps into the following morning. Events on the exception list are eligible for delivery during the quiet period.

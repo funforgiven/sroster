@@ -18,6 +18,7 @@ export const gameplayCopy = {
   radiusReport: ["{name} · Reported radius {radius}", "{name} · Bildirilen yarıçap {radius}", "{name} · Gemeldeter Radius {radius}", "{name} · Radio informado {radius}", "{name} · Raio informado {radius}"],
   confirmReturn: rosterTableCopy.confirmReturn,
   confirmDisconnect: rosterTableCopy.confirmDisconnect,
+  disconnectNamed: ["Disconnect {name} on {server} from the game?", "{server} sunucusundaki {name} karakterinin oyun bağlantısı kesilsin mi?", "{name} auf {server} vom Spiel trennen?", "¿Desconectar del juego a {name} en {server}?", "Desconectar {name} de {server} do jogo?"],
   cancel: rosterTableCopy.cancel,
   players: characterCopy.nearbyPlayers,
   tracking: ["Player tracking", "Oyuncu takibi", "Spieler verfolgen", "Seguimiento de jugadores", "Acompanhamento de jogadores"],

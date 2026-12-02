@@ -383,7 +383,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           </div>
         </div>
         <div className="character-actions">
-          {canOperate && <Gameplay {...gameplay("run_bot")} variant="compact" />}
+          {(canOperate || owner) && <Gameplay key={id} {...gameplay("run_bot")} variant="compact"
+            ownerActions={owner ? { unlocked } : undefined} />}
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>{t("share")}</Link>}
         </div>
       </div>
