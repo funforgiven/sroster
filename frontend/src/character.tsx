@@ -329,7 +329,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         </div>
       </div>;
       case "guild": return <div className="stack">
-        <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
+        <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} reporter={character.name} name={typeof character.guild === "string" ? character.guild : undefined}
           canInvite={character.online ? character.guild_can_invite : undefined} />
         {canWrite("social") && (
           <div className={canUseItems ? "columns" : "stack"}>

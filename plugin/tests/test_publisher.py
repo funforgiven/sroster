@@ -60,10 +60,11 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.status = 204
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
+            "X-Sroster-Live-Guild": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
-            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True))
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True, guild=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -548,6 +549,75 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": None})
             self.assertEqual(read.call_count, 4)
+
+    def test_live_guild_only_transmits_changes_or_renewals_after_capability_negotiation(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="Native Guild")
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        member = {"name": "Scout", "online": 0, "region": 25000, "authority": 0, "model": 1907}
+        roster = {986101: {"name": "Blade", "online": 1, "authority": 1}, 986102: member}
+        unions = {5310: {"name": "Native Guild", "count": 2, "master": "Blade"}}
+        with patch.object(plugin.phBot, "get_guild", create=True, return_value=roster) as source, \
+             patch.object(plugin.phBot, "get_guild_union", create=True, return_value=unions) as union, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("guild", thread.call_args.kwargs["args"][1])
+            publisher.guild_frame = confirmed
+            publisher.guild_name = "Native Guild"
+            publisher.tick(self.config, 1.5)
+            initial = thread.call_args.kwargs["args"][1]["guild"]
+            self.assertEqual(initial["name"], "Native Guild")
+            self.assertFalse(initial["observations"]["guild"][1]["online"])
+            self.assertIsNone(initial["observations"]["guild"][1]["region"])
+            self.assertEqual(initial["observations"]["guild_union"][0]["count"], 2)
+            self.assertNotIn("986102", json.dumps(initial))
+            self.assertNotIn("model", initial["observations"]["guild"][1])
+
+            me["hp"] -= 1
+            member.update(online=1)
+            publisher.tick(self.config, 2)
+            self.assertNotIn("guild", thread.call_args.kwargs["args"][1])
+            source.assert_called_once()
+            publisher.tick(self.config, 3.5)
+            updated = thread.call_args.kwargs["args"][1]
+            self.assertEqual(updated["at"], 50)
+            self.assertEqual(updated["guild"]["observations"]["guild"][1]["zone"], "Zone")
+            sent = thread.call_count
+            publisher.tick(self.config, 5.5)
+            self.assertEqual(thread.call_count, sent)
+            publisher.tick(self.config, 6.5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], updated["guild"])
+
+            source.return_value = {986102: member}
+            union.return_value = {}
+            publisher.tick(self.config, 7.5)
+            observations = thread.call_args.kwargs["args"][1]["guild"]["observations"]
+            self.assertIsNone(observations["guild"])
+            self.assertEqual(observations["guild_union"], [])
+            native_reads = source.call_count
+            me["guild"] = "Other Guild"
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], {"name": "Other Guild"})
+            me["guild"] = ""
+            publisher.tick(self.config, 8.5)
+            self.assertEqual(source.call_count, native_reads)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], {"name": None})
+
+            departed = (scope, 51)
+            publisher.guild_frame = plugin.last_confirmed_game_frame = plugin.active_game_frame = departed
+            publisher.guild_name = None
+            publisher.tick(self.config, 9)
+            final = thread.call_args.kwargs["args"][1]["guild"]
+            self.assertIsNone(final["name"])
+            self.assertEqual(final["observations"]["guild"], [])
+            self.assertEqual(final["observations"]["guild_union"], [])
+            self.assertEqual(source.call_count, native_reads)
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

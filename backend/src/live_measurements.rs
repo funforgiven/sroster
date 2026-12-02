@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::{PartyMember, TaxiFrame, valid_party_members, valid_session},
+    social::{GuildFrame, PartyMember, TaxiFrame, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -53,6 +53,7 @@ pub struct Upload {
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
     taxi: Option<TaxiFrame>,
+    guild: Option<GuildFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -142,7 +143,15 @@ struct Sample {
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
     taxi: Option<TaxiFrame>,
+    guild: Option<Arc<GuildSample>>,
     values: Map<String, Value>,
+}
+
+struct GuildSample {
+    observed_at: i64,
+    received_at: i64,
+    received: Instant,
+    frame: GuildFrame,
 }
 
 impl Sample {
@@ -151,6 +160,9 @@ impl Sample {
     }
 
     fn retain_sequence(&mut self) -> bool {
+        if self.guild.as_ref().is_some_and(|guild| guild.received.elapsed() >= MAX_AGE) {
+            self.guild = None;
+        }
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.observed_at = None;
@@ -196,6 +208,7 @@ struct Changes {
     map_area: bool,
     pets: bool,
     taxi: bool,
+    guild: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -237,7 +250,14 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.received_at, sample.taxi.clone()?)))
     }
 
-    fn record(&self, id: i64, sample: Sample) -> Changes {
+    pub(crate) fn current_guild(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, GuildFrame)>> {
+        self.current(db, id, |sample| {
+            let guild = sample.guild.as_ref().filter(|guild| guild.received.elapsed() < MAX_AGE)?;
+            Some((guild.observed_at, guild.received_at, guild.frame.clone()))
+        })
+    }
+
+    fn record(&self, id: i64, mut sample: Sample) -> Changes {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -248,6 +268,12 @@ impl Measurements {
             return Changes::default();
         }
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
+        let previous_guild = previous.and_then(|previous| previous.guild.as_ref());
+        let guild_changed = sample.guild.as_ref()
+            .is_some_and(|guild| previous_guild.is_none_or(|previous| previous.frame != guild.frame));
+        if sample.guild.is_none() {
+            sample.guild = previous_guild.cloned();
+        }
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
@@ -265,7 +291,8 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed }
+        Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
+            guild: guild_changed }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -366,7 +393,8 @@ pub async fn ingest(
     let values = values(upload.values);
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
-            && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none() && upload.taxi.is_none())
+            && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
+            && upload.taxi.is_none() && upload.guild.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
@@ -374,6 +402,7 @@ pub async fn ingest(
         || upload.nearby_objects.as_ref().is_some_and(|objects| point.is_none() || !objects.valid())
         || upload.pets.as_ref().is_some_and(|pets| !pets.valid())
         || upload.taxi.as_ref().is_some_and(|taxi| !taxi.valid())
+        || upload.guild.as_ref().is_some_and(|guild| !guild.valid(&upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -381,20 +410,27 @@ pub async fn ingest(
     let (id, changes) = app.db(move |db| {
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
-        if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
-            AND account IS ?3 AND session=?4")?.exists(params![id, installation, account, upload.game_session])?
-        {
+        let guild_binding = tx.query_row("SELECT guild FROM social_frames WHERE character=?1 AND installation=?2
+            AND account IS ?3 AND session=?4", params![id, installation, account, upload.game_session],
+            |row| row.get::<_, Option<String>>(0)).optional()?;
+        let Some(guild_binding) = guild_binding else {
             return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
-        }
+        };
         let received_at = chrono::Utc::now().timestamp();
+        let received = Instant::now();
+        let observed_at = upload.observed_at.filter(|at| {
+            (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
+                && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
+        });
+        let guild = upload.guild.map(|frame| Arc::new(GuildSample {
+            observed_at: observed_at.unwrap_or(upload.target.at), received_at, received,
+            frame: frame.bind(guild_binding.as_deref()),
+        }));
         let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
-            at: upload.target.at, observed_at: upload.observed_at.filter(|at| {
-                (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
-                    && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
-            }), sequence: upload.sequence, teleport: upload.teleport,
-            received: Instant::now(), received_at, point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, values,
+            at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
+            received, received_at, point, party: upload.party, party_members: upload.party_members,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, values,
         });
         Ok((id, changes))
     }).await?;
@@ -409,6 +445,9 @@ pub async fn ingest(
     }
     if changes.taxi {
         let _ = app.view_changes.send(crate::live::Change::Taxi(id));
+    }
+    if changes.guild {
+        let _ = app.view_changes.send(crate::live::Change::GuildRoster(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

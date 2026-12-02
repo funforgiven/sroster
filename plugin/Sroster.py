@@ -1901,19 +1901,47 @@ def taxi_passengers(native):
     })
 
 
-def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby"):
+def guild_observations(me, locale):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
-    academy = optional_read("get_academy")
     zones = {}
+    members = social_rows(guild, 256, lambda row: guild_member(row, zones))
+    unions = social_rows(union, 64, lambda row: {
+        "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
+        "master": social_label(row.get("master")),
+    })
+    if locale == VSRO and (ranks := guild_ranks.for_roster(me, guild)) is not None:
+        for member in members:
+            member["member_class"] = ranks[member["name"]]
+    return {"guild": members, "guild_union": unions}
+
+
+def live_guild_observation(me, bound_guild):
+    raw_name = me.get("guild")
+    name = social_label(raw_name)
+    if raw_name != "" and name is None:
+        return None
+    if name != bound_guild:
+        return {"name": name}
+    locale = native_pick_locale(me)
+    observations = guild_observations(me, locale)
+    if name is not None:
+        rows = observations["guild"]
+        if rows is not None and not any(row["name"] == me["name"] for row in rows):
+            observations["guild"] = None
+        union = observations["guild_union"]
+        if union and not any(guild["name"] == name for guild in union):
+            observations["guild_union"] = None
+    return {"name": name, "observations": dict(observations, game_locale=locale)}
+
+
+def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby"):
+    academy = optional_read("get_academy")
+    locale = native_pick_locale(me)
     observations = {
         "party": party_roster(party, me),
-        "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
-        "guild_union": social_rows(union, 64, lambda row: {
-            "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
-            "master": social_label(row.get("master")),
-        }),
+        **guild_observations(me, locale),
         "academy": social_rows(academy, 64, lambda row: {
             "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
             "member_type": social_int(row.get("type"), 0, 255),
@@ -1921,14 +1949,9 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="
         "players": players_observation(me, party, native_players, player_source),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
-    locale = native_pick_locale(me)
     if locale is not None and (observations["guild"] or observations["academy"]):
         observations["game_locale"] = locale
     if locale == VSRO:
-        ranks = guild_ranks.for_roster(me, guild)
-        if ranks is not None:
-            for member in observations["guild"]:
-                member["member_class"] = ranks[member["name"]]
         notice = academy_notice.for_member(me, academy, observations["academy"])
         if notice is not None:
             observations["academy_notice"] = notice
@@ -4225,7 +4248,7 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo")
+ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild", defaults=(False,))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4245,7 +4268,7 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        optional_fields = ("nearby", "nearby_objects", "pets", "taxi")
+        optional_fields = ("nearby", "nearby_objects", "pets", "taxi", "guild")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
         for field in optional_fields:
@@ -4367,7 +4390,8 @@ def post(config, data, route="report", expected_credential=None):
             if route == "report":
                 return ReportCapabilities(response.getheader("X-Sroster-Native-Console") == "1",
                                           response.getheader("X-Sroster-Live-Stall-Sales") == "1",
-                                          response.getheader("X-Sroster-Live-Cargo") == "1")
+                                          response.getheader("X-Sroster-Live-Cargo") == "1",
+                                          response.getheader("X-Sroster-Live-Guild") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8942,6 +8966,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
+    live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
+    live_measurements.guild_name = social_label(data.get("guild"))
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console)
@@ -9373,6 +9399,13 @@ class LiveMeasurementPublisher:
         self.nearby_objects = None
         self.pets = None
         self.taxi = None
+        self.guild = None
+        self.guild_frame = None
+        self.guild_name = None
+        self.guild_scope = None
+        self.next_guild_read = 0
+        self.sent_guild = None
+        self.next_guild_refresh = 0
         self.inventory = None
         self.cargo_frame = None
         self.inventory_observed_at = None
@@ -9407,6 +9440,11 @@ class LiveMeasurementPublisher:
         if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
             return
         session = game_session_id(game_epoch)
+        guild_scope = confirmed, session, me.get("guild")
+        if self.guild_frame == confirmed and (self.guild_scope != guild_scope or now >= self.next_guild_read):
+            self.guild_scope = guild_scope
+            self.next_guild_read = now + 2
+            self.guild = live_guild_observation(me, self.guild_name)
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
         detail_scope = confirmed, session, gold_location_epoch, region, position is not None
@@ -9475,7 +9513,10 @@ class LiveMeasurementPublisher:
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
                     self.party, self.party_members, self.nearby, self.nearby_objects, self.pets, self.taxi)
-        if identity == self.last and now < self.next_refresh:
+        guild_identity = confirmed, session, self.guild
+        send_guild = (self.guild_frame == confirmed and self.guild is not None
+                      and (self.sent_guild != guild_identity or now >= self.next_guild_refresh))
+        if not send_guild and identity == self.last and now < self.next_refresh:
             return
         self.last = identity
         self.next_refresh = now + 3
@@ -9483,6 +9524,10 @@ class LiveMeasurementPublisher:
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
                 "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()),
                 "values": values, "pets": {"rows": self.pets}, "taxi": {"rows": self.taxi}}
+        if send_guild:
+            self.sent_guild = guild_identity
+            self.next_guild_refresh = now + 3
+            body["guild"] = self.guild
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:
@@ -9504,9 +9549,13 @@ class LiveMeasurementPublisher:
             exc.close()
             self.retry_after = time.monotonic() + retry
             self.last = None
+            if "guild" in body:
+                self.sent_guild = None
         except (OSError, ValueError):
             self.retry_after = time.monotonic() + 2
             self.last = None
+            if "guild" in body:
+                self.sent_guild = None
 
     def publish_inventory(self, config, confirmed, session, now):
         if (self.inventory is None or now < self.inventory_retry

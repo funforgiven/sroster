@@ -43,6 +43,11 @@ type SocialObservationTime = {
   fresh: boolean;
 };
 type TaxiFrame = SocialObservationTime & { taxi_live?: true; observations: { taxi: TaxiPassenger[] | null } | null };
+type GuildFrame = SocialObservationTime & {
+  guild_name?: string | null;
+  guild_live?: true;
+  observations: { guild: GuildMember[] | null; guild_union: UnionGuild[] | null } | null;
+};
 type SocialFrame = SocialObservationTime & {
   observations: {
     party: PartyMember[] | null;
@@ -68,13 +73,15 @@ export function useSocial(id: string, enabled = true) {
   });
 }
 
-function useTaxi(id: string) {
-  const queryKey = ["social", id, "taxi"];
-  const live = useLiveView({ topic: "taxi", character: Number(id) }, queryKey, true);
+const socialFilters = { taxi: "taxi_only", guild_roster: "guild_only" } as const;
+
+function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
+  const queryKey = ["social", id, topic];
+  const live = useLiveView({ topic, character: Number(id) }, queryKey, true);
   return useQuery({
     queryKey,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<TaxiFrame>(`/api/characters/${encodeURIComponent(id)}/social?taxi_only=true`, { signal }),
+    queryFn: ({ signal }) => api<T>(`/api/characters/${encodeURIComponent(id)}/social?${socialFilters[topic]}=true`, { signal }),
     refetchInterval: live ? false : 3000,
     refetchOnWindowFocus: !live,
   });
@@ -298,25 +305,31 @@ function GuildMemberMenu({ player, open, onOpenChange, onView }: {
   </Menu.Root>;
 }
 
-export function GuildRoster({ id, name, canInvite }: { id: string; name?: string; canInvite?: boolean }) {
+export function GuildRoster({ id, reporter, name, canInvite }: { id: string; reporter: string; name?: string; canInvite?: boolean }) {
   const t = useCopy(socialCopy);
   const authority = useCopy(guildAuthorityCopy);
   const locale = useLocale();
   const [tab, setTab] = useState<"guild" | "guild_union">("guild");
   const [menu, setMenu] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ guild: string | undefined | null; name: string } | null>(null);
   const authorityTrigger = useRef<HTMLButtonElement>(null);
-  const result = useSocial(id);
+  const result = useFocusedSocial<GuildFrame>(id, "guild_roster");
   const frame = result.data;
+  const guildName = frame?.guild_name === undefined ? name : frame.guild_name;
   const guild = frame?.observations?.guild;
   const union = frame?.observations?.guild_union;
-  const member = tab === "guild" && !result.error ? guild?.find((row) => row.name === selected) : undefined;
+  const reportedInviteAuthority = guildName === name ? canInvite : undefined;
+  const inviteAuthority = frame?.guild_live
+    ? guild?.find((row) => row.name === reporter)?.authorities?.join
+    : reportedInviteAuthority;
+  const member = tab === "guild" && !result.error && selected && selected.guild === guildName
+    ? guild?.find((row) => row.name === selected.name) : undefined;
   return <section className="panel">
     <div className="row">
       <div className="actions">
-        <h2>{name ? t("guildNamed", { name }) : t("guild")}</h2>
-        {name && <span className="badge" data-tone={canInvite === true ? "ok" : undefined}>
-          {t(canInvite == null ? "inviteUnavailable" : canInvite ? "inviteAllowed" : "inviteRestricted")}
+        <h2>{guildName ? t("guildNamed", { name: guildName }) : t("guild")}</h2>
+        {guildName && <span className="badge" data-tone={inviteAuthority === true ? "ok" : undefined}>
+          {t(inviteAuthority == null ? "inviteUnavailable" : inviteAuthority ? "inviteAllowed" : "inviteRestricted")}
         </span>}
       </div>
       <div className="actions">
@@ -327,7 +340,9 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>{t("guildStorage")}</Link>
       </div>
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.guild_live && frame.fresh
+      ? <p className="muted">{t("live")}</p>
+      : <SocialStatus result={result} />}
     {!result.error && frame?.at != null && (tab === "guild" ? (
       guild == null ? <p>{t("guildUnavailable")}</p>
       : guild.length === 0 ? <p>{t("noGuildMembers")}</p>
@@ -339,7 +354,7 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         onView={(source) => {
           authorityTrigger.current = source;
           setMenu(null);
-          setSelected(row.name);
+          setSelected({ guild: guildName, name: row.name });
         }} />} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "type", value: (row) => row.role ? t(guildRoles[row.role]) : "—" },
@@ -385,7 +400,7 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
 export function TaxiRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const result = useTaxi(id);
+  const result = useFocusedSocial<TaxiFrame>(id, "taxi");
   const frame = result.data;
   const rows = frame?.observations?.taxi;
   const [tick, setTick] = useState(Date.now);

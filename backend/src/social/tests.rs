@@ -104,6 +104,120 @@ async fn focused_taxi_stream_delivers_native_time_and_falls_back_with_current_sc
 }
 
 #[tokio::test]
+async fn guild_stream_keeps_native_authority_and_presence_bound_to_the_current_guild() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap();
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let login = "a".repeat(32);
+    let report = |time, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,"level":51,
+        "guild":guild,"game_account_id":17,"game_session":login});
+    let accepted = send("/v1/report", report(at, "North")).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-guild"].to_str().unwrap(), "1");
+    let observations = |guild: &str, online, union: Value| json!({"game_locale":22,
+        "guild":[{"name":"Blade","authority":1,"member_class":0,"level":51,"online":true},
+                 {"name":format!("{guild} Member"),"authority":4,"member_class":5,"online":online}],
+        "guild_union":union});
+    let legacy = observations("North", false, json!([]));
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "observations":legacy})).await.status(), 204);
+    let guild_path = "/api/characters/1/social?guild_only=true";
+    let initial = read(guild_path).await.1;
+    assert_eq!(initial["guild_name"], "North");
+    assert_eq!(initial["observations"]["guild"][1]["role"], "staff");
+    assert_eq!(initial["observations"]["guild"][1]["authorities"]["union"], true);
+    assert!(initial["observations"].get("game_locale").is_none());
+    assert!(initial["observations"].get("party").is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"guild_roster","character":1}]}"#.into())).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "guild_roster" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(next().await["observations"], initial["observations"]);
+    let path = "/v1/telemetry/live";
+    let fast = |report_at, sequence, name: Option<&str>, roster: Value| json!({"server":"Legion","name":"Blade","at":report_at,
+        "game_session":login,"sequence":sequence,"teleport":0,"guild":{"name":name,"observations":roster}});
+    let mut roster = observations("North", true, json!([{"name":"North","count":2,"master":"Blade"}]));
+    roster["guild"][1]["region"] = json!(25000);
+    roster["guild"][1]["zone"] = json!("Native town");
+    assert_eq!(send(path, fast(at, 1, Some("North"), roster)).await.status(), 204);
+    let live = next().await;
+    assert_eq!(live["guild_live"], true);
+    assert_eq!(live["observations"]["guild"][1]["online"], true);
+    assert_eq!(live["observations"]["guild"][1]["zone"], "Native town");
+    assert_eq!(live["observations"]["guild_union"][0]["count"], 2);
+    assert_eq!(live["observations"], read(guild_path).await.1["observations"]);
+    assert_eq!(read("/api/characters/1/social").await.1["observations"]["guild"], initial["observations"]["guild"]);
+    assert!(!read("/api/telemetry").await.1.to_string().contains("North Member"));
+
+    let mut renewal = fast(at, 2, Some("North"), Value::Null);
+    renewal.as_object_mut().unwrap().remove("guild");
+    renewal["values"] = json!({"hp":42});
+    assert_eq!(send(path, renewal).await.status(), 204);
+    assert_eq!(send(path, fast(at, 1, Some("North"), legacy)).await.status(), 204);
+    assert_eq!(read(guild_path).await.1["observations"], live["observations"]);
+    let wrong_union = observations("North", true, json!([{"name":"Wrong Guild"}]));
+    assert_eq!(send(path, fast(at, 3, Some("North"), wrong_union)).await.status(), 400);
+    let unavailable = json!({"guild":null,"guild_union":[]});
+    assert_eq!(send(path, fast(at, 3, Some("North"), unavailable)).await.status(), 204);
+    let partial = next().await;
+    assert!(partial["observations"]["guild"].is_null());
+    assert_eq!(partial["observations"]["guild_union"], json!([]));
+
+    let south = observations("South", true, json!([]));
+    assert_eq!(send(path, fast(at, 4, Some("South"), south.clone())).await.status(), 204);
+    let transitioning = next().await;
+    assert!(transitioning["guild_name"].is_null());
+    assert!(transitioning["observations"].is_null());
+    assert_eq!(transitioning["fresh"], false);
+    assert_eq!(send("/v1/report", report(at + 1, "South")).await.status(), 204);
+    assert_eq!(next().await["guild_name"], "South");
+    assert_eq!(send(path, fast(at, 5, Some("South"), south.clone())).await.status(), 409);
+    assert_eq!(send(path, fast(at + 1, 6, Some("South"), south)).await.status(), 204);
+    assert_eq!(next().await["observations"]["guild"][1]["name"], "South Member");
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next().await.is_null());
+    assert_eq!(read(guild_path).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let (_temp, app, friend) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

@@ -42,7 +42,7 @@ pub(crate) struct PartyMember {
     distance: Option<f64>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GuildMember {
     name: String,
@@ -61,7 +61,7 @@ struct GuildMember {
     authorities: Option<GuildAuthorities>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GuildRole { Master, Staff, Member }
 
@@ -76,7 +76,7 @@ impl GuildRole {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GuildAuthorities {
     join: bool,
@@ -98,13 +98,55 @@ impl GuildAuthorities {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct UnionGuild {
     name: String,
     level: Option<u8>,
     count: Option<u16>,
     master: Option<String>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GuildFrame {
+    name: Option<String>,
+    observations: Option<GuildObservations>,
+}
+
+impl GuildFrame {
+    pub(crate) fn valid(&self, reporter: &str) -> bool {
+        if self.name.as_deref().is_some_and(|name| !label(name, 120)) {
+            return false;
+        }
+        let Some(observations) = &self.observations else { return true; };
+        observations.game_locale != Some(0)
+            && valid_guild(&observations.guild, &observations.guild_union, observations.game_locale, reporter)
+            && match &self.name {
+                Some(name) => observations.guild.as_ref().is_none_or(|rows| rows.iter().any(|member| member.name == reporter))
+                    && observations.guild_union.as_ref().is_none_or(|rows| {
+                        rows.is_empty() || rows.iter().any(|union| union.name == *name)
+                    }),
+                None => observations.guild.as_ref().is_some_and(Vec::is_empty)
+                    && observations.guild_union.as_ref().is_some_and(Vec::is_empty),
+            }
+    }
+
+    pub(crate) fn bind(mut self, guild: Option<&str>) -> Self {
+        if self.name.as_deref() != guild {
+            self.observations = None;
+        }
+        self
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GuildObservations {
+    #[serde(skip_serializing)]
+    game_locale: Option<u8>,
+    guild: Option<Vec<GuildMember>>,
+    guild_union: Option<Vec<UnionGuild>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -243,23 +285,12 @@ struct Observations {
 
 impl Observations {
     fn has_guild_ranks(&self) -> bool {
-        self.guild.as_ref().is_some_and(|rows| rows.iter().any(|member| member.member_class.is_some()))
+        has_guild_ranks(&self.guild)
     }
 
     fn valid(&self, reporter: &str) -> bool {
-        let valid_guild_ranks = !self.has_guild_ranks() || self.game_locale == Some(VSRO_LOCALE)
-            && self.guild.as_ref().is_some_and(|rows| {
-                rows.iter().all(|member| member.member_class.is_some())
-                    && rows.iter().any(|member| member.name == reporter)
-                    && rows.iter().filter(|member| member.member_class == Some(0)).count() == 1
-            });
         self.game_locale != Some(0) && valid_party_members(&self.party)
-            && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
-                m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
-                    && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
-            })
-            && valid_guild_ranks
-            && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
+            && valid_guild(&self.guild, &self.guild_union, self.game_locale, reporter)
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |m| m.role.is_none())
             && self.academy_notice.as_ref().is_none_or(|notice| {
                 self.game_locale == Some(VSRO_LOCALE) && notice.valid()
@@ -269,34 +300,51 @@ impl Observations {
             && valid_taxi(&self.taxi)
     }
 
-    fn derive_guild_roles(&mut self, own_guild: &str) {
-        if self.has_guild_ranks() {
-            return;
-        }
-        let master = self.guild_union.as_deref()
-            .and_then(|guilds| guilds.iter().find(|guild| guild.name == own_guild))
-            .and_then(|guild| guild.master.as_deref());
-        let (Some(master), Some(members)) = (master, self.guild.as_mut()) else { return; };
-        if members.iter().any(|member| member.name == master) {
-            for member in members {
-                member.role = Some(if member.name == master { GuildRole::Master } else { GuildRole::Member });
-            }
-        }
-    }
-
-    fn derive_native_roles(&mut self, has_guild: bool) {
+    fn derive_roles(&mut self, own_guild: Option<&str>) {
+        project_guild(&mut self.guild, &self.guild_union, self.game_locale, own_guild);
         if self.game_locale.take() == Some(VSRO_LOCALE) {
-            if let Some(members) = self.guild.as_mut().filter(|_| has_guild) {
-                for member in members {
-                    member.authorities = member.authority.map(GuildAuthorities::from_vsro);
-                    member.role = member.member_class.and_then(GuildRole::from_vsro);
-                }
-            }
             if let Some(members) = self.academy.as_mut() {
                 for member in members {
                     member.role = member.member_type.and_then(AcademyRole::from_vsro);
                 }
             }
+        }
+    }
+}
+
+fn has_guild_ranks(guild: &Option<Vec<GuildMember>>) -> bool {
+    guild.as_ref().is_some_and(|rows| rows.iter().any(|member| member.member_class.is_some()))
+}
+
+fn valid_guild(guild: &Option<Vec<GuildMember>>, union: &Option<Vec<UnionGuild>>, locale: Option<u8>, reporter: &str) -> bool {
+    let valid_ranks = !has_guild_ranks(guild) || locale == Some(VSRO_LOCALE) && guild.as_ref().is_some_and(|rows| {
+        rows.iter().all(|member| member.member_class.is_some())
+            && rows.iter().any(|member| member.name == reporter)
+            && rows.iter().filter(|member| member.member_class == Some(0)).count() == 1
+    });
+    valid_ranks && valid_roster(guild, 256, |m| m.name.as_str(), |m| {
+        m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
+            && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
+    }) && valid_roster(union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
+}
+
+fn project_guild(guild: &mut Option<Vec<GuildMember>>, union: &Option<Vec<UnionGuild>>, locale: Option<u8>, name: Option<&str>) {
+    let has_ranks = has_guild_ranks(guild);
+    let (Some(name), Some(members)) = (name, guild.as_mut()) else { return; };
+    if locale == Some(VSRO_LOCALE) {
+        for member in &mut *members {
+            member.authorities = member.authority.map(GuildAuthorities::from_vsro);
+            member.role = member.member_class.and_then(GuildRole::from_vsro);
+        }
+    }
+    if has_ranks {
+        return;
+    }
+    let master = union.as_deref().and_then(|guilds| guilds.iter().find(|guild| guild.name == name))
+        .and_then(|guild| guild.master.as_deref()).filter(|master| members.iter().any(|member| member.name == *master));
+    if let Some(master) = master {
+        for member in members {
+            member.role = Some(if member.name == master { GuildRole::Master } else { GuildRole::Member });
         }
     }
 }
@@ -383,6 +431,15 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
 pub struct Selection {
     #[serde(default)]
     taxi_only: bool,
+    #[serde(default)]
+    guild_only: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SocialView<'a> {
+    Full,
+    Taxi(&'a Measurements),
+    Guild(&'a Measurements),
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
@@ -392,31 +449,47 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        read_snapshot(&tx, viewer, id, selection.taxi_only.then_some(measurements.as_ref())).map(Json)
+        let view = match (selection.taxi_only, selection.guild_only) {
+            (true, false) => SocialView::Taxi(&measurements),
+            (false, true) => SocialView::Guild(&measurements),
+            (false, false) => SocialView::Full,
+            (true, true) => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection.")),
+        };
+        read_snapshot(&tx, viewer, id, view).map(Json)
     }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
-    read_snapshot(db, viewer, id, None)
+    read_snapshot(db, viewer, id, SocialView::Full)
 }
 
 pub(crate) fn taxi_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
-    read_snapshot(db, viewer, id, Some(measurements))
+    read_snapshot(db, viewer, id, SocialView::Taxi(measurements))
 }
 
-fn read_snapshot(db: &Connection, viewer: i64, id: i64, taxi: Option<&Measurements>) -> Result<Value> {
+pub(crate) fn guild_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
+    read_snapshot(db, viewer, id, SocialView::Guild(measurements))
+}
+
+fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) -> Result<Value> {
+    let columns = match view {
+        SocialView::Taxi(_) => "json_extract(f.observations,'$.taxi')",
+        SocialView::Guild(_) => "CASE WHEN f.observations IS NOT NULL THEN json_object(
+            'guild',json_extract(f.observations,'$.guild'),'guild_union',json_extract(f.observations,'$.guild_union'),
+            'game_locale',json_extract(f.observations,'$.game_locale')) END",
+        SocialView::Full => "f.observations",
+    };
     let (at, fresh, raw, active, received_at, now, guild):
         (Option<i64>, bool, Option<String>, bool, Option<i64>, i64, Option<String>) = db.query_row(
-        &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),
-            CASE WHEN ?3 THEN json_extract(f.observations,'$.taxi') ELSE f.observations END,
+        &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),{columns},
             EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
             f.received,unixepoch(),f.guild
          FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
             AND f.installation=c.installation_id AND f.account IS c.account_id
          WHERE c.id=?2 AND {VISIBLE}"),
-        params![viewer,id,taxi.is_some()], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
+        params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
     )?;
-    if let Some(measurements) = taxi {
+    if let SocialView::Taxi(measurements) = view {
         if let Some((observed_at, received_at, sample)) = measurements.current_taxi(db, id)? {
             return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
                 "taxi_live":true,"observations":{"taxi":sample.rows}}));
@@ -426,19 +499,35 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, taxi: Option<&Measuremen
         let observations = at.map(|_| json!({"taxi":rows}));
         return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
     }
+    if let SocialView::Guild(measurements) = view {
+        if let Some((observed_at, received_at, sample)) = measurements.current_guild(db, id)? {
+            let matching = sample.name == guild;
+            let observations = sample.bind(guild.as_deref()).observations
+                .map(|observations| project_guild_frame(observations, guild.as_deref()));
+            return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":matching,
+                "guild_live":true,"guild_name":guild.filter(|_| matching),"observations":observations}));
+        }
+        let observations = raw.map(|value| serde_json::from_str::<GuildObservations>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?
+            .map(|observations| project_guild_frame(observations, guild.as_deref()));
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,
+            "guild_name":guild,"observations":observations}));
+    }
     let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
     if let Some(frame) = observations.as_mut() {
-        frame.derive_native_roles(guild.is_some());
-        if let Some(guild) = guild {
-            frame.derive_guild_roles(&guild);
-        }
+        frame.derive_roles(guild.as_deref());
         if !active {
             frame.players = None;
             frame.taxi = None;
         }
     }
     Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}))
+}
+
+fn project_guild_frame(mut frame: GuildObservations, guild: Option<&str>) -> GuildObservations {
+    project_guild(&mut frame.guild, &frame.guild_union, frame.game_locale, guild);
+    frame
 }
 
 #[cfg(test)]

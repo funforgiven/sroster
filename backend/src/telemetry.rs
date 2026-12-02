@@ -895,7 +895,7 @@ pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
     body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, [(&'static str, &'static str); 3])> {
+) -> Result<(StatusCode, [(&'static str, &'static str); 4])> {
     let hash = installation_hash(&headers)?;
     let Json(report) = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
@@ -916,5 +916,6 @@ pub async fn ingest(
         (crate::console::native_log::CAPABILITY_HEADER, "1"),
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
+        ("x-sroster-live-guild", "1"),
     ]))
 }
