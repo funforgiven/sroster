@@ -1027,10 +1027,12 @@ def decode_efp(raw: bytes) -> dict:
     all_textures = sorted({
         client_path(m.group(0)).as_posix()
         for m in re.finditer(r"[A-Za-z0-9_./\\-]+\.(?:ddj|dds|png|tga)", text, re.IGNORECASE)
+        if "/" in m.group(0) or "\\" in m.group(0)
     })[:32]
     all_meshes = sorted({
         client_path(m.group(0)).as_posix()
         for m in re.finditer(r"[A-Za-z0-9_./\\-]+\.bms", text, re.IGNORECASE)
+        if "/" in m.group(0) or "\\" in m.group(0)
     })[:16]
 
     emitters: list[dict] = []
@@ -1044,14 +1046,16 @@ def decode_efp(raw: bytes) -> dict:
         texs = sorted({
             client_path(m.group(0)).as_posix()
             for m in re.finditer(r"[A-Za-z0-9_./\\-]+\.(?:ddj|dds|png|tga)", ctext, re.IGNORECASE)
+            if "/" in m.group(0) or "\\" in m.group(0)
         })[:4]
         mshs = sorted({
             client_path(m.group(0)).as_posix()
             for m in re.finditer(r"[A-Za-z0-9_./\\-]+\.bms", ctext, re.IGNORECASE)
+            if "/" in m.group(0) or "\\" in m.group(0)
         })[:2]
         if not texs and not mshs:
             continue
-        render_mode = "mesh" if b"RenderMesh" in chunk else "plate"
+        render_mode = "mesh" if (b"RenderMesh" in chunk or (mshs and b"RenderPlate" not in chunk)) else "plate"
         view_mode = "billboard" if b"ViewBillboard" in chunk else "world"
         emit_count = 6
         se_idx = chunk.find(b"StaticEmit")
@@ -1059,6 +1063,21 @@ def decode_efp(raw: bytes) -> dict:
             vals = Struct("<3I").unpack_from(chunk, se_idx + 10)
             if 1 <= vals[1] <= 120:
                 emit_count = vals[1]
+        # Extract NormalTimeLife start/end duration when sane (milliseconds in JMXVEFF)
+        duration = 1.6
+        if len(chunk) >= len(b"NormalTimeLife") + 12:
+            try:
+                t0, t1 = Struct("<ff").unpack_from(chunk, len(b"NormalTimeLife") + 4)
+                span = t1 - t0
+                if math.isfinite(span) and 0.15 <= span <= 20.0:
+                    duration = round(span, 3)
+                elif math.isfinite(span) and 150.0 <= span <= 20000.0:
+                    duration = round(span / 1000.0, 3)
+            except Exception:
+                pass
+        rotate_speed = 0.0
+        if b"Rotate" in chunk or render_mode == "mesh":
+            rotate_speed = 0.85 if b"Rotate" in chunk else 0.45
         emitters.append({
             "render": render_mode,
             "view": view_mode,
@@ -1067,6 +1086,8 @@ def decode_efp(raw: bytes) -> dict:
             "colors": _extract_efp_colors(chunk),
             "scale": _extract_efp_scale(chunk),
             "emit_count": emit_count,
+            "duration": duration,
+            "rotate_speed": rotate_speed,
             "additive": b"BlendDiffuse" not in chunk or render_mode == "plate",
         })
 

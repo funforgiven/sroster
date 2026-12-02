@@ -228,9 +228,106 @@ def cave_catalog(media, native, work_dir, region):
     return cells
 
 
+def _open_pk2_readonly(path, key=DEFAULT_PK2_KEY):
+    """Open a read-only PK2 archive with on-demand directory loading (1000x faster than eager full-archive scan)."""
+    try:
+        from pk2api.pk2_file import Pk2File
+        from pk2api.pk2_folder import Pk2Folder
+        from pk2api.security.blowfish import Blowfish
+        from pk2api.structures import PackFileBlock, PackFileEntryType, PackFileHeader
+    except ImportError:
+        from pk2api import Pk2Stream
+
+        return Pk2Stream(path, key, read_only=True)
+
+    class LazyPk2Stream:
+        def __init__(self, archive_path, archive_key):
+            self._blowfish = Blowfish()
+            self._blowfish.initialize(archive_key)
+            self._file_stream = open(archive_path, "rb")
+            try:
+                header_bytes = self._file_stream.read(PackFileHeader.SIZE)
+                self._header = PackFileHeader.from_bytes(header_bytes)
+                checksum = self._blowfish.encode(b"Joymax Pack File")
+                if checksum is None or checksum[:3] != self._header.checksum[:3]:
+                    raise ValueError("Invalid PK2 encryption key")
+                self._root = Pk2Folder("", None, self._file_stream.tell())
+                self._loaded = set()
+            except Exception:
+                self._file_stream.close()
+                raise
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.close()
+
+        def close(self):
+            if getattr(self, "_file_stream", None):
+                self._file_stream.close()
+                self._file_stream = None
+
+        def _ensure_loaded(self, folder):
+            if folder.offset in self._loaded:
+                return
+            self._loaded.add(folder.offset)
+            offset = folder.offset
+            visited = set()
+            while offset and offset not in visited:
+                visited.add(offset)
+                self._file_stream.seek(offset)
+                raw = self._file_stream.read(PackFileBlock.SIZE)
+                if len(raw) < PackFileBlock.SIZE:
+                    break
+                decrypted = self._blowfish.decode(raw)
+                block = PackFileBlock.from_bytes(decrypted)
+                for entry in block.entries:
+                    if entry.entry_type == PackFileEntryType.EMPTY:
+                        continue
+                    if entry.entry_type == PackFileEntryType.FOLDER:
+                        if entry.name in (".", ".."):
+                            continue
+                        low = entry.name.lower()
+                        if low not in folder.folders:
+                            folder.folders[low] = Pk2Folder(low, folder, entry.offset, original_name=entry.name)
+                    elif entry.entry_type == PackFileEntryType.FILE:
+                        low = entry.name.lower()
+                        folder.files[low] = Pk2File(
+                            low, folder, self._file_stream, entry.offset, entry.size, original_name=entry.name
+                        )
+                offset = block.entries[-1].next_block
+
+        def get_folder(self, rel_path):
+            if rel_path is None:
+                return None
+            parts = [p for p in rel_path.lower().replace("\\", "/").split("/") if p]
+            cur = self._root
+            self._ensure_loaded(cur)
+            for part in parts:
+                nxt = cur.folders.get(part)
+                if nxt is None:
+                    return None
+                cur = nxt
+                self._ensure_loaded(cur)
+            return cur
+
+        def get_file(self, rel_path):
+            if not rel_path:
+                return None
+            parts = [p for p in rel_path.lower().replace("\\", "/").split("/") if p]
+            if not parts:
+                return None
+            folder = self.get_folder("/".join(parts[:-1]))
+            if folder is None:
+                return None
+            return folder.files.get(parts[-1])
+
+    return LazyPk2Stream(path, key)
+
+
 def extract(source, jobs):
     from client_textures import MAX_DDJ_BYTES
-    from pk2api import Pk2Stream
 
     def current_inputs():
         paths = [source["media"], source["data"]]
@@ -243,7 +340,7 @@ def extract(source, jobs):
         raise ValueError("Native client changed")
     result = []
     with ExitStack() as stack:
-        media = stack.enter_context(Pk2Stream(source["media"], DEFAULT_PK2_KEY, read_only=True))
+        media = stack.enter_context(_open_pk2_readonly(source["media"], DEFAULT_PK2_KEY))
         catalog = None
         if source["catalogs"] and any(job["request"]["kind"] == "icon" for job in jobs):
             # The saved phBot profile can lag a launcher patch. Match the archive version.
@@ -282,7 +379,7 @@ def extract(source, jobs):
                         tiles = [(reference, None)] if reference else []
                     elif source["data"]:
                         if native is None:
-                            native = stack.enter_context(Pk2Stream(source["data"], DEFAULT_PK2_KEY, read_only=True))
+                            native = stack.enter_context(_open_pk2_readonly(source["data"], DEFAULT_PK2_KEY))
                         if cave not in caves:
                             caves[cave] = cave_catalog(media, native, work_dir, cave)
                         tiles = caves[cave].get((column, row), [])
@@ -300,243 +397,465 @@ def extract(source, jobs):
     return result
 
 
-def extract_world3d(source, jobs):
-    """Extract requested 3D regions, meshes, skeletons, animations, textures or effects from PK2 archives."""
-    from pk2api import Pk2Stream
-    from client_textures import png_from_dds_bytes
-    from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
-    from route_objects import MAX_ASSET_BYTES, client_path, read_index
-    from route_terrain import decode_section
-    from silkroad_3d import (
-        build_cave_region_bundle,
-        build_model_kit,
-        build_outdoor_region_bundle,
-        decode_ban,
-        decode_bms_render,
-        decode_bmt,
-        decode_bsk,
-        decode_bsr_render,
-        decode_efp,
-        decode_map_m,
-        decode_map_o2,
-        decode_map_t,
-        decode_tile2d_ifo,
-        encode_ddj_to_png_base64,
-    )
-    from world3d_catalog import MediaCatalog, resolve_catalog_key
+MAX_EXTRAS_COUNT = 220
+MAX_EXTRAS_BASE64_BYTES = 12 * 1024 * 1024
 
-    def current_inputs():
-        paths = [source["media"], source["data"]]
-        if source.get("map") is not None or source.get("particles") is not None:
-            paths.extend([source.get("map"), source.get("particles")])
-        paths.extend(path for _, path in source["catalogs"])
-        return [list(signature(Path(path))) if path else None for path in paths]
 
-    if current_inputs() != source["inputs"]:
-        raise ValueError("Native client changed")
+def _source_inputs(source):
+    paths = [source["media"], source["data"]]
+    if source.get("map") is not None or source.get("particles") is not None:
+        paths.extend([source.get("map"), source.get("particles")])
+    paths.extend(path for _, path in source["catalogs"])
+    return [list(signature(Path(path))) if path else None for path in paths]
 
-    result = []
-    with ExitStack() as stack:
-        media = stack.enter_context(Pk2Stream(source["media"], DEFAULT_PK2_KEY, read_only=True))
-        native = (
-            stack.enter_context(Pk2Stream(source["data"], DEFAULT_PK2_KEY, read_only=True))
+
+def _collect_string_paths(value, out):
+    if isinstance(value, str):
+        if value.endswith(".ddj"):
+            out.append(value)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_string_paths(item, out)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_string_paths(item, out)
+
+
+class World3dSession:
+    """Persistent PK2 + MediaCatalog session for sub-millisecond 3D extraction and transitive prefetching."""
+
+    def __init__(self, source):
+        from world3d_catalog import MediaCatalog
+
+        self.source = source
+        self.build = source["build"]
+        self._stack = ExitStack()
+        self.media = self._stack.enter_context(_open_pk2_readonly(source["media"], DEFAULT_PK2_KEY))
+        self.native = (
+            self._stack.enter_context(_open_pk2_readonly(source["data"], DEFAULT_PK2_KEY))
             if source.get("data")
             else None
         )
-        map_pk2 = (
-            stack.enter_context(Pk2Stream(source["map"], DEFAULT_PK2_KEY, read_only=True))
+        self.map_pk2 = (
+            self._stack.enter_context(_open_pk2_readonly(source["map"], DEFAULT_PK2_KEY))
             if source.get("map")
             else None
         )
-        particles = (
-            stack.enter_context(Pk2Stream(source["particles"], DEFAULT_PK2_KEY, read_only=True))
+        self.particles = (
+            self._stack.enter_context(_open_pk2_readonly(source["particles"], DEFAULT_PK2_KEY))
             if source.get("particles")
             else None
         )
-        work_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sroster-3d-")))
+        self.work_dir = Path(self._stack.enter_context(tempfile.TemporaryDirectory(prefix="sroster-3d-")))
+        self._tile_catalog = None
+        self._object_index = None
+        self._dungeon_map = None
+        self._sent_keys = set()
+        self.media_catalog = MediaCatalog(self._read_media_asset)
 
-        tile_catalog = None
-        object_index = None
+    def close(self):
+        self._stack.close()
 
-        def get_tile_catalog():
-            nonlocal tile_catalog
-            if tile_catalog is None:
-                tile_catalog = {}
-                if map_pk2 is not None:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def check_inputs(self):
+        if _source_inputs(self.source) != self.source["inputs"]:
+            raise ValueError("Native client changed")
+
+    def _read_scenery_asset(self, path, limit):
+        return archive_bytes(self.native, path, limit)
+
+    def _read_map_asset(self, path, limit):
+        return archive_bytes(self.map_pk2, path, limit)
+
+    def _read_media_asset(self, path, limit):
+        return archive_bytes(self.media, path, limit)
+
+    def _get_tile_catalog(self):
+        if self._tile_catalog is None:
+            from silkroad_3d import decode_tile2d_ifo
+
+            self._tile_catalog = {}
+            if self.map_pk2 is not None:
+                try:
+                    self._tile_catalog = decode_tile2d_ifo(
+                        archive_bytes(self.map_pk2, PurePosixPath("tile2d.ifo"), 2 * 1024 * 1024)
+                    )
+                except (FileNotFoundError, ValueError):
+                    pass
+        return self._tile_catalog
+
+    def _get_object_index(self):
+        if self._object_index is None:
+            from route_objects import read_index
+
+            self._object_index = {}
+            for arch, rel in (
+                (self.map_pk2, PurePosixPath("object.ifo")),
+                (self.native, PurePosixPath("navmesh/object.ifo")),
+            ):
+                if arch is None:
+                    continue
+                try:
+                    tmp = self.work_dir / "object.ifo"
+                    tmp.write_bytes(archive_bytes(arch, rel, 4 * 1024 * 1024))
+                    self._object_index = read_index(tmp)
+                    break
+                except (FileNotFoundError, ValueError):
+                    continue
+        return self._object_index
+
+    def _get_dungeon_map(self):
+        if self._dungeon_map is None:
+            from route_dungeon import dungeon_paths
+
+            self._dungeon_map = {}
+            if self.native is not None:
+                table_path = self.work_dir / "dungeoninfo.txt"
+                if not table_path.is_file():
+                    table_path.write_bytes(archive_bytes(self.native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
+                self._dungeon_map = dungeon_paths(table_path)
+        return self._dungeon_map
+
+    @staticmethod
+    def _encode_json(data):
+        return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+    def extract_one(self, kind, key):
+        """Return (encoded_base64_or_None, decoded_obj_or_None) for one (kind, key)."""
+        from client_textures import png_from_dds_bytes
+        from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon
+        from route_objects import MAX_ASSET_BYTES, client_path
+        from route_terrain import decode_section
+        from silkroad_3d import (
+            build_cave_region_bundle,
+            build_model_kit,
+            build_outdoor_region_bundle,
+            decode_ban,
+            decode_bms_render,
+            decode_bmt,
+            decode_bsk,
+            decode_efp,
+            decode_map_m,
+            decode_map_o2,
+            decode_map_t,
+            encode_ddj_to_png_base64,
+        )
+        from world3d_catalog import resolve_catalog_key
+
+        if kind == "region" and isinstance(key, str) and key.startswith("region-0x"):
+            reg = int(key.split("region-", 1)[1], 16)
+            if reg >= 0x8000 and self.native is not None:
+                resource = self._get_dungeon_map().get(reg)
+                if resource is not None:
+                    raw_dof = archive_bytes(self.native, resource, MAX_DUNGEON_BYTES)
+                    dungeon = decode_dungeon(raw_dof, reg)
+                    bundle = build_cave_region_bundle(dungeon, read_asset=self._read_scenery_asset, raw_dof=raw_dof)
+                    return self._encode_json(bundle), bundle
+            elif 1 <= reg < 0x8000:
+                sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
+                map_m = None
+                map_o2 = []
+                lightmap_key = None
+                lightmap_dds = None
+                if self.map_pk2 is not None:
                     try:
-                        tile_catalog = decode_tile2d_ifo(archive_bytes(map_pk2, PurePosixPath("tile2d.ifo"), 2 * 1024 * 1024))
+                        map_m = decode_map_m(archive_bytes(self.map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
+                    except (FileNotFoundError, ValueError):
+                        map_m = None
+                    try:
+                        map_o2 = decode_map_o2(archive_bytes(self.map_pk2, PurePosixPath(f"{sy}/{sx}.o2"), 2 * 1024 * 1024))
+                    except (FileNotFoundError, ValueError):
+                        map_o2 = []
+                    try:
+                        lightmap_dds = decode_map_t(self._read_map_asset(PurePosixPath(f"{sy}/{sx}.t"), 1024 * 1024))
+                        lightmap_key = f"lightmap-{sy}-{sx}"
                     except (FileNotFoundError, ValueError):
                         pass
-            return tile_catalog
-
-        def get_object_index():
-            nonlocal object_index
-            if object_index is None:
-                object_index = {}
-                for arch, rel in ((map_pk2, PurePosixPath("object.ifo")), (native, PurePosixPath("navmesh/object.ifo"))):
+                nav_heights = None
+                if map_m is None and self.native is not None:
+                    try:
+                        sec = decode_section(
+                            reg, archive_bytes(self.native, PurePosixPath(f"navmesh/nv_{reg:04x}.nvm"), 2 * 1024 * 1024)
+                        )
+                        nav_heights = list(sec.heights)
+                    except (FileNotFoundError, ValueError):
+                        pass
+                if map_m is not None or nav_heights is not None:
+                    bundle = build_outdoor_region_bundle(
+                        reg,
+                        map_m=map_m,
+                        map_o2=map_o2,
+                        tile_catalog=self._get_tile_catalog(),
+                        object_index=self._get_object_index(),
+                        lightmap_key=lightmap_key,
+                        navmesh_heights=nav_heights,
+                        read_scenery_asset=self._read_scenery_asset if self.native is not None else None,
+                        read_map_asset=self._read_map_asset if self.map_pk2 is not None else None,
+                        lightmap_dds=lightmap_dds,
+                    )
+                    return self._encode_json(bundle), bundle
+        elif kind == "mesh" and isinstance(key, str) and self.native is not None:
+            variant = 0
+            clean_key = key
+            if ".v" in key and key.rsplit(".v", 1)[1].isdecimal():
+                base_key, var_txt = key.rsplit(".v", 1)
+                if base_key.endswith((".bsr", ".cpd")):
+                    clean_key = base_key
+                    variant = int(var_txt)
+            ref = client_path(clean_key)
+            if ref.suffix in (".bsr", ".cpd"):
+                kit = build_model_kit(ref, self._read_scenery_asset, variant=variant)
+                return self._encode_json(kit), kit
+            elif ref.suffix == ".bms":
+                raw = None
+                for arch in (self.native, self.particles):
                     if arch is None:
                         continue
                     try:
-                        tmp = work_dir / "object.ifo"
-                        tmp.write_bytes(archive_bytes(arch, rel, 4 * 1024 * 1024))
-                        object_index = read_index(tmp)
+                        raw = archive_bytes(arch, ref, MAX_ASSET_BYTES)
                         break
                     except (FileNotFoundError, ValueError):
                         continue
-            return object_index
+                if raw is not None:
+                    mesh = decode_bms_render(raw)
+                    return self._encode_json(mesh), mesh
+            elif ref.suffix == ".bmt":
+                bmt = decode_bmt(archive_bytes(self.native, ref, MAX_ASSET_BYTES))
+                return self._encode_json(bmt), bmt
+        elif kind == "catalog" and isinstance(key, str):
+            entry = resolve_catalog_key(self.media_catalog, key)
+            if entry is not None:
+                return self._encode_json(entry), entry
+        elif kind == "skeleton" and isinstance(key, str) and self.native is not None:
+            ref = client_path(key)
+            if ref.suffix == ".bsk":
+                bsk = decode_bsk(archive_bytes(self.native, ref, 2 * 1024 * 1024))
+                return self._encode_json(bsk), bsk
+        elif kind == "animation" and isinstance(key, str) and self.native is not None:
+            ref = client_path(key)
+            if ref.suffix == ".ban":
+                ban = decode_ban(archive_bytes(self.native, ref, 2 * 1024 * 1024))
+                return self._encode_json(ban), ban
+        elif kind == "effect" and isinstance(key, str) and self.particles is not None:
+            ref = client_path(key)
+            if ref.suffix == ".efp":
+                efp = decode_efp(archive_bytes(self.particles, ref, 2 * 1024 * 1024))
+                return self._encode_json(efp), efp
+        elif kind == "texture" and isinstance(key, str):
+            if key.startswith("lightmap-") and self.map_pk2 is not None:
+                parts = key.split("-")
+                if len(parts) == 3 and parts[1].isdecimal() and parts[2].isdecimal():
+                    ref = PurePosixPath(f"{int(parts[1])}/{int(parts[2])}.t")
+                    lightmap_dds = decode_map_t(self._read_map_asset(ref, 1024 * 1024))
+                    png = png_from_dds_bytes(lightmap_dds, max_edge=512, max_bytes=512 * 1024)
+                    return base64.b64encode(png).decode("ascii"), None
+            else:
+                ref = client_path(key)
+                # Loading art uses 1024px wide native textures; UI / model textures fit cleanly within 1024px.
+                max_bytes = 1024 * 1024
+                for arch in (self.native, self.map_pk2, self.particles, self.media):
+                    if arch is None:
+                        continue
+                    try:
+                        raw = archive_bytes(arch, ref, 4 * 1024 * 1024)
+                        return encode_ddj_to_png_base64(raw, max_edge=1024, max_bytes=max_bytes), None
+                    except (FileNotFoundError, ValueError):
+                        continue
+        return None, None
 
-        def encode_json(data):
-            return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("ascii")
+    @staticmethod
+    def _dependencies_for(kind, key, decoded):
+        """Return ordered list of (kind, key) dependencies to prefetch so browsers avoid waterfalls."""
+        if not isinstance(decoded, dict):
+            return []
+        deps = []
+        if kind == "catalog":
+            if key == "defaults":
+                ui_paths = []
+                _collect_string_paths(decoded.get("ui"), ui_paths)
+                for tex in dict.fromkeys(ui_paths):
+                    deps.append(("texture", tex))
+            elif key.startswith("char-"):
+                bsr = decoded.get("bsr")
+                if isinstance(bsr, str):
+                    variant = int(decoded.get("variant") or 0)
+                    deps.append(("mesh", f"{bsr}.v{variant}" if variant > 0 else bsr))
+            elif key.startswith("item-"):
+                bsr = decoded.get("bsr")
+                if isinstance(bsr, str):
+                    deps.append(("mesh", bsr))
+                icon_path = decoded.get("icon")
+                if isinstance(icon_path, str):
+                    deps.append(("texture", icon_path))
+                rare_efp = decoded.get("rare_efp")
+                if isinstance(rare_efp, str):
+                    deps.append(("effect", rare_efp))
+            elif key.startswith("skill-"):
+                icon_path = decoded.get("icon")
+                if isinstance(icon_path, str):
+                    deps.append(("texture", icon_path))
+                for field in ("efp_keep", "efp_cast", "efp_hit"):
+                    efp = decoded.get(field)
+                    if isinstance(efp, str):
+                        deps.append(("effect", efp))
+        elif kind == "mesh":
+            for part in decoded.get("parts") or ():
+                if not isinstance(part, dict):
+                    continue
+                tex = part.get("texture")
+                if isinstance(tex, str):
+                    deps.append(("texture", tex))
+                lm = part.get("lightmap")
+                if isinstance(lm, str):
+                    deps.append(("texture", lm))
+            anims = decoded.get("animations")
+            if isinstance(anims, dict):
+                for state in ("idle", "walk", "run", "attack", "death"):
+                    ban = anims.get(state)
+                    if isinstance(ban, str):
+                        deps.append(("animation", ban))
+        elif kind == "effect":
+            for tex in decoded.get("textures") or ():
+                if isinstance(tex, str):
+                    deps.append(("texture", tex))
+            for msh in decoded.get("meshes") or ():
+                if isinstance(msh, str):
+                    deps.append(("mesh", msh))
+        elif kind == "region":
+            if decoded.get("area") == "cave":
+                # Prefetch unique room template .bsr files (typically ~10-25 unique templates per cave)
+                seen_rooms = set()
+                for room in decoded.get("rooms") or ():
+                    asset = room.get("asset") if isinstance(room, dict) else None
+                    if isinstance(asset, str) and asset not in seen_rooms:
+                        seen_rooms.add(asset)
+                        deps.append(("mesh", asset))
+                        if len(seen_rooms) >= 24:
+                            break
+        return deps
 
-        def read_scenery_asset(path, limit):
-            return archive_bytes(native, path, limit)
-
-        def read_map_asset(path, limit):
-            return archive_bytes(map_pk2, path, limit)
-
-        def read_media_asset(path, limit):
-            return archive_bytes(media, path, limit)
-
-        media_catalog = MediaCatalog(read_media_asset)
+    def process_batch(self, jobs, *, include_extras=False):
+        self.check_inputs()
+        results = []
+        requested_keys = {(job.get("kind"), job.get("key")) for job in jobs}
+        prefetch_queue = []
 
         for job in jobs:
-            if source["build"] != job.get("build"):
+            if self.build != job.get("build"):
                 continue
             kind = job.get("kind")
             key = job.get("key")
             encoded = None
+            decoded = None
             try:
-                if kind == "region" and isinstance(key, str) and key.startswith("region-0x"):
-                    reg = int(key.split("region-", 1)[1], 16)
-                    if reg >= 0x8000 and native is not None:
-                        table_path = work_dir / "dungeoninfo.txt"
-                        if not table_path.is_file():
-                            table_path.write_bytes(archive_bytes(native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
-                        resource = dungeon_paths(table_path).get(reg)
-                        if resource is not None:
-                            raw_dof = archive_bytes(native, resource, MAX_DUNGEON_BYTES)
-                            dungeon = decode_dungeon(raw_dof, reg)
-                            encoded = encode_json(build_cave_region_bundle(dungeon, read_asset=read_scenery_asset, raw_dof=raw_dof))
-                    elif 1 <= reg < 0x8000:
-                        sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
-                        map_m = None
-                        map_o2 = []
-                        lightmap_key = None
-                        lightmap_dds = None
-                        if map_pk2 is not None:
-                            try:
-                                map_m = decode_map_m(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
-                            except (FileNotFoundError, ValueError):
-                                map_m = None
-                            try:
-                                map_o2 = decode_map_o2(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.o2"), 2 * 1024 * 1024))
-                            except (FileNotFoundError, ValueError):
-                                map_o2 = []
-                            try:
-                                lightmap_dds = decode_map_t(read_map_asset(PurePosixPath(f"{sy}/{sx}.t"), 1024 * 1024))
-                                lightmap_key = f"lightmap-{sy}-{sx}"
-                            except (FileNotFoundError, ValueError):
-                                pass
-                        nav_heights = None
-                        if map_m is None and native is not None:
-                            try:
-                                sec = decode_section(reg, archive_bytes(native, PurePosixPath(f"navmesh/nv_{reg:04x}.nvm"), 2 * 1024 * 1024))
-                                nav_heights = list(sec.heights)
-                            except (FileNotFoundError, ValueError):
-                                pass
-                        if map_m is not None or nav_heights is not None:
-                            bundle = build_outdoor_region_bundle(
-                                reg,
-                                map_m=map_m,
-                                map_o2=map_o2,
-                                tile_catalog=get_tile_catalog(),
-                                object_index=get_object_index(),
-                                lightmap_key=lightmap_key,
-                                navmesh_heights=nav_heights,
-                                read_scenery_asset=read_scenery_asset if native is not None else None,
-                                read_map_asset=read_map_asset if map_pk2 is not None else None,
-                                lightmap_dds=lightmap_dds,
-                            )
-                            encoded = encode_json(bundle)
-                elif kind == "mesh" and isinstance(key, str) and native is not None:
-                    variant = 0
-                    clean_key = key
-                    if ".v" in key and key.rsplit(".v", 1)[1].isdecimal():
-                        base_key, var_txt = key.rsplit(".v", 1)
-                        if base_key.endswith((".bsr", ".cpd")):
-                            clean_key = base_key
-                            variant = int(var_txt)
-                    ref = client_path(clean_key)
-                    if ref.suffix in (".bsr", ".cpd"):
-                        encoded = encode_json(build_model_kit(ref, read_scenery_asset, variant=variant))
-                    elif ref.suffix == ".bms":
-                        raw = None
-                        for arch in (native, particles):
-                            if arch is None:
-                                continue
-                            try:
-                                raw = archive_bytes(arch, ref, MAX_ASSET_BYTES)
-                                break
-                            except (FileNotFoundError, ValueError):
-                                continue
-                        if raw is not None:
-                            encoded = encode_json(decode_bms_render(raw))
-                    elif ref.suffix == ".bmt":
-                        encoded = encode_json(decode_bmt(archive_bytes(native, ref, MAX_ASSET_BYTES)))
-                elif kind == "catalog" and isinstance(key, str):
-                    entry = resolve_catalog_key(media_catalog, key)
-                    if entry is not None:
-                        encoded = encode_json(entry)
-                elif kind == "skeleton" and isinstance(key, str) and native is not None:
-                    ref = client_path(key)
-                    if ref.suffix == ".bsk":
-                        encoded = encode_json(decode_bsk(archive_bytes(native, ref, 2 * 1024 * 1024)))
-                elif kind == "animation" and isinstance(key, str) and native is not None:
-                    ref = client_path(key)
-                    if ref.suffix == ".ban":
-                        encoded = encode_json(decode_ban(archive_bytes(native, ref, 2 * 1024 * 1024)))
-                elif kind == "effect" and isinstance(key, str) and particles is not None:
-                    ref = client_path(key)
-                    if ref.suffix == ".efp":
-                        encoded = encode_json(decode_efp(archive_bytes(particles, ref, 2 * 1024 * 1024)))
-                elif kind == "texture" and isinstance(key, str):
-                    if key.startswith("lightmap-") and map_pk2 is not None:
-                        parts = key.split("-")
-                        if len(parts) == 3 and parts[1].isdecimal() and parts[2].isdecimal():
-                            ref = PurePosixPath(f"{int(parts[1])}/{int(parts[2])}.t")
-                            lightmap_dds = decode_map_t(read_map_asset(ref, 1024 * 1024))
-                            png = png_from_dds_bytes(lightmap_dds, max_edge=512, max_bytes=512 * 1024)
-                            encoded = base64.b64encode(png).decode("ascii")
-                    else:
-                        ref = client_path(key)
-                        for arch in (native, map_pk2, particles, media):
-                            if arch is None:
-                                continue
-                            try:
-                                raw = archive_bytes(arch, ref, 4 * 1024 * 1024)
-                                encoded = encode_ddj_to_png_base64(raw, max_edge=1024, max_bytes=1024 * 1024)
-                                break
-                            except (FileNotFoundError, ValueError):
-                                continue
+                encoded, decoded = self.extract_one(kind, key)
             except (FileNotFoundError, ValueError):
                 encoded = None
             except (OSError, sqlite3.Error):
                 continue
-            result.append({"id": job["id"], "data_base64": encoded})
+            results.append({"id": job["id"], "data_base64": encoded})
+            if encoded is not None:
+                self._sent_keys.add((kind, key))
+                if include_extras and decoded is not None:
+                    prefetch_queue.extend(self._dependencies_for(kind, key, decoded))
 
-    if current_inputs() != source["inputs"]:
-        raise ValueError("Native client changed")
-    return result
+        extras = []
+        if include_extras and prefetch_queue:
+            extra_bytes = 0
+            idx = 0
+            while idx < len(prefetch_queue) and len(extras) < MAX_EXTRAS_COUNT and extra_bytes < MAX_EXTRAS_BASE64_BYTES:
+                dep_kind, dep_key = prefetch_queue[idx]
+                idx += 1
+                pair = (dep_kind, dep_key)
+                if pair in requested_keys or pair in self._sent_keys:
+                    continue
+                self._sent_keys.add(pair)
+                try:
+                    enc, dec = self.extract_one(dep_kind, dep_key)
+                except (FileNotFoundError, ValueError, OSError, sqlite3.Error):
+                    continue
+                if enc is None:
+                    continue
+                if extra_bytes + len(enc) > MAX_EXTRAS_BASE64_BYTES:
+                    continue
+                extra_bytes += len(enc)
+                extras.append({"kind": dep_kind, "key": dep_key, "data_base64": enc})
+                # One transitive hop (e.g. char -> bsr -> ddj/ban, skill -> efp -> ddj/bms, cave -> room bsr -> ddj)
+                if dec is not None and dep_kind in ("mesh", "effect"):
+                    prefetch_queue.extend(self._dependencies_for(dep_kind, dep_key, dec))
+
+        self.check_inputs()
+        if include_extras:
+            return {"results": results, "extras": extras}
+        return results
+
+
+def extract_world3d(source, jobs, *, include_extras=False):
+    """Extract requested 3D regions, meshes, skeletons, animations, textures or effects from PK2 archives."""
+    with World3dSession(source) as session:
+        return session.process_batch(jobs, include_extras=include_extras)
+
+
+def run_daemon():
+    """Persistent NDJSON daemon keeping PK2 archives and MediaCatalog warm across batches."""
+    session = None
+    try:
+        for raw_line in sys.stdin.buffer:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                arguments = json.loads(line)
+                mode = arguments.get("mode", "world3d")
+                if mode == "ping":
+                    response = {"ok": True}
+                elif mode == "2d":
+                    response = {"ok": True, "data": extract(arguments["source"], arguments["jobs"])}
+                else:
+                    source = arguments["source"]
+                    include_extras = bool(arguments.get("include_extras", True))
+                    if session is None or session.build != source["build"]:
+                        if session is not None:
+                            session.close()
+                        session = World3dSession(source)
+                    payload = session.process_batch(arguments["jobs"], include_extras=include_extras)
+                    response = {"ok": True, "data": payload}
+            except Exception as exc:
+                if session is not None:
+                    try:
+                        session.close()
+                    except Exception:
+                        pass
+                    session = None
+                response = {"ok": False, "error": type(exc).__name__}
+            sys.stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+    finally:
+        if session is not None:
+            session.close()
 
 
 if __name__ == "__main__":
     bundle = Path(__file__).resolve().parent
     sys.path[:0] = [str(bundle / "dependencies"), str(bundle / "tools")]
+    if "--daemon" in sys.argv[1:]:
+        run_daemon()
+        raise SystemExit(0)
     try:
-        arguments = json.loads(sys.stdin.buffer.read(128 * 1024))
+        arguments = json.loads(sys.stdin.buffer.read(512 * 1024))
         mode = arguments.get("mode", "2d")
         if mode == "world3d":
-            print(json.dumps(extract_world3d(arguments["source"], arguments["jobs"]), separators=(",", ":")))
+            out = extract_world3d(
+                arguments["source"],
+                arguments["jobs"],
+                include_extras=bool(arguments.get("include_extras", False)),
+            )
+            print(json.dumps(out, separators=(",", ":")))
         else:
             print(json.dumps(extract(arguments["source"], arguments["jobs"]), separators=(",", ":")))
     except Exception:

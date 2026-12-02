@@ -70,9 +70,27 @@ def png_from_ddj_bytes(raw, *, max_edge, max_bytes, square=False):
 
 
 def ddj_image(raw, *, max_edge, square=False):
+    from PIL import Image
+
     if len(raw) > MAX_DDJ_BYTES or not raw.startswith(DDJ_HEADER):
         raise ValueError("unsupported client texture")
-    return dds_image(raw[20:], max_edge=max_edge, square=square)
+    payload = raw[20:]
+    if payload.startswith(b"DDS "):
+        return dds_image(payload, max_edge=max_edge, square=square)
+    # Some Silkroad UI .ddj assets (e.g. interface/loading/gauge_loading.ddj) wrap JPEG/PNG/BMP directly.
+    if payload.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"BM")):
+        try:
+            with Image.open(io.BytesIO(payload)) as image:
+                width, height = image.size
+                if not 1 <= min(width, height) <= max(width, height) <= max(max_edge, 4096) or (square and width != height):
+                    raise ValueError("unsupported texture dimensions")
+                rgba = image.convert("RGBA")
+        except (OSError, ValueError) as exc:
+            raise ValueError("unsupported client texture") from exc
+        if max(rgba.width, rgba.height) > max_edge:
+            rgba.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        return rgba
+    raise ValueError("unsupported client texture")
 
 
 def dds_image(raw, *, max_edge, square=False):
@@ -106,6 +124,11 @@ def _png_bytes(image, max_bytes):
 
     cur = image
     for _ in range(3):
+        output = io.BytesIO()
+        cur.save(output, format="PNG", compress_level=1)
+        png = output.getvalue()
+        if len(png) <= max_bytes:
+            return png
         output = io.BytesIO()
         cur.save(output, format="PNG", optimize=True)
         png = output.getvalue()

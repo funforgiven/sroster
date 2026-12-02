@@ -18,6 +18,7 @@ from silkroad_3d import (
     build_model_kit,
     build_outdoor_region_bundle,
     decode_ban,
+    decode_bms_render,
     decode_efp,
     decode_map_m,
     decode_map_o2,
@@ -412,15 +413,20 @@ def import_from_pk2_client(
                         dest_root, bsr, read_data, tex_readers, written_models, written_textures, written_anims
                     )
                     summary["models"] += m; summary["textures"] += t; summary["animations"] += a
-            ui = defaults.get("ui") or {}
-            ui_textures = [
-                *(ui.get("portraits") or {}).values(),
-                *(ui.get("ranks") or {}).values(),
-                *(ui.get("gems") or {}).values(),
-                *(v for k, v in (ui.get("sky") or {}).items() if isinstance(v, str)),
-                *(ui.get("sky", {}).get("lens") or []),
-            ]
-            for tkey in ui_textures:
+            ui_textures: list[str] = []
+
+            def collect_ui_paths(node) -> None:
+                if isinstance(node, str) and node.endswith(".ddj"):
+                    ui_textures.append(node)
+                elif isinstance(node, list):
+                    for child in node:
+                        collect_ui_paths(child)
+                elif isinstance(node, dict):
+                    for child in node.values():
+                        collect_ui_paths(child)
+
+            collect_ui_paths(defaults.get("ui") or {})
+            for tkey in dict.fromkeys(ui_textures):
                 if _export_texture(dest_root, tkey, tex_readers, written_textures):
                     summary["textures"] += 1
 
@@ -435,6 +441,16 @@ def import_from_pk2_client(
                     for tkey in decoded.get("textures") or ():
                         if _export_texture(dest_root, tkey, tex_readers, written_textures):
                             summary["textures"] += 1
+                    for mkey in decoded.get("meshes") or ():
+                        if mkey in written_models:
+                            continue
+                        written_models.add(mkey)
+                        try:
+                            mesh = decode_bms_render(read_part(PurePosixPath(mkey), MAX_ASSET_BYTES))
+                            _write_json(dest_root / "mesh" / f"{mkey}.json", mesh)
+                            summary["models"] += 1
+                        except (OSError, ValueError):
+                            continue
                 except (OSError, ValueError):
                     pass
 
@@ -457,6 +473,8 @@ def import_from_pk2_client(
                     continue
                 _write_json(dest_root / "catalog" / f"item-{iid}.json", entry)
                 summary["catalogs"] += 1
+                if entry.get("icon") and _export_texture(dest_root, entry["icon"], tex_readers, written_textures):
+                    summary["textures"] += 1
                 for field in ("bsr", "bsr_alt", "drop_bsr"):
                     if entry.get(field):
                         m, t, a = _export_model_kit_and_deps(
