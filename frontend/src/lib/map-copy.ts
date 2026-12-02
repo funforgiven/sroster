@@ -65,6 +65,8 @@ export const mapCopy = {
   outdoorArea: ["Outdoors", "Açık dünya", "Außenwelt", "Exterior", "Exterior"],
   routeAreaPreview: ["Route preview", "Rota önizlemesi", "Routenvorschau", "Vista previa de la ruta", "Prévia da rota"],
   walkOnPortal: ["Walk-on portal", "Üzerine yürüyerek girilen geçit", "Portal zum Durchlaufen", "Portal a pie", "Portal a pé"],
+  portalLanding: ["Portal arrival · {name} · {point}", "Geçit varışı · {name} · {point}", "Portalankunft · {name} · {point}",
+    "Llegada del portal · {name} · {point}", "Chegada do portal · {name} · {point}"],
   scriptLine: ["Line {line}", "Satır {line}", "Zeile {line}", "Línea {line}", "Linha {line}"],
   start: ["Start", "Başlangıç", "Start", "Inicio", "Início"],
   destination: ["Destination", "Hedef", "Ziel", "Destino", "Destino"],
@@ -104,9 +106,10 @@ export const mapEventCopy = {
   limited: ["Showing the newest {limit} matching events. Narrow the filters to see fewer results.", "Eşleşen en yeni {limit} olay gösteriliyor. Daha az sonuç için filtreleri daralt.", "Die neuesten {limit} passenden Ereignisse werden angezeigt. Grenze die Filter für weniger Ergebnisse ein.", "Se muestran los {limit} eventos coincidentes más recientes. Ajusta los filtros para reducir los resultados.", "Exibindo os {limit} eventos correspondentes mais recentes. Refine os filtros para ver menos resultados."],
 } satisfies Record<string, Translation>;
 
-export function mapPointFormatter(locale: Locale) {
-  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  return ({ x, y }: { x: number; y: number }) => `X ${format.format(x)} · Y ${format.format(y)}`;
+export function mapPointFormatter(locale: Locale, withHeight = false) {
+  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: withHeight ? 2 : 1 });
+  return ({ x, y, z }: { x: number; y: number; z?: number | null }) =>
+    `X ${format.format(x)} · Y ${format.format(y)}${withHeight && z != null ? ` · Z ${format.format(z)}` : ""}`;
 }
 
 export function mapWaypointLabel(id: string, index: number, locale: Locale) {

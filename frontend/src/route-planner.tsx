@@ -8,7 +8,7 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
-import { itineraryArea } from "./lib/map-coordinates";
+import { itineraryArea, routeArrivalLeg, routePointArea } from "./lib/map-coordinates";
 import { routeCopy, routeStatusCopy } from "./lib/route-copy";
 import {
   draftRequest, maxStops, orderedPoints, routedDraft,
@@ -65,6 +65,7 @@ export function RoutePlanner({
   route,
   fromWaypoints,
   onPreview,
+  onViewArrival,
   onFit,
   onFitWaypoints,
   onClear,
@@ -88,6 +89,7 @@ export function RoutePlanner({
   route: RoutePreview | null;
   fromWaypoints: boolean;
   onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
+  onViewArrival: (leg: number) => void;
   onFit: () => void;
   onFitWaypoints: () => void;
   onClear: () => void;
@@ -98,6 +100,7 @@ export function RoutePlanner({
   const t = useCopy(routeCopy);
   const mapText = useCopy(mapCopy);
   const statusText = useCopy(routeStatusCopy);
+  const portalCoordinates = mapPointFormatter(locale, true);
   const url = `/api/characters/${character}/routes`;
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -478,19 +481,28 @@ export function RoutePlanner({
           )}
           <ol>
             {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger, walk_on_arrival: arrival }) => {
+              const arrivalArea = arrival ? routePointArea(arrival) : null;
+              const cave = arrivalArea === 0 ? null : arrivalArea;
+              const area = cave === null ? t("outdoors")
+                : caveChoices?.find(({ region }) => region === cave)?.name ?? t("caveRegion", { number: String(cave) });
+              const point = arrival ? portalCoordinates(arrival) : null;
+              const leg = arrival && cave !== null ? routeArrivalLeg(route.legs, arrival) : null;
               return (
                 <li key={line}>
                   <span>{fare?.source_name ?? source} → {fare?.destination_name ?? destination}</span>
                   {" · "}
                   <strong>{fare ? t("gold", { amount: fare.gold.toLocaleString(locale) }) : t("unknown")}</strong>
                   {walk_on_trigger && ` · ${t("walkOnPortal")}`}
-                  {arrival && (
+                  {point && (
                     <div className="muted">
-                      {t("portalArrival", {
-                        area: arrival.region == null ? t("outdoors") : t("caveRegion", { number: String(arrival.region) }),
-                        point: `${mapPointFormatter(locale)(arrival)} · Z ${arrival.z.toLocaleString(locale, { maximumFractionDigits: 1 })}`,
-                      })}
+                      {t("portalArrival", { area, point })}
                     </div>
+                  )}
+                  {leg !== null && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => onViewArrival(leg)}
+                      aria-label={`${t("viewPortalArrival")} · ${area} · ${point}`}>
+                      {t("viewPortalArrival")}
+                    </Button>
                   )}
                 </li>
               );

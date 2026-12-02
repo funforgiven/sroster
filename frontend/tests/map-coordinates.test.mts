@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
+import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
@@ -353,6 +353,21 @@ test("live cave route lines do not connect separate visible stretches across an 
   const leg = [below, overlap, above, resumed, finish];
   assert.deepEqual(routeLegOnFloor(leg, floor), [[below], [resumed, finish]]);
   assert.deepEqual(routeLegOnFloor(leg, undefined), [leg]);
+});
+
+test("a walk-on arrival selects the exact first waypoint and native height of its receiving leg", () => {
+  const lower = { line: 5, region: 32769, x: 100, y: 10, z: 0 };
+  const upper = { ...lower, line: 11, z: 20.05 };
+  const later = { ...upper, line: 23 };
+  const legs = [[lower], [upper, { ...upper, line: 12, x: 101 }], [later]];
+  const receivedLeg = routeArrivalLeg(legs, { ...upper });
+  assert.equal(receivedLeg, 1);
+  assert.deepEqual(routeTerrainAnchor(legs, upper.region, receivedLeg!), { leg: 1, position: upper });
+  assert.equal(routeArrivalLeg(legs, later), 2);
+  assert.equal(routeArrivalLeg(legs, { ...upper, line: 6 }), null);
+  assert.equal(routeArrivalLeg(legs, { ...upper, z: 0 }), null);
+  assert.equal(routeArrivalLeg(legs, { ...upper, region: 32770 }), null);
+  assert.equal(routeArrivalLeg(legs, legs[1][1]), null);
 });
 
 test("mouse pan moves the map center opposite the drag in world coordinates", () => {

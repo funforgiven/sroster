@@ -1608,6 +1608,11 @@ body:has(.stream-page) {
   stroke: var(--map-background);
   stroke-width: 2;
 }
+.map-route-arrival {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2;
+}
 .map-waypoints line {
   stroke: var(--gold);
   stroke-width: 3px;

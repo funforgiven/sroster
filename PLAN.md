@@ -3530,6 +3530,12 @@ The 2D route area selector gives each cave leg its own view with its original or
 
 Written regressions cover two legs sharing one region ID, a landing at a different height, overlapping floor bands, preview-only and executable results, a legacy stored preview and saved-script reload. During final verification, switch legs in the World, roster and character maps and compare the terrain, departure diamond and landing coordinates with the corresponding native route. Check the training destination circle, the reporter’s live view, missing or expired terrain, and revoked access. Replay the recorded route separately on the approved disposable Blade setup.
 
+#### Cave portal landing navigation — 2026-12-11
+
+The shared 2D planner draws a ring at the checked walk-on arrival and a diamond at the entry. Fare details show the native destination and landing coordinates. **View arrival on map** selects the cave leg whose first waypoint matches the checked coordinates, height, region and script line. It moves focus to the area selector. The selected leg uses the landing height for terrain and still shows the coordinate grid when terrain is unavailable or the receipt expires. [Regional waypoints API](docs/api.md#regional-waypoint-calculations)
+
+The written regression distinguishes landings with repeated XY, different heights, different regions, and different script lines. In the final browser pass, compare a replayable and a preview-only crossing in the World, roster and character maps. Verify the distinct marks, keyboard and touch navigation, exact terrain request, a return to the reporter’s floor, localized labels, and a saved route after reload. Include an outdoor landing, an ordinary named gate and a receipt without checked arrival data.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

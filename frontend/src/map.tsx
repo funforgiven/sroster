@@ -16,7 +16,7 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
 import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, outdoorRegion,
-  panOffset, routeLegOnFloor, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
+  panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
   type CaveMapScope } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
@@ -150,6 +150,7 @@ function Scene({
   const t = useCopy(mapCopy);
   const routeText = useCopy(routeCopy);
   const coordinatesLabel = mapPointFormatter(locale);
+  const portalCoordinates = mapPointFormatter(locale, true);
   const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   const dropText = useCopy(dropCopy);
   const radarText = useCopy(radarCopy);
@@ -158,6 +159,7 @@ function Scene({
   const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
   const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; view: RouteView } | null>(null);
+  const routeAreaSelect = useRef<HTMLSelectElement>(null);
   const [clickTarget, setClickTarget] = useState<Placement>("destination");
   const [localPlanning, setLocalPlanning] = useState(false);
   const planning = routePlanner?.open ?? localPlanning;
@@ -165,13 +167,14 @@ function Scene({
   const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
+  const routeLegs = route?.legs ?? [];
   const liveArea = itineraryArea(focus.region);
-  const caveLegs = route?.legs.flatMap(([start], leg) => {
+  const caveLegs = routeLegs.flatMap(([start], leg) => {
     if (!start) return [];
     const area = routePointArea(start);
     return area != null && area >= 0x8000 && Number.isFinite(start.z) ? [{ area, leg, height: start.z }] : [];
-  }) ?? [];
-  const hasOutdoorLegs = route?.legs.some(([start]) => start && routePointArea(start) === 0) ?? false;
+  });
+  const hasOutdoorLegs = routeLegs.some(([start]) => start && routePointArea(start) === 0);
   const selectedView = areaSelection?.route === route ? areaSelection?.view : undefined;
   const inspectedCave = caveLegs.find(({ leg }) => leg === selectedView);
   const inspectedArea = selectedView === "outdoors" && hasOutdoorLegs ? 0 : inspectedCave?.area ?? null;
@@ -331,23 +334,28 @@ function Scene({
   });
   const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
   const routeFloor = showLive && liveArea >= 0x8000 ? mapFloor : null;
-  const plottedLegs = route?.legs.flatMap((leg, index) => {
+  const plottedLegs = routeLegs.flatMap((leg, index) => {
     if (!leg[0] || !inRouteArea(leg[0]) || inspectedCave && inspectedCave.leg !== index) return [];
     return routeLegOnFloor(leg, routeFloor).map((points) => ({ index, points }));
-  }) ?? [];
+  });
   const terrainSource = !showLive ? route?.terrain_source : undefined;
   const terrainAnchor = terrainSource && route && inspectedArea !== null
-    ? routeTerrainAnchor(route.legs, inspectedArea, inspectedCave?.leg) : null;
+    ? routeTerrainAnchor(routeLegs, inspectedArea, inspectedCave?.leg) : null;
   const routeTerrain = terrainSource && terrainAnchor
     ? { focus: { id: focus.id, server: focus.server, ...terrainAnchor.position },
       source: { ...terrainSource, kind: "route" as const, leg: terrainAnchor.leg, waypoint: 0 } }
     : null;
-  const beforeCrossing = inspectedCave ? route?.legs[inspectedCave.leg]?.at(-1) : undefined;
-  const afterCrossing = inspectedCave ? route?.legs[inspectedCave.leg + 1]?.[0] : undefined;
+  const beforeCrossing = inspectedCave ? routeLegs[inspectedCave.leg]?.at(-1) : undefined;
+  const afterCrossing = inspectedCave ? routeLegs[inspectedCave.leg + 1]?.[0] : undefined;
   const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) => {
     if (!point || !inRouteArea(point) || routeFloor && !onMapFloor(routeFloor, point.z)) return [];
     if (inspectedCave && (!beforeCrossing || !afterCrossing || line <= beforeCrossing.line || line > afterCrossing.line)) return [];
     return [{ line, point, name: fare?.source_name ?? source }];
+  }) ?? [];
+  const plottedArrivals = route?.teleport_steps?.flatMap(({ line, destination, fare, walk_on_arrival: point }) => {
+    if (!point || !inRouteArea(point) || routeFloor && !onMapFloor(routeFloor, point.z)) return [];
+    if (inspectedCave && routeArrivalLeg(routeLegs, point) !== inspectedCave.leg) return [];
+    return [{ line, point, name: fare?.destination_name ?? destination }];
   }) ?? [];
   const points = planning && showLive ? orderedPoints(editor.current).flatMap((point, index) => {
     if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
@@ -356,7 +364,8 @@ function Scene({
   }) : [];
   const anchors: Point[] =
     fit === "route" && plottedLegs.length
-      ? [...plottedLegs.flatMap(({ points }) => points), ...plottedTriggers.map(({ point }) => point)]
+      ? [...plottedLegs.flatMap(({ points }) => points), ...plottedTriggers.map(({ point }) => point),
+        ...plottedArrivals.map(({ point }) => point)]
       : (fit === "waypoints" || fit === "route") && points.length
         ? [...points]
       : fit === "party" && visible.length
@@ -580,6 +589,11 @@ function Scene({
     setScale(1);
     setOffset({ x: 0, y: 0 });
   }
+  function inspectRouteArea(view: RouteView | null) {
+    setAreaSelection(route && view !== null ? { route, view } : null);
+    setContext(null);
+    center("route");
+  }
   function pan(dx: number, dy: number) {
     setOffset((v) => ({
       x: v.x + (dx * 80) / factor,
@@ -795,11 +809,9 @@ function Scene({
         </div>
       </div>
       {route && (canInspectOutdoors || caveLegs.length > 0) && <label>{t("routeArea")}{" "}
-        <select value={inspectedArea === null ? "" : selectedView} onChange={(event) => {
+        <select ref={routeAreaSelect} value={inspectedArea === null ? "" : selectedView} onChange={(event) => {
           const value = event.target.value;
-          setAreaSelection(value === "" ? null : { route, view: value === "outdoors" ? value : Number(value) });
-          setContext(null);
-          center("route");
+          inspectRouteArea(value === "" ? null : value === "outdoors" ? value : Number(value));
         }}>
           <option value="">{t("reporterArea")}</option>
           {canInspectOutdoors && <option value="outdoors">{routeAreaLabel(0)}</option>}
@@ -907,8 +919,13 @@ function Scene({
             {plottedTriggers.map(({ line, point, name }) => (
               <path key={line} className="map-route-trigger" d="M 0 -6 L 6 0 L 0 6 L -6 0 Z"
                 transform={`translate(${projectX(point.x)} ${projectY(point.y)})`}>
-                <title>{t("walkOnPortal")} · {name} · {coordinatesLabel(point)}</title>
+                <title>{t("walkOnPortal")} · {name} · {portalCoordinates(point)}</title>
               </path>
+            ))}
+            {plottedArrivals.map(({ line, point, name }) => (
+              <circle key={line} className="map-route-arrival" cx={projectX(point.x)} cy={projectY(point.y)} r="8">
+                <title>{t("portalLanding", { name, point: portalCoordinates(point) })}</title>
+              </circle>
             ))}
             {circle && circle.radius != null && circle.radius > 0 && <circle className="map-training-target"
               cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>
@@ -1042,6 +1059,10 @@ function Scene({
               setPreview(next ? { route: next, source } : null);
               setAreaSelection(null);
               if (!source && next) center("route");
+            }}
+            onViewArrival={(leg) => {
+              inspectRouteArea(leg);
+              requestAnimationFrame(() => routeAreaSelect.current?.focus());
             }}
             onFit={() => center("route")}
             onFitWaypoints={() => center("waypoints")}

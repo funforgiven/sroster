@@ -139,6 +139,14 @@ export function routePointArea(point: { region?: number; x: number; y: number })
 
 type RoutePoint = { region?: number; x: number; y: number; z: number };
 
+type RouteWaypoint = RoutePoint & { line: number };
+
+export function routeArrivalLeg(legs: readonly (readonly RouteWaypoint[])[], arrival: RouteWaypoint) {
+  const index = legs.findIndex(([start]) => start?.line === arrival.line && start.region === arrival.region
+    && start.x === arrival.x && start.y === arrival.y && start.z === arrival.z);
+  return index === -1 ? null : index;
+}
+
 export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number, chosenLeg?: number) {
   const fitsArea = (point: RoutePoint | undefined) => point !== undefined && routePointArea(point) === area
     && Number.isFinite(point.z) && (point.region === undefined || point.region >= 0x8000);
