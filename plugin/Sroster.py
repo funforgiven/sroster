@@ -1388,15 +1388,19 @@ def standalone_condition_revision(session, profile, state):
     return mastery_revision(session, "standalone-conditions:" + profile, state)
 
 
-def standalone_predicate(row):
+STANDALONE_STATE_PREDICATES = {52: "job_suit_not_equipped", 58: "not_botting", 59: "not_tracing"}
+STANDALONE_STATE_IDS = {kind: native for native, kind in STANDALONE_STATE_PREDICATES.items()}
+
+
+def standalone_predicate(row, *, job_suit=False):
     if isinstance(row, dict) and type(row.get("if")) is int and type(row.get("op")) is int:
         native, op = row["if"], row["op"]
         first, second = row.get("value_1"), row.get("value_2")
         if op == 2 and first == second == "":
             if 75 <= native <= 81:
                 return {"kind": "weekday", "day": native - 75}
-            if native in (58, 59):
-                return {"kind": "not_botting" if native == 58 else "not_tracing"}
+            if native in (58, 59) or (native == 52 and job_suit and set(row) == {"if", "op", "value_1", "value_2"}):
+                return {"kind": STANDALONE_STATE_PREDICATES[native]}
         if native == 47 and op in (1, 4) and second == "" and isinstance(first, str):
             if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", first):
                 return {"kind": "time", "clock": first, "comparison": "at_or_after" if op == 1 else "at_or_before"}
@@ -1416,7 +1420,7 @@ def standalone_action(row):
     return "unsupported"
 
 
-def standalone_condition_frame(rules, revision):
+def standalone_condition_frame(rules, revision, *, job_suit=False):
     projected = []
     for rule in rules:
         enabled = rule.get("Enabled") if isinstance(rule, dict) else None
@@ -1424,7 +1428,7 @@ def standalone_condition_frame(rules, revision):
         actions = rule.get("then") if isinstance(rule, dict) else None
         projected.append({
             "enabled": enabled if type(enabled) is bool else None,
-            "predicates": ([standalone_predicate(row) for row in predicates] if isinstance(predicates, list)
+            "predicates": ([standalone_predicate(row, job_suit=job_suit) for row in predicates] if isinstance(predicates, list)
                            and len(predicates) <= 32 else [{"kind": "unsupported"}]),
             "actions": ([standalone_action(row) for row in actions] if isinstance(actions, list)
                         and len(actions) <= 32 else ["unsupported"]),
@@ -1448,8 +1452,8 @@ def native_standalone_predicate(step):
         if (comparison in ("at_or_after", "at_or_before") and isinstance(clock, str)
                 and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock)):
             native, operator, value = 47, 1 if comparison == "at_or_after" else 4, clock
-    elif kind in ("not_botting", "not_tracing") and set(step) == {"kind"}:
-        native = 58 if kind == "not_botting" else 59
+    elif isinstance(kind, str) and kind in STANDALONE_STATE_IDS and set(step) == {"kind"}:
+        native = STANDALONE_STATE_IDS[kind]
     if native is not None:
         return {"if": native, "op": operator, "value_1": value, "value_2": ""}
 
@@ -1482,11 +1486,11 @@ def native_standalone_draft(draft, paths, functions):
     return {"Enabled": False, "if": predicates, "then": actions}
 
 
-def editable_standalone_rule(rule, script_ids, function_ids):
+def editable_standalone_rule(rule, script_ids, function_ids, *, job_suit=False):
     if (not isinstance(rule, dict) or set(rule) != {"Enabled", "if", "then"} or type(rule["Enabled"]) is not bool
             or any(not isinstance(rule[key], list) or not 1 <= len(rule[key]) <= 32 for key in ("if", "then"))):
         return None
-    predicates = [standalone_predicate(row) for row in rule["if"]]
+    predicates = [standalone_predicate(row, job_suit=job_suit) for row in rule["if"]]
     roundtrip = [native_standalone_predicate(row) for row in predicates]
     if None in roundtrip or roundtrip != rule["if"]:
         return None
@@ -1506,17 +1510,19 @@ def editable_standalone_rule(rule, script_ids, function_ids):
     return {"predicates": predicates, "actions": actions}
 
 
-def standalone_condition_builder(rules, frame, scripts, functions=()):
+def standalone_condition_builder(rules, frame, scripts, functions=(), *, job_suit=False):
     script_ids = {path: token for token, _, path in scripts}
     function_ids = {name: token for token, _, name in functions}
     builder = {
         "scripts": [{"id": token, "label": label} for token, label, _ in scripts],
-        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids)
+        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids, job_suit=job_suit)
                            if summary["predicates"] != [{"kind": "unsupported"}]
                            else None for rule, summary in zip(rules, frame["rules"])],
     }
     if functions:
         builder["functions"] = [{"id": token, "label": label} for token, label, _ in functions]
+    if job_suit:
+        builder["job_suit_predicate"] = True
     if len(payload_bytes(builder)) + len(payload_bytes(frame)) > 120 * 1024:
         builder["editable_rules"] = [None] * len(rules)
     return builder
@@ -1564,7 +1570,7 @@ def prepare_standalone_condition(config, me, command, saved, session):
             if set(change) != fields or row is None or row.get("Enabled") is not False:
                 return None
             draft = editable_standalone_rule(row, {path: token for token, _, path in scripts},
-                                             {name: token for token, _, name in functions})
+                                             {name: token for token, _, name in functions}, job_suit=True)
             if draft is None or expected != [step.get("script_id", step.get("function_id"))
                                              for step in draft["actions"] if step["kind"] != "disable_all"]:
                 return None
@@ -4704,8 +4710,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions",
-                                defaults=(False,) * 12)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit",
+                                defaults=(False,) * 13)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4880,7 +4886,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Console-Navigation") == "1",
                                           response.getheader("X-Sroster-Live-Storage") == "1",
                                           response.getheader("X-Sroster-Live-Avatar") == "1",
-                                          response.getheader("X-Sroster-Condition-Functions") == "1")
+                                          response.getheader("X-Sroster-Condition-Functions") == "1",
+                                          response.getheader("X-Sroster-Condition-Job-Suit") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9946,14 +9953,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         condition_revision = training_condition_revision(data["game_session"], active_profile, condition_state)
         data["training_conditions_edit_revision"] = condition_revision
     data.pop("standalone_conditions_revision", None)
-    standalone_conditions = None
+    standalone_revision = None
     rules = standalone_condition_state(profile)
-    if rules is not None:
-        revision = None
-        if writable_profile and data.get("bot_controls") is True and setting_enabled(config, data, "standalone_conditions", "set_profile"):
-            revision = standalone_condition_revision(data["game_session"], active_profile, rules)
-            data["standalone_conditions_revision"] = revision
-        standalone_conditions = standalone_condition_frame(rules, revision)
+    if (rules is not None and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "standalone_conditions", "set_profile")):
+        standalone_revision = standalone_condition_revision(data["game_session"], active_profile, rules)
+        data["standalone_conditions_revision"] = standalone_revision
     flower_state = training_flower_state(profile)
     flowers = project_training_flowers(flower_state)
     if flowers is None or flowers["slots"] is None:
@@ -10044,13 +10049,17 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if outcome != "sent":
         last_containers = None
         return
+    job_suit_predicate = isinstance(capabilities, ReportCapabilities) and capabilities.condition_job_suit
+    standalone_conditions = (standalone_condition_frame(rules, standalone_revision, job_suit=job_suit_predicate)
+                             if rules is not None else None)
     standalone_builder = None
-    if standalone_conditions is not None and standalone_conditions["revision"] is not None:
+    if standalone_conditions is not None and standalone_revision is not None:
         scripts = list(local_condition_scripts(config, data, data["game_session"], active_profile))
         functions = []
         if isinstance(capabilities, ReportCapabilities) and capabilities.condition_functions:
             functions = list(local_condition_functions(config, data, data["game_session"], active_profile))
-        standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts, functions)
+        standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts, functions,
+                                                           job_suit=job_suit_predicate)
     confirmed = (scope, data["at"])
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None

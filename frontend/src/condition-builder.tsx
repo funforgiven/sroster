@@ -75,23 +75,27 @@ export function ConditionSteps({ predicates, actions, catalog }: {
   </div>;
 }
 
-const predicateKinds = ["time", "weekday", "not_botting", "not_tracing"] as const;
+const predicateKinds = ["time", "weekday", "not_botting", "not_tracing", "job_suit_not_equipped"] as const;
 const weekdays = [1, 2, 3, 4, 5, 6, 0];
 const stepLimit = 32;
 const blankTime: ConditionDraftPredicate = { kind: "time", clock: "", comparison: "at_or_after" };
 type Row<T> = { id: string; step: T };
 const newRow = <T,>(step: T): Row<T> => ({ id: crypto.randomUUID(), step });
 
-function ConditionInput({ step, change }: { step: ConditionDraftPredicate; change: (step: ConditionDraftPredicate) => void }) {
+function ConditionInput({ step, jobSuit, change }: {
+  step: ConditionDraftPredicate; jobSuit: boolean; change: (step: ConditionDraftPredicate) => void;
+}) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
+  const kinds = predicateKinds.filter((kind) => kind !== "job_suit_not_equipped" || jobSuit || kind === step.kind);
   return <>
     <label>{t("selectPredicate")}{" "}<select value={step.kind} onChange={(event) => {
-      const kind = predicateKinds.find((choice) => choice === event.target.value);
+      const kind = kinds.find((choice) => choice === event.target.value);
       if (kind === "time") change(blankTime);
       else if (kind === "weekday") change({ kind, day: 1 });
-      else if (kind) change({ kind });
-    }}>{predicateKinds.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
+      else if (kind && (kind !== "job_suit_not_equipped" || jobSuit)) change({ kind });
+    }}>{kinds.map((kind) => <option key={kind} value={kind} disabled={kind === "job_suit_not_equipped" && !jobSuit}>
+      {t(kind)}</option>)}</select></label>
     {step.kind === "weekday" && <label>{t("weekday")}{" "}<select value={step.day}
       onChange={(event) => change({ ...step, day: Number(event.target.value) })}>
       {weekdays.map((day) => <option key={day} value={day}>{weekdayName(day, locale, "long")}</option>)}
@@ -146,6 +150,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const profile = query.data?.profile;
   const revision = frame?.revision;
   const builder = frame?.builder;
+  const jobSuit = builder?.job_suit_predicate === true;
   const catalog = canRun ? builder : undefined;
   const [scope, setScope] = useState<ConditionScope | null>(target);
   const [predicates, setPredicates] = useState(() => (target?.rule.predicates ?? [blankTime]).map(newRow));
@@ -162,7 +167,10 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const ready = !!scope && published && scope.profile === profile && scope.revision === revision && sameTarget && !atLimit && !completed;
   const draft = { predicates: predicates.map(({ step }) => step), actions: actions.flatMap(({ step }) => step ? [step] : []) };
   const validDraft = (rule: ConditionDraft) => rule.predicates.length > 0 && rule.actions.length > 0 &&
-    rule.predicates.every((step) => step.kind !== "time" || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock)) &&
+    rule.predicates.every((step) => {
+      if (step.kind === "time") return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock);
+      return step.kind !== "job_suit_not_equipped" || jobSuit;
+    }) &&
     rule.actions.every((step) => {
       if (step.kind === "disable_all") return true;
       const choices = step.kind === "script" ? catalog?.scripts : catalog?.functions;
@@ -210,7 +218,8 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
           <fieldset className="stack" disabled={!ready || save.blocked}>
             <legend>{t("conditions")}</legend>
             {predicates.map(({ id, step }) => <div key={id} className="actions">
-              <ConditionInput step={step} change={(next) => setPredicates((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
+              <ConditionInput step={step} jobSuit={jobSuit}
+                change={(next) => setPredicates((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
               <Button type="button" variant="outline" disabled={predicates.length === 1}
                 onClick={() => setPredicates((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
             </div>)}

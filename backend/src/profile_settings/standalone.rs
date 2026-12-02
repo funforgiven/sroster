@@ -25,6 +25,7 @@ enum Predicate {
     Time { clock: String, comparison: Comparison },
     NotBotting,
     NotTracing,
+    JobSuitNotEquipped,
     ItemCount { item: String, count: u32 },
     Unsupported,
 }
@@ -121,16 +122,20 @@ pub(super) struct Builder {
     scripts: Vec<LocalScript>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     functions: Vec<LocalScript>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    job_suit_predicate: bool,
     editable_rules: Vec<Option<Draft>>,
 }
 
 impl Builder {
     fn accepts(&self, rule: &Draft) -> bool {
-        rule.valid() && rule.actions.iter().all(|action| match action {
-            DraftAction::Script { script_id } => self.scripts.iter().any(|choice| &choice.id == script_id),
-            DraftAction::LocalPython { function_id } => self.functions.iter().any(|choice| &choice.id == function_id),
-            DraftAction::DisableAll => true,
-        })
+        rule.valid()
+            && (self.job_suit_predicate || !rule.predicates.contains(&Predicate::JobSuitNotEquipped))
+            && rule.actions.iter().all(|action| match action {
+                DraftAction::Script { script_id } => self.scripts.iter().any(|choice| &choice.id == script_id),
+                DraftAction::LocalPython { function_id } => self.functions.iter().any(|choice| &choice.id == function_id),
+                DraftAction::DisableAll => true,
+            })
     }
 }
 

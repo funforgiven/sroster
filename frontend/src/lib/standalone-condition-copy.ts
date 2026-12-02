@@ -25,6 +25,7 @@ export const standaloneConditionCopy = {
   at_or_before: ["At or before {time}", "{time} veya öncesi", "Um {time} oder früher", "Hasta las {time}", "Até as {time}"],
   not_botting: ["Bot stopped", "Bot durdu", "Bot gestoppt", "Bot detenido", "Bot parado"],
   not_tracing: ["Trace inactive", "Takip etkin değil", "Verfolgung inaktiv", "Seguimiento inactivo", "Rastreamento inativo"],
+  job_suit_not_equipped: ["Job suit not equipped", "Meslek kıyafeti takılı değil", "Berufskleidung nicht angelegt", "Traje de oficio sin equipar", "Traje de profissão não equipado"],
   item_count: ["Item count for {item}, threshold {count}", "{item} eşya sayısı, eşik {count}", "Anzahl für {item}, Schwelle {count}", "Cantidad de {item}, umbral {count}", "Quantidade de {item}, limite {count}"],
   script: ["Execute local script", "Yerel betiği çalıştır", "Lokales Skript ausführen", "Ejecutar script local", "Executar script local"],
   local_python: ["Run local Python function", "Yerel Python işlevini çalıştır", "Lokale Python-Funktion ausführen", "Ejecutar función local de Python", "Executar função local do Python"],

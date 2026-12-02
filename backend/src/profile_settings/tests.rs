@@ -779,6 +779,7 @@ async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
         "profile":"Hunt","bot_controls":true,"standalone_conditions_revision":revision})).await;
     assert_eq!(report.status(), 204);
     assert_eq!(report.headers()["x-sroster-condition-functions"], "1");
+    assert_eq!(report.headers()["x-sroster-condition-job-suit"], "1");
     let mut invalid = native_frame(&function);
     invalid["standalone_builder"]["editable_rules"][0]["actions"][2]["function_id"] = json!(path);
     assert_eq!(send("/v1/training", invalid).await.status(), 400);
@@ -796,6 +797,27 @@ async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
     assert_eq!(queue(json!({"operation":"replace","index":0,"previous_script_ids":[],"rule":safe})).await, 409);
     assert_eq!(queue(json!({"operation":"add","rule":safe})).await, 202);
     assert_eq!(claim().await["parameters"]["standalone_change"]["rule"], safe);
+
+    let job_suit = json!({"predicates":[{"kind":"job_suit_not_equipped"}],"actions":[{"kind":"disable_all"}]});
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 409);
+    let mut job_frame = native_frame(&function);
+    job_frame["standalone"]["rules"][0]["predicates"] = job_suit["predicates"].clone();
+    job_frame["standalone"]["rules"][0]["actions"] = json!(["disable_all"]);
+    job_frame["standalone_builder"]["editable_rules"][0] = job_suit.clone();
+    assert_eq!(send("/v1/training", job_frame.clone()).await.status(), 400);
+    job_frame["standalone_builder"]["job_suit_predicate"] = json!(true);
+    assert_eq!(send("/v1/training", job_frame.clone()).await.status(), 204);
+    let published = read().await;
+    assert_eq!(published["builder"]["editable_rules"][0], job_suit);
+    assert_eq!(published["builder"]["job_suit_predicate"], true);
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["rule"], job_suit);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[]})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["operation"], "enable");
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 202);
+    assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
+    assert!(claim().await.is_null());
+    assert!(read().await["builder"].get("job_suit_predicate").is_none());
 
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\",\"run_bot\"]' WHERE character_id=1", [])?;

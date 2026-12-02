@@ -67,6 +67,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Storage": "1",
             "X-Sroster-Live-Avatar": "1",
             "X-Sroster-Condition-Functions": "1",
+            "X-Sroster-Condition-Job-Suit": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
@@ -75,7 +76,7 @@ class PublisherTests(unittest.TestCase):
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
-                                                                    condition_functions=True))
+                                                                    condition_functions=True, condition_job_suit=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -6439,6 +6440,41 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(edit(native, {"operation": "add", "rule": {**draft, "actions": [{"kind": "script", "path": str(route)}]}}))
         unknown = dict(saved, Conditions=[{**saved["Conditions"][0], "if": [None]}])
         self.assertIsNone(edit(unknown, {"operation": "enable", "index": 0, "script_ids": [token]}))
+
+    def test_standalone_job_suit_predicate_round_trips_and_negotiates_older_receivers(self):
+        plugin = self.plugin
+        session = plugin.game_session_id(plugin.game_epoch)
+        predicate = {"kind": "job_suit_not_equipped"}
+        draft = {"predicates": [predicate], "actions": [{"kind": "disable_all"}]}
+        native_predicate = {"if": 52, "op": 2, "value_1": "", "value_2": ""}
+
+        def edit(saved, change):
+            params = {"profile": "Hunt", "expected_revision": plugin.standalone_condition_revision(session, "Hunt", saved["Conditions"]),
+                      "standalone_change": change}
+            return plugin.prepare_profile_edit(self.config, {}, {"action": "set_training", "parameters": params}, saved)
+
+        _, saved = edit({"Conditions": [], "Other": {"Keep": True}}, {"operation": "add", "rule": draft})
+        self.assertFalse(saved["Conditions"][0]["Enabled"])
+        self.assertEqual(saved["Conditions"][0]["if"], [native_predicate])
+        self.assertEqual(saved["Other"], {"Keep": True})
+        rules = saved["Conditions"]
+        revision = plugin.standalone_condition_revision(session, "Hunt", rules)
+        legacy = plugin.standalone_condition_frame(rules, revision)
+        self.assertEqual(legacy["rules"][0]["predicates"], [{"kind": "unsupported"}])
+        self.assertEqual(plugin.standalone_condition_builder(rules, legacy, []), {"scripts": [], "editable_rules": [None]})
+        current = plugin.standalone_condition_frame(rules, revision, job_suit=True)
+        self.assertEqual(current["rules"][0]["predicates"], [predicate])
+        self.assertEqual(plugin.standalone_condition_builder(rules, current, [], job_suit=True),
+                         {"scripts": [], "editable_rules": [draft], "job_suit_predicate": True})
+        enable = {"operation": "enable", "index": 0, "script_ids": []}
+        _, enabled = edit(saved, enable)
+        self.assertTrue(enabled["Conditions"][0]["Enabled"])
+        self.assertEqual(enabled["Conditions"][0]["if"], [native_predicate])
+
+        for changed in ({"if": 51}, {"op": 1}, {"value_1": "nonempty"}, {"value_2": "nonempty"}, {"Other": True}):
+            old_row = {**saved["Conditions"][0], "if": [{**native_predicate, **changed}]}
+            self.assertIsNone(edit({**saved, "Conditions": [old_row]}, enable))
+        self.assertIsNone(edit(saved, {"operation": "add", "rule": {**draft, "predicates": [{**predicate, "value": 1}]}}))
 
     def test_standalone_builder_maps_only_approved_native_function_names(self):
         plugin = self.plugin

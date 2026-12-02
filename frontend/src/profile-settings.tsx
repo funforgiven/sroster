@@ -74,7 +74,7 @@ type LureScript = {
 export type ConditionDraftPredicate =
   | { kind: "weekday"; day: number }
   | { kind: "time"; clock: string; comparison: "at_or_after" | "at_or_before" }
-  | { kind: "not_botting" | "not_tracing" };
+  | { kind: "not_botting" | "not_tracing" | "job_suit_not_equipped" };
 export type ConditionDraftAction =
   | { kind: "script"; script_id: string }
   | { kind: "local_python"; function_id: string }
@@ -89,6 +89,7 @@ type ConditionLocalChoice = { id: string; label: string };
 export type StandaloneBuilder = {
   scripts: ConditionLocalChoice[];
   functions?: ConditionLocalChoice[];
+  job_suit_predicate?: boolean;
   editable_rules: (ConditionDraft | null)[];
 };
 type Profile = {
