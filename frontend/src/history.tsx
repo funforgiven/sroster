@@ -59,17 +59,28 @@ const journals = {
     columns: ["item", "itemType", "model", "drop"],
     empty: "noDrops",
   },
+  Deaths: {
+    label: "deaths",
+    kind: "death",
+    range: "30d",
+    filter: null,
+    choices: null,
+    columns: ["whatHappened"],
+    empty: "noDeaths",
+  },
 } as const;
 type Journal = keyof typeof journals;
 const views = [
   ["events", "events"],
   ["drops", "drops"],
   ["levels", "levels"],
+  ["deaths", "deaths"],
   ["guild-storage", "guildStorage"],
   ["gold", "gold"],
   ["summary", "summary"],
 ] as const;
 const itemCategoryIds = Object.keys(historyItemCopy) as ItemCategory[];
+const ranges = [["24h", "hours24"], ["7d", "days7"], ["30d", "days30"], ["all", "allTime"]] as const;
 const eventFilters = Object.keys(eventFilterCopy) as (keyof typeof eventFilterCopy)[];
 const individualEvents = eventKinds.filter((kind) => !Object.hasOwn(eventFilterCopy, kind));
 
@@ -78,6 +89,8 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const t = useCopy(historyCopy);
   const detail = useCopy(eventDetailCopy);
   const itemType = useCopy(historyItemCopy);
+  if (view === "Deaths")
+    return <td>{eventKindLabel(event.kind, locale)}{event.label && <> · {event.label}</>}</td>;
   if (view === "Levels")
     return (
       <>
@@ -182,8 +195,9 @@ export function History() {
           })} />
         </Suspense>
       ) : (
-        <EventHistory key={view} view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : "Events"}
-          mark={mark} onMarkChange={(next) => void navigate({
+        <EventHistory key={view}
+          view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : view === "deaths" ? "Deaths" : "Events"}
+          mark={view === "deaths" ? undefined : mark} onMarkChange={(next) => void navigate({
             to: "/history", search: (old) => ({ ...old, mark: next }), replace: true,
           })} />
       )}
@@ -229,10 +243,11 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const eventFilter = useCopy(eventFilterCopy);
   const journal = journals[view];
   const drops = view === "Drops";
+  const deaths = view === "Deaths";
   const session = useSession();
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState<string>();
-  const marks = useHistoryMarks(active);
+  const marks = useHistoryMarks(active && !deaths);
   const availableMarks = marks.data?.marks.filter((entry) =>
     characterId === undefined || entry.characters.some((character) => character.id === characterId),
   ) ?? [];
@@ -286,9 +301,12 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   if (cursor) params.set("before", cursor);
   const scope = session.data?.cache_scope ?? null;
   const query = params.toString();
-  const headKey = ["history-head", scope, character];
-  const headOpen = active && scope !== null && !cursor && readAllowed;
-  const live = useLiveView({ topic: "history_head", character: character ? Number(character) : null }, headKey, headOpen);
+  const headKey = [deaths ? "death-history-head" : "history-head", scope, character];
+  const headOpen = active && scope !== null && (!cursor || deaths) && readAllowed;
+  const live = useLiveView({
+    topic: deaths ? "death_history_head" : "history_head",
+    character: character ? Number(character) : null,
+  }, headKey, headOpen);
   const version = useQuery<{ latest_id: number | null }>({
     queryKey: headKey, enabled: false, meta: { characterAccess: true },
   }).data;
@@ -324,9 +342,10 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     setQ(text.trim());
     setPages([]);
   }
+  const searchLabel = t(drops ? "searchItems" : deaths ? "searchDeaths" : "searchEvents");
   return (
     <>
-      {marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
+      {!deaths && marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
       {selectedMark && (
         <div className="actions" lang={locale}>
           <p>
@@ -355,7 +374,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       )}
       <section className="data-card" lang={locale}>
         <form className="data-card-toolbar" onSubmit={search}>
-          <label>
+          {journal.filter && <label>
             {t(journal.filter)}{" "}
             <select
               value={kind}
@@ -371,8 +390,18 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 </optgroup>
               </> : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
             </select>
-          </label>
-          <label>
+          </label>}
+          {deaths ? <div className="segmented" role="group" aria-label={t("period")}>
+            {ranges.map(([value, label]) => (
+              <Button key={value} type="button" variant={range === value ? "default" : "outline"}
+                aria-pressed={range === value} onClick={() => {
+                  setRange(value);
+                  setPages([]);
+                }}>
+                {t(label)}
+              </Button>
+            ))}
+          </div> : <label>
             {t("period")}{" "}
             <select
               value={mark ?? range}
@@ -385,10 +414,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 }
               }}
             >
-              <option value="24h">{t("hours24")}</option>
-              <option value="7d">{t("days7")}</option>
-              <option value="30d">{t("days30")}</option>
-              <option value="all">{t("allTime")}</option>
+              {ranges.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
               {mark && !selectedMark && (
                 <option value={mark}>{t("selectedMark")}</option>
               )}
@@ -402,7 +428,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 </optgroup>
               )}
             </select>
-          </label>
+          </label>}
           {drops && (
             <label>
               {t("itemType")}{" "}
@@ -432,14 +458,21 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           <div className="filter-search">
             <input
               type="search"
-              aria-label={t(drops ? "searchItems" : "searchEvents")}
-              placeholder={t(drops ? "searchItems" : "searchEvents")}
+              aria-label={searchLabel}
+              placeholder={searchLabel}
               maxLength={120}
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
+          {deaths && history.isSuccess && history.data.total != null && (
+            <output className="muted">
+              {t(history.data.total === 1 ? "deathCountOne" : "deathCount", {
+                count: history.data.total.toLocaleString(locale),
+              })}
+            </output>
+          )}
         </form>
         {!mark && characterId === undefined && choices.isError && (
           <p className="data-card-empty" role="alert"><RequestErrorText error={choices.error} /></p>

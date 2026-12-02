@@ -4,6 +4,7 @@ const rangeSeconds: Record<string, number> = { "24h": 86_400, "7d": 604_800, "30
 export const minJournalRefreshMs = 250;
 export type JournalPage = {
   events: HistoryEvent[];
+  total?: number;
   next: string | null;
   now?: number;
   expires_at?: number | null;

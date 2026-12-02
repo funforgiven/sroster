@@ -718,15 +718,16 @@ pub(crate) fn alchemy_history_version(
     Ok(json!({"count":count,"latest_id":latest_id,"expires_at":expires_at}))
 }
 
-pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
+pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i64>, deaths_only: bool) -> Result<Value> {
     let newest: Option<i64> = db.query_row(&format!(
         "SELECT max((
             SELECT e.id FROM character_events e
             WHERE e.character=c.id AND e.kind!='no_progress'
+              AND (NOT ?3 OR e.kind='death')
               AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT} AND (c.owner_id=?1 OR e.account IS c.account_id)
             ORDER BY e.id DESC LIMIT 1
         )) FROM sroster_character c WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)"
-    ), params![viewer,character], |row| row.get(0))?;
+    ), params![viewer,character,deaths_only], |row| row.get(0))?;
     Ok(json!({"latest_id":newest}))
 }
 
@@ -791,6 +792,8 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
+    let deaths_only = kind == "death";
+    let page_filter = if deaths_only { "AND e.kind='death'" } else { "AND (e.at,e.id)<(?3,?4)" };
     let default_search = (Search::new(&q, None), Search::new(&item, None));
     let turkish_search = (Search::new(&q, Some(TRSRO_LOCALE)), Search::new(&item, Some(TRSRO_LOCALE)));
     let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
@@ -801,7 +804,7 @@ pub async fn list(
         LEFT JOIN party_loot_receipts p ON p.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
-        AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
+        AND e.at>=?2 {page_filter}
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR {DROP_EVENT_KIND}=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
@@ -823,6 +826,8 @@ pub async fn list(
         let mut last=None;
         let mut next=None;
         let mut oldest_match = None;
+        let mut total = deaths_only.then_some(0_u64);
+        let mut oldest_counted = None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
             let stall_sale = StallSale::from_row(row, 21)?;
@@ -848,16 +853,33 @@ pub async fn list(
             let amount:Option<i64>=row.get(4)?;
             if !items_search.matches(description.as_deref(), None)
                 && !amount.is_some_and(|n| n.to_string()==item) {continue;}
+            let at: i64 = row.get(1)?;
+            let id: i64 = row.get(0)?;
+            if let Some(count) = total.as_mut() {
+                *count += 1;
+                oldest_counted = Some(at);
+                if (at, id) >= cursor {
+                    continue;
+                }
+            }
+            // The lookahead row may expire first and remove the next-page cursor.
+            if next.is_none() {
+                oldest_match = Some(at);
+            }
+            if events.len() == 50 {
+                if next.is_none() {
+                    next = last.take();
+                }
+                if total.is_none() {
+                    break;
+                }
+                continue;
+            }
+            last=Some(format!("{at}.{id}"));
             let source:Option<String>=row.get(10)?;
             let item_type:Option<String>=row.get(11)?;
             let attempt:Option<u8>=row.get(12)?;
             let success:Option<bool>=row.get(13)?;
-            let at: i64 = row.get(1)?;
-            // The lookahead row may expire first and remove the next-page cursor.
-            oldest_match = Some(at);
-            if events.len()==50{next=last;break;}
-            let id:i64=row.get(0)?;
-            last=Some(format!("{at}.{id}"));
             let facts = row.get::<_, Option<String>>(14)?.map(|raw| serde_json::from_str::<Value>(&raw))
                 .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Item details unavailable."))?;
             let model:Option<u32>=row.get(15)?;
@@ -882,9 +904,13 @@ pub async fn list(
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         let expires_at = if mark.is_none() {
-            oldest_match.zip(period).map(|(at, seconds)| window_expiry(at, seconds))
+            oldest_counted.or(oldest_match).zip(period).map(|(at, seconds)| window_expiry(at, seconds))
         } else { None };
-        Ok(json!({"events":events,"next":next,"now":now,"expires_at":expires_at}))
+        let mut page = json!({"events":events,"next":next,"now":now,"expires_at":expires_at});
+        if let Some(total) = total {
+            page["total"] = json!(total);
+        }
+        Ok(page)
     }).await?;
     Ok(Json(data))
 }

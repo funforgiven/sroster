@@ -842,6 +842,18 @@ test("the short stuck waits use the singular and plural forms in every language"
   }
 });
 
+test("the Deaths journal uses localized counts, search, and empty text", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(historyCopy, locale);
+    const count = (1532).toLocaleString(locale);
+    assert.ok(t("deathCount", { count }).includes(count));
+    assert.ok(t("deathCountOne", { count: (1).toLocaleString(locale) }).includes("1"));
+    assert.notEqual(t("deaths"), t("events"));
+    assert.notEqual(t("searchDeaths"), t("searchEvents"));
+    assert.notEqual(t("noDeaths"), t("noEvents"));
+  }
+});
+
 test("gold exchange receipts have separate localized outcomes for debits and credits", () => {
   const event = { kind: "exchange_gold", amount: 1200 } as HistoryEvent;
   for (const locale of Object.keys(localeNames) as Locale[]) {

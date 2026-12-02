@@ -519,6 +519,23 @@ test("history subscriptions keep scopes separate and restore the marker after re
   assert.deepEqual(requests.at(-1), [all]);
 });
 
+test("the Deaths view negotiates its own scoped history marker", () => {
+  const views = new LiveViews();
+  const events = { topic: "history_head", character: 42 } as const;
+  const deaths = { topic: "death_history_head", character: 42 } as const;
+  const requests: unknown[] = [];
+  const markers: unknown[] = [];
+  views.add(events, () => {});
+  views.add(deaths, (marker) => markers.push(marker));
+  views.connect((requested) => requests.push(requested), ["history_head"]);
+  assert.deepEqual(requests.at(-1), [events]);
+  views.connect((requested) => requests.push(requested), ["history_head", "death_history_head"]);
+  assert.deepEqual(requests.at(-1), [events, deaths]);
+  views.receive(events, { latest_id: 9 });
+  views.receive(deaths, { latest_id: 7 });
+  assert.deepEqual(markers, [{ latest_id: 7 }]);
+});
+
 test("schedule subscriptions separate the list and two latest runs", () => {
   const views = new LiveViews();
   const list = { topic: "schedule_list" } as const;

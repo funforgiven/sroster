@@ -666,6 +666,25 @@ async fn journal_head_detects_late_events_and_excludes_inaccessible_reporters() 
     assert_eq!(journal["events"][0]["id"], first_id);
     assert_eq!(journal["events"][1]["id"], late_id);
     assert!(journal["now"].as_i64().is_some_and(|now| now >= at));
+
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("death_history_head")));
+    let all = json!({"topic":"death_history_head","character":null});
+    let blade = json!({"topic":"death_history_head","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[all,blade]}).to_string().into())).await.unwrap();
+    assert_eq!(version(&mut socket, &all).await, None);
+    assert_eq!(version(&mut socket, &blade).await, None);
+    let death = |name: &str, kind: &str| json!({"name":name,"server":"Legion","at":at,
+        "events":[{"id":Uuid::new_v4(),"kind":kind,"at":at}]});
+    let died = death("Blade", "death");
+    publish(died.clone()).await;
+    let death_id = version(&mut socket, &all).await.unwrap();
+    assert!(death_id > late_id);
+    assert_eq!(version(&mut socket, &blade).await, Some(death_id));
+    publish(died).await;
+    publish(death("Private", "death")).await;
+    publish(death("Blade", "transport_death")).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
@@ -1231,6 +1250,62 @@ async fn journal_categories_select_their_native_events_under_the_current_grant()
         Ok(())
     }).await.unwrap();
     assert!(read("kind=deaths").await.is_empty());
+}
+
+#[tokio::test]
+async fn death_journal_counts_only_visible_matches_across_cursor_pages() {
+    use crate::{router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    let oldest = now - 30 * 86_400 + 120;
+    app.db(move |db| {
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Private','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [now])?;
+        db.execute("INSERT INTO character_events(character,event_key,at,kind,label) VALUES
+            (1,'pet',?1,'transport_death','Native frost'),
+            (2,'private',?1,'death','Native frost'),
+            (1,'outside',?2,'death','Native frost'),
+            (1,'oldest',?3,'death','Native frost'),
+            (1,'unmatched',?1,'death','Native flame')", rusqlite::params![now, oldest-121, oldest])?;
+        for index in 0..51 {
+            db.execute("INSERT INTO character_events(character,event_key,at,kind,label)
+                VALUES(1,?1,?2,'death','Native frost')", rusqlite::params![format!("death-{index}"),now-10])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |filter: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?kind=death&{filter}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    let filter = "range=30d&q=frost";
+    let first = read(filter).await;
+    assert_eq!(first["events"].as_array().unwrap().len(), 50);
+    assert_eq!(first["total"], 52);
+    assert_eq!(first["expires_at"], oldest + 30 * 86_400 + 1);
+    let next = first["next"].as_str().unwrap();
+    let second = read(&format!("{filter}&before={next}")).await;
+    assert_eq!(second["events"].as_array().unwrap().len(), 2);
+    assert_eq!(second["total"], first["total"]);
+    assert_eq!(second["events"][1]["at"], oldest);
+    assert!(second["next"].is_null());
+    assert_ne!(first["events"][49]["id"], second["events"][0]["id"]);
+    assert_eq!(read("range=all&q=frost").await["total"], 53);
+    assert_eq!(read("range=30d&character=2").await["total"], 0);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    let revoked = read(filter).await;
+    assert_eq!(revoked["total"], 0);
+    assert_eq!(revoked["events"], json!([]));
 }
 
 #[tokio::test]

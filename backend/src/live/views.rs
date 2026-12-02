@@ -16,7 +16,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "command_receipts", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "death_history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count", "installations",
     "statistics_today", "statistics_history", "combat",
@@ -121,6 +121,9 @@ pub(super) enum View {
         character: Option<i64>,
     },
     HistoryHead {
+        character: Option<i64>,
+    },
+    DeathHistoryHead {
         character: Option<i64>,
     },
     HistoryMarks {},
@@ -285,7 +288,8 @@ impl View {
             | Self::TrainingSummary {} | Self::OverlayPreview {} | Self::OverlaySettings {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
-            Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
+            Self::ConsoleUniques { character } | Self::HistoryHead { character }
+            | Self::DeathHistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
             Self::GoldToday { character, ref timezone } => {
                 character.is_none_or(|id| id > 0) && crate::telemetry::label(timezone, 120)
@@ -452,6 +456,9 @@ impl View {
             }
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
             (Self::HistoryHead { character }, Change::HistoryEvents(id) | Change::Commands(id)) => {
+                character.is_none_or(|target| target == id)
+            }
+            (Self::DeathHistoryHead { character }, Change::HistoryEvents(id)) => {
                 character.is_none_or(|target| target == id)
             }
             // Any member of an open group can supply a radar frame.
@@ -628,7 +635,8 @@ impl View {
             Self::StallInventory { character, ref filter } => stall_rules::inventory::snapshot(db, viewer, character, filter),
             Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
-            Self::HistoryHead { character } => history::journal_version(db, viewer, character),
+            Self::HistoryHead { character } => history::journal_version(db, viewer, character, false),
+            Self::DeathHistoryHead { character } => history::journal_version(db, viewer, character, true),
             Self::HistoryMarks {} => history::marks::snapshot(db, viewer),
             Self::RecentEvents { character } => history::recent::snapshot(db, viewer, character, chrono::Utc::now().timestamp()),
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),

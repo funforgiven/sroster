@@ -260,7 +260,7 @@ const history = createRoute({
   path: "/history",
   validateSearch: (search: Record<string, unknown>): {
     mark?: string;
-    view?: "events" | "drops" | "levels" | "guild-storage" | "gold" | "summary";
+    view?: "events" | "drops" | "levels" | "deaths" | "guild-storage" | "gold" | "summary";
     character?: number;
     date?: string;
   } => {
@@ -269,7 +269,7 @@ const history = createRoute({
       mark: typeof mark === "string" &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mark)
         ? mark : undefined,
-      view: view === "events" || view === "drops" || view === "levels" ||
+      view: view === "events" || view === "drops" || view === "levels" || view === "deaths" ||
         view === "guild-storage" || view === "gold" || view === "summary"
         ? view : undefined,
       character: view === "gold" && typeof character === "number" &&

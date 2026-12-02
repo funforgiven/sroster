@@ -1080,6 +1080,14 @@ The active first page of Events, Drops and Levels refreshes when its authenticat
 
 Written regressions cover two simultaneous scopes, ordered rendering after a late upload, replay, a hidden reporter, revocation and subscription recovery. In the final pass, check a current marked or filtered journal in the browser, move to an earlier page while a matching game event arrives, return to the newest page, and compare window expiry and reconnect with the HTTP path.
 
+#### Dedicated Deaths history — 2026-12-02
+
+The main agent checked the signed-in reference release notes and History in the in-app browser. History → Deaths opened on 30 days, with 24 h, 7 days and All available. Search and the total stayed above the When, Character and What happened table. The older publishers on this account produced ordinary Died rows. The release notes describe enriched recaps and a death notification with the killer and damage on newer publishers. They also add a consignment sale alert and a 3D death replay. The catalog records those behaviors separately. [Reference History](https://sroverseer.com/history) · [Reference releases](https://sroverseer.com/changelog)
+
+Sroster now opens a localized, searchable Deaths journal at 30 days. It applies the private character-death filter, preserves the source's native names and returns the total for the same period and search on either cursor page. A death wakes the open view through a dedicated subscription and time expiry also updates the total. The existing journal's grouped Deaths filter continues to include pet and transport deaths. Incoming-hit attribution, potion and buff context and the enriched alert remain open. [History API](docs/api.md#character-history)
+
+Written regressions cover equal timestamps, a total that spans multiple pages, finite range expiry, exact search, hidden reporters, transport deaths, duplicate callbacks, scope withdrawal and compatibility with an older receiver. In final verification, compare the default tab and every range, exercise the grouped character picker and open the same search on a second cursor page. Check keyboard scroll and localized counts in both themes at desktop and phone widths. Compare plain Died rows while the reporter lacks a qualified recap. The live tests remain pending.
+
 #### Expiry on open History pages — 2026-12-02
 
 The journal API now reports when the first visible row or matching lookahead row will leave a finite period. Events, Drops and Levels refresh the exact open cursor at that deadline, and the Older button updates when the lookahead disappears. Stall Sales uses the earliest deadline from its loaded pages, including when the last requested page is empty. The browser uses the response clock with each page’s own receipt time. Marked and All time views have no moving deadline. [History API](docs/api.md#character-history)

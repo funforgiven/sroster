@@ -44,7 +44,7 @@ type View = { topic: "admissions" | "admission_review_count" | "installations" |
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
   | { topic: "gold_today"; character: number | null; timezone: string }
-  | { topic: "console_uniques" | "history_head"; character: number | null }
+  | { topic: "console_uniques" | "history_head" | "death_history_head"; character: number | null }
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean; include_counts?: boolean }
