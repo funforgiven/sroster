@@ -708,6 +708,17 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
 });
 
+test("gold exchange receipts have separate localized outcomes for debits and credits", () => {
+  const event = { kind: "exchange_gold", amount: 1200 } as HistoryEvent;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const result = describe(event, locale);
+    const sent = describe({ ...event, amount: -1200 }, locale);
+    assert.ok(result.includes((1200).toLocaleString(locale)));
+    assert.ok(sent.includes((1200).toLocaleString(locale)));
+    assert.notEqual(result, sent);
+  }
+});
+
 test("combat tables localize native encounter outcomes and preserve model identity", () => {
   const source = readFileSync(new URL("../../backend/src/combat.rs", import.meta.url), "utf8");
   const variants = source.match(/enum End \{([^}]+)\}/)?.[1].match(/\b[A-Z][a-zA-Z]+(?=,)/g) ?? [];

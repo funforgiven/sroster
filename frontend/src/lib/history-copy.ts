@@ -120,6 +120,7 @@ export const eventKindCopy = {
   bot_stop: ["Bot stops", "Bot durmaları", "Botstopps", "Paradas del bot", "Paradas do bot"],
   drop: ["Item drops", "Düşen eşyalar", "Fallengelassene Gegenstände", "Objetos caídos", "Itens derrubados"],
   rare_drop: ["Rare drops", "Düşen nadir eşyalar", "Seltene Beute", "Botín raro", "Espólios raros"],
+  exchange_gold: ["Gold exchanges", "Altın takasları", "Goldhandel", "Intercambios de oro", "Trocas de ouro"],
 } satisfies Record<string, Translation>;
 
 export const eventFilterCopy = {
@@ -148,6 +149,8 @@ export const eventDetailCopy = {
   failed: ["Failed", "Başarısız", "Fehlgeschlagen", "Fallido", "Falhou"],
   gold: ["{number} gold", "{number} altın", "{number} Gold", "{number} de oro", "{number} de ouro"],
   goldDeposited: ["{number} gold deposited", "{number} altın yatırıldı", "{number} Gold eingezahlt", "Se depositaron {number} de oro", "{number} de ouro depositados"],
+  goldReceivedInExchange: ["Received {number} gold in an exchange", "Takasta {number} altın alındı", "{number} Gold beim Handel erhalten", "Se recibió {number} de oro en un intercambio", "Recebeu {number} de ouro em uma troca"],
+  goldSentInExchange: ["Sent {number} gold in an exchange", "Takasta {number} altın gönderildi", "{number} Gold beim Handel abgegeben", "Se envió {number} de oro en un intercambio", "Enviou {number} de ouro em uma troca"],
   goldWithdrawn: ["{number} gold withdrawn", "{number} altın çekildi", "{number} Gold abgehoben", "Se retiraron {number} de oro", "Foram retirados {number} de ouro"],
   seconds: ["{number}s", "{number} sn.", "{number} Sek.", "{number} s", "{number} s"],
   minutes: ["{number}m", "{number} dk.", "{number} Min.", "{number} min", "{number} min"],

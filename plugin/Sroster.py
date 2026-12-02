@@ -4939,6 +4939,14 @@ def post(config, data, route="report", expected_credential=None):
         data = {**data, "consignment_revision": 0}
         data.pop("consignment")
         body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "gold_exchange_events" in data:
+        # Trim the caller's sampled list so only receipts actually sent can be acknowledged.
+        exchanges = data["gold_exchange_events"]
+        while exchanges and len(body) > 65536:
+            exchanges.pop()
+            body = payload_bytes(data)
+        if not exchanges:
+            body = payload_bytes({key: value for key, value in data.items() if key != "gold_exchange_events"})
     if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
         observations = data["observations"]
         players = observations["players"]
@@ -7440,7 +7448,13 @@ EXCHANGE_ACCEPTED = 0xB081
 EXCHANGE_STARTED = 0x3085
 EXCHANGE_OFFER = 0x308C
 EXCHANGE_COMPLETED = 0x3087
-EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
+EXCHANGE_GOLD_OFFER = 0x3089
+EXCHANGE_PARTNER_CONFIRMED = 0x3086
+EXCHANGE_SELF_CONFIRMED = 0xB082
+EXCHANGE_SELF_GOLD = b"\x01\x0d"
+EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED,
+                    EXCHANGE_GOLD_OFFER, EXCHANGE_PARTNER_CONFIRMED, EXCHANGE_SELF_CONFIRMED, 0x3088, 0xB084}
+MAX_EXCHANGE_GOLD = 2**53 - 1
 EXCHANGE_SLOTS = 12
 SERVER_ADD_ITEM = 0x0E
 PICKUP_TO_BAG = 0x06
@@ -7685,28 +7699,55 @@ class ExchangeAcquisitions:
         self.session = None
         self.partner = None
         self.offer = ()
+        self.incoming_gold = None
+        self.outgoing_gold = 0
+        self.own_reviewed = False
+        self.partner_reviewed = False
 
-    def capture(self, session, opcode, data):
+    def capture(self, session, opcode, data, *, collect_items):
         if session != self.session or opcode in (EXCHANGE_ACCEPTED, EXCHANGE_STARTED):
             self.reset()
+        if not collect_items:
+            self.offer = ()
         if not isinstance(data, (bytes, bytearray)):
             self.reset()
-            return ()
+            return (), None
         if ((opcode == EXCHANGE_ACCEPTED and len(data) == 5 and data[0] == 1)
                 or (opcode == EXCHANGE_STARTED and len(data) == 4)):
             partner = int.from_bytes(data[-4:], "little")
             if partner:
                 self.session, self.partner = session, partner
-        elif self.session is not None and opcode == EXCHANGE_OFFER:
+        elif self.session is None:
+            return (), None
+        elif opcode == EXCHANGE_OFFER and collect_items:
             if len(data) < 4:
                 self.offer = ()
             elif int.from_bytes(data[:4], "little") == self.partner:
                 self.offer = self.read_offer(data)
+        elif opcode == 0xB034 and data[:2] == EXCHANGE_SELF_GOLD:
+            self.outgoing_gold = self.read_gold(data[2:])
+            self.own_reviewed = False
+        elif opcode == EXCHANGE_GOLD_OFFER and data[:1] != b"\x01":
+            self.incoming_gold = self.read_gold(data[1:]) if data[:1] == b"\x02" else None
+            self.partner_reviewed = False
+        elif opcode == EXCHANGE_PARTNER_CONFIRMED:
+            self.partner_reviewed = not data
+        elif opcode == EXCHANGE_SELF_CONFIRMED:
+            self.own_reviewed = data == b"\x01"
         elif opcode in (EXCHANGE_COMPLETED, 0x3088, 0xB084):
             items = self.offer if opcode == EXCHANGE_COMPLETED and not data else ()
+            gold = None
+            if (opcode == EXCHANGE_COMPLETED and not data and self.own_reviewed and self.partner_reviewed
+                    and self.incoming_gold is not None and self.outgoing_gold is not None):
+                gold = self.incoming_gold - self.outgoing_gold
             self.reset()
-            return items
-        return ()
+            return items, gold
+        return (), None
+
+    @staticmethod
+    def read_gold(data):
+        if len(data) == 8:
+            return social_int(int.from_bytes(data, "little"), 0, MAX_EXCHANGE_GOLD)
 
     @staticmethod
     def read_offer(data):
@@ -9296,6 +9337,8 @@ def handle_joymax(opcode, data):
             shop_purchases.capture(frame, data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
+            if isinstance(data, (bytes, bytearray)) and data[:2] == EXCHANGE_SELF_GOLD:
+                observe_exchange_acquisitions(opcode, data, frame)
         if context is not None and pickup is not None:
             session, config = context
             if pickup["tid1"] == 1:
@@ -9427,12 +9470,24 @@ def record_item_acquisition(session, kind, model, name, *, at=None):
 
 
 def observe_exchange_acquisitions(opcode, data, frame):
-    session = item_watch_session(frame)
-    if session is None:
+    native = native_economy_session() if frame is not None else None
+    if native is None:
         exchange_acquisitions.reset()
         return
-    for model, name in exchange_acquisitions.capture(session, opcode, data):
-        record_item_acquisition(session, "item_trade", model, name)
+    session, config, me = native
+    locale = native_pick_locale(me)
+    if session[0] != frame[0] or locale != VSRO or social_int(me.get("account_id"), 1, 2**53 - 1) is None:
+        exchange_acquisitions.reset()
+        return
+    watch = item_watch_enabled(config, me, locale)
+    items, gold = exchange_acquisitions.capture(session, opcode, data, collect_items=watch)
+    if watch:
+        for model, name in items:
+            record_item_acquisition(session, "item_trade", model, name)
+    if gold:
+        event = connection_event("exchange_gold")
+        event.update(session=game_session_id(session[1]), amount=gold, from_at=frame[1])
+        buffer_event(session[0], event)
 
 
 def observe_consignment_purchase(data, frame):
@@ -9911,6 +9966,14 @@ def sample_stall_sales(scope, report):
                 and at - 86400 <= event["at"] <= at][:128]
 
 
+def sample_gold_exchanges(scope, report):
+    with event_lock:
+        return [{key: value for key, value in event.items() if key != "kind"}
+                for target, event, _ in event_buffer
+                if target == scope and event["kind"] == "exchange_gold" and event["session"] == report["game_session"]
+                and report["at"] - 86400 <= event["at"] <= report["at"]][:64]
+
+
 def sized_event_batch(scope, at, events):
     budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
     batch = []
@@ -9942,8 +10005,9 @@ def allows_alchemy_attempt(config, scope, session, event):
 
 def publish_events(config, report=None, target=None):
     now = int(time.time())
+    settled = {event["id"] for event in (report or {}).get("gold_exchange_events", ())}
     with event_lock:
-        entries = [entry for entry in event_buffer if event_within_retention(entry[1], now)]
+        entries = [entry for entry in event_buffer if entry[1]["id"] not in settled and event_within_retention(entry[1], now)]
         event_buffer.clear()
         event_buffer.extend(entries)
     if not entries:
@@ -9958,6 +10022,8 @@ def publish_events(config, report=None, target=None):
     session = (report or {}).get("game_session")
     batches = {}
     for scope, event, anchor in entries:
+        if event["kind"] == "exchange_gold":
+            continue
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
         if ((event["kind"] == "level_up" or "pet_session" in event)
@@ -14367,7 +14433,7 @@ def event_loop():
                     if item_watch_enabled(active_config, me, locale):
                         payload["item_watch_observation"] = True
                     else:
-                        exchange_acquisitions.reset()
+                        exchange_acquisitions.offer = ()
                         stall_purchases.reset()
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
@@ -14401,6 +14467,10 @@ def event_loop():
                         sales = sample_stall_sales(session[0], payload)
                         if sales:
                             payload["stall_sale_events"] = sales
+                    if locale == VSRO:
+                        exchanges = sample_gold_exchanges(session[0], payload)
+                        if exchanges:
+                            payload["gold_exchange_events"] = exchanges
                     storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
                     if storage_movement is not None:
                         payload["storage_movement"] = storage_movement

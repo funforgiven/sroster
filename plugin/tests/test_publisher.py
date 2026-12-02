@@ -4456,6 +4456,77 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3087, b"")
             self.assertFalse(plugin.event_buffer)
 
+    def test_completed_exchanges_keep_exact_gold_on_both_sides_without_an_item_watch(self):
+        plugin = self.plugin
+        config = dict(self.config, item_watch_characters=[])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        plugin.get_character_data.return_value = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        at = int(time.time())
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, at)
+        partner = struct.pack("<I", 450)
+
+        def receive(opcode, data):
+            self.assertTrue(plugin.handle_joymax(opcode, data))
+
+        def own(value):
+            receive(0xB034, b"\x01\x0d" + struct.pack("<Q", value))
+
+        def incoming(value):
+            receive(0x3089, b"\x02" + struct.pack("<Q", value))
+            receive(0x3086, b"")
+
+        def finish():
+            receive(0xB082, b"\x01")
+            receive(0x3087, b"")
+
+        receive(0xB081, b"\x01" + partner)
+        own(400)
+        own(300)
+        incoming(120)
+        finish()
+        receive(0x3087, b"")
+        receive(0x3085, partner)
+        incoming(800)
+        finish()
+        receive(0x3085, partner)
+        own(200)
+        incoming(0)
+        finish()
+
+        for payload, ending in [
+            (b"\x02", (0x3087, b"")),
+            (b"\x02" + struct.pack("<Q", 15), (0x3088, b"\x2c\x18")),
+            (b"\x02" + struct.pack("<Q", 2**53), (0x3087, b"")),
+        ]:
+            receive(0x3085, partner)
+            receive(0x3089, payload)
+            receive(0x3086, b"")
+            receive(0xB082, b"\x01")
+            receive(*ending)
+        receive(0x3085, partner)
+        incoming(10)
+        own(10)
+        finish()
+
+        report = {"at": at + 10, "game_session": plugin.game_session_id(plugin.game_epoch)}
+        receipts = plugin.sample_gold_exchanges(scope, report)
+        self.assertEqual([row["amount"] for row in receipts], [-180, 800, -200])
+        self.assertTrue(all(set(row) == {"id", "at", "session", "amount", "from_at"} for row in receipts))
+        self.assertTrue(all(row["from_at"] == at for row in receipts))
+        self.assertEqual(plugin.sample_gold_exchanges(scope, report), receipts)
+        plugin.joined_game()
+        plugin.active_game_frame = (scope, at + 2)
+        receive(0x3087, b"")
+        self.assertEqual(plugin.sample_gold_exchanges(scope, {**report, "game_session": plugin.game_session_id(plugin.game_epoch)}), [])
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(config, report, scope)
+            post.assert_not_called()
+            plugin.publish_events(config, {**report, "gold_exchange_events": receipts}, scope)
+            post.assert_not_called()
+        self.assertFalse(plugin.event_buffer)
+
     def test_guild_invite_checks_native_authority_and_confirms_the_exact_new_member(self):
         plugin = self.plugin
         target = {"server": "Legion", "name": "Blade"}

@@ -20,6 +20,7 @@ use crate::{
     telemetry::Previous,
 };
 
+pub(crate) mod exchange;
 pub mod preferences;
 pub mod stall;
 pub mod town;

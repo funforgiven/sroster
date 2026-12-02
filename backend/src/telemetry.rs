@@ -890,6 +890,10 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         previous.as_ref(),
         &measurements,
     )?;
+    if let Some(((account, session), settlements)) = account.zip(session).zip(report.measurements.get("gold_exchange_events"))
+        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE)) {
+        crate::gold::exchange::record(&tx, target, account, session, report.at, settlements)?;
+    }
     let native_prior = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90);
     if let Some(prior) = native_prior {
         if let Some(candidate) = report.measurements.get("storage_deposit") {

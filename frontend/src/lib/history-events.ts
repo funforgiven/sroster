@@ -107,6 +107,8 @@ export function describe(e: HistoryEvent, locale: Locale = "en"): string {
     return t("goldDeposited", { number: e.amount.toLocaleString(locale) });
   if ((e.kind === "storage_withdrawal" || e.kind === "guild_storage_withdrawal") && e.amount != null)
     return t("goldWithdrawn", { number: e.amount.toLocaleString(locale) });
+  if (e.kind === "exchange_gold" && e.amount != null)
+    return t(e.amount < 0 ? "goldSentInExchange" : "goldReceivedInExchange", { number: Math.abs(e.amount).toLocaleString(locale) });
   if (e.kind === "gold" && e.amount != null)
     return t("gold", { number: e.previous == null ? e.amount.toLocaleString(locale)
       : `${e.previous.toLocaleString(locale)} → ${e.amount.toLocaleString(locale)}` });

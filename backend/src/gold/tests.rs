@@ -6,6 +6,61 @@ use axum::{
 };
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn confirmed_exchange_gold_enters_private_history_once_in_its_native_account() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", crate::auth::random());
+    let digest = crate::auth::digest(&credential);
+    let at = Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at-1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let login = "a".repeat(32);
+    let other_login = "b".repeat(32);
+    let publish = async |offset: i64, account: i64, session: &str, locale: i64, events: Value| {
+        let report = json!({"version":1,"at":at+offset,"server":"Legion","name":"Blade","level":114,
+            "game_account_id":account,"game_session":session,"game_locale":locale,"gold":3000,
+            "gold_exchange_events":events});
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(report.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let read = async |cookie: Option<&str>| {
+        let request = Request::get("/api/history?kind=exchange_gold");
+        let request = if let Some(cookie) = cookie { request.header("cookie", format!("sroster_session={cookie}")) } else { request };
+        api.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let history = async || {
+        let response = read(Some(&friend)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()["events"].clone()
+    };
+    let event = |id, amount: i64, offset: i64, session: &str| json!({"id":id,"at":at+offset,
+        "session":session,"amount":amount,"from_at":at});
+    let outgoing = Uuid::new_v4();
+    publish(0, 17, &login, 22, json!([])).await;
+    publish(4, 17, &login, 22, json!([
+        event(outgoing, -120, 2, &login),
+        event(Uuid::new_v4(), 500, 3, &login),
+        event(Uuid::new_v4(), 110, 1, &other_login),
+        event(Uuid::new_v4(), 0, 2, &login),
+        event(Uuid::new_v4(), 1_i64<<53, 2, &login),
+        event(Uuid::new_v4(), 20, 8, &login),
+    ])).await;
+    publish(5, 17, &login, 22, json!([event(outgoing, -900, 2, &login)])).await;
+    publish(6, 17, &login, 18, json!([event(Uuid::new_v4(), 200, 5, &login)])).await;
+    let rows = history().await;
+    assert_eq!(rows.as_array().unwrap().iter().map(|row| row["amount"].as_i64().unwrap()).collect::<Vec<_>>(), [500,-120]);
+    assert!(rows[0]["label"].is_null());
+    assert_eq!(read(None).await.status(), StatusCode::UNAUTHORIZED);
+    publish(7, 18, &other_login, 22, json!([event(Uuid::new_v4(), -20, 6, &login)])).await;
+    assert_eq!(history().await, json!([]));
+}
+
 #[test]
 fn shifted_days_follow_dst_gaps_and_the_first_repeated_hour() {
     let zone: Tz = "America/New_York".parse().unwrap();

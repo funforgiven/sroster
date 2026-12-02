@@ -13,7 +13,7 @@ use crate::{
     telemetry::{ReportTarget, installation_hash, label},
 };
 
-const VSRO_LOCALE: u8 = 22;
+pub(crate) const VSRO_LOCALE: u8 = 22;
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
