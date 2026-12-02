@@ -11,6 +11,13 @@ type InstallOffer = Readonly<{
   result: InstallResult | null;
 }>;
 
+export function installAction(offer: InstallOffer, appleMobile: boolean) {
+  if (offer.result === "ready") return;
+  if (offer.available || offer.installing) return "prompt";
+  if (appleMobile) return "apple";
+  if (offer.result === "canceled" || offer.result === "failed") return "browser";
+}
+
 export function isInstallPage(pathname: string): boolean {
   return !/^\/(?:shared|stream)(?:\/|$)/.test(pathname);
 }
@@ -32,7 +39,7 @@ export function createInstallOffer(
 
   function ready() {
     prompt = undefined;
-    publish({ result: "ready" });
+    publish({ installing: false, result: "ready" });
   }
 
   events.addEventListener("beforeinstallprompt", (event) => {

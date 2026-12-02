@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createInstallOffer, isInstallPage } from "../src/lib/app-install.ts";
+import { createInstallOffer, installAction, isInstallPage } from "../src/lib/app-install.ts";
+import { appInstallCopy } from "../src/lib/app-install-copy.ts";
+import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 
 function promptEvent(
   outcome: "accepted" | "dismissed",
@@ -48,6 +50,8 @@ test("installation is offered on the dashboard and leaves shared and stream view
 test("a legacy prompt is consumed once and a new offer can arrive after dismissal", async () => {
   const events = new EventTarget();
   const offer = createInstallOffer(events, () => true);
+  assert.equal(installAction(offer.getSnapshot(), false), undefined);
+  assert.equal(installAction(offer.getSnapshot(), true), "apple");
   const hold = Promise.withResolvers<void>();
   let calls = 0;
   events.dispatchEvent(promptEvent("dismissed", async () => {
@@ -58,18 +62,41 @@ test("a legacy prompt is consumed once and a new offer can arrive after dismissa
   const request = offer.request();
   assert.equal(calls, 1);
   assert.equal(offer.getSnapshot().installing, true);
+  assert.equal(installAction(offer.getSnapshot(), false), "prompt");
   await offer.request();
   hold.resolve();
   await request;
   assert.equal(offer.getSnapshot().result, "canceled");
   assert.equal(offer.getSnapshot().available, false);
+  assert.equal(installAction(offer.getSnapshot(), false), "browser");
+  assert.equal(installAction(offer.getSnapshot(), true), "apple");
   await offer.request();
   assert.equal(calls, 1);
 
   events.dispatchEvent(promptEvent("accepted"));
+  assert.equal(installAction(offer.getSnapshot(), false), "prompt");
   await offer.request();
   assert.equal(offer.getSnapshot().result, "ready");
   assert.equal(offer.getSnapshot().available, false);
+  assert.equal(installAction(offer.getSnapshot(), true), undefined);
+});
+
+test("a failed one-time install attempt leaves localized browser help and accepts a fresh prompt", async () => {
+  const events = new EventTarget();
+  const offer = createInstallOffer(events, () => true);
+  events.dispatchEvent(promptEvent("dismissed", async () => { throw new DOMException("Unavailable", "InvalidStateError"); }));
+  await offer.request();
+  assert.equal(offer.getSnapshot().result, "failed");
+  assert.equal(installAction(offer.getSnapshot(), false), "browser");
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(appInstallCopy, locale);
+    assert.equal(new Set([t("install"), t("help"), t("apple"), t("browser"), t("failed")]).size, 5);
+    assert.ok(t("browser").includes("Sroster"));
+  }
+  events.dispatchEvent(promptEvent("accepted"));
+  assert.equal(installAction(offer.getSnapshot(), false), "prompt");
+  await offer.request();
+  assert.equal(installAction(offer.getSnapshot(), false), undefined);
 });
 
 test("native install takes precedence and stays available after an abort", async () => {
@@ -97,7 +124,7 @@ test("browser-menu installation wins over a pending in-page result", async () =>
   events.dispatchEvent(promptEvent("dismissed", () => hold.promise));
   const request = offer.request();
   events.dispatchEvent(new Event("appinstalled"));
-  assert.equal(offer.getSnapshot().available, false);
+  assert.deepEqual(offer.getSnapshot(), { available: false, installing: false, result: "ready" });
   hold.resolve();
   await request;
   assert.deepEqual(offer.getSnapshot(), { available: false, installing: false, result: "ready" });
