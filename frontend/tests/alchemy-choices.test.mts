@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alchemyChoices } from "../src/lib/alchemy-choices.ts";
+import { alchemyChoices, matchesAlchemyPlusReview } from "../src/lib/alchemy-choices.ts";
 import {
   alchemyCommandResult, alchemyCopy, alchemyGearName, alchemyGuidance, alchemyMaterial, alchemyModes, alchemyThresholdCopy,
 } from "../src/lib/alchemy-copy.ts";
@@ -37,6 +37,18 @@ test("a moved, changed or newly ineligible item cannot reuse the old selection",
   }
 });
 
+test("an open Plus review only accepts the selected slot revision and an attainable target", () => {
+  const sword = items[0];
+  const [original] = alchemyChoices([sword], { 13: "original" }, false);
+  const review = { key: original.key, slot: 13, expected_revision: "original", target: 5 };
+  assert.equal(matchesAlchemyPlusReview(original, review), true);
+  const [sameModelReplacement] = alchemyChoices([sword], { 13: "replaced" }, false);
+  assert.equal(matchesAlchemyPlusReview(sameModelReplacement, review), false);
+  assert.equal(matchesAlchemyPlusReview(undefined, review), false);
+  assert.equal(matchesAlchemyPlusReview(original, { ...review, slot: 14 }), false);
+  assert.equal(matchesAlchemyPlusReview(original, { ...review, target: 2 }), false);
+});
+
 test("alchemy labels and guidance cover all locales with the same input and mode identifiers", () => {
   assert.deepEqual(Object.keys(alchemyModes), ["Plus", "Attribute", "Alchemic", "Dismantle", "Disjoint", "Upgrade", "Job Blues"]);
   assert.deepEqual(Object.keys(alchemyGuidance), Object.keys(alchemyModes).filter((mode) => mode !== "Plus"));
@@ -60,6 +72,8 @@ test("alchemy text preserves native names and decimal model IDs, and localizes u
   for (const locale of Object.keys(localeNames) as Locale[]) {
     const text = copyFor(alchemyCopy, locale);
     assert.ok(text("startWarning", { name: item }).includes(item));
+    const values = { item, slot: "13", name: "Rooftrollen", server: "Legion" };
+    assert.ok(Object.values(values).every((value) => text("reviewPlusTarget", values).includes(value)));
     assert.equal(alchemyMaterial(attempt, locale), stone);
     assert.ok(alchemyGearName(item, 4085, locale).includes(item));
     assert.ok(alchemyGearName(item, 4085, locale).endsWith("4085"));

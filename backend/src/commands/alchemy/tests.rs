@@ -29,13 +29,14 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
         Ok(db.query_row("SELECT reported_at FROM sroster_character WHERE id=1", [], |r| r.get(0))?)
     }).await.unwrap();
     let service = router(app.clone());
-    let queue = async |action: &str, parameters: Value| {
+    let queue_request = async |action: &str, parameters: Value| {
         service.clone().oneshot(Request::post("/api/characters/1/commands")
             .header("cookie", format!("sroster_session={viewer}"))
             .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
             .body(Body::from(json!({"action":action,"request_id":Uuid::new_v4(),"parameters":parameters}).to_string())).unwrap())
-            .await.unwrap().status()
+            .await.unwrap()
     };
+    let queue = async |action: &str, parameters: Value| queue_request(action, parameters).await.status();
     let publisher = async |path: &str, payload: Value| {
         service.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {credential}"))
             .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap()).await.unwrap()
@@ -62,9 +63,20 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     let mut malformed = arguments(5);
     malformed["attempts"] = json!(0);
     assert_eq!(queue("add_alchemy_plus", malformed).await, 400);
-    assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 202);
+    let queued = queue_request("add_alchemy_plus", arguments(5)).await;
+    assert_eq!(queued.status(), 202);
+    let queued: Value = serde_json::from_slice(&to_bytes(queued.into_body(), 8192).await.unwrap()).unwrap();
+    let receipt_id = queued["id"].as_str().unwrap();
+    let receipt_path = format!("/api/characters/1/commands?id={receipt_id}");
     assert_eq!(queue("start_alchemy", json!({"expected_revision":revision})).await, 409);
     assert_eq!(queue("start_alchemy", json!({"expected_revision":start})).await, 202);
+    let receipt = read(&receipt_path).await;
+    assert_eq!(receipt.status(), 200);
+    let receipt: Value = serde_json::from_slice(&to_bytes(receipt.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(receipt["commands"].as_array().unwrap().len(), 1);
+    assert_eq!(receipt["commands"][0]["id"], receipt_id);
+    assert_eq!(receipt["commands"][0]["action"], "add_alchemy_plus");
+    assert_eq!(receipt["commands"][0]["parameters"]["expected_revision"], revision);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(json_remove(latest,'$.alchemy_start_revision'),
             '$.alchemy_plus_items',json(?1),'$.alchemy_queue',json(?2)) WHERE id=1", [

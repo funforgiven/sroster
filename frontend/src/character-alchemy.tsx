@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useCharacterTab } from "./lib/use-character-tab";
+import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -7,15 +8,17 @@ import {
   alchemyCommandResult, alchemyCopy, alchemyGearName, alchemyGrade, alchemyGuidance, alchemyMaterial, alchemyModes,
   alchemyThresholdCopy, type AlchemyMode,
 } from "./lib/alchemy-copy";
-import { alchemyChoices, type AlchemyChoice } from "./lib/alchemy-choices";
+import { alchemyChoices, matchesAlchemyPlusReview, type AlchemyChoice } from "./lib/alchemy-choices";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { useLiveView, type AlchemyRange } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import type { AlchemyAction } from "./lib/commands";
+import { useCommandReceipt } from "./lib/command-receipt";
 import { commandActionCopy } from "./lib/console-copy";
 import { journalRefreshDelay, type JournalPage } from "./lib/history-page";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 const gearModes = Object.keys(alchemyModes) as AlchemyMode[];
 const guidanceModes = Object.keys(alchemyGuidance) as (keyof typeof alchemyGuidance)[];
@@ -31,7 +34,10 @@ type Summary = {
   latest_event_id: number;
 };
 type Request = { action: AlchemyAction; parameters: Record<string, number | boolean | string | null>; request_id: string };
-type Receipt = { id: string; action: AlchemyAction; status: string };
+type PlusParameters = Record<Threshold, number | null> & {
+  slot: number; expected_revision: string; target: number; success_ms: number; failure_ms: number;
+  attempts: number; skip_failure: boolean; stop_destroyed: boolean;
+};
 
 function submitErrorKey(error: Error): "staleCommand" | "invalidCommand" | "submitError" {
   if (error instanceof ApiError) {
@@ -41,10 +47,12 @@ function submitErrorKey(error: Error): "staleCommand" | "invalidCommand" | "subm
   return "submitError";
 }
 
-function PlusForm({ choice, disabled, send }: {
+function PlusForm({ choice, active, disabled, character, send }: {
   choice?: AlchemyChoice;
+  active: boolean;
   disabled: boolean;
-  send: (parameters: Request["parameters"]) => void;
+  character: Pick<Character, "name" | "server">;
+  send: (parameters: PlusParameters) => void;
 }) {
   const text = useCopy(alchemyCopy);
   const material = useCopy(alchemyThresholdCopy);
@@ -52,15 +60,21 @@ function PlusForm({ choice, disabled, send }: {
   const [enables, setEnables] = useState<Partial<Record<Threshold, boolean>>>({});
   const validationId = useId();
   const [validation, setValidation] = useState<{ selected: string; field: string; min: number; max: number } | null>(null);
+  const [review, setReview] = useState<{ choice: AlchemyChoice; parameters: PlusParameters } | null>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (!active) setReview(null); }, [active]);
   const nextPlus = choice?.revision && choice.item.plus !== undefined ? choice.item.plus + 1 : null;
-  const blocked = disabled || !choice?.revision;
+  const blocked = !active || disabled || !choice?.revision;
   const activeValidation = !blocked && validation?.selected === choice?.key ? validation : null;
   const invalidField = (name: string) => activeValidation?.field === name
     ? { "aria-invalid": true, "aria-describedby": validationId } : {};
+  const current = review && matchesAlchemyPlusReview(choice, { key: review.choice.key, ...review.parameters });
+  const submitted = review?.parameters;
 
-  return <form className="stack" noValidate onChange={() => setValidation(null)} onSubmit={(event) => {
+  return <><form className="stack" noValidate onChange={() => setValidation(null)} onSubmit={(event) => {
     event.preventDefault();
-    if (!choice?.revision || disabled) return;
+    if (!choice?.revision || blocked) return;
     const invalid = Array.from(event.currentTarget.elements).find((control): control is HTMLInputElement =>
       control instanceof HTMLInputElement && control.type === "number" && control.willValidate && !control.validity.valid,
     );
@@ -70,13 +84,15 @@ function PlusForm({ choice, disabled, send }: {
       return;
     }
     const values = new FormData(event.currentTarget);
-    send({
+    const materials = Object.fromEntries(thresholds.map((field) => [field, enables[field] ? Number(values.get(field)) : null])) as Record<Threshold, number | null>;
+    const parameters = {
       slot: choice.item.slot, expected_revision: choice.revision,
       target: Number(values.get("target")), success_ms: Number(values.get("success_ms")),
       failure_ms: Number(values.get("failure_ms")), attempts: Number(values.get("attempts")),
       skip_failure: values.has("skip_failure"), stop_destroyed: values.has("stop_destroyed"),
-      ...Object.fromEntries(thresholds.map((field) => [field, enables[field] ? Number(values.get(field)) : null])),
-    });
+      ...materials,
+    };
+    setReview({ choice, parameters });
   }}>
     <fieldset className="alchemy-grid-3" disabled={blocked}>
       <legend>{text("plusSettings")}</legend>
@@ -111,9 +127,48 @@ function PlusForm({ choice, disabled, send }: {
       min: activeValidation.min.toLocaleString(locale), max: activeValidation.max.toLocaleString(locale),
     })}</p>}
     <div className="actions">
-      <Button type="submit" disabled={blocked}>{text("addToQueue")}</Button>
+      <Button ref={reviewButton} type="submit" disabled={blocked}>{text("reviewPlus")}</Button>
     </div>
-  </form>;
+  </form>
+    <Dialog.Root open={active && review !== null} onOpenChange={(open) => { if (!open) setReview(null); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog stack" initialFocus={reviewTitle}
+          finalFocus={() => active && reviewButton.current?.disabled === false ? reviewButton.current : document.getElementById("dashboard-content")}>
+          <Dialog.Title ref={reviewTitle} tabIndex={-1}>{text("reviewPlus")}</Dialog.Title>
+          <Dialog.Description>{text("reviewPlusOnlyQueues")}</Dialog.Description>
+          {review && submitted && <>
+            <p>{text("reviewPlusTarget", {
+              item: `${review.choice.item.name} ${alchemyGrade(review.choice.item.plus ?? null, locale)}`,
+              slot: text("slotNumber", { number: submitted.slot.toLocaleString(locale) }),
+              name: character.name, server: character.server,
+            })}</p>
+            {!current && <p role="status">{text("staleCommand")}</p>}
+            <dl className="divided-list">
+              <div className="row"><dt>{text("stopAt")}</dt><dd>{alchemyGrade(submitted.target, locale)}</dd></div>
+              <div className="row"><dt>{text("successDelay")}</dt><dd>{submitted.success_ms.toLocaleString(locale)}</dd></div>
+              <div className="row"><dt>{text("failureDelay")}</dt><dd>{submitted.failure_ms.toLocaleString(locale)}</dd></div>
+              <div className="row"><dt>{text("attemptLimit")}</dt><dd>{submitted.attempts.toLocaleString(locale)}</dd></div>
+              {thresholds.map((key) => <div key={key} className="row">
+                <dt>{text("thresholdInput", { material: material(key) })}</dt>
+                <dd>{submitted[key] == null ? text("reviewDisabled") : alchemyGrade(submitted[key], locale)}</dd>
+              </div>)}
+              <div className="row"><dt>{text("moveOnFailure")}</dt><dd>{text(submitted.skip_failure ? "reviewEnabled" : "reviewDisabled")}</dd></div>
+              <div className="row"><dt>{text("stopDestroyed")}</dt><dd>{text(submitted.stop_destroyed ? "reviewEnabled" : "reviewDisabled")}</dd></div>
+            </dl>
+            <div className="actions">
+              <Button type="button" disabled={!current || blocked} onClick={() => {
+                if (!current || blocked) return;
+                send(submitted);
+                setReview(null);
+              }}>{text("addToQueue")}</Button>
+              <Dialog.Close render={<Button type="button" variant="outline" />}>{text("cancel")}</Dialog.Close>
+            </div>
+          </>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  </>;
 }
 
 function AttemptHistory({ id }: { id: string }) {
@@ -228,9 +283,10 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   const mode = view === "history" ? lastGear : view;
   const [selected, setSelected] = useState("");
   const [attempt, setAttempt] = useState<Request | null>(null);
-  const [last, setLast] = useState<string | null>(null);
+  const [last, setLast] = useState<{ id: string; action: AlchemyAction } | null>(null);
   const [confirmation, setConfirmation] = useState<{ action: "start_alchemy" | "clear_alchemy_queue"; revision: string } | null>(null);
   const session = useSession().data;
+  const cacheScope = session?.cache_scope;
   const appearance = useAppearance(tab === "gear");
   const saveAppearance = useSaveAppearance();
   const showAll = appearance.data?.alchemy_show_all_items === true;
@@ -238,22 +294,16 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   const choice = choices.find(({ key }) => key === selected);
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
-  const queryKey = ["commands", id];
-  const observeReceipts = last !== null && canWrite;
-  const streaming = useLiveView({ topic: "commands", character: Number(id), receipt: null }, queryKey, observeReceipts);
-  const receipts = useQuery({
-    queryKey, enabled: observeReceipts, meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<{ commands: Receipt[] }>(path, { signal }),
-    refetchInterval: (query) => streaming ? false
-      : query.state.data?.commands.some((cmd) => cmd.id === last && ["queued", "dispatched"].includes(cmd.status)) ? 1500 : 10000,
-    refetchOnWindowFocus: !streaming,
-  });
+  const receipt = useCommandReceipt(id, canWrite ? last?.id ?? null : null);
   const submit = useMutation({
-    mutationFn: (request: Request) => post<{ id: string }>(path, csrf, request),
-    onSuccess: (accepted) => {
-      setLast(accepted.id);
+    mutationFn: (request: Request) => post<{ id: string }>(path, csrf, request, { cacheScope }),
+    onSuccess: (accepted, request) => {
+      setLast({ id: accepted.id, action: request.action });
       setAttempt(null);
       void client.invalidateQueries({ queryKey: ["commands", id] });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status < 500) setAttempt(null);
     },
   });
   function send(action: AlchemyAction, parameters: Request["parameters"] = {}) {
@@ -262,15 +312,19 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
     setAttempt(request);
     submit.mutate(request);
   }
-  const receipt = receipts.data?.commands.find((cmd) => cmd.id === last);
-  const disabled = !canWrite || !csrf || !character.online || submit.isPending;
+  const disabled = !canWrite || !csrf || !cacheScope || session?.user?.locked === true || !character.online || submit.isPending;
   const start = character.alchemy_start_revision;
   const clear = character.alchemy_clear_revision;
-  const confirming = confirmation && (confirmation.action === "start_alchemy" ? start : clear) === confirmation.revision;
-  const confirmNative = canWrite && confirmation && confirming && <div className="stack">
-    <p role="status">{text(confirmation.action === "start_alchemy" ? "startWarning" : "clearWarning", { name: character.name })}</p>
+  const confirming = confirmation && (confirmation.action === "start_alchemy"
+    ? character.dead !== true && start === confirmation.revision
+    : clear === confirmation.revision);
+  const confirmNative = canWrite && confirmation && <div className="stack">
+    <p role="status">{confirming
+      ? text(confirmation.action === "start_alchemy" ? "startWarning" : "clearWarning", { name: character.name })
+      : text("staleCommand")}</p>
     <div className="actions">
-      <Button variant="destructive" disabled={disabled} onClick={() => {
+      <Button variant="destructive" disabled={disabled || !confirming} onClick={() => {
+        if (!confirming) return;
         send(confirmation.action, { expected_revision: confirmation.revision });
         setConfirmation(null);
       }}>{text(confirmation.action === "start_alchemy" ? "confirmStart" : "confirmClear")}</Button>
@@ -318,9 +372,10 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
             <Tabs.Panel value="Plus" keepMounted>
               {choice && !choice.revision && <p className="muted">{text("itemIneligible")}</p>}
               {canWrite && <div className="stack">
-                <PlusForm choice={choice} disabled={disabled} send={(values) => send("add_alchemy_plus", values)} />
+                <PlusForm choice={choice} active={mode === "Plus"} character={character}
+                  disabled={disabled || character.dead === true} send={(values) => send("add_alchemy_plus", values)} />
                 {(typeof start === "string" || character.stop_alchemy_controls === true) && <div className="actions">
-                  {typeof start === "string" && <Button variant="outline" disabled={disabled}
+                  {typeof start === "string" && <Button variant="outline" disabled={disabled || character.dead === true}
                     onClick={() => setConfirmation({ action: "start_alchemy", revision: start })}>{commandLabel("start_alchemy")}</Button>}
                   {character.stop_alchemy_controls === true && <Button variant="outline" disabled={disabled}
                     onClick={() => { setConfirmation(null); send("stop_alchemy"); }}>{commandLabel("stop_alchemy")}</Button>}
@@ -332,10 +387,13 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
               <p>{guidance(value)}</p>
             </Tabs.Panel>)}
           </Tabs.Root>
-          {canWrite && submit.error && <><p role="alert">{text(submitErrorKey(submit.error))}</p>
+          {canWrite && submit.error && <><p role="alert">{submit.error instanceof ApiError && submit.error.status === 409
+            && submit.error.message === "The browser session changed. Try again."
+              ? <RequestErrorText error={submit.error} /> : text(submitErrorKey(submit.error))}</p>
             {attempt && <Button variant="outline" disabled={disabled} onClick={() => submit.mutate(attempt)}>{text("retry")}</Button>}</>}
-          {canWrite && receipts.error && <p role="alert">{text("receiptError")}</p>}
-          {canWrite && receipt && <p role="status">{alchemyCommandResult(receipt.action, receipt.status, locale)}</p>}
+          {canWrite && (receipt.error || receipt.status === "unavailable") && <p role="alert">{text("receiptError")}</p>}
+          {canWrite && last && receipt.status && receipt.status !== "unavailable"
+            && <p role="status">{alchemyCommandResult(last.action, receipt.status, locale)}</p>}
         </section>
         <aside className="stack" aria-label={text("summaryAndQueue")}>
           <GearSummary id={id} />
