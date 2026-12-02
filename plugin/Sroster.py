@@ -4864,6 +4864,7 @@ gold_storage_moves = GoldStorageMoves()
 STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
 STALL_VISITOR_OPCODES = {0xB0B1, 0xB0B3, 0xB0B4, 0xB0B5, 0xB0BA, 0x30B7, 0x30B9}
 STALL_SLOTS = 10
+CONSIGNMENT_BUY_RESULT = 0xB50A
 VSRO_RENT_PAYLOAD_BYTES = {0: 0, 1: 10, 2: 8, 3: 16}
 
 
@@ -5877,7 +5878,7 @@ class CharacterInventory:
                 rolls[slot] = roll
         return rolls
 
-    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None):
+    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None, consignment_item=None):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
             return
@@ -5945,6 +5946,14 @@ class CharacterInventory:
                 if record is not None and record[0] == len(data) and record[1]["tid2"] in AVATAR_ITEM_FAMILIES:
                     if (observed := equipment_observation(record[1])) is not None:
                         rolls[slot] = observed
+        elif opcode == CONSIGNMENT_BUY_RESULT and data[:1] == b"\x01":
+            if len(data) < 6 or not BAG_START <= data[5] < 0xFE:
+                rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+            else:
+                slot = data[5]
+                rolls.pop(slot, None)
+                if (roll := rolled_item(consignment_item)) is not None:
+                    rolls[slot] = roll
         elif opcode in INVENTORY_ROLL_BAG_CHANGES and (opcode != 0xB0B4 or data[:1] == b"\x01"):
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
@@ -5966,9 +5975,9 @@ INVENTORY_ROLL_MOVE_OFFSETS = {
 # Own and other inventories can change independently. These operations affect
 # only gold or the chest, pet, specialty bag or Job transport.
 NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
-# Exchange, stall purchase, consignment and alchemy can replace a carried
+# Exchange, stall purchase, consignment returns and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
-INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509, 0xB50A))
+INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509))
 INVENTORY_FUSE_RESULTS = frozenset((0xB150, 0xB151))
 INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C, AVATAR_OPTION_RESULT}
 
@@ -6592,6 +6601,34 @@ class ConsignmentObserver:
 consignment = ConsignmentObserver()
 
 
+def consignment_purchase_item(data):
+    if len(data) < 6 or not BAG_START <= data[5] < 0xFE:
+        return None
+    # Success, listing ID, destination bag slot, then a complete native item.
+    record = read_vsro_item_record(data, 6, character_data=True)
+    if record is not None and record[0] == len(data) and record[1]["tid1"] in (1, 2, 3):
+        return record[1]
+
+
+class ConsignmentPurchases:
+    def __init__(self):
+        self.session = None
+        self.recent = deque(maxlen=64)
+
+    def accept(self, session, listing, model):
+        if session != self.session:
+            self.session = session
+            self.recent.clear()
+        receipt = (listing, model)
+        if receipt in self.recent:
+            return False
+        self.recent.append(receipt)
+        return True
+
+
+consignment_purchases = ConsignmentPurchases()
+
+
 class NativeStockPublisher:
     def __init__(self, route, observer):
         self.route = route
@@ -6652,7 +6689,7 @@ ITEM_MALL_BUY = 0x18
 SHOP_PURCHASE_BUFFER = 64
 SHOP_PURCHASE_READBACK_SECONDS = 2
 # These replies can change a confirmed destination before phBot is sampled.
-SHOP_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509, 0xB50A}
+SHOP_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509}
 ShopPurchase = namedtuple("ShopPurchase", "session slots quantity at deadline")
 
 
@@ -7981,6 +8018,8 @@ def handle_joymax(opcode, data):
                 stall_purchases.reset()
             elif (purchase := stall_purchases.capture(session, opcode, data)) is not None:
                 record_item_acquisition(session, "item_purchase", *purchase)
+    elif opcode == CONSIGNMENT_BUY_RESULT:
+        observe_consignment_purchase(data, frame)
     elif opcode in CONSIGNMENT_OPCODES:
         session = consignment_packet_session(opcode, data, frame)
         if session is not None:
@@ -8062,6 +8101,32 @@ def observe_exchange_acquisitions(opcode, data, frame):
         return
     for model, name in exchange_acquisitions.capture(session, opcode, data):
         record_item_acquisition(session, "item_trade", model, name)
+
+
+def observe_consignment_purchase(data, frame):
+    if not isinstance(data, (bytes, bytearray)) or data[:1] != b"\x01":
+        return
+    if frame is None and character_inventory.roll_state is None:
+        return
+    native = native_economy_session()
+    if native is None:
+        return
+    session, config, me = native
+    locale = native_pick_locale(me)
+    if locale != VSRO or (frame is not None and frame[0] != session[0]):
+        return
+    item = consignment_purchase_item(data)
+    if item is not None:
+        listing = int.from_bytes(data[1:5], "little")
+        if not consignment_purchases.accept(session, listing, item["model"]):
+            return
+    shop_purchases.reset()
+    if (character_inventory.model == me.get("model") and character_inventory.roll_publisher == session[0][3:]
+            and character_inventory.roll_scope in (None, session[0])):
+        character_inventory.capture_rolls(CONSIGNMENT_BUY_RESULT, data, consignment_item=item)
+    if (item is not None and item["name"] is not None and frame is not None
+            and item_watch_enabled(config, me, locale)):
+        record_item_acquisition(session, "item_purchase", item["model"], item["name"])
 
 
 def premium_packet_session(frame):

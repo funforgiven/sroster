@@ -2870,6 +2870,85 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
 
+    def test_consignment_purchase_uses_the_confirmed_bag_slot_and_native_item(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        models = {
+            731: {"name": "Native blade", "servername": "ITEM_NATIVE_BLADE", "tid1": 1, "tid2": 6, "max_stack": 1},
+            739: {"name": "Native potion", "tid1": 3, "tid2": 3},
+        }
+
+        def gear(variance, attributes=()):
+            options = b"".join(struct.pack("<II", key, value) for key, value in attributes)
+            return struct.pack("<IIBQIB", 0, 731, 7, variance, 92, len(attributes)) + options + b"\x01\x00\x02\x00"
+
+        def receipt(listing, slot, record):
+            return struct.pack("<BIB", 1, listing, slot) + record
+
+        def receive_login():
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, int(time.time()))
+            header = struct.pack("<II", 0, me["model"]) + bytes(52)
+            inventory = b"\x10\x03\x06" + gear(5) + b"\x0d" + gear(7) + b"\x0e" + gear(9) + b"\x05\x00\x00"
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, header + inventory)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+
+        def receive(data):
+            self.assertTrue(plugin.handle_joymax(plugin.CONSIGNMENT_BUY_RESULT, data))
+
+        def variances():
+            return {slot: roll.variance for slot, roll in plugin.character_inventory.rolls.items()}
+
+        def receipts():
+            return [(event["kind"], event["amount"], event["label"]) for _, event, _ in plugin.event_buffer]
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+            receive_login()
+            receive(b"\x02\x03\x05")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9})
+            self.assertEqual(receipts(), [])
+            blade = receipt(85, 13, gear(23, ((321, 4),)))
+            receive(blade)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 9})
+            self.assertEqual(plugin.character_inventory.rolls[13].blue_records, ((321, 4),))
+            self.assertEqual(receipts(), [("item_purchase", 731, "Native blade")])
+            target, event, _ = plugin.event_buffer[0]
+            self.assertEqual(target, scope)
+            self.assertEqual(event["acquisition_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(set(event), {"id", "at", "kind", "amount", "label", "acquisition_session"})
+
+            receive(receipt(86, 13, struct.pack("<IIH", 0, 739, 2)))
+            receive(blade)
+            self.assertEqual(variances(), {6: 5, 14: 9})
+            self.assertEqual(receipts(), [("item_purchase", 731, "Native blade"), ("item_purchase", 739, "Native potion")])
+            receive(receipt(87, 14, gear(24) + b"\x00"))
+            self.assertEqual(variances(), {6: 5})
+            self.assertEqual(len(receipts()), 2)
+
+            plugin.get_character_data.return_value = dict(me, account_id=18)
+            receive(receipt(88, 13, gear(24)))
+            self.assertEqual(len(receipts()), 2)
+            plugin.get_character_data.return_value = dict(me, locale=plugin.ISRO)
+            receive(receipt(88, 13, gear(24)))
+            self.assertEqual(len(receipts()), 2)
+
+            plugin.get_character_data.return_value = me
+            receive_login()
+            receive(blade)
+            self.assertEqual(len(receipts()), 3)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 9})
+            plugin.CONFIG.write_text(json.dumps(dict(config, item_watch_characters=[])))
+            receive(receipt(90, 14, gear(44)))
+            self.assertEqual(len(receipts()), 3)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 44})
+
     def test_npc_purchase_watch_uses_the_confirmed_bag_and_needs_no_client_request(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)
