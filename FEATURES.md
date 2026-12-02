@@ -604,6 +604,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | ID | Entry point | Reference behavior and required outcome | Sroster acceptance | Sroster state |
 | --- | --- | --- | --- | --- |
 | CHAT-CHANNELS | Chat / channels | The signed-in Console → Chat → Tabs menu exposed 14 category choices in the unpaired account. Reporter tabs are separate. See `UI-CONSOLE-CHAT-FILTERS` for the exact labels. The earlier audit counted 15 tabs and mentioned block. Block remains a historical observation outside the recorded menu. | Match each native type to its observed category. Use synthetic encrypted chat to verify private views and confirm public links and unauthorized readers cannot retrieve it. | Partial · owner playback, native-type filters and scoped sending written. Mapping native types to the reference categories, paired UI behavior and final checks remain. |
+| CHAT-LIVE-CATEGORY-PREFERENCES | Console Chat and character Chat / saved categories | Open views use the account’s newest category selection across sessions, with independent local search and reporter selection. | Change categories in two signed-in sessions, leave both views open, and verify an empty selection, a delayed save response, a conflicting revision, another account with access to the same character, and HTTP recovery. | Written · account-scoped private subscription and revision-ordered browser updates. Paired browser verification remains. [Verification cases](PLAN.md#live-chat-category-preferences--2026-12-02) |
 
 
 | ID | Product contract | Acceptance and state |

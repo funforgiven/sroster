@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links",
+    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -35,6 +35,7 @@ pub(super) enum View {
     LayoutSettings { surface: Surface },
     GoldToday { character: Option<i64>, timezone: String },
     GoldPreferences {},
+    ChatPreferences {},
     TrainingSummary {},
     ScheduleList {},
     ScheduleRun {
@@ -211,6 +212,7 @@ pub(crate) enum Change {
     Commands(i64),
     Schedules(i64),
     ChatOutgoing(i64),
+    ChatPreferences(i64),
     Alchemy(i64),
     ConsoleLog(i64),
     ConsoleUniques(i64),
@@ -241,7 +243,7 @@ impl View {
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
-            | Self::GoldPreferences {} | Self::TrainingSummary {} => true,
+            | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::TrainingSummary {} => true,
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
@@ -295,6 +297,7 @@ impl View {
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
+            (Self::ChatPreferences {}, Change::ChatPreferences(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
@@ -523,6 +526,7 @@ impl View {
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
             Self::GoldToday { character, ref timezone } => gold::today_snapshot(db, viewer, timezone, character),
             Self::GoldPreferences {} => gold::preferences::snapshot(db, viewer),
+            Self::ChatPreferences {} => chat::preferences::snapshot(db, viewer),
             Self::StatisticsToday { character, ref timezone } => {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }

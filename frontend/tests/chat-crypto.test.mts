@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
 import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
-import { allChatCategories, chatCategory, matchesChatSearch } from "../src/lib/chat-categories.ts";
+import { allChatCategories, chatCategory, latestChatDisplay, matchesChatSearch, type ChatDisplayOptions } from "../src/lib/chat-categories.ts";
 import { updateConsoleInbox, type ChatSource, type ConsolePacket } from "../src/lib/console-inbox.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
@@ -27,6 +27,17 @@ test("chat search matches all words across text and sender with Unicode normaliz
   assert.ok(matchesChatSearch("appeared BOW", null, "A bow appeared"));
   assert.ok(!matchesChatSearch("unknown BOW", null, "A bow appeared"));
   assert.ok(matchesChatSearch("  ", null, "A bow appeared"));
+});
+
+test("a delayed chat preferences response preserves the newest selection, including empty", () => {
+  const available = [...allChatCategories];
+  const earlier: ChatDisplayOptions = { available, settings: { revision: 2, categories: ["guild", "unique"] } };
+  const latest: ChatDisplayOptions = { available, settings: { revision: 3, categories: [] } };
+  assert.strictEqual(latestChatDisplay(undefined, earlier), earlier);
+  assert.strictEqual(latestChatDisplay(earlier, latest), latest);
+  assert.strictEqual(latestChatDisplay(latest, earlier), latest);
+  const sameRevision = { ...latest, available: latest.available.filter((category) => category !== "other") };
+  assert.strictEqual(latestChatDisplay(latest, sameRevision), sameRevision);
 });
 
 const blade: ChatSource = { character: 1, server: "Legion", name: "Blade", binding,

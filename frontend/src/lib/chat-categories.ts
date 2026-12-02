@@ -5,6 +5,12 @@ export const allChatCategories = [
 
 export type ChatCategory = (typeof allChatCategories)[number];
 export type ChatFilter = { categories: readonly ChatCategory[]; search: string };
+export type ChatDisplaySettings = { revision: number; categories: ChatCategory[] };
+export type ChatDisplayOptions = { settings: ChatDisplaySettings; available: ChatCategory[] };
+
+export function latestChatDisplay(previous: ChatDisplayOptions | undefined, next: ChatDisplayOptions) {
+  return previous && previous.settings.revision > next.settings.revision ? previous : next;
+}
 
 const nativeCategories: Partial<Record<number, ChatCategory>> = {
   1: "general", 2: "private", 3: "gm", 4: "party", 5: "guild", 6: "global",

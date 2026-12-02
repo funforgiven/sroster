@@ -1,30 +1,47 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./lib/api";
-import { allChatCategories, type ChatCategory, type ChatFilter } from "./lib/chat-categories";
+import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "./lib/api";
+import { allChatCategories, latestChatDisplay, type ChatCategory, type ChatDisplayOptions, type ChatDisplaySettings, type ChatFilter } from "./lib/chat-categories";
 import { chatCategoryCopy, chatCopy } from "./lib/chat-copy";
 import { useCopy } from "./lib/locale";
+import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { RequestErrorText } from "./request-error-text";
 
-type Settings = { revision: number; categories: ChatCategory[] };
-type Options = { settings: Settings; available: ChatCategory[] };
 const path = "/api/preferences/chat";
+const chatPreferencesKey = (scope: string | null) => ["chat-preferences", scope] as const;
 
 export function useChatDisplay() {
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
+  const scope = session.data?.cache_scope ?? null;
   const cache = useQueryClient();
-  const key = ["chat-preferences", session.data?.cache_scope];
+  const key = chatPreferencesKey(scope);
+  const signedIn = !!session.data?.user;
   const [search, setSearch] = useState("");
-  const prefs = useQuery({ queryKey: key, queryFn: () => api<Options>(path), enabled: !!session.data?.user });
+  const live = useLiveView({ topic: "chat_preferences" }, key, signedIn && !!scope);
+  const prefs = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => api<ChatDisplayOptions>(path, { signal }),
+    enabled: signedIn,
+    refetchInterval: signedIn && !live ? 15000 : false,
+    refetchOnWindowFocus: !live,
+    structuralSharing: (previous, next) => replaceEqualDeep(previous, latestChatDisplay(
+      previous as ChatDisplayOptions | undefined, next as ChatDisplayOptions,
+    )),
+  });
   const write = useMutation({
-    mutationFn: (settings: Settings) => api<Options>(path, {
+    mutationFn: ({ settings, csrf }: { settings: ChatDisplaySettings; scope: string | null; csrf: string }) => api<ChatDisplayOptions>(path, {
       method: "PUT", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify(settings),
     }),
-    onSuccess: (data) => cache.setQueryData(key, data),
+    onSuccess: (data, { scope }) => cache.setQueryData(chatPreferencesKey(scope), data),
+    onError: (error, { scope }) => {
+      if (error instanceof ApiError && error.status === 409) {
+        return cache.invalidateQueries({ queryKey: chatPreferencesKey(scope), exact: true });
+      }
+    },
   });
   const settings = prefs.data?.settings;
   const filter: ChatFilter = { categories: settings?.categories ?? allChatCategories, search };
@@ -37,7 +54,7 @@ export function useChatDisplay() {
       if (!settings) return;
       const categories = settings.categories.includes(category)
         ? settings.categories.filter((item) => item !== category) : [...settings.categories, category];
-      write.mutate({ ...settings, categories });
+      write.mutate({ settings: { ...settings, categories }, scope, csrf });
     },
     reload() { write.reset(); void prefs.refetch(); },
   };
