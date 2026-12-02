@@ -147,6 +147,22 @@ export class TerrainSystem {
     return this.caveVisuals?.hasActivePointLights ?? false;
   }
 
+  getReadiness(): { ready: boolean; loaded: number; total: number } {
+    if (!this.assetManager || this.assetManager.source === "procedural") {
+      return { ready: true, loaded: 1, total: 1 };
+    }
+    if (!this.activeBundle) {
+      return { ready: false, loaded: 0, total: 1 };
+    }
+    if (this.isCave) {
+      if (this.caveVisuals) {
+        return this.caveVisuals.getReadiness();
+      }
+      return { ready: false, loaded: 0, total: 1 };
+    }
+    return { ready: Boolean(this.groundMesh), loaded: this.groundMesh ? 1 : 0, total: 1 };
+  }
+
   clampCameraPosition(targetPos: THREE.Vector3, desiredCamPos: THREE.Vector3): THREE.Vector3 {
     if (this.caveVisuals) {
       return this.caveVisuals.clampCameraPosition(targetPos, desiredCamPos);
@@ -245,8 +261,12 @@ export class TerrainSystem {
             -((y ?? this.anchor.y) - this.anchor.y),
           );
           this.caveVisuals.syncVisibleRooms(standingIdx, focusPos, settings);
-          const hideFallback = standingIdx != null && this.caveVisuals.hasLoadedVisual(standingIdx);
+          // Never show placeholder wireframe floor when native cave assets are active.
+          const isNative = Boolean(this.assetManager && this.assetManager.source !== "procedural");
+          const hideFallback = isNative || (standingIdx != null && this.caveVisuals.hasLoadedVisual(standingIdx));
           this.caveFloor.setFallbackVisible(!hideFallback);
+        } else if (this.assetManager && this.assetManager.source !== "procedural") {
+          this.caveFloor.setFallbackVisible(false);
         }
       }
     } else {

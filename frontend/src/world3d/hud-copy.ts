@@ -67,6 +67,12 @@ export const hudCopy = {
   pickupUnavailable: ["Pickup unavailable", "Toplama kullanılamıyor", "Aufheben nicht verfügbar", "Recogida no disponible", "Coleta indisponível"],
   oneDestination: ["{count} destination", "{count} hedef", "{count} Ziel", "{count} destino", "{count} destino"],
   destinationCount: ["{count} destinations", "{count} hedef", "{count} Ziele", "{count} destinos", "{count} destinos"],
+  partyMembers: ["Party members", "Grup üyeleri", "Gruppenmitglieder", "Miembros del grupo", "Membros do grupo"],
+  minimap: ["Minimap", "Mini harita", "Minikarte", "Minimapa", "Minimapa"],
+  skillPoint: ["Skill point", "Beceri puanı", "Fertigkeitspunkte", "Puntos de habilidad", "Pontos de habilidade"],
+  berserkGauge: ["Berserk {count} / 5", "Öfke {count} / 5", "Berserker {count} / 5", "Furia {count} / 5", "Fúria {count} / 5"],
+  normalMonster: ["General", "Genel", "Normal", "General", "Geral"],
+  floorTag: ["{floor}F", "{floor}. Kat", "{floor}. OG", "P{floor}", "{floor}º"],
 } satisfies Record<string, Translation>;
 
 export const monsterRankCopy = {

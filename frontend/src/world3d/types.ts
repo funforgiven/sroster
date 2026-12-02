@@ -109,6 +109,7 @@ export interface Actor3d {
   shield?: string | null;
   weapon_hint?: string | null;
   last_skill?: string | null;
+  active_skill?: number | null;
   hostility?: "friendly" | "neutral" | "enemy" | "party" | string;
   moving?: boolean;
   estimated?: boolean;
@@ -200,6 +201,9 @@ export interface EffectEvent3d {
   target_x?: number | null;
   target_y?: number | null;
   target_z?: number | null;
+  damage?: number | null;
+  critical?: boolean | null;
+  blocked?: boolean | null;
 }
 
 export interface Scene3dSnapshot {
@@ -231,6 +235,10 @@ export interface Scene3dSnapshot {
     xp?: number | null;
     max_xp?: number | null;
     xp_percent?: number | null;
+    sp?: number | null;
+    berserk?: number | null;
+    gold?: number | null;
+    active_skill?: number | null;
     botting: boolean;
     dead: boolean;
     online: boolean;
@@ -459,6 +467,8 @@ export interface EffectEmitter3d {
   colors: [number, number, number, number][];
   scale: [number, number];
   emit_count: number;
+  duration?: number;
+  rotate_speed?: number;
   additive: boolean;
 }
 
@@ -478,10 +488,33 @@ export interface CatalogDefaults3d {
   starter_weapons: Record<string, string>;
   drop_meshes: Record<string, string>;
   ui: {
+    hud?: Record<string, string>;
+    party?: Record<string, string>;
+    target?: Record<string, string>;
+    underbar?: Record<string, string>;
+    minimap?: Record<string, string>;
+    inventory?: Record<string, string>;
+    equipment?: Record<string, string>;
+    pet?: Record<string, string>;
+    loading?: Record<string, string>;
+    hitcount?: {
+      digits?: string[];
+      enemy?: string[];
+      player?: string[];
+      critical?: string;
+      blocking?: string;
+      miss?: string;
+    };
     portraits: Record<string, string>;
     ranks: Record<string, string>;
     gems: Record<string, string>;
-    sky: Record<string, string>;
+    sky: {
+      cloud?: string;
+      glow?: string;
+      moon?: string;
+      water?: string;
+      lens?: string[];
+    };
   };
 }
 

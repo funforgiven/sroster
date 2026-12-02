@@ -16,7 +16,7 @@ import {
   sceneToGame,
 } from "./coordinates";
 import { EffectsSystem } from "./effects";
-import { renderNameplates } from "./nameplates";
+import { renderNameplates, type HitcountSprites } from "./nameplates";
 import { WorldObjectsSystem } from "./objects";
 import { Software3dFallback } from "./software-renderer";
 import { TerrainSystem } from "./terrain";
@@ -61,6 +61,12 @@ const SharpenVibranceShader = {
   `,
 };
 
+export interface World3dReadiness {
+  ready: boolean;
+  loaded: number;
+  total: number;
+}
+
 export interface World3dEngineCallbacks {
   onSelectEntity: (entity: SelectedEntity3d | null) => void;
   onGroundClick: (point: { x: number; y: number; z: number }) => void;
@@ -68,6 +74,7 @@ export interface World3dEngineCallbacks {
   onFps: (fps: number) => void;
   onContextLost: () => void;
   onHoverKind?: (kind: "default" | "walk" | "teleport" | "entity") => void;
+  onReadinessChange?: (state: World3dReadiness) => void;
 }
 
 export class World3dEngine {
@@ -114,6 +121,9 @@ export class World3dEngine {
   private fpsFrames = 0;
   private disposed = false;
   private paused = false;
+  private hitcountSprites: HitcountSprites | null = null;
+  private lastReadinessSig = "";
+  private assetManager: World3dAssetManager | null = null;
 
   constructor(
     private readonly glCanvas: HTMLCanvasElement,
@@ -186,14 +196,34 @@ export class World3dEngine {
   }
 
   setAssetManager(manager: World3dAssetManager | null) {
+    this.assetManager = manager;
+    this.hitcountSprites = null;
+    this.lastReadinessSig = "";
     this.atmosphere.setAssetManager(manager);
     this.terrain.setAssetManager(manager);
     this.objects.setAssetManager(manager);
     this.actors.setAssetManager(manager);
     this.effects.setAssetManager(manager);
+    if (manager && manager.source !== "procedural") {
+      void this.loadHitcountSprites(manager);
+    }
     if (this.snapshot) {
       this.syncSceneObjects();
     }
+  }
+
+  private async loadHitcountSprites(manager: World3dAssetManager) {
+    const defs = await manager.loadDefaults();
+    if (this.assetManager !== manager || !defs?.ui?.hitcount) return;
+    const hc = defs.ui.hitcount;
+    const [digits, enemy, critical, blocking] = await Promise.all([
+      Promise.all((hc.digits ?? []).map((p) => manager.loadImageElement(p))),
+      Promise.all((hc.enemy ?? []).map((p) => manager.loadImageElement(p))),
+      hc.critical ? manager.loadImageElement(hc.critical) : Promise.resolve(null),
+      hc.blocking ? manager.loadImageElement(hc.blocking) : Promise.resolve(null),
+    ]);
+    if (this.assetManager !== manager) return;
+    this.hitcountSprites = { digits, enemy, critical, blocking };
   }
 
   updateNeighborRegions(bundles: Map<number, Region3dBundle>) {
@@ -271,7 +301,7 @@ export class World3dEngine {
       (wx, wy) => this.terrain.sampleSceneHeight(wx, wy),
       this.settings,
       this.elapsed,
-      (sourceUid) => this.actors.triggerCastAnimation(sourceUid, this.elapsed),
+      (sourceUid, targetPos) => this.actors.triggerCastAnimation(sourceUid, this.elapsed, targetPos),
     );
   }
 
@@ -498,6 +528,40 @@ export class World3dEngine {
     this.lastFrameMs = nowMs;
     if (this.paused) return;
 
+    const isNativeLoading = Boolean(this.assetManager && this.assetManager.source !== "procedural");
+    let isReady = true;
+    if (this.callbacks.onReadinessChange) {
+      const tr = this.terrain.getReadiness();
+      const ar = this.actors.getReadiness();
+      isReady = tr.ready && ar.ready;
+      const loaded = tr.loaded + ar.loaded;
+      const total = tr.total + ar.total;
+      const sig = `${isReady ? 1 : 0}:${loaded}:${total}`;
+      if (sig !== this.lastReadinessSig) {
+        this.lastReadinessSig = sig;
+        if (!isReady && isNativeLoading) {
+          this.callbacks.onReadinessChange({ ready: false, loaded, total });
+          return;
+        }
+        // Let transforms & animations settle before painting frame 0 and lifting the loading screen
+        this.elapsed += dt;
+        this.terrain.tick(dt, this.elapsed, this.settings);
+        this.objects.tick(this.elapsed, this.settings);
+        this.actors.tick(dt, this.elapsed, this.settings, this.terrain, this.anchor);
+        this.effects.tick(dt, this.elapsed, this.settings);
+        this.updateCameraAndAtmosphere(dt);
+        this.renderFrame(dt);
+        this.callbacks.onReadinessChange({ ready: true, loaded, total });
+        return;
+      }
+    }
+
+    // While the full-viewport Silkroad loading screen covers the stage in native mode,
+    // skip heavy WebGL post-processing & effect expiration so decoding runs at peak speed.
+    if (!isReady && isNativeLoading) {
+      return;
+    }
+
     this.elapsed += dt;
     this.fpsAccum += dt;
     this.fpsFrames += 1;
@@ -511,7 +575,11 @@ export class World3dEngine {
     this.objects.tick(this.elapsed, this.settings);
     this.actors.tick(dt, this.elapsed, this.settings, this.terrain, this.anchor);
     this.effects.tick(dt, this.elapsed, this.settings);
+    this.updateCameraAndAtmosphere(dt);
+    this.renderFrame(dt);
+  };
 
+  private updateCameraAndAtmosphere(dt: number) {
     // Update third-person camera orbit around focused character
     const desiredTarget = new THREE.Vector3(
       this.actors.focusWorldPos.x,
@@ -541,6 +609,7 @@ export class World3dEngine {
 
     const isCave = isCaveRegion(this.snapshot?.character.region ?? 0);
     const worldTime = this.snapshot?.world_time_seconds ?? 36000;
+    this.atmosphere.ensureEnvironment(this.renderer, isCave);
     this.atmosphere.update(
       this.camera,
       this.smoothedTarget,
@@ -551,7 +620,9 @@ export class World3dEngine {
       isCave ? this.terrain.caveFog : null,
       isCave ? this.terrain.hasCaveLights : false,
     );
+  }
 
+  private renderFrame(dt: number) {
     if (this.renderer) {
       if (this.composer) {
         this.composer.render();
@@ -573,14 +644,23 @@ export class World3dEngine {
       );
     }
 
-    // Project 2D crisp nameplates over WebGL canvas
+    // Project 2D crisp Silkroad nameplates & floating combat damage numbers over WebGL canvas
     const plates = this.actors.collectNameplates(
       this.snapshot?.teleports ?? [],
       this.anchor,
       this.terrain,
     );
-    renderNameplates(this.overlayCanvas, this.camera, plates, this.settings, this.selectedId);
-  };
+    const damages = this.effects.collectFloatingDamages(this.elapsed);
+    renderNameplates(
+      this.overlayCanvas,
+      this.camera,
+      plates,
+      this.settings,
+      this.selectedId,
+      damages,
+      this.hitcountSprites,
+    );
+  }
 
   dispose() {
     this.disposed = true;

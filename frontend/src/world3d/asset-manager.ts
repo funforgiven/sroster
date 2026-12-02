@@ -7,6 +7,7 @@ import type {
   CatalogSkill3d,
   EffectProgram3d,
   ModelKit3d,
+  ModelPart3d,
   Region3dBundle,
 } from "./types";
 
@@ -30,6 +31,7 @@ export function encodeAssetKeyPath(key: string): string {
 export class World3dAssetManager {
   private readonly jsonCache = new Map<string, Promise<unknown | null>>();
   private readonly textureCache = new Map<string, Promise<THREE.Texture | null>>();
+  private readonly imageCache = new Map<string, Promise<HTMLImageElement | null>>();
   private readonly loadedTextures = new Set<THREE.Texture>();
   private readonly regionCache = new Map<number, Promise<Region3dBundle | null>>();
   private readonly abortController = new AbortController();
@@ -39,6 +41,9 @@ export class World3dAssetManager {
   private wantQueue = new Map<string, { kind: AssetKind3d; key: string; waiters: ((ok: boolean) => void)[] }>();
   private wantTimer: number | null = null;
   private disposed = false;
+  private inflightCount = 0;
+  private loadedCount = 0;
+  private failedCount = 0;
 
   readonly characterId: number;
   readonly region: number;
@@ -75,6 +80,48 @@ export class World3dAssetManager {
     return ok ? this.textureUrl(key) : null;
   }
 
+  /** Batch-ensure a set of UI texture keys in parallel so all native skins arrive in one round-trip. */
+  async ensureTexturesAvailable(keys: string[]): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    if (this.disposed || this.source === "procedural" || keys.length === 0) return out;
+    const unique = [...new Set(keys.filter(Boolean))];
+    if (this.source === "configured") {
+      for (const k of unique) out[k] = this.textureUrl(k);
+      return out;
+    }
+    const settled = await Promise.all(
+      unique.map(async (k) => [k, await this.demandFromPublisher("texture", k)] as const),
+    );
+    for (const [k, ok] of settled) {
+      if (ok) out[k] = this.textureUrl(k);
+    }
+    return out;
+  }
+
+  /** Load a decoded HTMLImageElement for 2D overlay canvas rendering (e.g. Silkroad hitcount digit sprites). */
+  loadImageElement(texPath: string): Promise<HTMLImageElement | null> {
+    if (this.disposed || this.source === "procedural" || !texPath) return Promise.resolve(null);
+    const existing = this.imageCache.get(texPath);
+    if (existing) return existing;
+    const promise = (async (): Promise<HTMLImageElement | null> => {
+      const url = await this.ensureTextureAvailable(texPath);
+      if (!url || this.disposed) return null;
+      return await new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = "use-credentials";
+        img.onload = () => resolve(this.disposed ? null : img);
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    })();
+    this.imageCache.set(texPath, promise);
+    return promise;
+  }
+
+  getStats(): { inflight: number; loaded: number; failed: number } {
+    return { inflight: this.inflightCount, loaded: this.loadedCount, failed: this.failedCount };
+  }
+
   loadDefaults(): Promise<CatalogDefaults3d | null> {
     return this.loadJson<CatalogDefaults3d>("catalog", "defaults");
   }
@@ -96,6 +143,11 @@ export class World3dAssetManager {
     return this.loadJson<ModelKit3d>("mesh", key);
   }
 
+  /** Load a single decoded .bms render mesh (used by Particles.pk2 .efp skill/buff effect meshes). */
+  loadRawMesh(bmsPath: string): Promise<ModelPart3d | null> {
+    return this.loadJson<ModelPart3d>("mesh", bmsPath);
+  }
+
   loadAnimation(banPath: string): Promise<AnimationClip3d | null> {
     return this.loadJson<AnimationClip3d>("animation", banPath);
   }
@@ -113,35 +165,46 @@ export class World3dAssetManager {
     if (existing) return existing;
 
     const promise = (async (): Promise<THREE.Texture | null> => {
-      if (this.source === "publisher") {
-        const ready = await this.demandFromPublisher("texture", texPath);
-        if (!ready || this.disposed) return null;
-      }
-      const url = this.blobUrl("texture", texPath);
-      return await new Promise<THREE.Texture | null>((resolve) => {
-        if (this.disposed) {
-          resolve(null);
-          return;
+      this.inflightCount += 1;
+      try {
+        if (this.source === "publisher") {
+          const ready = await this.demandFromPublisher("texture", texPath);
+          if (!ready || this.disposed) {
+            this.failedCount += 1;
+            return null;
+          }
         }
-        this.textureLoader.load(
-          url,
-          (tex) => {
-            if (this.disposed) {
-              tex.dispose();
-              resolve(null);
-              return;
-            }
-            tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-            tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-            tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-            tex.needsUpdate = true;
-            this.loadedTextures.add(tex);
-            resolve(tex);
-          },
-          undefined,
-          () => resolve(null),
-        );
-      });
+        const url = this.blobUrl("texture", texPath);
+        const tex = await new Promise<THREE.Texture | null>((resolve) => {
+          if (this.disposed) {
+            resolve(null);
+            return;
+          }
+          this.textureLoader.load(
+            url,
+            (loaded) => {
+              if (this.disposed) {
+                loaded.dispose();
+                resolve(null);
+                return;
+              }
+              loaded.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+              loaded.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+              loaded.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+              loaded.needsUpdate = true;
+              this.loadedTextures.add(loaded);
+              resolve(loaded);
+            },
+            undefined,
+            () => resolve(null),
+          );
+        });
+        if (tex) this.loadedCount += 1;
+        else this.failedCount += 1;
+        return tex;
+      } finally {
+        this.inflightCount = Math.max(0, this.inflightCount - 1);
+      }
     })();
 
     this.textureCache.set(cacheKey, promise);
@@ -182,19 +245,30 @@ export class World3dAssetManager {
     if (existing) return existing as Promise<T | null>;
 
     const promise = (async (): Promise<T | null> => {
-      if (this.source === "publisher") {
-        const ready = await this.demandFromPublisher(kind, key);
-        if (!ready || this.disposed) return null;
-      }
+      this.inflightCount += 1;
       try {
+        if (this.source === "publisher") {
+          const ready = await this.demandFromPublisher(kind, key);
+          if (!ready || this.disposed) {
+            this.failedCount += 1;
+            return null;
+          }
+        }
         const res = await fetch(this.blobUrl(kind, key), {
           credentials: "same-origin",
           signal: this.abortController.signal,
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+          this.failedCount += 1;
+          return null;
+        }
+        this.loadedCount += 1;
         return (await res.json()) as T;
       } catch {
+        this.failedCount += 1;
         return null;
+      } finally {
+        this.inflightCount = Math.max(0, this.inflightCount - 1);
       }
     })();
 
@@ -216,26 +290,26 @@ export class World3dAssetManager {
         this.wantTimer = window.setTimeout(() => {
           this.wantTimer = null;
           void this.flushWantQueue();
-        }, 65);
+        }, 16);
       }
     });
   }
 
   private async flushWantQueue() {
     if (this.disposed || this.wantQueue.size === 0) return;
-    const batchEntries = [...this.wantQueue.entries()].slice(0, 64);
+    const batchEntries = [...this.wantQueue.entries()].slice(0, 128);
     for (const [id] of batchEntries) this.wantQueue.delete(id);
     if (this.wantQueue.size > 0 && this.wantTimer === null) {
       this.wantTimer = window.setTimeout(() => {
         this.wantTimer = null;
         void this.flushWantQueue();
-      }, 80);
+      }, 24);
     }
 
     const pending = new Map(batchEntries.map(([id, item]) => [id, item]));
-    for (let attempt = 0; attempt < 16 && pending.size > 0 && !this.disposed; attempt++) {
+    for (let attempt = 0; attempt < 40 && pending.size > 0 && !this.disposed; attempt++) {
       if (attempt > 0) {
-        const delay = attempt < 4 ? 1100 : attempt < 9 ? 2000 : 3200;
+        const delay = attempt < 8 ? 250 : attempt < 18 ? 450 : 900;
         await new Promise((r) => window.setTimeout(r, delay));
         if (this.disposed) break;
       }
@@ -277,9 +351,9 @@ export class World3dAssetManager {
 
   private async demandRegionFromPublisher(regionId: number, hexKey: string): Promise<boolean> {
     if (this.disposed || !this.csrf) return false;
-    for (let attempt = 0; attempt < 14 && !this.disposed; attempt++) {
+    for (let attempt = 0; attempt < 40 && !this.disposed; attempt++) {
       if (attempt > 0) {
-        await new Promise((r) => window.setTimeout(r, attempt < 4 ? 1200 : 2500));
+        await new Promise((r) => window.setTimeout(r, attempt < 10 ? 250 : 600));
         if (this.disposed) return false;
       }
       try {
@@ -325,6 +399,7 @@ export class World3dAssetManager {
     }
     this.loadedTextures.clear();
     this.textureCache.clear();
+    this.imageCache.clear();
     this.jsonCache.clear();
     this.regionCache.clear();
   }

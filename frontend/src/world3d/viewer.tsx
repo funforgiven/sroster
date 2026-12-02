@@ -17,7 +17,7 @@ import { assetCategory, assetCopy } from "./asset-copy";
 import { World3dAssetManager } from "./asset-manager";
 import { regionAssetRequest, type AssetRequestResponse } from "./asset-request";
 import { isCaveRegion, neighborRegions } from "./coordinates";
-import { World3dEngine } from "./engine";
+import { World3dEngine, type World3dReadiness } from "./engine";
 import { World3dHud } from "./hud";
 import { hudCopy } from "./hud-copy";
 import { CharacterInventoryOverlay, PetInventoryOverlay } from "./overlays";
@@ -124,9 +124,13 @@ export function World3dViewer({
   const [rememberChoice, setRememberChoice] = useState(false);
   const [draftSettings, setDraftSettings] = useState<Viewer3dSettings | null>(null);
   const [draftPause, setDraftPause] = useState<number | null>(null);
-  const [sessionDismissedTips, setSessionDismissedTips] = useState({ controls: false, appearance: false });
   const [statusMessage, setStatusMessage] = useState<ViewerToast | null>(null);
   const [assetManager, setAssetManager] = useState<World3dAssetManager | null>(null);
+  const [engineReadiness, setEngineReadiness] = useState<World3dReadiness>({ ready: false, loaded: 0, total: 1 });
+  const [uiSkinsReady, setUiSkinsReady] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [loadingArtUrl, setLoadingArtUrl] = useState<string | null>(null);
+  const [loadingGaugeUrl, setLoadingGaugeUrl] = useState<string | null>(null);
   const requestedScope = useRef<string | null>(null);
 
   const showToast = useCallback((tone: ViewerToast["tone"], message: ViewerToast["message"], values?: ViewerToast["values"]) => {
@@ -215,8 +219,8 @@ export function World3dViewer({
     enabled: Boolean(session.data?.user) && !paused && consented && currentRegion != null,
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      if (state === "loading") return 2000;
-      if (state === "stalled") return 5000;
+      if (state === "loading") return 400;
+      if (state === "stalled") return 2500;
       return 30000;
     },
     retry: false,
@@ -436,19 +440,70 @@ export function World3dViewer({
 
   // Manage authorized native asset manager for the consented region
   useEffect(() => {
+    setEngineReadiness({ ready: false, loaded: 0, total: 1 });
+    setInitialLoaded(false);
+    setLoadingArtUrl(null);
+    setLoadingGaugeUrl(null);
     if (!consented || paused || currentRegion == null || assetSource === "procedural") {
       setAssetManager(null);
+      setUiSkinsReady(true);
+      setInitialLoaded(true);
       engineRef.current?.setAssetManager(null);
       return;
     }
+    setUiSkinsReady(false);
     const manager = new World3dAssetManager(characterId, currentRegion, assetSource, csrf);
     setAssetManager(manager);
     engineRef.current?.setAssetManager(manager);
+
+    // Fetch region-matched native Silkroad loading screen artwork & progress gauge immediately
+    let alive = true;
+    const zoneLow = (latestSceneRef.current?.character.zone ?? "").toLowerCase();
+    void manager.loadDefaults().then(async (defs) => {
+      if (!alive || !defs?.ui?.loading) return;
+      const loading = defs.ui.loading;
+      const artKey =
+        (currentRegion >= 0x8000 && currentRegion <= 0x8003) ||
+        (zoneLow.includes("donwhang") && isCaveRegion(currentRegion)) ||
+        isCaveRegion(currentRegion)
+          ? loading.donwhang_cave ?? loading.default
+          : zoneLow.includes("jangan")
+            ? loading.jangan ?? loading.china ?? loading.default
+            : zoneLow.includes("donwhang")
+              ? loading.donwhang ?? loading.china ?? loading.default
+              : zoneLow.includes("hotan")
+                ? loading.hotan ?? loading.default
+                : zoneLow.includes("constantinople")
+                  ? loading.constantinople ?? loading.europe ?? loading.default
+                  : zoneLow.includes("samarkand")
+                    ? loading.samarkand ?? loading.default
+                    : zoneLow.includes("alexandria")
+                      ? loading.alexandria ?? loading.default
+                      : loading.default;
+      const keys = [artKey, loading.gauge].filter((v): v is string => Boolean(v));
+      const urls = await manager.ensureTexturesAvailable(keys);
+      if (!alive) return;
+      if (artKey && urls[artKey]) setLoadingArtUrl(urls[artKey]);
+      if (loading.gauge && urls[loading.gauge]) setLoadingGaugeUrl(urls[loading.gauge]);
+    });
+
     return () => {
+      alive = false;
       engineRef.current?.setAssetManager(null);
       manager.dispose();
     };
   }, [assetSource, characterId, consented, csrf, currentRegion, paused]);
+
+  // Mark initial full load complete ONLY once region geometry, visible rooms/actors and UI skins are all ready!
+  useEffect(() => {
+    if (assetSource === "procedural") {
+      setInitialLoaded(true);
+      return;
+    }
+    if (regionReady && Boolean(regionBundleQuery.data) && engineReadiness.ready && uiSkinsReady) {
+      setInitialLoaded(true);
+    }
+  }, [assetSource, engineReadiness.ready, regionBundleQuery.data, regionReady, uiSkinsReady]);
 
   // Stream adjacent outdoor sectors when background sight range expands beyond the current sector
   useEffect(() => {
@@ -494,6 +549,7 @@ export function World3dViewer({
       onFps: (nextFps) => setFps(nextFps),
       onContextLost: () => setContextLost(true),
       onHoverKind: (kind) => setHoverKind(kind),
+      onReadinessChange: (state) => setEngineReadiness(state),
     });
     engineRef.current = engine;
     engine.setAssetManager(assetManager);
@@ -592,23 +648,6 @@ export function World3dViewer({
       },
     );
   }, [csrf, draftPause, draftSettings, locked, savePrefs, savedPause]);
-
-  const dismissTip = useCallback(
-    (tip: "controls" | "appearance", permanent: boolean) => {
-      setSessionDismissedTips((prev) => ({ ...prev, [tip]: true }));
-      if (permanent && csrf && !locked) {
-        const next: Viewer3dSettings = {
-          ...savedSettings,
-          dismissed_tips: {
-            ...savedSettings.dismissed_tips,
-            [tip]: true,
-          },
-        };
-        savePrefs.mutate({ settings: next });
-      }
-    },
-    [csrf, locked, savePrefs, savedSettings],
-  );
 
   // Keyboard shortcuts (I, P, +/-, Arrows, Escape)
   useEffect(() => {
@@ -757,6 +796,24 @@ export function World3dViewer({
     }
   }
 
+  const isNativeScene = assetSource !== "procedural";
+  const showFullLoadingScreen =
+    isNativeScene &&
+    !initialLoaded &&
+    (showAssetOverlay || !regionReady || !regionBundleQuery.data || !engineReadiness.ready || !uiSkinsReady);
+
+  const loadReadySteps =
+    (regionReady ? 1 : 0) +
+    (regionBundleQuery.data ? 1 : 0) +
+    (uiSkinsReady ? 1 : 0) +
+    engineReadiness.loaded +
+    (assetStatus?.ready ?? 0);
+  const loadTotalSteps = Math.max(
+    4,
+    3 + engineReadiness.total + (assetStatus?.total ?? 0),
+  );
+  const loadPercent = Math.min(99, Math.max(4, Math.round((loadReadySteps * 100) / loadTotalSteps)));
+
   return (
     <div
       ref={stageRef}
@@ -789,7 +846,7 @@ export function World3dViewer({
               t(statusMessage.message, Object.fromEntries(Object.entries(statusMessage.values ?? {})
                 .map(([key, value]) => [key, typeof value === "number" ? value.toLocaleString(locale) : value]))),
           }}
-          sessionDismissedTips={sessionDismissedTips}
+          onSelectEntity={setSelected}
           onClearSelected={() => setSelected(null)}
           onZoomIn={() => engineRef.current?.zoomBy(0.86)}
           onZoomOut={() => engineRef.current?.zoomBy(1.16)}
@@ -802,17 +859,22 @@ export function World3dViewer({
             window.open(`/characters/${characterId}/3d`, "_blank", "noopener,noreferrer,width=1280,height=780");
           }}
           onUseTeleport={handleUseTeleport}
-          onDismissTip={dismissTip}
+          onUiSkinsReady={setUiSkinsReady}
         />
       )}
 
-      {/* Floating Inventory & Pet Overlays */}
+      {/* Floating Native 1:1 Silkroad Inventory (I) & Pet (P) Windows */}
       {(inventoryOpen || petOpen) && (
         <div className="world3d-overlays-stack">
           {inventoryOpen && (
             <CharacterInventoryOverlay
               characterId={characterId}
               characterName={resolvedName}
+              assetManager={assetManager}
+              characterModel={snapshot?.character.model}
+              characterRace={snapshot?.character.race}
+              characterGender={snapshot?.character.gender}
+              sceneEquipment={snapshot?.character.equipment}
               onClose={() => setInventoryOpen(false)}
             />
           )}
@@ -820,6 +882,7 @@ export function World3dViewer({
             <PetInventoryOverlay
               characterId={characterId}
               characterName={resolvedName}
+              assetManager={assetManager}
               onClose={() => setPetOpen(false)}
             />
           )}
@@ -845,8 +908,80 @@ export function World3dViewer({
         />
       )}
 
-      {/* Asset loading progress / stalled recovery overlay (`3D-ASSET-LOADING`) */}
-      {showAssetOverlay && (
+      {/* Full-Viewport Native Silkroad Loading Screen — waits for 100% native world/actor/UI load (ZERO placeholders!) */}
+      {showFullLoadingScreen && (
+        <div
+          className="world3d-sro-loading-screen"
+          role="status"
+          aria-live="polite"
+          style={loadingArtUrl ? { backgroundImage: `url("${loadingArtUrl}")` } : undefined}
+        >
+          <div className="world3d-sro-loading-scrim">
+            <div className="world3d-sro-loading-panel">
+              <div className="world3d-sro-loading-head">
+                <strong>
+                  {assetTrouble
+                    ? assetText("error")
+                    : assetBusy
+                      ? assetText("busy")
+                      : assetMissing
+                        ? assetText("missing")
+                        : assetStalled
+                          ? assetText("stalled")
+                          : t("loadingWorld")}
+                </strong>
+                <span>
+                  {(loadPercent / 100).toLocaleString(locale, { style: "percent" })}
+                </span>
+              </div>
+              <div className="world3d-sro-loading-track" aria-hidden="true">
+                <span
+                  className="world3d-sro-loading-fill"
+                  style={{
+                    width: `${loadPercent}%`,
+                    backgroundImage: loadingGaugeUrl ? `url("${loadingGaugeUrl}")` : undefined,
+                  }}
+                />
+              </div>
+              <p className="world3d-sro-loading-sub">
+                {t("loadingDetail", {
+                  ready: loadReadySteps.toLocaleString(locale),
+                  total: loadTotalSteps.toLocaleString(locale),
+                })}
+              </p>
+              {assetStatus && assetStatus.total > 0 && (
+                <ul className="world3d-loading-cats">
+                  {assetStatus.categories.filter((cat) => cat.total > 0).map((cat) => (
+                    <li key={cat.name}>
+                      <span>{assetText(assetCategory(cat.name))}</span>
+                      <span>
+                        {cat.ready.toLocaleString(locale)}/{cat.total.toLocaleString(locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canRetryAssets && currentRegion != null && (
+                <div className="actions">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!csrf || assetRequestPending || assetStatusQuery.isFetching || regionBundleQuery.isFetching}
+                    onClick={retryAssets}
+                  >
+                    <RotateCcw size={13} />
+                    {assetText("retry")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle post-load status banner only if an error/retry occurs after initial load */}
+      {!showFullLoadingScreen && showAssetOverlay && (
         <div className="world3d-loading-banner" role="status" aria-live="polite">
           <div className="world3d-loading-head">
             <strong>{assetText(assetTrouble ? "error" : assetBusy ? "busy" : assetMissing ? "missing"
@@ -856,21 +991,6 @@ export function World3dViewer({
               percent: (assetStatus.percent / 100).toLocaleString(locale, { style: "percent" }),
             })}</span>}
           </div>
-          {assetStatus && assetStatus.total > 0 && <div className="world3d-loading-bar" aria-hidden="true">
-            <span style={{ width: `${assetStatus.percent}%` }} />
-          </div>}
-          {assetStatus && assetStatus.total > 0 && (
-            <ul className="world3d-loading-cats">
-              {assetStatus.categories.filter((cat) => cat.total > 0).map((cat) => (
-                <li key={cat.name}>
-                  <span>{assetText(assetCategory(cat.name))}</span>
-                  <span>
-                    {cat.ready.toLocaleString(locale)}/{cat.total.toLocaleString(locale)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
           {canRetryAssets && currentRegion != null && (
             <div className="actions">
               <Button

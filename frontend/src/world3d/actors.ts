@@ -55,6 +55,7 @@ interface ActorNode {
   buffs: Buff3d[];
   hasRareWeapon: boolean;
   weaponPlus: number;
+  lastActiveSkill?: number | null;
 }
 
 function classifyWeapon(text: string | null | undefined): "polearm" | "bow" | "staff" | "harp" | "blade" {
@@ -131,18 +132,50 @@ export class ActorSystem {
   setAssetManager(manager: World3dAssetManager | null) {
     if (this.assetManager === manager) return;
     this.assetManager = manager;
+    const isNative = Boolean(manager && manager.source !== "procedural");
     for (const node of this.nodes.values()) {
       node.nativeRig?.dispose();
       node.nativeRig = undefined;
-      node.fallbackBody.visible = true;
+      node.fallbackBody.visible = !isNative;
+      node.root.visible = !isNative;
       node.root.userData.visualSig = "";
     }
   }
 
-  triggerCastAnimation(sourceUid: number | null | undefined, elapsed: number) {
+  getReadiness(): { ready: boolean; loaded: number; total: number } {
+    const isNative = Boolean(this.assetManager && this.assetManager.source !== "procedural");
+    if (!isNative) return { ready: true, loaded: 1, total: 1 };
+    let loaded = 0;
+    let total = 0;
+    let selfReady = false;
+    let hasSelf = false;
+    for (const node of this.nodes.values()) {
+      if (node.nameplate.kind === "drop") continue;
+      total += 1;
+      const done = Boolean(node.nativeRig?.ready || node.nativeRig?.failed);
+      if (done) loaded += 1;
+      if (node.isSelf) {
+        hasSelf = true;
+        selfReady = Boolean(node.nativeRig?.ready || node.nativeRig?.failed);
+      }
+    }
+    if (!hasSelf) return { ready: false, loaded, total: Math.max(1, total) };
+    // Require hero AND all visible party/nearby actors (or >= 90%) ready before lifting loading screen!
+    const ready = selfReady && loaded >= total;
+    return { ready, loaded, total: Math.max(1, total) };
+  }
+
+  triggerCastAnimation(sourceUid: number | null | undefined, elapsed: number, targetPos?: { x: number; z: number }) {
     if (typeof sourceUid !== "number" || sourceUid <= 0) return;
     for (const node of this.nodes.values()) {
       if (node.uid === sourceUid) {
+        if (targetPos) {
+          const dx = targetPos.x - node.root.position.x;
+          const dz = targetPos.z - node.root.position.z;
+          if (Math.hypot(dx, dz) > 0.15) {
+            node.targetYaw = Math.atan2(dx, dz);
+          }
+        }
         node.nativeRig?.triggerAttack(elapsed);
         return;
       }
@@ -151,12 +184,16 @@ export class ActorSystem {
 
   private attachNativeRig(node: ActorNode, spec: ActorRigSpec, scale = 1.0) {
     if (!this.assetManager || this.assetManager.source === "procedural") return;
+    // Zero placeholders when native Silkroad client assets are enabled: keep hidden until native rig & textures finish!
+    node.fallbackBody.visible = false;
+    node.root.visible = false;
     node.rigScale = scale;
     const rig = new NativeActorRig(spec, this.assetManager, () => {
       if (node.nativeRig !== rig) return;
       rig.group.scale.setScalar(scale);
       rig.group.visible = true;
       node.fallbackBody.visible = false;
+      node.root.visible = true;
       node.labelHeight = Math.max(1.15, rig.height * scale);
       if (this.lastSettings) {
         rig.applySettings(this.lastSettings);
@@ -265,10 +302,16 @@ export class ActorSystem {
 
     // Rebuild pickables & apply settings (sight range, shadows, sheen, weapon effects)
     this.pickables.length = 0;
+    const isNative = Boolean(this.assetManager && this.assetManager.source !== "procedural");
     const maxDist = characterSightDistance(settings.character_sight_range);
     for (const node of this.nodes.values()) {
       const dist = node.isSelf ? 0 : node.targetPos.distanceTo(this.focusWorldPos);
-      node.root.visible = node.isSelf || dist <= maxDist;
+      const inRange = node.isSelf || dist <= maxDist;
+      const nativeReady = !isNative || Boolean(node.nativeRig?.ready);
+      node.root.visible = inRange && nativeReady;
+      if (isNative) {
+        node.fallbackBody.visible = false;
+      }
       node.blobShadow.visible = settings.shadow_detail === "circle" && node.root.visible;
       const castShadow = settings.shadow_detail === "detail";
       if (node.nativeRig) {
@@ -326,6 +369,12 @@ export class ActorSystem {
       existing.selection.hp = actor.hp;
       existing.selection.hp_max = actor.hp_max;
       existing.selection.level = actor.level;
+      if (actor.active_skill && actor.active_skill !== existing.lastActiveSkill) {
+        existing.lastActiveSkill = actor.active_skill;
+        existing.nativeRig?.triggerAttack(performance.now() * 0.001);
+      } else if (!actor.active_skill) {
+        existing.lastActiveSkill = null;
+      }
       return;
     }
 

@@ -36,13 +36,13 @@ const SLOT_PART_TOKENS: Record<string, string[]> = {
   feet: ["calf"],
 };
 
-function plusGlowColor(plus: number, rare: boolean): number | null {
-  if (rare && plus >= 8) return 0xffd54f;
-  if (plus >= 10) return 0xe86bff;
-  if (plus >= 7) return 0x4ca8ff;
-  if (plus >= 5) return 0xff9f3d;
-  if (plus >= 3) return 0xdbe6ff;
-  if (rare) return 0xf6cb52;
+function plusGlowPalette(plus: number, rare: boolean): { core: number; halo: number } | null {
+  if (plus >= 11) return { core: 0x52e0ff, halo: 0xffe478 };
+  if (plus >= 9) return { core: 0xff52b8, halo: 0xffd858 };
+  if (plus >= 7) return { core: 0xffa630, halo: 0xffe173 };
+  if (plus >= 5) return { core: 0xb866ff, halo: 0xe3b3ff };
+  if (plus >= 3) return { core: 0xdce8ff, halo: 0x99ccff };
+  if (rare) return { core: 0xffd54f, halo: 0xfff0a8 };
   return null;
 }
 
@@ -75,10 +75,13 @@ export class NativeActorRig {
   private loadingAnims = new Set<string>();
   private basePartMeshes: { name: string; mesh: THREE.Object3D }[] = [];
   private weaponGlowNodes: THREE.Object3D[] = [];
+  private weaponSparks: { sprite: THREE.Sprite; start: THREE.Vector3; end: THREE.Vector3; phase: number; speed: number }[] = [];
+  private pendingTextures: Promise<void>[] = [];
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
   private disposed = false;
   private _ready = false;
+  private _failed = false;
   private _height = 1.9;
 
   constructor(
@@ -94,6 +97,10 @@ export class NativeActorRig {
     return this._ready;
   }
 
+  get failed(): boolean {
+    return this._failed;
+  }
+
   get height(): number {
     return this._height;
   }
@@ -104,62 +111,90 @@ export class NativeActorRig {
   }
 
   private async load() {
-    const defaults = await this.assets.loadDefaults();
-    if (this.disposed) return;
-
-    const { bsr, variant } = await this.resolvePrimaryResource(defaults);
-    if (this.disposed || !bsr) return;
-
-    const kit = await this.assets.loadModelKit(bsr, variant);
-    if (this.disposed || !kit?.parts?.length) return;
-
-    if (kit.skeleton?.bones?.length) {
-      this.builtSkel = buildSkeleton(kit.skeleton);
-      if (this.builtSkel) {
-        for (const rootBone of this.builtSkel.rootBones) {
-          this.group.add(rootBone);
-        }
-        this.mixer = new THREE.AnimationMixer(this.group);
-      }
-    }
-
-    // Build base parts (body/face/hair or full monster/NPC/pet/drop model)
-    this.attachKitParts(kit, { isBase: true });
-
-    // Compute accurate nameplate height from native bounding box
-    if (kit.bbox && kit.bbox.length === 6) {
-      const h = (kit.bbox[4] - Math.min(0, kit.bbox[1])) * 0.1;
-      if (Number.isFinite(h) && h > 0.3 && h < 18) {
-        this._height = h + 0.35;
-      }
-    }
-
-    // Select animation map for this actor
-    if (kit.animations) {
-      const groupName = this.spec.role === "humanoid" ? weaponAnimGroup(this.spec.weaponKind) : "default";
-      this.animMap = {
-        ...(kit.animations.default ?? {}),
-        ...(kit.animations[groupName] ?? {}),
-      };
-      this.ensureAnimation("idle");
-      this.ensureAnimation("walk");
-    }
-
-    // Humanoid equipment & weapons assembly
-    if (this.spec.role === "humanoid" && this.builtSkel) {
-      await this.assembleHumanoidGear(defaults);
+    try {
+      const defaults = await this.assets.loadDefaults();
       if (this.disposed) return;
-    }
 
-    // Tag all meshes with pick userData so clicking the real 3D mesh selects the entity cleanly
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.userData.pick = this.spec.pickUserData;
+      const { bsr, variant } = await this.resolvePrimaryResource(defaults);
+      if (this.disposed) return;
+      if (!bsr) {
+        this._failed = true;
+        return;
       }
-    });
 
-    this._ready = true;
-    this.onReady();
+      const kit = await this.assets.loadModelKit(bsr, variant);
+      if (this.disposed) return;
+      if (!kit?.parts?.length) {
+        this._failed = true;
+        return;
+      }
+
+      if (kit.skeleton?.bones?.length) {
+        this.builtSkel = buildSkeleton(kit.skeleton);
+        if (this.builtSkel) {
+          for (const rootBone of this.builtSkel.rootBones) {
+            this.group.add(rootBone);
+          }
+          this.mixer = new THREE.AnimationMixer(this.group);
+        }
+      }
+
+      // Build base parts (body/face/hair or full monster/NPC/pet/drop model)
+      this.attachKitParts(kit, { isBase: true });
+
+      // Compute accurate nameplate height from native bounding box
+      if (kit.bbox && kit.bbox.length === 6) {
+        const h = (kit.bbox[4] - Math.min(0, kit.bbox[1])) * 0.1;
+        if (Number.isFinite(h) && h > 0.3 && h < 18) {
+          this._height = h + 0.35;
+        }
+      }
+
+      // Select animation map for this actor and preload idle/walk/attack (await idle so actor never T-poses!)
+      let idlePromise: Promise<void> | null = null;
+      if (kit.animations) {
+        const groupName = this.spec.role === "humanoid" ? weaponAnimGroup(this.spec.weaponKind) : "default";
+        this.animMap = {
+          ...(kit.animations.default ?? {}),
+          ...(kit.animations[groupName] ?? {}),
+        };
+        idlePromise = this.ensureAnimation("idle");
+        void this.ensureAnimation("walk");
+        void this.ensureAnimation("attack");
+      }
+
+      // Humanoid equipment & weapons assembly
+      if (this.spec.role === "humanoid" && this.builtSkel) {
+        await this.assembleHumanoidGear(defaults);
+        if (this.disposed) return;
+      }
+
+      // Wait for ALL native .ddj textures AND base idle .ban animation so the actor never renders untextured or T-posed!
+      if (idlePromise) {
+        await idlePromise;
+      }
+      if (this.pendingTextures.length > 0) {
+        await Promise.all(this.pendingTextures);
+        this.pendingTextures.length = 0;
+      }
+      if (this.disposed) return;
+      if (this.mixer && this.actions.has("idle")) {
+        this.playState("idle");
+        this.mixer.update(0.016);
+      }
+
+      // Tag all meshes with pick userData so clicking the real 3D mesh selects the entity cleanly
+      this.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.userData.pick = this.spec.pickUserData;
+        }
+      });
+
+      this._ready = true;
+      this.onReady();
+    } catch {
+      this._failed = true;
+    }
   }
 
   private async resolvePrimaryResource(
@@ -235,6 +270,7 @@ export class NativeActorRig {
               plus: piece.plus ?? 0,
               rare: Boolean(piece.rare || cat.rare),
               isWeapon: piece.slot === 6 || cat.slot_kind === "weapon",
+              rareEfp: cat.rare_efp,
             });
           } else if (piece.slot == null || ARMOR_SLOTS.has(piece.slot) || piece.container === "avatar") {
             this.attachKitParts(itemKit, { isBase: false, isMetallic: true });
@@ -320,7 +356,7 @@ export class NativeActorRig {
 
   private attachHandItem(
     kit: ModelKit3d,
-    options: { fallbackBone: string; plus: number; rare: boolean; isWeapon: boolean },
+    options: { fallbackBone: string; plus: number; rare: boolean; isWeapon: boolean; rareEfp?: string },
   ) {
     const boneName = kit.attach_bone ?? options.fallbackBone;
     const targetBone =
@@ -343,9 +379,13 @@ export class NativeActorRig {
       holder.add(mesh);
     }
 
-    // Native weapon +N / SOX glow oriented directly along the weapon's [ai_start, ai_end] trail!
-    const glowHex = options.isWeapon ? plusGlowColor(options.plus, options.rare) : options.rare ? 0xf6cb52 : null;
-    if (glowHex !== null && kit.weapon_trail) {
+    // Native Silkroad weapon +N / SOX plasma aura & rising sparks along [ai_start, ai_end]!
+    const palette = options.isWeapon
+      ? plusGlowPalette(options.plus, options.rare)
+      : options.rare
+        ? { core: 0xffd54f, halo: 0xfff0a8 }
+        : null;
+    if (palette !== null && kit.weapon_trail) {
       const [sRaw, eRaw] = kit.weapon_trail;
       const start = new THREE.Vector3(...convertSilkroadPosition(sRaw[0], sRaw[1], sRaw[2]));
       const end = new THREE.Vector3(...convertSilkroadPosition(eRaw[0], eRaw[1], eRaw[2]));
@@ -356,11 +396,11 @@ export class NativeActorRig {
         const dir = delta.clone().normalize();
         const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
 
-        const glowGeo = new THREE.CylinderGeometry(0.055, 0.085, len, 10, 1, true);
+        const glowGeo = new THREE.CylinderGeometry(0.052, 0.082, len, 10, 1, true);
         const glowMat = new THREE.MeshBasicMaterial({
-          color: glowHex,
+          color: palette.core,
           transparent: true,
-          opacity: options.rare ? 0.55 : 0.42,
+          opacity: options.rare || options.plus >= 7 ? 0.56 : 0.42,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -373,12 +413,12 @@ export class NativeActorRig {
         holder.add(sheath);
         this.weaponGlowNodes.push(sheath);
 
-        if (options.rare) {
-          const haloGeo = new THREE.CylinderGeometry(0.11, 0.14, len * 1.06, 10, 1, true);
+        if (options.rare || options.plus >= 7) {
+          const haloGeo = new THREE.CylinderGeometry(0.115, 0.145, len * 1.08, 10, 1, true);
           const haloMat = new THREE.MeshBasicMaterial({
-            color: 0xffe478,
+            color: palette.halo,
             transparent: true,
-            opacity: 0.28,
+            opacity: 0.3,
             blending: THREE.AdditiveBlending,
             side: THREE.DoubleSide,
             depthWrite: false,
@@ -390,6 +430,48 @@ export class NativeActorRig {
           halo.quaternion.copy(quat);
           holder.add(halo);
           this.weaponGlowNodes.push(halo);
+        }
+
+        // Native Silkroad weapon spark sprites (sourced from itemrare.txt .efp texture when available)
+        if (options.rare || options.plus >= 5) {
+          this.pendingTextures.push(
+            (async () => {
+              let sparkTex: THREE.Texture | null = null;
+              if (options.rareEfp) {
+                const prog = await this.assets.loadEffect(options.rareEfp);
+                const tkey = prog?.textures?.[0];
+                if (tkey) {
+                  sparkTex = await this.assets.loadTexture(tkey, { srgb: true, repeat: false });
+                }
+              }
+              if (this.disposed) return;
+              const sparkCount = options.plus >= 9 || options.rare ? 6 : 4;
+              for (let i = 0; i < sparkCount; i++) {
+                const smat = new THREE.SpriteMaterial({
+                  map: sparkTex ?? undefined,
+                  color: i % 2 === 0 ? palette.core : palette.halo,
+                  transparent: true,
+                  opacity: sparkTex ? 0.85 : 0.45,
+                  blending: THREE.AdditiveBlending,
+                  depthWrite: false,
+                });
+                this.materials.push(smat);
+                const sp = new THREE.Sprite(smat);
+                const s = sparkTex ? 0.34 : 0.14;
+                sp.scale.set(s, s, 1);
+                sp.position.lerpVectors(start, end, i / Math.max(1, sparkCount - 1));
+                holder.add(sp);
+                this.weaponGlowNodes.push(sp);
+                this.weaponSparks.push({
+                  sprite: sp,
+                  start: start.clone(),
+                  end: end.clone(),
+                  phase: i * 0.27,
+                  speed: 0.55 + (i % 3) * 0.18,
+                });
+              }
+            })(),
+          );
         }
       }
     }
@@ -410,11 +492,12 @@ export class NativeActorRig {
 
     const material = new THREE.MeshStandardMaterial({
       color: part.texture ? 0xffffff : diffuse,
-      roughness: isMetallic ? 0.42 : 0.78,
-      metalness: isMetallic ? 0.35 : 0.06,
+      roughness: isMetallic ? 0.38 : 0.72,
+      metalness: isMetallic ? 0.36 : 0.06,
+      envMapIntensity: isMetallic ? 1.65 : 0.75,
       side: part.double_sided ? THREE.DoubleSide : THREE.FrontSide,
     });
-    material.userData.metallicBase = isMetallic ? 0.42 : 0.08;
+    material.userData.metallicBase = isMetallic ? 0.38 : 0.06;
 
     // Joymax BMT flag 0x0001 is alpha cutout (D3DRS_ALPHATESTENABLE: hair, blades, shields, greaves),
     // whereas 0x0002 or explicitly *_alpha materials use true translucent alpha blending.
@@ -441,25 +524,29 @@ export class NativeActorRig {
     }
 
     if (part.texture) {
-      void this.assets.loadTexture(part.texture, { srgb: true, repeat: true }).then((tex) => {
-        if (!tex || this.disposed) return;
-        material.map = tex;
-        material.needsUpdate = true;
-      });
+      this.pendingTextures.push(
+        this.assets.loadTexture(part.texture, { srgb: true, repeat: true }).then((tex) => {
+          if (!tex || this.disposed) return;
+          material.map = tex;
+          material.needsUpdate = true;
+        }),
+      );
     }
     return material;
   }
 
-  private ensureAnimation(state: string) {
-    if (!this.mixer || !this.builtSkel || this.actions.has(state) || this.loadingAnims.has(state)) return;
+  private ensureAnimation(state: string): Promise<void> {
+    if (!this.mixer || !this.builtSkel || this.actions.has(state) || this.loadingAnims.has(state)) {
+      return Promise.resolve();
+    }
     const banKey =
       this.animMap[state] ??
       (state === "run" ? this.animMap.walk : undefined) ??
       (state === "combat_idle" ? this.animMap.idle : undefined);
-    if (!banKey) return;
+    if (!banKey) return Promise.resolve();
 
     this.loadingAnims.add(state);
-    void this.assets.loadAnimation(banKey).then((raw) => {
+    return this.assets.loadAnimation(banKey).then((raw) => {
       if (this.disposed || !raw || !this.mixer || !this.builtSkel) return;
       const clip = buildAnimationClip(raw, this.builtSkel.boneByName);
       if (!clip) return;
@@ -536,9 +623,16 @@ export class NativeActorRig {
     if (settings.dynamic_animation && this.weaponGlowNodes.length > 0) {
       const pulse = 0.88 + Math.sin(elapsed * 5.2) * 0.14;
       for (const node of this.weaponGlowNodes) {
-        if (node.visible) {
+        if (node.visible && !(node instanceof THREE.Sprite)) {
           node.scale.set(pulse, 1, pulse);
         }
+      }
+      for (const sp of this.weaponSparks) {
+        if (!sp.sprite.visible) continue;
+        const t = (elapsed * sp.speed + sp.phase) % 1;
+        sp.sprite.position.lerpVectors(sp.start, sp.end, t);
+        const s = (0.24 + Math.sin(t * Math.PI) * 0.18) * (sp.sprite.material.map ? 1.0 : 0.45);
+        sp.sprite.scale.set(s, s, 1);
       }
     }
   }

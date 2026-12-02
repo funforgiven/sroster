@@ -43,6 +43,14 @@ export const viewerCopy = {
   canvas: ["3D world view for {name}", "{name} için 3B dünya görünümü", "3D-Weltansicht für {name}", "Vista del mundo en 3D para {name}", "Visão 3D do mundo para {name}"],
   contextLost: ["The browser paused the 3D graphics context.", "Tarayıcı 3B grafik bağlamını duraklattı.", "Der Browser hat den 3D-Grafikkontext pausiert.", "El navegador pausó el contexto gráfico 3D.", "O navegador pausou o contexto gráfico 3D."],
   reload: ["Reload 3D", "3B’yi yeniden yükle", "3D neu laden", "Recargar 3D", "Recarregar 3D"],
+  loadingWorld: ["Now Loading…", "Yükleniyor…", "Wird geladen…", "Cargando…", "Carregando…"],
+  loadingDetail: [
+    "Loading Silkroad world, models and UI ({ready} / {total})",
+    "Silkroad dünyası, modeller ve arayüz yükleniyor ({ready} / {total})",
+    "Silkroad-Welt, Modelle und Oberfläche werden geladen ({ready} / {total})",
+    "Cargando mundo, modelos e interfaz de Silkroad ({ready} / {total})",
+    "Carregando mundo, modelos e interface do Silkroad ({ready} / {total})",
+  ],
 } satisfies Record<string, Translation>;
 
 export const viewerInventoryCopy = {
@@ -52,6 +60,14 @@ export const viewerInventoryCopy = {
   closeInventory: ["Close inventory", "Envanteri kapat", "Inventar schließen", "Cerrar inventario", "Fechar inventário"],
   equipped: ["Equipped ({count})", "Takılı ({count})", "Angelegt ({count})", "Equipados ({count})", "Equipados ({count})"],
   bagCount: ["Bag ({count})", "Çanta ({count})", "Tasche ({count})", "Bolsa ({count})", "Bolsa ({count})"],
+  pageLabel: ["Page {page}", "Sayfa {page}", "Seite {page}", "Página {page}", "Página {page}"],
+  equipmentTab: ["Equipment", "Ekipman", "Ausrüstung", "Equipo", "Equipamento"],
+  avatarTab: ["Avatar", "Avatar", "Avatar", "Avatar", "Avatar"],
+  jobTab: ["Job", "Meslek", "Beruf", "Oficio", "Profissão"],
+  rotateLeft: ["Rotate character left", "Karakteri sola döndür", "Charakter nach links drehen", "Girar personaje a la izquierda", "Girar personagem à esquerda"],
+  rotateRight: ["Rotate character right", "Karakteri sağa döndür", "Charakter nach rechts drehen", "Girar personaje a la derecha", "Girar personagem à direita"],
+  rotateReset: ["Reset character view", "Karakter görünümünü sıfırla", "Charakteransicht zurücksetzen", "Restablecer vista del personaje", "Redefinir visão do personagem"],
+  preview3dLabel: ["3D character equipment preview", "3B karakter ekipman önizlemesi", "3D-Ausrüstungsvorschau des Charakters", "Vista previa 3D del equipo del personaje", "Pré-visualização 3D do equipamento do personagem"],
   petInventory: ["Pet inventory", "Evcil hayvan envanteri", "Begleiterinventar", "Inventario de mascota", "Inventário do mascote"],
   petTitle: ["{name} · Pet bag", "{name} · Evcil hayvan çantası", "{name} · Begleitertasche", "{name} · Bolsa de mascota", "{name} · Bolsa do mascote"],
   closePet: ["Close pet inventory", "Evcil hayvan envanterini kapat", "Begleiterinventar schließen", "Cerrar inventario de mascota", "Fechar inventário do mascote"],

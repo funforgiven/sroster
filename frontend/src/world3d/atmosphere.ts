@@ -69,6 +69,9 @@ export class AtmosphereSystem {
   private readonly flareTextures: THREE.Texture[] = [];
   private readonly valleyMistMesh: THREE.Mesh;
   private readonly valleyMistMat: THREE.MeshBasicMaterial;
+  private caveEnvTarget: THREE.WebGLRenderTarget | null = null;
+  private outdoorEnvTarget: THREE.WebGLRenderTarget | null = null;
+  private appliedEnvMode: "cave" | "outdoor" | null = null;
   private isCave = false;
 
   constructor(private readonly scene: THREE.Scene) {
@@ -238,6 +241,74 @@ export class AtmosphereSystem {
     this.group.add(this.valleyMistMesh);
   }
 
+  /** Generate procedural IBL environment maps so Degree-12 metallic armor gleams golden instead of dark. */
+  ensureEnvironment(renderer: THREE.WebGLRenderer | null, isCave: boolean) {
+    if (!renderer) return;
+    const mode = isCave ? "cave" : "outdoor";
+    if (this.appliedEnvMode === mode) return;
+    if (!this.caveEnvTarget || !this.outdoorEnvTarget) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+
+      // Warm torchlit bronze-amber cave dome so golden armor reflects rich warm highlights
+      const caveEnv = new THREE.Scene();
+      const caveDome = new THREE.Mesh(
+        new THREE.SphereGeometry(24, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x6b533b, side: THREE.BackSide }),
+      );
+      caveEnv.add(caveDome);
+      const torchGeo = new THREE.SphereGeometry(3.2, 8, 8);
+      const torchPositions: [number, number, number, number][] = [
+        [10, 6, 8, 0xffd28a],
+        [-10, 7, 7, 0xffc675],
+        [7, 5, -10, 0xffe0a8],
+        [-8, 6, -9, 0xe8b574],
+        [0, 14, 0, 0xc9a882],
+      ];
+      for (const [x, y, z, hex] of torchPositions) {
+        const m = new THREE.Mesh(torchGeo, new THREE.MeshBasicMaterial({ color: hex }));
+        m.position.set(x, y, z);
+        caveEnv.add(m);
+      }
+      this.caveEnvTarget = pmrem.fromScene(caveEnv, 0.04);
+
+      // Daylight Silkroad outdoor sky + warm sun + sandy horizon bounce
+      const outEnv = new THREE.Scene();
+      const outDome = new THREE.Mesh(
+        new THREE.SphereGeometry(24, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x9ec4e8, side: THREE.BackSide }),
+      );
+      outEnv.add(outDome);
+      const groundDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(22, 16),
+        new THREE.MeshBasicMaterial({ color: 0xb09874, side: THREE.DoubleSide }),
+      );
+      groundDisc.rotation.x = -Math.PI / 2;
+      groundDisc.position.y = -8;
+      outEnv.add(groundDisc);
+      const sunBall = new THREE.Mesh(
+        new THREE.SphereGeometry(4.5, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xfff5d8 }),
+      );
+      sunBall.position.set(12, 14, -9);
+      outEnv.add(sunBall);
+      this.outdoorEnvTarget = pmrem.fromScene(outEnv, 0.03);
+
+      caveDome.geometry.dispose();
+      (caveDome.material as THREE.Material).dispose();
+      torchGeo.dispose();
+      outDome.geometry.dispose();
+      (outDome.material as THREE.Material).dispose();
+      groundDisc.geometry.dispose();
+      (groundDisc.material as THREE.Material).dispose();
+      sunBall.geometry.dispose();
+      (sunBall.material as THREE.Material).dispose();
+      pmrem.dispose();
+    }
+    this.scene.environment = isCave ? this.caveEnvTarget.texture : this.outdoorEnvTarget.texture;
+    this.appliedEnvMode = mode;
+  }
+
   setAssetManager(manager: World3dAssetManager | null) {
     if (this.assetManager === manager) return;
     this.assetManager = manager;
@@ -325,17 +396,17 @@ export class AtmosphereSystem {
         );
       }
       const litByTorches = Boolean(hasCaveLights && settings.light_effect);
-      this.sunLight.color.setHex(0xffc98a);
-      this.sunLight.intensity = litByTorches ? 0.62 : settings.light_effect ? 0.95 : 0.65;
+      this.sunLight.color.setHex(0xffcb88);
+      this.sunLight.intensity = litByTorches ? 0.56 : settings.light_effect ? 0.78 : 0.62;
       this.sunLight.position.set(focusCenter.x + 12, focusCenter.y + 34, focusCenter.z + 10);
       this.sunLight.target.position.copy(focusCenter);
-      this.hemiLight.color.setHex(litByTorches ? 0x9b7e5c : 0x6d5848);
-      this.hemiLight.groundColor.setHex(0x2b2119);
-      this.hemiLight.intensity = litByTorches ? 0.62 : settings.light_effect ? 0.78 : 0.95;
-      this.ambientLight.intensity = litByTorches ? 0.34 : settings.light_effect ? 0.38 : 0.75;
-      this.rimLight.intensity = settings.finer_character_lighting ? 0.62 : 0;
+      this.hemiLight.color.setHex(litByTorches ? 0x8f7352 : 0x6f5944);
+      this.hemiLight.groundColor.setHex(0x231a13);
+      this.hemiLight.intensity = litByTorches ? 0.52 : settings.light_effect ? 0.64 : 0.85;
+      this.ambientLight.intensity = litByTorches ? 0.26 : settings.light_effect ? 0.30 : 0.65;
+      this.rimLight.intensity = settings.finer_character_lighting ? 0.75 : 0.3;
       this.caveHeroFill.visible = settings.light_effect;
-      this.caveHeroFill.intensity = settings.light_effect ? (litByTorches ? 1.45 : 1.1) : 0;
+      this.caveHeroFill.intensity = settings.light_effect ? (litByTorches ? 2.45 : 2.05) : 0;
       this.caveHeroFill.position.set(focusCenter.x, focusCenter.y + 3.6, focusCenter.z);
       this.valleyMistMat.opacity = settings.mist_in_valleys ? 0.14 : 0;
       this.valleyMistMat.color.copy(fogColor);
@@ -462,6 +533,9 @@ export class AtmosphereSystem {
     (this.stars.material as THREE.Material).dispose();
     this.valleyMistMesh.geometry.dispose();
     this.valleyMistMat.dispose();
+    this.caveEnvTarget?.dispose();
+    this.outdoorEnvTarget?.dispose();
+    this.scene.environment = null;
     for (const tex of this.flareTextures) tex.dispose();
     this.scene.remove(this.group, this.sunLight, this.sunLight.target, this.rimLight, this.caveHeroFill, this.hemiLight, this.ambientLight);
   }

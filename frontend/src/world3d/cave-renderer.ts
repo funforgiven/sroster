@@ -90,6 +90,22 @@ export class CaveVisualRenderer {
     return this.roomVisuals.get(roomIndex)?.loaded === true;
   }
 
+  getReadiness(): { ready: boolean; loaded: number; total: number } {
+    if (this.visibleSet.size === 0) {
+      return { ready: false, loaded: 0, total: 1 };
+    }
+    let loaded = 0;
+    for (const idx of this.visibleSet) {
+      if (this.roomVisuals.get(idx)?.loaded) loaded += 1;
+    }
+    const activeLoaded = this.activeRoomIndex != null && this.roomVisuals.get(this.activeRoomIndex)?.loaded === true;
+    return {
+      ready: activeLoaded && loaded >= Math.min(this.visibleSet.size, 3),
+      loaded,
+      total: this.visibleSet.size,
+    };
+  }
+
   /** Update visible rooms around the active room indices selected by CaveFloor. */
   syncVisibleRooms(
     standingRoomIndex: number | null,
@@ -167,7 +183,11 @@ export class CaveVisualRenderer {
     if (![roomPos.x, roomPos.y, roomPos.z, room.yaw].every(Number.isFinite)) return;
 
     const kit = await this.getBuiltKit(room.asset);
-    if (this.disposed || !kit) return;
+    if (this.disposed) return;
+    if (!kit) {
+      vis.loaded = true;
+      return;
+    }
 
     const shell = new THREE.Group();
     shell.position.set(roomPos.x, roomPos.y, roomPos.z);
@@ -233,6 +253,7 @@ export class CaveVisualRenderer {
       const translucentAsset = isTranslucentDeco(resourcePath);
       const parts: BuiltKitCacheEntry["parts"] = [];
       const textures: THREE.Texture[] = [];
+      const pendingTextures: Promise<void>[] = [];
 
       for (const part of kit.parts) {
         const built = buildPartGeometry(part);
@@ -246,8 +267,9 @@ export class CaveVisualRenderer {
 
         const material = new THREE.MeshStandardMaterial({
           color: part.texture ? 0xffffff : diffuseColor,
-          roughness: isFlame ? 0.2 : 0.9,
+          roughness: isFlame ? 0.2 : 0.88,
           metalness: 0.04,
+          envMapIntensity: 0.45,
           side: part.double_sided || isFlame || translucentAsset ? THREE.DoubleSide : THREE.FrontSide,
         });
 
@@ -271,26 +293,30 @@ export class CaveVisualRenderer {
         }
 
         if (part.texture) {
-          void this.assets.loadTexture(part.texture, { srgb: true, repeat: true }).then((tex) => {
-            if (!tex || this.disposed) return;
-            material.map = tex;
-            if (isFlame) {
-              material.emissiveMap = tex;
-            }
-            material.needsUpdate = true;
-            textures.push(tex);
-          });
+          pendingTextures.push(
+            this.assets.loadTexture(part.texture, { srgb: true, repeat: true }).then((tex) => {
+              if (!tex || this.disposed) return;
+              material.map = tex;
+              if (isFlame) {
+                material.emissiveMap = tex;
+              }
+              material.needsUpdate = true;
+              textures.push(tex);
+            }),
+          );
         }
 
         if (part.lightmap && built.geometry.hasAttribute("uv1") && !isFlame) {
-          void this.assets.loadTexture(part.lightmap, { srgb: true, repeat: false }).then((lm) => {
-            if (!lm || this.disposed) return;
-            lm.channel = 1;
-            material.lightMap = lm;
-            material.lightMapIntensity = 1.35;
-            material.needsUpdate = true;
-            textures.push(lm);
-          });
+          pendingTextures.push(
+            this.assets.loadTexture(part.lightmap, { srgb: true, repeat: false }).then((lm) => {
+              if (!lm || this.disposed) return;
+              lm.channel = 1;
+              material.lightMap = lm;
+              material.lightMapIntensity = 1.35;
+              material.needsUpdate = true;
+              textures.push(lm);
+            }),
+          );
         }
 
         parts.push({
@@ -301,7 +327,10 @@ export class CaveVisualRenderer {
         });
       }
 
-      if (parts.length === 0) return null;
+      if (pendingTextures.length > 0) {
+        await Promise.all(pendingTextures);
+      }
+      if (this.disposed || parts.length === 0) return null;
       const entry: BuiltKitCacheEntry = { parts, textures };
       this.builtKits.push(entry);
       return entry;
