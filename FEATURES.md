@@ -90,6 +90,8 @@ No native commands, item mutations or messages were sent for this check. The cad
 | Economy and broadcast | Opt-in stalls/market, scoped item pictures, overlay preview and fragment links. | Native stock and sales, consignment and trade loops, alchemy and quest gameplay, native image metadata, real OBS/browser and external image contexts. |
 | 3D and cutover | Reference evidence for one explicitly approved live scene, an established access model and the party baseline. | Complete and verify all non-3D behavior and recovery first. Build and verify the 3D scene pipeline and controls, then deploy and run side-by-side production acceptance. |
 
+Use the [native profile capture procedure](docs/deployment.md#capture-unknown-native-profile-values) for the unqualified Monster Preferences, Training and standalone Conditions, Styria weekday, and Union distribution encodings.
+
 ## Installations and publisher lifecycle
 
 **Prerequisite.** Provisioned account, authorized PC and compatible phBot. The reference audit used the embedded SROverseer plugin on phBot Testing with six live reporters. Sroster distributes its own adapter. Follow the Blade-first rehearsal in the final pass. Verify the exact window before input and preserve the existing monitor. [Setup record](PLAN.md#setup-record--2026-11-30) · [Publisher contract](docs/api.md#plugin-installations-and-reports)

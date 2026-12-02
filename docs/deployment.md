@@ -68,6 +68,25 @@ python3 -B backend/tools/check_non3d.py /path/to/verification.json --revision "$
 
 Exit code `0` means every required ID has a passed or approved-excluded entry. Exit code `1` lists failed, pending and missing IDs. Exit code `2` indicates invalid input, including duplicate IDs or evidence from another revision. Review the linked evidence against the actual acceptance cases, then record the dated gate decision and candidate revision in `PLAN.md`. [Non-3D release gate](../PLAN.md#non-3d-gate-and-3d-visual-reference--2026-12-02)
 
+### Capture unknown native profile values
+
+Use a disposable phBot profile and synthetic settings for these comparisons. Save a baseline in the phBot UI, change one control or move one row, then save again. Compare the two saved JSON copies locally on the authorized host, leaving the raw profiles there. Supply the installed phBot version and the native game locale for those saves.
+
+```sh
+python3 -B backend/tools/phbot_profile_evidence.py training-conditions before.json after.json \
+  --phbot-version 35.1.3.0 --game-locale 22 --example 'Sroster test camp' --example '04:17'
+```
+
+The report shows only the selected setting, its numeric and Boolean values, list order, and bounded object shape. Text values appear by length or by the one-based position of a matching synthetic `--example`. The report flags changes elsewhere in the profile without showing those fields. A successful command means it read both saves. Compare the intended UI operation with `changed`, `other_fields_changed` and the before and after values. Repeat any ambiguous comparison. Record the native UI choice and phBot build with each clean result. Keep the evidence attached to the corresponding catalog entry.
+
+| Compared field | Disposable saves to collect |
+| --- | --- |
+| `monster-preferences` | Empty baseline, one by type, one by exact native monster ID, the two in reverse order, and removal. Record the name, ID and preference chosen in the native UI. |
+| `training-conditions` | Empty baseline, then independent Level, Time, Not Attacked and Script Finished rows pointing to a synthetic named area. Change each input independently. |
+| `standalone-conditions` | Disabled disposable rule with an item-count predicate. Save the same threshold and item with each comparison, then change the count and item independently. Record the known input strings with `--example` when needed. |
+| `styria-weekdays` | No weekdays, each day by itself, a combination and no weekdays again. Keep the UTC clock fixed. |
+| `union-distribution` | Each of the six native distribution choices, leaving invitation switches and lists fixed. Use the exact label shown in phBot when recording the result. |
+
 ### Compare the two rosters
 
 During the final pass, save the `GET /api/party` JSON response body from each dashboard in the same observation window. Use the Sroster owner's signed-in browser and a private local directory for the captures. Save only the response bodies. Use the current server and character names from the owned fleet. For the six Legion reporters, run the comparison from the repository root.
