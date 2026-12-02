@@ -488,6 +488,7 @@ impl TryFrom<Browse> for BrowseFilter {
 }
 
 const MARKET_MATCH: &str = "(?2='all' OR i.category=?2) AND instr(i.search_name,?3)>0";
+const MARKET_PAGE_SIZE: usize = 50;
 
 fn parse_server_names(raw: &str) -> anyhow::Result<Arc<[String]>> {
     let names = serde_json::from_str::<Vec<String>>(raw).map_err(|_| {
@@ -552,7 +553,7 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
              ), page AS (
                 SELECT i.seller,i.server,i.character,i.slot,i.name,i.category,i.quantity,i.unit_gold,i.total_gold,
                     i.model,i.publication_revision,i.session FROM stock i WHERE {MARKET_MATCH}
-                ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT 51 OFFSET ?4
+                ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT {limit} OFFSET ?4
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
                 (SELECT json_group_array(json_object('model',model,
@@ -561,15 +562,25 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
                         'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT))))) FROM page),
                 (SELECT min(min(s.at,s.received,unixepoch(c.received_at)))+91 FROM public_stalls p
                     JOIN character_stalls s ON s.character=p.character JOIN sroster_character c ON c.id=p.character)
-             FROM selection CROSS JOIN totals"),
+             FROM selection CROSS JOIN totals", limit = MARKET_PAGE_SIZE + 1),
             params![server, category, search, offset, json!(&*public_servers).to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )?;
         let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");
         let servers: Vec<String> = serde_json::from_str(&servers).map_err(unavailable)?;
         let rows: Vec<MarketRow> = serde_json::from_str(&page).map_err(unavailable)?;
-        let next = (rows.len() > 50).then(|| u64::from(offset) + 50);
-        let listings: Vec<Value> = rows.into_iter().take(50).map(|MarketRow { model, identity, mut listing }| {
+        let offset = u64::from(offset);
+        let page_size = MARKET_PAGE_SIZE as u64;
+        let matches = matching_count as u64;
+        let next = (rows.len() > MARKET_PAGE_SIZE).then_some(offset + page_size);
+        let previous = (offset > 0).then(|| {
+            if offset < matches {
+                offset.saturating_sub(page_size)
+            } else {
+                matches.saturating_sub(1) / page_size * page_size
+            }
+        });
+        let listings: Vec<Value> = rows.into_iter().take(MARKET_PAGE_SIZE).map(|MarketRow { model, identity, mut listing }| {
             let signature = hmac::sign(&listing_signer, identity.to_string().as_bytes());
             listing["listing_key"] = json!(URL_SAFE_NO_PAD.encode(signature.as_ref()));
             if let (Some(art), Some(server), Some(model)) = (&art, server.as_deref(), model)
@@ -578,7 +589,7 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
             }
             listing
         }).collect();
-        Ok((json!({"servers": servers, "server": server, "listings": listings, "next": next,
+        Ok((json!({"servers": servers, "server": server, "listings": listings, "next": next, "previous_offset": previous,
             "listed_count": listed_count, "matching_count": matching_count}), expires))
     }).await
 }

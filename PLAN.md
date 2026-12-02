@@ -3780,6 +3780,12 @@ Market now keys each row and its item card by an opaque value shared by HTTP and
 
 Written API cases cover two same-model listings crossing in price order, a replacement model in the same slot, a relog, renewed consent, expiry and HTTP agreement with the open socket. In final browser verification, keep the first card open during the reorder and confirm it follows the same row and exact quote. Repeat with keyboard focus and through HTTP fallback. Remove, replace or withdraw that listing and verify its card disappears. Keep a duplicate item in a separate slot to check that it remains available.
 
+#### Public Market page recovery — 2026-12-02
+
+Market now returns to the last available page when a fresh response empties the current page. The active server, search, category and order stay selected. The HTTP response and socket frame include the previous offset calculated from the same filtered stock count as the listings. Exact offset requests still return their original page. The browser can recover from an older receiver’s matching count as well. [Market API](docs/api.md#stalls-and-the-public-market)
+
+Written cases compare the two transports as a three-page fixture loses matching stock. They check the remaining second page, the exact 50-row boundary, a different category that stays published and a consent withdrawal. During final verification, keep the last page open on desktop and phone, repeat through HTTP alone, and verify that cached rows from before the withdrawal stay out of the recovery view. Increase stock again and confirm the recovered page stays selected. Compare an empty server and a filter with zero matches.
+
 #### Ordinary Return Scroll arrival — 2026-12-02
 
 Return to town distinguishes phBot accepting the request from observing the resulting arrival. The vSRO publisher captures the ordinary scroll's exact carried stacks, correlates a successful item-use acknowledgment and one teleport in its original login, and rereads the position and bag. A confirmed debit and changed position can mark the receipt as Arrival observed. An accepted request with inconclusive evidence still appears as Requested in phBot. A server-side check ties the first positive receipt to the current original game login, authorized command, account and installation. Schedule results expose the same flag as individual, group and Console receipts. The current evidence identifies the teleport without naming the recall town or qualifying other scroll variants. [Command API](docs/api.md#gameplay-commands)

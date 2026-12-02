@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { useParty } from "./lib/party";
 import { useSession } from "./lib/session";
@@ -10,6 +10,7 @@ import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { marketCopy, marketEmptyState } from "./lib/market-copy";
+import { previousPageOffset } from "./lib/offset-pagination";
 import { stackPrice, unitPrice } from "./lib/stall-price";
 
 import {
@@ -35,6 +36,7 @@ type Catalog = {
   servers: string[];
   listings: Listing[];
   next: number | null;
+  previous_offset?: number | null;
   listed_count?: number;
   matching_count?: number;
 };
@@ -53,6 +55,7 @@ export default function Market() {
   const categoryName = useCopy(historyItemCopy);
   const inventory = useCopy(inventoryCopy);
   const locale = useLocale();
+  const client = useQueryClient();
   const session = useSession();
   const ownServers = useParty();
   const [server, setServer] = useState("");
@@ -83,6 +86,17 @@ export default function Market() {
   });
   const listed = requestedServer || query.data?.server || "";
   const resultServer = query.data?.server ?? null;
+  const previousOffset = previousPageOffset(offset, query.data?.matching_count, query.data?.previous_offset);
+  const canRecoverPage = offset > 0 && query.data?.listings.length === 0 && !query.isError && !query.isFetching
+    && (live || query.isFetchedAfterMount);
+  useEffect(() => {
+    if (canRecoverPage && previousOffset !== null) {
+      const destination = new URLSearchParams(searchParams);
+      destination.set("offset", String(previousOffset));
+      client.removeQueries({ queryKey: [marketKey, marketScope, destination.toString()], exact: true });
+      setOffset((current) => current === offset ? previousOffset : current);
+    }
+  }, [canRecoverPage, client, offset, previousOffset, searchParams]);
   const defaultsReady = session.isFetched && (!session.data?.user || !ownServers.isPending);
   useEffect(() => {
     if (defaultsReady && !server && listed) setServer(listed);
@@ -147,7 +161,7 @@ export default function Market() {
       </form>
       {query.error ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : !query.data ? (
+      ) : !query.data || canRecoverPage ? (
         <p role="status">{t("loading")}</p>
       ) : query.data.listings.length ? (
         <div className="table-scroll">
@@ -191,8 +205,8 @@ export default function Market() {
         <nav className="actions" aria-label={t("pages")}>
           <Button
             variant="outline"
-            disabled={!offset}
-            onClick={() => setOffset(Math.max(0, offset - 50))}
+            disabled={previousOffset === null}
+            onClick={() => { if (previousOffset !== null) setOffset(previousOffset); }}
           >
             {t("previous")}
           </Button>

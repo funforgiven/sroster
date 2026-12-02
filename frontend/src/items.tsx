@@ -6,7 +6,7 @@ import { api, type Item } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { containerCopy } from "./lib/inventory-copy";
 import { itemSearchCopy } from "./lib/item-search-copy";
-import { previousItemSearchPage } from "./lib/item-search-page";
+import { previousPageOffset } from "./lib/offset-pagination";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
@@ -74,7 +74,7 @@ export function ItemSearch() {
     refetchInterval: observing && !live ? 10000 : false,
   });
   const results = query.data;
-  const previousOffset = previousItemSearchPage(offset, results);
+  const previousOffset = previousPageOffset(offset, results?.places, results?.previous_offset);
   const emptyLaterPage = offset > 0 && results != null && results.items.length === 0;
   const canRecoverPage = observing && emptyLaterPage && !query.isError && !query.isFetching
     && (live || query.isFetchedAfterMount);
