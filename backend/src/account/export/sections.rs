@@ -63,8 +63,11 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
             AND (p.source='personal' OR i.owner_id=?1) ORDER BY p.character", &["rules"]),
     ("party_settings", "SELECT p.character,p.profile,p.at,p.settings FROM party_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
-    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions,p.flowers FROM training_frames p
-        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings", "areas", "conditions", "flowers"]),
+    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions,
+        json_extract(p.standalone,'$.rules') AS standalone_conditions,
+        json_remove(p.flowers,'$.choices') AS flowers,json_extract(p.flowers,'$.choices') AS flower_catalog FROM training_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character",
+        &["settings", "areas", "conditions", "standalone_conditions", "flowers", "flower_catalog"]),
     ("trace_settings", "SELECT p.character,p.profile,p.at,p.settings FROM trace_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("auto_configure", "SELECT p.character,p.profile,p.at,p.settings FROM auto_configure_frames p
@@ -100,7 +103,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("consignment", "SELECT f.character,f.observed_at,f.items FROM consignment_frames f
         JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN social_frames s ON s.character=c.id AND s.installation=f.installation AND s.account IS f.account AND s.session=f.session
-        ORDER BY f.character", &["items"]),
+        WHERE f.has_list=1 ORDER BY f.character", &["items"]),
     ("events", "SELECT e.id,e.character,e.account,e.at,e.kind,e.label,e.amount,e.previous,
         l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category,d.facts AS drop_facts
         FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
@@ -109,7 +112,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM native_console_log n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
         WHERE n.owner=?1 AND n.at>=unixepoch()-86400 ORDER BY n.id", &[]),
-    ("map_event_positions", "SELECT event,installation,region,x,y,zone FROM map_event_positions
+    ("map_event_positions", "SELECT event,installation,region,x,y,zone,z FROM map_event_positions
         WHERE event IN events ORDER BY event", &[]),
     ("alchemy_attempts", "SELECT event,slot,success,model,stone FROM alchemy_attempts WHERE event IN events ORDER BY event", &["stone"]),
     ("stall_sales", "SELECT event,slot,buyer,model,name,quantity,CAST(total_gold AS TEXT) AS total_gold
@@ -124,6 +127,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_stall_credits", "SELECT character,account,from_at,opening,at,balance,amount FROM gold_stall_credits
+        WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
+    ("gold_wallet_observations", "SELECT character,account,at,balance FROM gold_wallet_observations
         WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
     ("gold_town_estimates", "SELECT character,account,at,change,balance FROM gold_town_estimates WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
@@ -198,6 +203,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         CASE WHEN kind='no_progress' THEN (SELECT amount FROM character_events e WHERE e.id=gameplay_alerts.event) END AS no_progress_minutes
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),
+    ("overlay_session_reports", "SELECT character,report_at FROM overlay_session_reports WHERE owner=?1 ORDER BY character", &[]),
     ("overlay_previews", "SELECT kind,started FROM overlay_preview_samples WHERE owner=?1 ORDER BY kind", &[]),
     ("outgoing_grants", "SELECT g.access,g.permissions,g.character_id,g.account_id,g.all_accounts_owner IS NOT NULL AS all_accounts,
         coalesce(n.nickname,p.display_name) AS friend,x.expires_at

@@ -1,12 +1,14 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Dialog } from "@base-ui/react/dialog";
-import { Menu } from "@base-ui/react/menu";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
-import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { stallCategoryCopy, stallCopy } from "./lib/stall-copy";
-import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { ProfileSaveFeedback } from "./profile-settings";
+import { ReviewStallRules, StallRuleActions, selectableStallRule as selectable, stallRuleFlag as flag,
+  stallRuleGold as gold, stallRuleLabel as itemLabel, useStallRuleSave,
+  type StallRule as Rule, type StallRuleEdit as Edit } from "./stall-rule-edit";
 import { RequestErrorText } from "./request-error-text";
 
 type Category = keyof typeof stallCategoryCopy;
@@ -14,28 +16,12 @@ const sortLabels = {
   id: "itemId", name: "name", stall_price: "stall_price", consignment_price: "consignment_price", quantity: "quantity",
 } as const;
 type Sort = keyof typeof sortLabels;
-type Rule = {
-  id: number; code: string | null; name: string | null;
-  stall: boolean | null; stall_price: string | null;
-  consignment: boolean | null; consignment_price: string | null; quantity: number | null;
-};
 type Snapshot = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null; fresh: boolean; editable: boolean; revision: string | null; total: number; rows: Rule[];
   categories: Category[]; previous_offset: number | null; next_offset: number | null;
 };
-const fields = ["stall", "stall_price", "consignment", "consignment_price", "quantity"] as const;
-type Field = (typeof fields)[number];
-type Changes = Partial<{ [Key in Field]: NonNullable<Rule[Key]> }>;
-type Command = { action: "edit_stall_rules"; request_id: string;
-  parameters: { expected_revision: string; item_ids: number[]; changes: Changes } };
 type Selection = { scope: string; rows: Map<number, Rule>; anchor?: number };
-type Edit = { scope: string; rows: Rule[]; values: Partial<Record<Field, string>> };
-
-const flag = (value: boolean | null, locale: Locale) => value === null ? "—" : copyFor(stallCopy, locale)(value ? "yes" : "no");
-const gold = (value: string | null, locale: Locale) => value === null ? "—" : BigInt(value).toLocaleString(locale);
-const itemLabel = (row: Rule, locale: Locale) => row.name ?? row.code ?? copyFor(stallCopy, locale)("itemFallback", { id: String(row.id) });
-const selectable = (row: Rule) => row.code !== null && fields.some((field) => row[field] !== null);
 
 export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" }: {
   id: string; character: Character; csrf: string; canWrite: boolean; initialSearch?: string;
@@ -54,20 +40,21 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
   const [menu, setMenu] = useState<{ id: number; anchor?: Element } | null>(null);
   const [selectionStatus, setSelectionStatus] = useState<{ scope: string; controller: AbortController; error?: Error | "changed" | "loadSelected" } | null>(null);
   const selectionRead = useRef<AbortController | null>(null);
-  const client = useQueryClient();
-  const save = useProfileSave<Command>(id, csrf, canWrite);
+  const save = useStallRuleSave(id, csrf, canWrite);
   const query = new URLSearchParams({ q: search, sort, descending: String(descending) });
   if (category) query.set("category", category);
   const path = `/api/characters/${encodeURIComponent(id)}/stall-rules?${query}`;
+  const updates = useSavedItemRules("stall_rules", id);
   const request = useQuery({
     queryKey: ["stall-rules", id, path, offset, character.stall_rules_revision, character.stall_rules_edit],
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Snapshot>(`${path}&offset=${offset}`, { signal }),
-    refetchInterval: 15000,
+    refetchInterval: updates.live ? false : 15000,
+    refetchOnWindowFocus: !updates.live,
   });
-  const page = request.error ? undefined : request.data;
+  const page = !request.error && request.data && updates.matches(request.data) ? request.data : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
-    && page.revision === character.stall_rules_revision ? page.revision : null;
+    && page.revision === character.stall_rules_revision && updates.editable ? page.revision : null;
   const scope = revision === null ? null : JSON.stringify([revision, path]);
   const active = selection?.scope === scope ? selection : null;
   const edit = draft?.scope === scope ? draft : null;
@@ -75,10 +62,6 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
   const status = selectionStatus?.scope === scope ? selectionStatus : null;
   const selecting = status !== null && status.error === undefined;
   const blocked = selecting || save.blocked;
-
-  useEffect(() => {
-    if (save.status === "done") void client.invalidateQueries({ queryKey: ["stall-rules", id] });
-  }, [client, id, save.status]);
 
   useEffect(() => () => {
     selectionRead.current?.abort();
@@ -236,93 +219,8 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
     {canWrite && <ProfileSaveFeedback save={save} label={t("saveLabel")} />}
     <ReviewStallRules edit={edit} character={character} blocked={blocked} update={setDraft} confirm={(changes) => {
       if (!edit || !revision || blocked) return;
-      save.submit({ action: "edit_stall_rules", request_id: crypto.randomUUID(), parameters: {
-        expected_revision: revision, item_ids: edit.rows.map((row) => row.id), changes,
-      } });
+      save.submitRules(revision, edit.rows, changes);
       setDraft(null);
     }} />
   </section>;
-}
-
-function StallRuleActions({ row, disabled, open, anchor, onOpen, onChange }: {
-  row: Rule; disabled: boolean; open: boolean; anchor?: Element; onOpen: (open: boolean) => void; onChange: () => void;
-}) {
-  const t = useCopy(stallCopy);
-  const locale = useLocale();
-  const trigger = useId();
-  return <Menu.Root open={open} triggerId={trigger} onOpenChange={onOpen} modal={false}>
-    <Menu.Trigger id={trigger} render={<Button size="sm" variant="outline" disabled={disabled}
-      aria-label={t("actionsFor", { name: itemLabel(row, locale), id: String(row.id) })} />}>{t("actions")}</Menu.Trigger>
-    <Menu.Portal><Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
-      <Menu.Popup className="theme-menu" aria-label={t("rulesFor", { item: itemLabel(row, locale) })}>
-        <Menu.Item className="theme-menu-item" disabled={disabled} onClick={onChange}>{t("edit")}</Menu.Item>
-      </Menu.Popup>
-    </Menu.Positioner></Menu.Portal>
-  </Menu.Root>;
-}
-
-const maxQuantity = 2_147_483_647;
-const maxGold = 9_223_372_036_854_775_807n;
-
-function rulePatch(values: Edit["values"]): Changes | null {
-  const { stall, consignment, stall_price, consignment_price, quantity } = values;
-  if ([stall_price, consignment_price].some((text) => text && (!/^(0|[1-9][0-9]{0,18})$/.test(text) || BigInt(text) > maxGold))
-    || quantity && (!/^(0|[1-9][0-9]{0,9})$/.test(quantity) || Number(quantity) > maxQuantity)) return null;
-  return {
-    stall: stall ? stall === "yes" : undefined,
-    consignment: consignment ? consignment === "yes" : undefined,
-    stall_price: stall_price || undefined,
-    consignment_price: consignment_price || undefined,
-    quantity: quantity ? Number(quantity) : undefined,
-  };
-}
-
-function displayValue(value: boolean | number | string | null | undefined, locale: Locale) {
-  if (typeof value === "boolean") return flag(value, locale);
-  if (typeof value === "string") return gold(value, locale);
-  return value?.toLocaleString(locale) ?? "—";
-}
-
-function ReviewStallRules({ edit, character, blocked, update, confirm }: {
-  edit: Edit | null; character: Character; blocked: boolean; update: (edit: Edit | null) => void;
-  confirm: (changes: Changes) => void;
-}) {
-  const t = useCopy(stallCopy);
-  const locale = useLocale();
-  const changes = edit ? rulePatch(edit.values) : null;
-  const changedFields = fields.filter((field) => changes?.[field] !== undefined);
-  const canChange = edit && changedFields.every((field) => edit.rows.every((row) => row[field] !== null));
-  const changedCount = edit?.rows.filter((row) => changedFields.some((field) => row[field] !== changes?.[field])).length ?? 0;
-  return <Dialog.Root open={edit !== null} onOpenChange={(open) => { if (!open) update(null); }}>
-    <Dialog.Portal>
-      <Dialog.Backdrop className="pin-backdrop" />
-      <Dialog.Popup className="panel pin-dialog stack">
-        <Dialog.Title>{t("review")}</Dialog.Title>
-        {edit && <>
-          <Dialog.Description>{t("reviewTarget", { count: edit.rows.length.toLocaleString(locale), name: character.name, server: character.server })}</Dialog.Description>
-          <div className="actions">{fields.map((field) => {
-            const disabled = blocked || edit.rows.some((row) => row[field] === null);
-            const value = edit.values[field] ?? "";
-            const set = (text: string) => update({ ...edit, values: { ...edit.values, [field]: text } });
-            return <label key={field}>{t(field)}{" "}{field === "stall" || field === "consignment" ? (
-              <select value={value} disabled={disabled} onChange={(event) => set(event.target.value)}>
-                <option value="">{t("keep")}</option><option value="yes">{t("yes")}</option><option value="no">{t("no")}</option>
-              </select>
-            ) : <input type="text" inputMode="numeric" maxLength={field === "quantity" ? 10 : 19}
-              placeholder={t("keep")} value={value} disabled={disabled} onChange={(event) => set(event.target.value)} />}</label>;
-          })}</div>
-          {changes === null && <p role="alert">{t("amountError")}</p>}
-          {changedCount > 0 && <p>{t(changedCount === 1 ? "changedOne" : "changedMany", { count: changedCount.toLocaleString(locale) })}</p>}
-          <ul>{edit.rows.slice(0, 8).map((row) => <li key={row.id}>{itemLabel(row, locale)} ({row.id})
-            {changedFields.map((field) => ` · ${t("change", { field: t(field), before: displayValue(row[field], locale), after: displayValue(changes?.[field], locale) })}`)}
-          </li>)}</ul>
-          {edit.rows.length > 8 && <p>{t("remaining", { count: (edit.rows.length - 8).toLocaleString(locale) })}</p>}
-          <div className="actions">
-            <Button disabled={blocked || !canChange || !changedCount} onClick={() => { if (changes) confirm(changes); }}>{t("confirm")}</Button>
-            <Dialog.Close render={<Button variant="outline" />}>{t("cancel")}</Dialog.Close>
-          </div>
-        </>}
-      </Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
 }

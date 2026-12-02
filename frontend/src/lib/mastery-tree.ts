@@ -35,3 +35,8 @@ export function applyAutoNames(current: string[], names: string[], enable: boole
   const remaining = current.filter((name) => !target.has(name));
   return remaining.length !== current.length ? remaining : current;
 }
+
+export function missingAutoNames(saved: string[], requested: string[], available: string[]) {
+  const known = new Set([...saved, ...available]);
+  return requested.filter((name) => !known.has(name));
+}

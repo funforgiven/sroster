@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    auth, db::{ApiError, App, Result}, roster::VISIBLE, sharing::permissions,
+    auth, db::{ApiError, App, Result}, saved_item_rules::Catalog,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
@@ -45,7 +45,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid saved trade items."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let revision: Option<String> = tx.query_row(
@@ -65,8 +65,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Trade items revision already describes different rows."));
         }
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
-    }).await
+        Ok(character)
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::SavedItemRules(character, Catalog::TradeItems));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Default, Deserialize)]
@@ -96,19 +98,10 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     }
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (revision, at, raw, fresh, edit): (Option<String>, Option<i64>, Option<String>, bool, bool) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN json_extract(c.latest,'$.trade_items_revision') END,
-                f.at,f.items,unixepoch(c.received_at)>=unixepoch()-90,
-                {edit_scope} AND coalesce(json_extract(c.latest,'$.trade_items_edit'),0)
-              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
-              LEFT JOIN trade_item_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
-                AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.trade_items_revision')
-              WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::ECONOMY])), params![viewer, id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        )?;
-        let Some(raw) = raw else {
-            let status = if revision.is_some() { "waiting" } else { "unavailable" };
-            return Ok(Json(json!({"status":status,"at":null,"revision":revision,"fresh":false,"editable":false,"items":null})));
+        let frame = Catalog::TradeItems.read(db, viewer, id, true)?;
+        let status = frame.status();
+        let Some(raw) = frame.raw else {
+            return Ok(Json(json!({"status":status,"at":null,"revision":frame.revision,"fresh":false,"editable":false,"items":null})));
         };
         let mut items = decode(&raw)?;
         items.retain(|item| term.is_empty() || item.id.to_string().contains(&term)
@@ -120,7 +113,8 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             Sort::Quantity => items.sort_unstable_by_key(|item| (item.quantity, item.id)),
         }
         if filter.descending == Some(true) { items.reverse(); }
-        Ok(Json(json!({"status":"ready","at":at,"revision":revision,"fresh":fresh,"editable":edit && fresh,"items":items})))
+        Ok(Json(json!({"status":status,"at":frame.at,"revision":frame.revision,"fresh":frame.fresh,
+            "editable":frame.editable,"items":items})))
     }).await
 }
 

@@ -1,18 +1,27 @@
-import { useQuery } from "@tanstack/react-query";
 import type { Item } from "./lib/api";
+import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
-import { publicRead, usePublicToken } from "./lib/public";
+import { usePublicToken, usePublicView } from "./lib/public";
 import {
   publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy,
 } from "./lib/public-character-copy";
-import { Inventory } from "./measurements";
+import { Inventory, ItemTable } from "./measurements";
 
+type PublicItem = Pick<Item, "slot" | "name" | "quantity" | "plus" | "durability">;
 type PublicProfile = {
   character: { name: string; server: string; level: number | null; role?: string | null };
   sections: Partial<Record<keyof typeof publicFacts, Record<string, unknown>>> & {
-    inventory?: Item[] | null;
+    inventory?: PublicItem[] | null;
+    worn?: PublicItem[] | null;
   };
 };
+
+const profileKey = "public-profile";
+const wornSlots = [...equipmentTopSlots, ...equipmentLeftSlots, ...equipmentRightSlots];
+function validProfile(frame: PublicProfile) {
+  return typeof frame?.character?.name === "string" && typeof frame.character.server === "string"
+    && frame.sections != null && typeof frame.sections === "object" && !Array.isArray(frame.sections);
+}
 
 export function SharedCharacter() {
   const token = usePublicToken();
@@ -20,15 +29,9 @@ export function SharedCharacter() {
   const t = useCopy(publicLinkCopy);
   const sectionLabel = useCopy(publicSectionCopy);
   const factLabel = useCopy(publicFactCopy);
-  const query = useQuery({
-    queryKey: ["public-profile", token],
-    enabled: !!token,
-    gcTime: 0,
-    retry: false,
-    refetchInterval: 10000,
-    queryFn: ({ signal }) => publicRead<PublicProfile>("/api/public/profile", token, signal),
-  });
-  if (!token || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
+  const slotLabel = useCopy(equipmentSlotCopy);
+  const query = usePublicView(token, profileKey, "/api/public/profile", validProfile, 10000);
+  if (!token || query.data === null || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
   const { character, sections } = query.data;
   const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
@@ -68,6 +71,13 @@ export function SharedCharacter() {
           );
         })}
       </div>}
+      {"worn" in sections && <section className="panel">
+        <h2>{sectionLabel("worn")}</h2>
+        {sections.worn?.length ? <ItemTable items={sections.worn} slotName={(number) => {
+          const slot = wornSlots.find((entry) => entry.slot === number);
+          return slot ? slotLabel(slot.label) : slotLabel("slot", { number: number.toLocaleString(locale) });
+        }} /> : <p>{t(sections.worn ? "wornEmpty" : "emptySection")}</p>}
+      </section>}
       {"inventory" in sections && <Inventory items={sections.inventory} />}
     </div>
   );

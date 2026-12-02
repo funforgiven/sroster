@@ -1,6 +1,7 @@
 import { characterCopy } from "./character-copy.ts";
 import type { Translation } from "./locale";
 import { profileEditorCopy } from "./profile-editor-copy.ts";
+import { statisticsCopy } from "./statistics-copy.ts";
 
 export const masteryCopy = {
   masteries: characterCopy.masteries,
@@ -12,7 +13,7 @@ export const masteryCopy = {
   weapon: characterCopy.weapon,
   shield: characterCopy.shield,
   lowestDurability: characterCopy.lowestDurability,
-  activeBuffs: characterCopy.activeBuffs,
+  sp: statisticsCopy.sp,
   add: profileEditorCopy.add,
   moveUp: profileEditorCopy.moveUp,
   moveDown: profileEditorCopy.moveDown,
@@ -34,6 +35,7 @@ export const masteryCopy = {
   autoMasteries: ["Auto masteries", "Otomatik ustalıklar", "Automatische Meisterschaften", "Maestrías automáticas", "Maestrias automáticas"],
   autoSkills: ["Auto skills", "Otomatik beceriler", "Automatische Fertigkeiten", "Habilidades automáticas", "Habilidades automáticas"],
   duplicates: ["Remove duplicate entries before saving.", "Kaydetmeden önce yinelenen kayıtları kaldır.", "Entferne doppelte Einträge vor dem Speichern.", "Quita las entradas duplicadas antes de guardar.", "Remova as entradas duplicadas antes de salvar."],
+  choicesChanged: ["Remove {names} before saving. These entries are no longer available in phBot.", "phBot’ta artık kullanılamayan {names} kayıtlarını kaydetmeden önce kaldır.", "Entferne {names} vor dem Speichern. Diese Einträge sind in phBot nicht mehr verfügbar.", "Quita {names} antes de guardar. Estas entradas ya no están disponibles en phBot.", "Remova {names} antes de salvar. Essas entradas não estão mais disponíveis no phBot."],
   limits: ["Choose up to {masteries} masteries and {skills} skill names.", "En fazla {masteries} ustalık ve {skills} beceri adı seç.", "Wähle bis zu {masteries} Meisterschaften und {skills} Fertigkeitsnamen.", "Elige hasta {masteries} maestrías y {skills} nombres de habilidad.", "Escolha até {masteries} maestrias e {skills} nomes de habilidade."],
   review: ["Review auto leveling", "Otomatik seviye atlamayı incele", "Automatischen Stufenaufstieg prüfen", "Revisar la subida automática de nivel", "Revisar a evolução automática"],
   reload: ["Save these settings and reload {profile} in phBot.", "Bu ayarları kaydet ve phBot’ta {profile} profilini yeniden yükle.", "Diese Einstellungen speichern und {profile} in phBot neu laden.", "Guardar estos ajustes y volver a cargar {profile} en phBot.", "Salvar estas configurações e recarregar {profile} no phBot."],

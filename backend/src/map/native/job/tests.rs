@@ -1,5 +1,5 @@
 use super::*;
-use crate::{auth, router, tests::fixture};
+use crate::{auth, live::Change, router, tests::fixture};
 use axum::{Router, body::{Body, to_bytes}, http::{Request, StatusCode}};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -98,7 +98,9 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     }
     let target = json!({"server":"Legion","name":"Blade"});
     assert!(publisher(&api, &credential, "/v1/routes/next", target).await.1["route"].is_null());
+    let mut changes = app.view_changes.subscribe();
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert!(matches!(changes.try_recv(), Ok(Change::RouteCalculation { actor: 2, character: 1 })));
     assert_eq!(claimed.start.xy(), [6461.0,1095.0]);
     assert_eq!(claimed.start.z, Some(0.0));
     assert_eq!(claimed.destination.z, None);
@@ -111,6 +113,7 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     let script = "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0";
     let output = planner.outcome(&claimed, Some(scripted(script)));
     complete(&app, claimed, output).await.unwrap();
+    assert!(matches!(changes.try_recv(), Ok(Change::RouteCalculation { actor: 2, character: 1 })));
     let status = format!("/api/characters/1/routes/calculations/{id}");
     let result = request(&api, Some(&viewer), &status, None, false).await.1;
     assert_eq!(result["status"], "ready");
@@ -142,6 +145,45 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
         [second.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
     )?)).await.unwrap();
     assert_eq!(state, ("cancelled".into(), None));
+}
+
+#[tokio::test]
+async fn a_local_route_worker_cannot_return_a_result_from_a_retired_login() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let first = "a".repeat(32);
+    let next = "b".repeat(32);
+    let report = |at: i64, session: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade",
+        "level":114,"game_account_id":17,"game_session":session,"region":25000,"x":6461.0,"y":1095.0,"z":0.0});
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at, &first)).await.0, 204);
+    let id = Uuid::new_v4();
+    let queued = request(&api, Some(&viewer), "/api/characters/1/routes/calculate",
+        Some(calculation(id, 25001, 6600.0)), true).await;
+    assert_eq!(queued.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.session.as_deref(), Some(first.as_str()));
+    let output = planner.outcome(&claimed, Some(scripted(
+        "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0")));
+    assert_eq!(output.state, "ready");
+
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at + 1, &next)).await.0, 204);
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["status"], "cancelled");
+    complete(&app, claimed, output).await.unwrap();
+    let result = request(&api, Some(&viewer), &path, None, false).await.1;
+    assert_eq!(result["status"], "cancelled");
+    assert!(result["script"].is_null());
+    assert!(result["preview"].is_null());
 }
 
 #[tokio::test]
@@ -240,6 +282,75 @@ async fn any_itinerary_validates_transport_and_level_from_the_current_report() {
 }
 
 #[tokio::test]
+async fn any_itinerary_rechecks_live_level_and_transport_without_a_full_report() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let session = "a".repeat(32);
+    let report = |at, login: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade",
+        "level":19,"game_account_id":17,"game_session":login,"region":25000,"x":6461.0,"y":1095.0,"z":0.0,
+        "job_goods":{"transport_units":8},"activity":{"pets":[{"kind":"transport"}]}});
+    let telemetry = |sequence, level, pets: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,
+        "values":{"level":level},"pets":{"rows":pets}});
+    let live = "/v1/telemetry/live";
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at, &session)).await.0, 204);
+
+    let id = Uuid::new_v4();
+    let mut payload = calculation(id, 25001, 6600.0);
+    payload["mode"] = json!("allow_teleports");
+    payload["itinerary"] = json!({});
+    assert_eq!(request(&api, Some(&viewer), "/api/characters/1/routes/calculate", Some(payload), true).await.0, 202);
+    assert_eq!(publisher(&api, &credential, live, telemetry(1, 20, json!([]))).await.0, 204);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.travel.level, Some(20));
+    assert_eq!(claimed.travel.transport, Some(false));
+    let output = planner.outcome(&claimed, Some(scripted("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0")));
+    assert_eq!(output.state, "ready");
+
+    let read_state = async || {
+        let measurements = app.live_measurements.clone();
+        app.db(move |db| {
+            let scope = scope(db, 2, 1)?.unwrap();
+            travel_state(db, &measurements, &scope, 1)
+        }).await.unwrap()
+    };
+    assert_eq!(publisher(&api, &credential, live, telemetry(2, 20, json!([{"kind":"unknown"}]))).await.0, 204);
+    assert_eq!(read_state().await.transport, None);
+    assert_eq!(publisher(&api, &credential, live, telemetry(3, 20, Value::Null)).await.0, 204);
+    assert_eq!(read_state().await.transport, None);
+    assert_eq!(publisher(&api, &credential, live, telemetry(4, 41, json!([{"kind":"horse"}]))).await.0, 204);
+    let limited = read_state().await;
+    assert_eq!(limited.level, Some(41));
+    assert_eq!(limited.transport, Some(false));
+    assert_eq!(publisher(&api, &credential, live, telemetry(5, 20, json!([{"kind":"transport"}]))).await.0, 204);
+    assert_eq!(publisher(&api, &credential, live, telemetry(4, 41, json!([]))).await.0, 204);
+    let transported = read_state().await;
+    assert_eq!(transported.level, Some(20));
+    assert_eq!(transported.transport, Some(true));
+    complete(&app, claimed, output).await.unwrap();
+    let status = request(&api, Some(&viewer), &format!("/api/characters/1/routes/calculations/{id}"), None, false).await.1;
+    assert_eq!(status["status"], "cancelled");
+    assert!(status["script"].is_null());
+    assert!(status["preview"].is_null());
+
+    assert_eq!(publisher(&api, &credential, live, telemetry(6, 20, json!([]))).await.0, 204);
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at + 2, &session)).await.0, 204);
+    let full = read_state().await;
+    assert_eq!(full.level, Some(19));
+    assert_eq!(full.transport, Some(true));
+}
+
+#[tokio::test]
 async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_floor() {
     let (root, mut app, viewer) = fixture().await;
     let caves = root.path().join("caves.json");
@@ -330,6 +441,93 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     }).await.unwrap();
     assert_eq!(request(&api, Some(&viewer), caps, None, false).await.0, 404);
     assert_eq!(request(&api, Some(&viewer), &path, None, false).await.0, 404);
+}
+
+#[tokio::test]
+async fn live_cave_position_selects_local_routes_and_rejects_a_retired_floor() {
+    let (root, mut app, viewer) = fixture().await;
+    let caves = root.path().join("caves.json");
+    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769]}).to_string()).unwrap();
+    let planner = Arc::new(Planner::from_settings(Settings {
+        python: caves.clone(), planner: caves.clone(), datasets: vec![DatasetSettings {
+            server: "Legion".into(), client_assets: root.path().into(), ferries: None, teleports: None,
+            caves: Some(caves), cave_teleports: None,
+        }],
+    }).unwrap());
+    app.job_routes = Some(planner.clone());
+    let terrain = json!({"version":1,"tiles":[
+        {"server":"Legion","id":"lower","region":32769,"bounds":{"left":-24400,"bottom":0,"right":-24350,"top":50},
+         "altitude":{"min":0,"max":9}},
+        {"server":"Legion","id":"upper","region":32769,"bounds":{"left":-24400,"bottom":0,"right":-24350,"top":50},
+         "altitude":{"min":7,"max":20}}
+    ]});
+    std::fs::write(root.path().join("manifest.json"), terrain.to_string()).unwrap();
+    app.terrain = Some(Arc::new(Terrain::load(root.path()).unwrap()));
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let session = "a".repeat(32);
+    let caps = "/api/characters/1/routes/capabilities";
+    let calculate = "/api/characters/1/routes/calculate";
+    let report = |at, position: Value| {
+        let mut body = json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
+            "game_account_id":17,"game_session":session});
+        body.as_object_mut().unwrap().extend(position.as_object().unwrap().clone());
+        body
+    };
+    let observe = async |sequence, x, z| {
+        publisher(&api, &credential, "/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,
+            "game_session":session,"sequence":sequence,"teleport":1,"observed_at":at+1,
+            "position":{"region":32769,"x":x,"y":2,"z":z}})).await.0
+    };
+    let route = |id, itinerary| json!({"request_id":id,"mode":"walking","itinerary":itinerary,
+        "destination":{"region":32769,"x":-24368,"y":2,"z":null}});
+    let destination = |id| format!("/api/characters/1/routes/calculations/{id}");
+
+    let outdoors = json!({"region":25000,"x":6461,"y":1095,"z":0});
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at, outdoors.clone())).await.0, 204);
+    assert_eq!(request(&api, Some(&viewer), caps, None, false).await.1["cave_walking"], false);
+    let first = Uuid::new_v4();
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route(first, json!({}))), true).await.0, 409);
+    assert_eq!(observe(1, -24378, 2).await, 204);
+    assert_eq!(request(&api, Some(&viewer), caps, None, false).await.1["cave_walking"], true);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route(first, json!({}))), true).await.0, 202);
+    assert_eq!(observe(2, -24376, 3).await, 204);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.start.regional_position(), (32769, [-24376.0, 2.0], Some(3.0)));
+    assert_eq!(claimed.cave.as_ref().unwrap().floor, Some([-3.0, 9.0]));
+    let output = planner.outcome(&claimed, Some(scripted("walk,32769,-24376,2,3\nwalk,32769,-24368,2,3")));
+    assert_eq!(output.state, "ready");
+    assert_eq!(observe(3, -24374, 4).await, 204);
+    complete(&app, claimed, output).await.unwrap();
+    assert_eq!(request(&api, Some(&viewer), &destination(first), None, false).await.1["status"], "ready");
+
+    app.db(move |db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6 WHERE id=?1", [first.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let second = Uuid::new_v4();
+    let edited = json!({"start":{"region":32769,"x":-24382,"y":2,"z":2}});
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route(second, edited)), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.start.regional_position(), (32769, [-24382.0, 2.0], Some(2.0)));
+    let output = planner.outcome(&claimed, Some(scripted("walk,32769,-24382,2,2\nwalk,32769,-24368,2,2")));
+    assert_eq!(output.state, "ready");
+    assert_eq!(observe(4, -24374, 12).await, 204);
+    complete(&app, claimed, output).await.unwrap();
+    let cancelled = request(&api, Some(&viewer), &destination(second), None, false).await.1;
+    assert_eq!(cancelled["status"], "cancelled");
+    assert!(cancelled["script"].is_null());
+    assert!(cancelled["preview"].is_null());
+
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at + 2, outdoors)).await.0, 204);
+    assert_eq!(request(&api, Some(&viewer), caps, None, false).await.1["cave_walking"], false);
 }
 
 #[tokio::test]
@@ -458,11 +656,12 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769]}).to_string()).unwrap();
     let regionals = root.path().join("regional.json");
     let indoor = |x: f64| json!({"region":32769,"x":x,"y":2,"z":0});
+    let upper = |x: f64| json!({"region":32769,"x":x,"y":2,"z":20});
     let outdoor = |x: f64| json!({"region":25000,"x":x,"y":1095,"z":0});
     let approach = indoor(-24380.);
     let trigger = indoor(-24379.8);
-    let arrival = indoor(-24350.);
-    let boarding = indoor(-24348.);
+    let arrival = upper(-24350.);
+    let boarding = upper(-24348.);
     let crossing = json!({"approach":approach,"trigger":trigger,"rim":[
         {"region":32769,"x":-24379.9,"y":1,"z":0},{"region":32769,"x":-24379.9,"y":3,"z":0}
     ]});
@@ -537,9 +736,18 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(preview["estimated_gold"], 400);
     assert_eq!(preview["training"]["radius"], 75.);
     assert_eq!(preview["teleport_steps"][0]["walk_on_trigger"]["region"], 32769);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"]["z"], 20.);
     assert_eq!(preview["teleport_steps"][0]["fare"]["source_name"], "Cell entrance");
     assert_eq!(preview["teleport_steps"][0]["fare"]["gold"], 100);
     assert!(preview["teleport_steps"][1].get("walk_on_trigger").is_none());
+    assert!(preview["teleport_steps"][1].get("walk_on_arrival").is_none());
+    app.db(move |db| {
+        db.execute("UPDATE native_route_requests SET walk_on_preview=json_remove(walk_on_preview,
+            '$.teleport_steps[0].walk_on_arrival') WHERE id=?1", [id.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["preview"]["teleport_steps"], preview["teleport_steps"]);
 
     app.db(|db| {
         db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
@@ -553,8 +761,8 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(request(&api, Some(&viewer), calculate, Some(replay_request), true).await.0, 202);
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     let script = concat!("walk,32769,-24390,2,0\nwalk,32769,-24385,2,0\nwalk,32769,-24380,2,0\n",
-        "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,0\n",
-        "walk,32769,-24348,2,0\nwait,5000\nteleport,GATE_JINSI_06x01-bldg2,GATE_OUT\nwait,5000\n",
+        "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,20\n",
+        "walk,32769,-24348,2,20\nwait,5000\nteleport,GATE_JINSI_06x01-bldg2,GATE_OUT\nwait,5000\n",
         "walk,6470,1095,0\nwalk,6475,1095,0");
     let metadata = json!({"approach_line":3,"entry_line":4,"arrival_line":7,
         "source":"GATE_EVENT","destination":"GATE_JINSI_06x01-bldg2"});
@@ -587,6 +795,8 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(preview["legs"][1][0]["x"], -24350.);
     let trigger_x = preview["teleport_steps"][0]["walk_on_trigger"]["x"].as_f64().unwrap();
     assert!((trigger_x + 24379.9).abs() < 0.001);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"]["line"], 7);
     assert_eq!(preview["wait_ms"], 17500);
     assert_eq!(preview["estimated_gold"], 400);
 
@@ -601,6 +811,7 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     let loaded = request(&api, Some(&viewer), &format!("{library}/{saved_id}"), None, false).await.1;
     assert_eq!(loaded["script"], script);
     assert_eq!(loaded["preview"]["legs"], preview["legs"]);
+    assert_eq!(loaded["preview"]["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
     assert_eq!(loaded["preview"]["estimated_gold"], 400);
     assert_eq!(loaded["preview"]["fare_estimate"]["source"], json!({"library":saved_id}));
     assert_eq!(loaded["training_compatible"], true);

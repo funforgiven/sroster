@@ -40,6 +40,11 @@ export const consoleLogCategories = {
 
 export const nativeLogCopy = {
   walk: ["Walking to X {x}, Y {y}", "X {x}, Y {y} konumuna yürüyor", "Läuft zu X {x}, Y {y}", "Caminando hacia X {x}, Y {y}", "Caminhando até X {x}, Y {y}"],
+  movementObstacle: [
+    "Stuck. Trying to move clear of an obstacle.", "Takıldı. Engelden kurtulmaya çalışıyor.",
+    "Festgesteckt. Versucht, sich vom Hindernis zu lösen.", "Atascado. Intenta apartarse de un obstáculo.",
+    "Preso. Tentando se afastar de um obstáculo.",
+  ],
   goldPickup: ["Picked up {amount} gold", "{amount} altın toplandı", "{amount} Gold aufgesammelt", "Se recogieron {amount} de oro", "{amount} de ouro coletados"],
   goldDeposit: ["Stored {amount} gold", "{amount} altın depoya yatırıldı", "{amount} Gold eingelagert", "Se depositaron {amount} de oro", "{amount} de ouro depositados"],
   experience: ["Gained {xp} EXP and {sp} SP", "{xp} EXP ve {sp} SP kazanıldı", "{xp} EXP und {sp} SP erhalten", "Se ganaron {xp} EXP y {sp} SP", "{xp} EXP e {sp} SP obtidos"],

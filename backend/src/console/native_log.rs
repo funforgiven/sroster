@@ -1,5 +1,6 @@
 use crate::{
     db::{ApiError, App, Result},
+    live::Change,
     social::valid_session,
     telemetry::{ReportTarget, installation_hash},
 };
@@ -19,6 +20,7 @@ const MAX_ROWS: i64 = 1000;
 const MAX_AMOUNT: i64 = 9_007_199_254_740_991;
 const RETRY_WINDOW: i64 = 600;
 pub(crate) const CAPABILITY_HEADER: &str = "x-sroster-native-console";
+pub(crate) const NAVIGATION_HEADER: &str = "x-sroster-console-navigation";
 
 pub(super) fn category_filter(input: Option<&str>, log_only: bool) -> Result<String> {
     let Some(input) = input else {
@@ -43,6 +45,7 @@ enum Line {
     GoldPickup { amount: i64 },
     GoldDeposit { amount: i64 },
     Walk { x: i32, y: i32 },
+    MovementObstacle {},
     ExperienceGain { amount: i64, sp: i64 },
     CharacterLevelUp {},
     MasteryLevelUp { amount: u8, label: Option<String> },
@@ -105,6 +108,7 @@ impl Line {
                 Fields { amount: Some(amount), ..Fields::new("gold", "gold_deposit") },
             Self::Walk { x, y } if x.unsigned_abs() <= 1_000_000 && y.unsigned_abs() <= 1_000_000 =>
                 Fields { x: Some(x), y: Some(y), ..Fields::new("walking", "walk") },
+            Self::MovementObstacle {} => Fields::new("walking", "movement_obstacle"),
             Self::ExperienceGain { amount, sp } if (0..=MAX_AMOUNT).contains(&amount) && (0..=MAX_AMOUNT).contains(&sp) =>
                 Fields { amount: Some(amount), sp: Some(sp), ..Fields::new("experience", "experience_gain") },
             Self::CharacterLevelUp {} => Fields::new("experience", "character_level_up"),
@@ -193,10 +197,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
             store(&tx, character, owner, installation, account, observed, lines)?;
         }
         tx.commit()?;
-        Ok(accepted != 0)
+        Ok((accepted != 0).then_some(character))
     }).await?;
-    if accepted {
-        app.console_changes.send_modify(|version| *version = version.wrapping_add(1));
+    if let Some(character) = accepted {
+        let _ = app.view_changes.send(Change::ConsoleLog(character));
     }
     Ok(StatusCode::NO_CONTENT)
 }

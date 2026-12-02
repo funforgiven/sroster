@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { activityCopy } from "./lib/activity-copy";
+import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import { questCopy } from "./lib/quest-copy";
 import { api, type Character } from "./lib/api";
@@ -10,18 +11,22 @@ import { display, useCharacterContainers } from "./measurements";
 import { ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
 import {
-  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, targetLabel, useQuestCatalog, useQuestRuleSave,
-  type Changes, type QuestEditorProps, type QuestSelection, type ScriptEdit,
+  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, questNpcLabel, targetLabel,
+  useQuestCatalog, useQuestRuleSave, type ActiveQuestNpc, type ActiveQuestObjective, type Changes, type QuestEditorProps, type QuestSelection,
+  type ScriptEdit,
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
+import { useLiveView } from "./lib/live-views";
+import { useCharacterTab } from "./lib/use-character-tab";
 
 type Quest = {
   id: number;
   name: string;
   code: string | null;
-  npcs: { model: number; name: string | null }[];
+  npcs: ActiveQuestNpc[];
   objectives_completed: boolean | null;
   completed: boolean | null;
+  objectives?: ActiveQuestObjective[];
 };
 type PetKind = "attack" | "wolf" | "transport" | "horse" | "pick" | "fellow" | "unknown";
 type Pet = {
@@ -51,12 +56,18 @@ export type Mastery = {
   edit_revision: string | null;
 };
 
-export function useActivity(id: string) {
+const activityTopics = { pets: "pets", quests: "active_quests", mastery: "masteries", town_shops: "town_shops" } as const;
+
+export function useActivity(id: string, focus?: keyof typeof activityTopics) {
+  const key = focus ? ["character-activity", id, focus] : ["character-activity", id];
+  const live = useLiveView({ topic: activityTopics[focus ?? "pets"], character: Number(id) }, key, !!focus);
+  const query = focus ? `?${focus}_only=true` : "";
   return useQuery({
-    queryKey: ["character-activity", id],
+    queryKey: key,
     meta: { characterAccess: true },
-    queryFn: () => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity`),
-    refetchInterval: 10000,
+    queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${query}`, { signal }),
+    refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
 }
 
@@ -80,11 +91,11 @@ function questState(quest: Quest) {
   return questStates[3];
 }
 
-const questViews = ["active", "all", "options"] as const;
+const questViews = Object.values(characterTabs.quest);
 
 export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const t = useCopy(questCopy);
-  const [view, setView] = useState<(typeof questViews)[number]>("active");
+  const [view, setView] = useCharacterTab(id, "quest");
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
       {questViews.map((name) => <Button key={name} type="button"
@@ -101,28 +112,36 @@ export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorPr
 type ActiveQuestEdit = { scope: string; id: number; code: string } & (
   { kind: "script"; chosen: string } | { kind: "review"; changes: Changes; script?: ScriptEdit }
 );
+type QuestIdentity = Pick<Quest, "id" | "code">;
 
 function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const t = useCopy(questCopy);
-  const result = useActivity(id);
-  const catalog = useQuestCatalog(id, { active: "true", limit: "128" }, character);
+  const result = useActivity(id, "quests");
+  const quests = result.error ? null : result.data?.observations?.quests ?? null;
+  const catalogScope = JSON.stringify(quests?.map(({ id, code }) => [id, code]) ?? []);
+  const catalog = useQuestCatalog(id, { active: "true", limit: "128" }, character, !!quests?.length, catalogScope);
   const { saved, editProfile, scope, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [order, setOrder] = useState("name");
-  const [menu, setMenu] = useState<{ id: number; anchor?: Element } | null>(null);
-  const [viewing, setViewing] = useState<{ id: number; code: string | null } | null>(null);
+  const [menu, setMenu] = useState<(QuestIdentity & { anchor?: Element }) | null>(null);
+  const [viewing, setViewing] = useState<QuestIdentity | null>(null);
   const [editing, setEditing] = useState<ActiveQuestEdit | null>(null);
-  const quests = result.error ? null : result.data?.observations?.quests;
+  useEffect(() => {
+    function stillActive(quest: QuestIdentity | null) {
+      return quest && quests?.some(({ id, code }) => id === quest.id && code === quest.code);
+    }
+    setMenu((current) => stillActive(current) ? current : null);
+    setViewing((current) => stillActive(current) ? current : null);
+    setEditing((current) => stillActive(current) ? current : null);
+  }, [quests]);
   const targets = new Map((catalog.error ? [] : catalog.data?.rows ?? []).map((quest) => [quest.id, quest]));
   function details(quest: Quest) {
     const row = targets.get(quest.id);
     return row?.code === quest.code ? row : undefined;
   }
   function npcLabel(quest: Quest) {
-    return quest.npcs.some((npc) => npc.name) || !details(quest)?.npcs.length
-      ? quest.npcs.map((npc) => npc.name ?? t("model", { id: String(npc.model) })).join(", ")
-      : targetLabel(details(quest)?.npcs ?? []);
+    return questNpcLabel(quest.npcs, details(quest)?.npcs, (model) => t("model", { id: String(model) }));
   }
   function monsterLabel(quest: Quest) {
     return targetLabel(details(quest)?.monsters ?? []);
@@ -180,20 +199,20 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             <th scope="col">{t("questId")}</th><th scope="col">{t("actions")}</th></tr></thead>
           <tbody>{visible.map((quest) => {
             const current = details(quest);
-            const rowMenu = menu?.id === quest.id ? menu : null;
+            const rowMenu = menu?.id === quest.id && menu.code === quest.code ? menu : null;
             const eligible = scope !== null && activityFresh && current?.automation != null ? current : undefined;
             const acceptsScript = scriptChoices != null && eligible?.automation?.has_script != null;
             const state = questState(quest);
             return <tr key={quest.id} onContextMenu={(event) => {
               event.preventDefault();
-              setMenu({ id: quest.id, anchor: event.target instanceof Element ? event.target : event.currentTarget });
+              setMenu({ id: quest.id, code: quest.code, anchor: event.target instanceof Element ? event.target : event.currentTarget });
             }}>
               <td><span className="badge" data-tone={state === "complete" ? "ok" : state === "objectivesComplete" ? "primary" : undefined}>{t(state)}</span></td>
               <th scope="row">{quest.name}</th>
               <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
               <td><QuestRowMenu active quest={quest} open={rowMenu !== null} anchor={rowMenu?.anchor} onOpenChange={(open) => {
-                if (open) setMenu({ id: quest.id });
-                else setMenu((previous) => previous?.id === quest.id ? null : previous);
+                if (open) setMenu({ id: quest.id, code: quest.code });
+                else setMenu((previous) => previous?.id === quest.id && previous.code === quest.code ? null : previous);
               }} onView={() => setViewing({ id: quest.id, code: quest.code })} editable={canWrite} pending={saved.blocked}
                 targets={eligible ? [eligible] : []} canPickScript={acceptsScript && Boolean(scriptChoices?.length)}
                 canClearScript={acceptsScript && eligible?.automation?.has_script === true}
@@ -210,9 +229,11 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     {review && target && editProfile !== null && <QuestChangeReview character={character} profile={editProfile}
       rows={[target]} changes={review.changes}
       scriptLabel={review.script?.kind === "clear" ? t("none") : scriptChoice?.label ?? (scriptSelection ? t("unavailable") : undefined)}
-      blocked={saved.blocked || Boolean(scriptSelection && !scriptChoice)} confirm={confirm} close={() => setEditing(null)} />}
+      blocked={saved.blocked || Boolean(review.script && !scriptChoices) || Boolean(scriptSelection && !scriptChoice)}
+      confirm={confirm} close={() => setEditing(null)} />}
     {canWrite && <ProfileSaveFeedback save={saved} label={t("save")} />}
-    <QuestDetails id={id} character={character} quest={openedQuest} active close={() => setViewing(null)} />
+    <QuestDetails id={id} character={character} quest={openedQuest} npcModels={openedQuest?.npcs} objectives={openedQuest?.objectives}
+      active activityScope={catalogScope} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}
       choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}
       review={() => { if (picker) reviewQuest(target, {}, { kind: "local", id: picker.chosen }); }}
@@ -239,10 +260,10 @@ export function CharacterPets(props: CharacterPetsProps) {
   const { id, compact } = props;
   const t = useCopy(activityCopy);
   const locale = useLocale();
-  const result = useActivity(id);
-  const [selected, setSelected] = useState(0);
-  const group = petGroups[selected];
-  const inventory = useCharacterContainers(id, compact || group.inventory !== null);
+  const result = useActivity(id, "pets");
+  const [selected, setSelected] = useCharacterTab(id, "pet");
+  const group = petGroups.find((category) => category.label === selected) ?? petGroups[0];
+  const inventory = useCharacterContainers(id, compact || group.inventory !== null, { includeCounts: !compact && group.inventory !== null });
   const pets = result.error ? null : result.data?.observations?.pets;
   const visible = matchingPets(pets, group.kinds);
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
@@ -285,9 +306,9 @@ export function CharacterPets(props: CharacterPetsProps) {
 
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("petType")}>
-      {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
-        ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
-          aria-pressed={selected === index} onClick={() => setSelected(index)}>{t(category.label)}</Button> : null)}
+      {petGroups.map((category) => (category.label !== "unknown" || selected === "unknown" || matchingPets(pets, category.kinds)?.length)
+        ? <Button key={category.label} type="button" variant={selected === category.label ? "default" : "outline"}
+          aria-pressed={selected === category.label} onClick={() => setSelected(category.label)}>{t(category.label)}</Button> : null)}
     </div>
     {settingsSection ? (
       <div className="workspace-main-side">
@@ -311,7 +332,8 @@ export function CharacterPets(props: CharacterPetsProps) {
                   characterId={Number(id)}
                 />
               </div>
-              <ItemCountSummary items={sample.contents.items} characterId={Number(id)} source={group.inventory} />
+              <ItemCountSummary items={sample.contents.items} groups={inventory.data?.counts?.[group.inventory]?.groups}
+                characterId={Number(id)} source={group.inventory} />
             </div>
         )}
       </div>

@@ -1109,7 +1109,7 @@ body:has(.stream-page) {
   max-height: calc(100dvh - 2rem);
   overflow: auto;
 }
-.quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); }
+.quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
 .layout-sharing-dialog { width: min(34rem, calc(100vw - 2rem)); }
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
@@ -1606,6 +1606,11 @@ body:has(.stream-page) {
 .map-route-trigger {
   fill: var(--gold);
   stroke: var(--map-background);
+  stroke-width: 2;
+}
+.map-route-arrival {
+  fill: none;
+  stroke: var(--gold);
   stroke-width: 2;
 }
 .map-waypoints line {
@@ -2221,7 +2226,7 @@ body:has(.stream-page) {
   --control-line: var(--sro-tip-border);
   --mint: var(--sro-tip-blue);
 }
-.item-card[data-rare] {
+.item-card:has(.item-card-heading[data-tone="rare"]) {
   border-color: color-mix(in srgb, var(--sro-tip-rare) 55%, var(--sro-tip-border));
 }
 .item-tip-header {
@@ -2842,11 +2847,18 @@ body:has(.stream-page) {
   text-decoration: underline;
 }
 .sro-count-qty {
+  display: grid;
+  min-width: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
   color: var(--gold);
   font-size: .88rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+.sro-count-qty small {
+  color: var(--soft);
+  font-weight: 400;
 }
 @media (max-width: 1200px) {
   .sro-inventory-workspace {

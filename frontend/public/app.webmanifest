@@ -2,7 +2,15 @@
   "id": "/",
   "name": "Sroster",
   "short_name": "Sroster",
+  "lang": "en",
   "description": "Live Silkroad Online roster and phBot dashboard",
+  "description_localized": {
+    "en": "Live Silkroad Online roster and phBot dashboard",
+    "tr": "Silkroad Online canlı karakter listesi ve phBot paneli",
+    "de": "Live-Charakterliste für Silkroad Online und phBot-Dashboard",
+    "es": "Lista en directo de Silkroad Online y panel de phBot",
+    "pt-BR": "Lista de personagens ao vivo de Silkroad Online e painel do phBot"
+  },
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

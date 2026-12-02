@@ -1,9 +1,13 @@
+pub(crate) mod levels;
 pub mod marks;
 pub mod ping;
+pub(crate) mod recent;
 pub mod statistics;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
+    live::Change,
     roster::VISIBLE,
     telemetry::{Previous, installation_hash, label},
 };
@@ -19,7 +23,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -27,6 +31,33 @@ fn message_arrival(kind: &str) -> bool {
 
 pub(crate) fn item_acquisition(kind: &str) -> bool {
     matches!(kind, "item_trade" | "item_pickup" | "item_purchase")
+}
+
+struct Journal<'a> {
+    db: &'a Connection,
+    target: i64,
+    account: Option<i64>,
+    at: i64,
+}
+
+struct RecordedEvent {
+    id: i64,
+    alert: bool,
+}
+
+impl Journal<'_> {
+    fn add(
+        &self, key: &str, kind: &str, amount: Option<i64>, prior: Option<i64>, wallet_since: Option<i64>,
+    ) -> Result<Option<RecordedEvent>> {
+        let id = self.db.query_row(
+            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous,wallet_since)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING RETURNING id",
+            params![self.target, self.account, key, self.at, kind, amount, prior, wallet_since],
+            |row| row.get(0),
+        ).optional()?;
+        let Some(id) = id else { return Ok(None); };
+        Ok(Some(RecordedEvent { id, alert: crate::alerts::event(self.db, id, kind)? }))
+    }
 }
 
 pub fn record_report(
@@ -38,84 +69,22 @@ pub fn record_report(
     old: Option<&Previous>,
     values: &Value,
 ) -> Result<()> {
-    let add = |kind: &str, amount: Option<i64>, prior: Option<i64>| -> Result<()> {
-        let inserted = db.execute(
-            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
-           VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
-            params![
-                target,
-                account,
-                format!("report:{at}:{kind}"),
-                at,
-                kind,
-                amount,
-                prior
-            ],
-        )?;
-        if inserted == 1 {
-            crate::alerts::event(db, db.last_insert_rowid(), kind)?;
-        }
-        Ok(())
+    let journal = Journal { db, target, account, at };
+    let add = |kind: &str, amount, prior, since| {
+        journal.add(&format!("report:{at}:{kind}"), kind, amount, prior, since)
     };
     let previous = old.filter(|old| old.account == account);
     if previous.is_none() {
-        add("first_report", None, None)?;
+        add("first_report", None, None, None)?;
     } else if previous.is_some_and(|old| received - old.received > 90) {
-        add("reconnected", None, None)?;
+        add("reconnected", None, None, None)?;
     }
-    // A duration requires two consecutive, observed entries into adjacent levels.
-    // Reconnects, level loss and job changes interrupt only the affected timeline.
-    let job_changed =
-        previous.is_some_and(|p| p.job_type.as_deref() != values["job_type"].as_str());
-    let lost_job =
-        previous.is_some_and(|p| p.job_level.is_some()) && values["job_level"].as_i64().is_none();
-    if job_changed || lost_job {
-        add("job_reset", None, None)?;
-    }
-    for (up, down, from, to) in [
-        (
-            "level_up",
-            "level_down",
-            previous.and_then(|v| v.level),
-            values["level"].as_i64(),
-        ),
-        (
-            "job_level_up",
-            "job_level_down",
-            previous.filter(|_| !job_changed).and_then(|v| v.job_level),
-            values["job_level"].as_i64(),
-        ),
-    ] {
-        let (Some(from), Some(to)) = (from, to) else {
-            continue;
-        };
-        if from == to {
-            continue;
-        }
-        if to < from {
-            add(down, Some(to), Some(from))?;
-            continue;
-        }
-        let started:Option<i64> = db.query_row(
-            "SELECT at FROM (
-                SELECT kind,at,amount,previous FROM character_events WHERE character=?1 AND account IS ?2
-                AND (kind IN (?3,?4,'first_report','reconnected') OR (?3='job_level_up' AND kind='job_reset'))
-                ORDER BY at DESC,id DESC LIMIT 1
-            ) last WHERE kind=?3 AND amount=?5 AND previous=amount-1 AND NOT EXISTS (
-                SELECT 1 FROM character_events b WHERE b.character=?1 AND b.account IS ?2 AND b.at=last.at
-                AND (b.kind IN ('reconnected','first_report') OR (?3='job_level_up' AND b.kind='job_reset')))",
-            params![target,account,up,down,from],|r|r.get(0)
-        ).optional()?;
-        add(up, Some(to), Some(from))?;
-        if let Some(start) = started.filter(|t| *t < at && to == from + 1) {
-            db.execute("INSERT OR IGNORE INTO character_level_times(event,elapsed) SELECT id,?3 FROM character_events
-                WHERE character=?1 AND event_key=?2", params![target,format!("report:{at}:{up}"),at-start])?;
-        }
-    }
+    levels::report(&journal, old, values)?;
     let gold = values["gold"].as_i64();
     let prior = previous.and_then(|old| old.gold);
     if gold.is_some() && gold != prior {
-        add("gold", gold, prior)?;
+        let wallet_since = previous.filter(|old| old.gold.is_some()).map(|old| old.at);
+        add("gold", gold, prior, wallet_since)?;
     }
     Ok(())
 }
@@ -142,12 +111,19 @@ struct Event {
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
     position_zone: Option<String>,
+    position_z: Option<f64>,
     message_session: Option<String>,
     sale_session: Option<String>,
     stall_sale: Option<StallSale>,
+    balance_from_at: Option<i64>,
     party_loot_session: Option<String>,
     party_loot: Option<PartyLoot>,
     acquisition_session: Option<String>,
+    level_session: Option<String>,
+    alchemy_session: Option<String>,
+    disconnect_session: Option<String>,
+    reconnect_session: Option<String>,
+    pet_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +171,14 @@ pub(crate) struct StallSaleListing {
     pub(crate) total_gold: i64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StallSeller<'a> {
+    pub(crate) character: i64,
+    pub(crate) installation: i64,
+    pub(crate) account: i64,
+    pub(crate) session: &'a str,
+}
+
 impl StallSale {
     pub(crate) const COLUMNS: &str = "s.slot,s.buyer,s.model,s.name,s.quantity,s.total_gold";
 
@@ -229,11 +213,11 @@ impl StallSale {
         })
     }
 
-    pub(crate) fn record(self, db: &Connection, character: i64, account: i64, id: Uuid, at: i64) -> Result<bool> {
+    pub(crate) fn record(self, db: &Connection, seller: StallSeller<'_>, id: Uuid, at: i64, balance_from_at: Option<i64>) -> Result<bool> {
         let inserted = db.execute(
             "INSERT INTO character_events(character,account,event_key,at,kind)
              VALUES(?1,?2,?3,?4,'stall_sale') ON CONFLICT(character,event_key) DO NOTHING",
-            params![character, account, id.to_string(), at],
+            params![seller.character, seller.account, id.to_string(), at],
         )?;
         if inserted == 0 {
             return Ok(false);
@@ -241,9 +225,11 @@ impl StallSale {
         let event = db.last_insert_rowid();
         let listing = self.listing.as_ref();
         db.execute(
-            "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold,sale_installation,sale_session,balance_from_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![event, self.slot, self.buyer, listing.map(|i| i.model),
-                listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold)],
+                listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold),
+                seller.installation, seller.session, balance_from_at.filter(|anchor| (1..=at).contains(anchor))],
         )?;
         crate::alerts::event(db, event, "stall_sale")?;
         Ok(true)
@@ -312,6 +298,7 @@ fn watches_items(
 const PLUGIN_EVENTS: &[&str] = &[
     "game_disconnect",
     "back_in_game",
+    "login_queue",
     "hunter",
     "thief",
     "death",
@@ -330,6 +317,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "item_trade",
     "item_pickup",
     "item_purchase",
+    "level_up",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -376,6 +364,7 @@ pub async fn ingest(
                 })
                 || (e.kind == "stall_sale") != e.stall_sale.is_some()
                 || (e.kind == "stall_sale") != e.sale_session.is_some()
+                || (e.balance_from_at.is_some() && e.kind != "stall_sale")
                 || e.sale_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
                         || e.drop_item.is_some() || e.position.is_some()
@@ -393,8 +382,26 @@ pub async fn ingest(
                     !crate::social::valid_session(session) || e.label.is_none()
                         || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
+                || (e.kind == "level_up") != e.level_session.is_some()
+                || e.level_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session) || e.label.is_some()
+                        || !e.amount.is_some_and(|level| (1..=255).contains(&level))
+                })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
+                || (e.kind == "login_queue"
+                    && (e.reconnect_session.is_none() || e.label.is_some()
+                        || !e.amount.is_some_and(|seconds| (0..=e.at).contains(&seconds))))
+                || e.disconnect_session.as_deref().is_some_and(|session| {
+                    e.kind != "game_disconnect" || !crate::social::valid_session(session)
+                })
+                || e.reconnect_session.as_deref().is_some_and(|session| {
+                    !matches!(e.kind.as_str(), "back_in_game" | "login_queue")
+                        || !crate::social::valid_session(session)
+                })
+                || e.pet_session.as_deref().is_some_and(|session| {
+                    e.kind != "transport_death" || e.amount.is_some() || !crate::social::valid_session(session)
+                })
                 || e.drop_item.as_ref().is_some_and(|item| {
                     !matches!(e.kind.as_str(), "drop" | "rare_drop")
                         || item.source != "equipment"
@@ -411,10 +418,14 @@ pub async fn ingest(
                 })
                 || (e.drop_variance.is_some() && e.drop_pickup.is_none())
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
+                || e.alchemy_session.as_deref().is_some_and(|session| {
+                    e.alchemy_attempt.is_none() || !crate::social::valid_session(session)
+                })
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.position_zone.as_deref().is_some_and(|zone| {
                     e.position.is_none() || !label(zone, 120)
                 })
+                || e.position_z.is_some_and(|z| e.position.is_none() || z.abs() > 1_000_000.)
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
                     attempt.slot < 13 || attempt.model == Some(0)
                         || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
@@ -431,7 +442,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    let (character, alchemy_changed) = app.db(move |db| {
+    let (changes, game_presence_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A disconnected character cannot send a fresh roster sample. Only a
         // disconnect may use an older timestamp, still matched to the latest
@@ -446,8 +457,31 @@ pub async fn ingest(
         // A phBot may retry events buffered while its character was awaiting review.
         let admitted_at = admitted_at(&tx, target)?;
         let mut alchemy_changed = false;
+        let mut uniques_changed = false;
+        let mut overlay_changed = false;
+        let mut map_events_changed = false;
+        let mut history_changed = false;
+        let mut gold_changed = false;
+        let mut alerts_changed = false;
+        let mut reminders_changed = false;
+        let mut game_presence_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
+                continue;
+            }
+            if e.kind == "login_queue"
+                && (account.is_none() || e.amount.is_some_and(|seconds| seconds < 60))
+            {
+                continue;
+            }
+            if let (Some(session), Some(level)) = (e.level_session.as_deref(), e.amount) {
+                let journal = Journal { db: &tx, target, account, at: e.at };
+                if let Some(recorded) = levels::callback(&journal, levels::Callback {
+                    installation, report_at: batch.target.at, received: now, session, id: e.id, level,
+                })? {
+                    history_changed = true;
+                    alerts_changed |= recorded.alert;
+                }
                 continue;
             }
             if let (Some(sale), Some(session)) = (e.stall_sale, e.sale_session.as_deref()) {
@@ -456,7 +490,13 @@ pub async fn ingest(
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.stall_sale_observation')=1"
                 )?.exists(params![target, installation, account, session])? {
-                    sale.record(&tx, target, account, e.id, e.at)?;
+                    let seller = StallSeller { character: target, installation, account, session };
+                    let recorded = sale.record(&tx, seller, e.id, e.at, e.balance_from_at)?;
+                    if recorded {
+                        gold_changed |= crate::gold::stall::reconcile_late(&tx, seller, e.at, e.balance_from_at)?;
+                    }
+                    history_changed |= recorded;
+                    alerts_changed |= recorded;
                 }
                 continue;
             }
@@ -470,6 +510,14 @@ pub async fn ingest(
             }
             if let Some(session) = e.acquisition_session.as_deref()
                 && !watches_items(&tx, target, installation, account, session)? {
+                continue;
+            }
+            let reconnect = e.reconnect_session.as_deref();
+            if let Some(session) = e.alchemy_session.as_deref().or(e.pet_session.as_deref()).or(reconnect)
+                && !tx.prepare(
+                    "SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4
+                     AND (NOT ?5 OR game_disconnected_at IS NULL)",
+                )?.exists(params![target, installation, account, session, reconnect.is_some()])? {
                 continue;
             }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
@@ -487,13 +535,25 @@ pub async fn ingest(
             } else {
                 None
             };
+            let event_key = match reconnect {
+                Some(session) => format!("presence:{}:{session}", e.kind),
+                None => e.id.to_string(),
+            };
+            let disconnect = e.disconnect_session.as_deref();
+            // Qualify the native transition before journaling or delivering it.
+            // The immediate transaction keeps the UUID check and insert atomic.
+            if let Some(session) = disconnect
+                && !crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at, &event_key)?
+            {
+                continue;
+            }
             let inserted = tx.execute(
                 "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner)
                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
                     target,
                     account,
-                    e.id.to_string(),
+                    event_key,
                     e.at,
                     e.kind,
                     e.label,
@@ -502,9 +562,21 @@ pub async fn ingest(
                 ],
             )?;
             if inserted == 1 {
+                history_changed |= e.kind != "no_progress";
+                uniques_changed |= e.kind == "unique" && e.label.is_some();
+                overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
+                if let Some(session) = disconnect {
+                    game_presence_changed = true;
+                    crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
+                    crate::market::close_stall(&tx, target, installation, account)?;
+                    crate::alerts::no_progress::clear(&tx, target)?;
+                    crate::map::native::cancel_pending(&tx, target)?;
+                    crate::map::radar::sampling::clear(&tx, target)?;
+                }
                 if let Some(position) = e.position {
-                    position.save(&tx, id, installation, e.position_zone.as_deref())?;
+                    position.save(&tx, id, installation, e.position_zone.as_deref(), e.position_z)?;
+                    map_events_changed = true;
                 }
                 if let Some(item) = e.drop_item {
                     let category = item.category();
@@ -542,18 +614,28 @@ pub async fn ingest(
                 if let Some(loot) = e.party_loot {
                     loot.record(&tx, id)?;
                 }
-                crate::alerts::event(&tx, id, &e.kind)?;
-                if e.kind == "game_disconnect" {
-                    crate::reminders::game_disconnected(&tx, target, e.at, now)?;
-                }
+                alerts_changed |= crate::alerts::event(&tx, id, &e.kind)?;
+                reminders_changed |= crate::reminders::native_event(&tx, target, &e.kind, e.at, now)?;
             }
         }
         tx.commit()?;
-        Ok((target, alchemy_changed))
+        Ok(([
+            alchemy_changed.then_some(Change::Alchemy(target)),
+            uniques_changed.then_some(Change::ConsoleUniques(target)),
+            overlay_changed.then_some(Change::OverlayEvent(target)),
+            map_events_changed.then_some(Change::NewMapEvent),
+            history_changed.then_some(Change::HistoryEvents(target)),
+            gold_changed.then_some(Change::GoldWallet(target)),
+            alerts_changed.then_some(Change::AlertInbox(None)),
+            reminders_changed.then_some(Change::ReminderInbox(None)),
+        ], game_presence_changed))
     })
     .await?;
-    if alchemy_changed {
-        let _ = app.view_changes.send(crate::live::Change::Alchemy(character));
+    for change in changes.into_iter().flatten() {
+        let _ = app.view_changes.send(change);
+    }
+    if game_presence_changed {
+        app.notify();
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -619,6 +701,27 @@ pub(crate) fn alchemy_history_version(db: &Connection, viewer: i64, id: i64, ran
     Ok(json!({"count":count,"latest_id":latest_id}))
 }
 
+pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
+    let newest: Option<i64> = db.query_row(&format!(
+        "SELECT max((
+            SELECT e.id FROM character_events e
+            WHERE e.character=c.id AND e.kind!='no_progress'
+              AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT} AND (c.owner_id=?1 OR e.account IS c.account_id)
+            ORDER BY e.id DESC LIMIT 1
+        )) FROM sroster_character c WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)"
+    ), params![viewer,character], |row| row.get(0))?;
+    Ok(json!({"latest_id":newest}))
+}
+
+pub(crate) fn stall_sales_version(db: &Connection, viewer: i64, character: i64) -> Result<Value> {
+    let newest: Option<i64> = db.query_row(&format!("SELECT (
+            SELECT max(e.id) FROM character_events e JOIN stall_sales s ON s.event=e.id
+            WHERE e.character=c.id AND e.account IS c.account_id
+        ) FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, character], |row| row.get(0))?;
+    Ok(json!({"latest_id":newest}))
+}
+
 pub async fn list(
     State(app): State<App>,
     headers: HeaderMap,
@@ -626,11 +729,11 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     let now = chrono::Utc::now().timestamp();
-    let start = match f.range.as_deref().unwrap_or("7d") {
-        "24h" => now - AlchemyRange::Day.seconds(),
-        "7d" => now - AlchemyRange::Week.seconds(),
-        "30d" => now - AlchemyRange::Month.seconds(),
-        "all" => 0,
+    let period = match f.range.as_deref().unwrap_or("7d") {
+        "24h" => Some(AlchemyRange::Day.seconds()),
+        "7d" => Some(AlchemyRange::Week.seconds()),
+        "30d" => Some(AlchemyRange::Month.seconds()),
+        "all" => None,
         _ => return Err(bad_filter()),
     };
     let kind = f.kind.as_deref().unwrap_or("all");
@@ -671,7 +774,7 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
+    let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
         p.recipient,p.quantity,p.plus,p.category,a.stone,{}
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
@@ -680,12 +783,12 @@ pub async fn list(
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
-        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
+        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR {DROP_EVENT_KIND}=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='messages' AND e.kind IN ('private_message','gm_message'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
-        ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
+        ('first_report','reconnected','offline','game_disconnect','back_in_game','login_queue','observed_bot_stop','bot_start','bot_stop')))
         AND (?8 IS NULL OR COALESCE(d.category,p.category)=?8)
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
@@ -694,12 +797,13 @@ pub async fn list(
     let data=app.db(move|db|{
         let tx=db.transaction()?;
         let mark=f.mark.map(|id|id.to_string());
-        let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>start};
+        let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>period.map_or(0, |seconds| now-seconds)};
         let mut stmt=tx.prepare(&sql)?;
         let mut rows=stmt.query(params![user.id,from,cursor.0,cursor.1,f.character,kind,mark,f.item_type])?;
         let mut events=Vec::new();
         let mut last=None;
         let mut next=None;
+        let mut oldest_match = None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
             let stall_sale = StallSale::from_row(row, 21)?;
@@ -719,8 +823,11 @@ pub async fn list(
             let item_type:Option<String>=row.get(11)?;
             let attempt:Option<u8>=row.get(12)?;
             let success:Option<bool>=row.get(13)?;
+            let at: i64 = row.get(1)?;
+            // The lookahead row may expire first and remove the next-page cursor.
+            oldest_match = Some(at);
             if events.len()==50{next=last;break;}
-            let id:i64=row.get(0)?;let at:i64=row.get(1)?;
+            let id:i64=row.get(0)?;
             last=Some(format!("{at}.{id}"));
             let facts = row.get::<_, Option<String>>(14)?.map(|raw| serde_json::from_str::<Value>(&raw))
                 .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Item details unavailable."))?;
@@ -745,7 +852,10 @@ pub async fn list(
                 "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
-        Ok(json!({"events":events,"next":next}))
+        let expires_at = if mark.is_none() {
+            oldest_match.zip(period).map(|(at, seconds)| at.saturating_add(seconds + 1))
+        } else { None };
+        Ok(json!({"events":events,"next":next,"now":now,"expires_at":expires_at}))
     }).await?;
     Ok(Json(data))
 }

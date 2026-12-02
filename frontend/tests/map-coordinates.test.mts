@@ -1,9 +1,55 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
-  walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
-import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
+  walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
+import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
+import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+
+test("cave pins and captures use unique native bands for their own heights", () => {
+  const focus = { server: "Legion", region: 32769, z: -10 };
+  const scope: CaveMapScope = {
+    server: "Legion", region: 32769, floor: {
+      bounds: [-10.17, 10], overlaps: [[8, 20]], reusable_heights: [-10.17, 8],
+    },
+  };
+  const floor = currentMapFloor(scope, focus);
+  assert.equal(floor, scope.floor);
+  assert.equal(onMapFloor(floor, -10), true);
+  assert.equal(onMapFloor(floor, 8), false);
+  assert.equal(onMapFloor(floor, 12), false);
+  assert.equal(onMapFloor(floor, undefined), false);
+  assert.equal(currentMapFloor(scope, { ...focus, z: 12 }), undefined);
+  assert.equal(currentMapFloor(scope, { ...focus, server: "Other" }), undefined);
+  assert.equal(currentMapFloor(scope, { ...focus, region: 32770 }), undefined);
+  assert.equal(onMapFloor(currentMapFloor({ ...scope, floor: null }, focus), undefined), true);
+  assert.equal(onMapFloor(currentMapFloor(undefined, { ...focus, region: 25000 }), undefined), true);
+});
+
+test("nearby actor markers cover roster members without a plotted pin and respect explicit hides", () => {
+  const focus = { server: "Legion", region: 32769, z: -10 };
+  const scope: CaveMapScope = {
+    server: "Legion", region: 32769, floor: {
+      bounds: [-20, 10], overlaps: [], reusable_heights: [-20, 10],
+    },
+  };
+  const roster = [
+    { id: 1, name: "SameFloor", z: 0 },
+    { id: 2, name: "OtherFloor", z: 42 },
+    { id: 3, name: "Hidden", z: 45 },
+  ];
+  const plotted = roster.filter(({ id, z }) => id !== 3 && onMapFloor(currentMapFloor(scope, focus), z));
+  const actors = [
+    { name: "samefloor", reporter: "Bard", x: 15 },
+    { name: "OtherFloor", reporter: "Bard", x: 16 },
+    { name: "Hidden", reporter: "Bard", x: 17 },
+    { name: "otherfloor", reporter: "Wizard", x: 19 },
+    { name: "NewArrival", reporter: "Wizard", x: 20 },
+  ];
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, plotted, [3])), [actors[1], actors[4]]);
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, [], [3])), [actors[0], actors[1], actors[4]]);
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, plotted, [])), [actors[1], actors[2], actors[4]]);
+});
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
   const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };
@@ -13,6 +59,54 @@ test("equal WebSocket frames keep stable references while a missing character is
   assert.notEqual(next, previous);
   assert.equal(next.get(1)?.position, frame.position);
   assert.equal(shareLiveFrames(next, new Map()).size, 0);
+});
+
+test("private telemetry fallback uses the focused endpoint and replaces its whole frame", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  const current: LiveFrame = { id: 7, reported_at: 20, position: null, values: { hp: 0, shield: "Native arrows" } };
+  let rows: unknown = [current];
+  context.mock.method(globalThis, "fetch", async (path: string, options: RequestInit) => {
+    assert.equal(path, "/api/telemetry?focus=7");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.cache, "no-store");
+    return Response.json(rows);
+  });
+  const options = telemetryFallbackOptions("viewer", 7);
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  context.after(unsubscribe);
+  assert.deepEqual((await observer.refetch()).data, new Map([[7, current]]));
+  assert.equal(client.getQueryData(telemetryFallbackOptions("other session", 7).queryKey), undefined);
+  assert.equal(client.getQueryData(telemetryFallbackOptions("viewer", 8).queryKey), undefined);
+  rows = [];
+  assert.equal((await observer.refetch()).data?.size, 0);
+  rows = [null];
+  assert.equal((await observer.refetch()).isError, true);
+});
+
+test("detaching the telemetry fallback cancels its pending request and discards a late response", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  let requested: AbortSignal | undefined;
+  let respond: ((value: Response) => void) | undefined;
+  const fetch = context.mock.method(globalThis, "fetch", (_path: string, options: RequestInit) => {
+    requested = options.signal ?? undefined;
+    return new Promise<Response>((resolve) => { respond = resolve; });
+  });
+  const options = telemetryFallbackOptions("viewer");
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  context.after(unsubscribe);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(requested?.aborted, false);
+  observer.setOptions(telemetryFallbackOptions(null));
+  assert.equal(requested?.aborted, true);
+  respond?.(Response.json([{ id: 7, position: null, values: { hp: 10 } }]));
+  await Promise.resolve();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  assert.equal(client.getQueryData(options.queryKey), undefined);
 });
 
 test("party member telemetry updates independently of map position and preserves an observed empty list", () => {
@@ -44,6 +138,37 @@ test("terrain stays visible for the same qualified floor and changes on a differ
   assert.equal(terrainMatches(outdoors, { ...outdoors, region: 25001 }), true);
 });
 
+test("a cached floor query is compatible only with a known height inside its interval", () => {
+  const range = [0, 8] as const;
+  assert.equal(heightInRange(0, range), true);
+  assert.equal(heightInRange(7.99, range), true);
+  assert.equal(heightInRange(8, range), false);
+  assert.equal(heightInRange(null, range), false);
+  assert.equal(heightInRange(4, null), false);
+});
+
+test("flower placement selects the outdoor section at the chosen coordinate and keeps a cave region", () => {
+  const outdoor = { region: 25000, x: 6527.99, y: 1086.5 };
+  assert.deepEqual(flowerSpotAt(outdoor, 6528, 1086.5), { region: 25001, x: 6528, y: 1086.5 });
+  assert.deepEqual(flowerSpotAt(outdoor, 6400, 1152), { region: 25256, x: 6400, y: 1152 });
+  const cave = { ...outdoor, region: 32769 };
+  assert.deepEqual(flowerSpotAt(cave, 6528, 1086.5), { region: 32769, x: 6528, y: 1086.5 });
+  assert.equal(flowerSpotAt(outdoor, 1_000_001, 1086.5), undefined);
+  assert.equal(flowerSpotAt(outdoor, 100_000, 1086.5), undefined);
+});
+
+test("current character coordinates use a matching live observation and retain legacy planar positions", () => {
+  const report = { id: 42, name: "Blade", server: "Legion", level: 114, online: true, received_at: 10,
+    reported_at: 10, region: 25000, x: 6527, y: 1086 };
+  const frame: LiveFrame = { id: 42, reported_at: 10, position: {
+    region: 25001, x: 6528, y: 1086, z: 0, motion: "session:0",
+  }, values: {} };
+  assert.deepEqual(currentCharacterPosition(report, frame), { region: 25001, x: 6528, y: 1086, z: 0 });
+  assert.deepEqual(currentCharacterPosition({ ...report, reported_at: 11 }, frame),
+    { region: 25000, x: 6527, y: 1086, z: undefined });
+  assert.equal(currentCharacterPosition({ ...report, online: false }, frame), undefined);
+});
+
 test("live measurements update zero HP and EXP without changing report freshness or reusing the old level's pace", () => {
   const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
     hp: 50, xp_percent: 99, xp_rate: 50, level_eta_seconds: 20 };
@@ -57,6 +182,139 @@ test("live measurements update zero HP and EXP without changing report freshness
   assert.equal(updated.level_eta_seconds, undefined);
   assert.strictEqual(withLiveMeasurements(reporter, { ...readings, id: 2 }), reporter);
   assert.equal(withLiveMeasurements({ ...reporter, online: false }, readings).hp, 50);
+});
+
+test("current native Statistics absences clear a previous reading while older frames retain report fallback", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
+    gold_per_loop: 100, exp_ratio: 1, native_sp: { per_minute: 5, per_hour: 300, gained: 10 } };
+  const legacy: LiveFrame = { id: 1, position: null, values: { hp: 0 } };
+  assert.deepEqual(withLiveMeasurements(reporter, legacy).native_sp, reporter.native_sp);
+  const cleared: LiveFrame = { ...legacy, values: { hp: 0, gold_per_loop: null, exp_ratio: null, native_sp: null } };
+  const unavailable = withLiveMeasurements(reporter, cleared);
+  assert.equal(unavailable.native_sp, null);
+  assert.equal(unavailable.gold_per_loop, null);
+  assert.equal(unavailable.exp_ratio, null);
+  assert.equal(unavailable.hp, 0);
+  const measuredZero = withLiveMeasurements(reporter, { ...cleared,
+    values: { gold_per_loop: 0, exp_ratio: 0, native_sp: { per_hour: 0 } } });
+  assert.deepEqual(measuredZero.native_sp, { per_hour: 0 });
+  assert.equal(measuredZero.gold_per_loop, 0);
+  assert.equal(measuredZero.exp_ratio, 0);
+  assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
+test("only a matching live buff reading overrides the last accepted report", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, buffs: ["Guard"], sp: 100 };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null, values: { sp: 0 } };
+  assert.deepEqual(withLiveMeasurements(reporter, sample).buffs, ["Guard"]);
+  assert.equal(withLiveMeasurements(reporter, { ...sample, values: { buffs: null } }).buffs, null);
+  const cleared = withLiveMeasurements(reporter, { ...sample, values: { ...sample.values, buffs: [] } });
+  assert.deepEqual(cleared.buffs, []);
+  assert.equal(cleared.sp, 0);
+  assert.deepEqual(withLiveMeasurements(reporter, { ...sample, reported_at: 19, values: { buffs: [] } }).buffs, ["Guard"]);
+});
+
+test("live hands replace the report only with a current equipment reading", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, weapon: "Earlier blade", shield: "Earlier shield" };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { weapon: null, shield: "Native arrows" } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.weapon, null);
+  assert.equal(current.shield, "Native arrows");
+  assert.equal(withLiveMeasurements(reporter, { ...sample, values: { hp: 0 } }).weapon, "Earlier blade");
+  assert.strictEqual(withLiveMeasurements(reporter, { ...sample, reported_at: 19 }), reporter);
+  assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
+test("live Trace choices never fall back to names from a replaced or expired observation", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, trace_targets_live: true,
+    trace_targets: ["Full report target"], trace_targets_source: "party" as const };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { trace_targets: ["Current native target"], trace_targets_source: "spawns" } };
+  assert.deepEqual(withLiveMeasurements(reporter, sample).trace_targets, ["Current native target"]);
+  assert.equal(withLiveMeasurements(reporter, sample).trace_targets_source, "spawns");
+  const empty: LiveFrame = { ...sample, values: { ...sample.values, trace_targets: [] } };
+  assert.deepEqual(withLiveMeasurements(reporter, empty).trace_targets, []);
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 },
+    { ...sample, values: { trace_targets: null } }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.trace_targets, undefined);
+    assert.equal(unavailable.trace_targets_source, undefined);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, trace_targets_live: undefined }, sample);
+  assert.deepEqual(legacy.trace_targets, ["Full report target"]);
+  assert.equal(legacy.trace_targets_source, "party");
+});
+
+test("job suit controls use one current observation for the worn state, label and action", () => {
+  const reporter = { id: 1, name: "Blade", server: "Legion", level: 114, online: true, received_at: 21,
+    reported_at: 20, job_suit_live: true, job_suit_worn: false, job_suit_name: "Earlier suit",
+    job_suit_on_revision: "a".repeat(64) };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { job_suit_worn: true, job_suit_name: "Worn suit", job_suit_off_revision: "b".repeat(64) } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.job_suit_worn, true);
+  assert.equal(current.job_suit_name, "Worn suit");
+  assert.equal(current.job_suit_on_revision, undefined);
+  assert.equal(current.job_suit_off_revision, "b".repeat(64));
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 }, { ...sample, values: {} }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.job_suit_worn, undefined);
+    assert.equal(unavailable.job_suit_name, undefined);
+    assert.equal(unavailable.job_suit_on_revision, undefined);
+    assert.equal(unavailable.job_suit_off_revision, undefined);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, job_suit_live: undefined }, sample);
+  assert.equal(legacy.job_suit_name, "Earlier suit");
+  assert.equal(legacy.job_suit_on_revision, "a".repeat(64));
+});
+
+test("independent live and full report arrivals are joined only at the same accepted report time", () => {
+  const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
+    reported_at: 15, xp_percent: 99 };
+  const next = { ...earlier, reported_at: 16, level: 115, xp_percent: 0 };
+  const position = { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" };
+  const fast: LiveFrame = { id: 1, reported_at: 16, position, party: [], values: { level: 115, xp_percent: 1 } };
+
+  assert.strictEqual(withLiveMeasurements(earlier, fast), earlier);
+  assert.strictEqual(withLiveMeasurements(next, { ...fast, reported_at: 15 }), next);
+  assert.equal(withLiveMeasurements(next, fast).xp_percent, 1);
+  assert.equal(matchingLiveFrame(next, fast)?.position, position);
+  assert.deepEqual(matchingLiveFrame(next, fast)?.party, []);
+  assert.equal(matchingLiveFrame({ ...next, online: false }, fast), undefined);
+  assert.equal(matchingLiveFrame(next, { ...fast, reported_at: undefined }), undefined);
+  assert.equal(matchingLiveFrame({ ...next, reported_at: undefined }, fast), undefined);
+  assert.equal(matchingLiveFrame({ ...next, reported_at: undefined }, { ...fast, reported_at: undefined })?.position, position);
+});
+
+test("live level and job changes never borrow experience readings from the previous context", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
+    xp: 99, max_xp: 100, xp_percent: 99, xp_rate: 50, level_eta_seconds: 20,
+    job_type: "Hunter", job_level: 4, job_xp: 60, job_max_xp: 80 };
+  const merge = (values: LiveFrame["values"]) => withLiveMeasurements(reporter, { id: 1, position: null, values });
+
+  const levelUp = merge({ level: 115, xp: 0, max_xp: null });
+  assert.equal(levelUp.xp, 0);
+  assert.equal(levelUp.max_xp, null);
+  assert.equal(levelUp.xp_percent, undefined);
+  assert.equal(levelUp.level_eta_seconds, undefined);
+  assert.equal(levelUp.job_xp, 60);
+  assert.equal(merge({ level: 115 }).xp, undefined);
+  assert.equal(merge({ level: 115, xp: 0, max_xp: 200, xp_percent: 0 }).xp_percent, 0);
+  assert.equal(merge({ level: 114, xp: 101 }).xp_percent, undefined);
+
+  const jobChanged = merge({ job_type: "Thief", job_level: 1, job_xp: 0 });
+  assert.equal(jobChanged.job_xp, 0);
+  assert.equal(jobChanged.job_max_xp, undefined);
+  assert.equal(jobChanged.xp_percent, 99);
+  assert.equal(merge({ job_level: 5 }).job_xp, undefined);
+  assert.equal(merge({ job_type: null, job_level: null }).job_max_xp, undefined);
+  assert.equal(merge({ job_type: "Thief", job_level: 1, job_xp: 0, job_max_xp: 40 }).job_max_xp, 40);
+  assert.equal(merge({ hp: 50 }).xp_percent, 99);
+  assert.equal(merge({ hp: 50 }).job_max_xp, 80);
 });
 
 test("live map movement interpolates across adjacent outdoor sections and snaps on teleports", () => {
@@ -145,8 +403,40 @@ test("route terrain uses a stored leg entry and keeps its exact native height", 
   const legs = [[outdoors], [], [lower, upper], [upper], [other]];
   assert.deepEqual(routeTerrainAnchor(legs, 32770), { leg: 4, position: other });
   assert.deepEqual(routeTerrainAnchor(legs, 32769), { leg: 2, position: lower });
+  assert.deepEqual(routeTerrainAnchor(legs, 32769, 3), { leg: 3, position: upper });
+  assert.equal(routeTerrainAnchor(legs, 32769, 4), null);
+  assert.equal(routeTerrainAnchor(legs, 32769, 1), null);
   assert.deepEqual(routeTerrainAnchor(legs, 0), { leg: 0, position: { ...outdoors, region: 25001 } });
   assert.equal(routeTerrainAnchor(legs, 32771), null);
+});
+
+test("live cave route lines do not connect separate visible stretches across an overlapping floor", () => {
+  const floor = { bounds: [-5, 10] as [number, number], overlaps: [[4, 6]] as [number, number][],
+    reusable_heights: [-5, 4] as [number, number] };
+  const waypoint = (x: number, z: number) => ({ region: 32769, x, y: 2, z });
+  const below = waypoint(1, 2);
+  const overlap = waypoint(2, 5);
+  const above = waypoint(3, 20);
+  const resumed = waypoint(4, 0);
+  const finish = waypoint(5, 1);
+  const leg = [below, overlap, above, resumed, finish];
+  assert.deepEqual(routeLegOnFloor(leg, floor), [[below], [resumed, finish]]);
+  assert.deepEqual(routeLegOnFloor(leg, undefined), [leg]);
+});
+
+test("a walk-on arrival selects the exact first waypoint and native height of its receiving leg", () => {
+  const lower = { line: 5, region: 32769, x: 100, y: 10, z: 0 };
+  const upper = { ...lower, line: 11, z: 20.05 };
+  const later = { ...upper, line: 23 };
+  const legs = [[lower], [upper, { ...upper, line: 12, x: 101 }], [later]];
+  const receivedLeg = routeArrivalLeg(legs, { ...upper });
+  assert.equal(receivedLeg, 1);
+  assert.deepEqual(routeTerrainAnchor(legs, upper.region, receivedLeg!), { leg: 1, position: upper });
+  assert.equal(routeArrivalLeg(legs, later), 2);
+  assert.equal(routeArrivalLeg(legs, { ...upper, line: 6 }), null);
+  assert.equal(routeArrivalLeg(legs, { ...upper, z: 0 }), null);
+  assert.equal(routeArrivalLeg(legs, { ...upper, region: 32770 }), null);
+  assert.equal(routeArrivalLeg(legs, legs[1][1]), null);
 });
 
 test("mouse pan moves the map center opposite the drag in world coordinates", () => {

@@ -14,6 +14,7 @@ import { NavigationIcon, type NavigationTone } from "./components/navigation-ico
 import { DashboardLock } from "./dashboard-lock";
 import { useNotifications } from "./reminders";
 import type { Party, Session } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import type { NavigationIconStyle } from "./lib/appearance";
 import {
   currentDashboardPage, dashboardCharacterId, desktopGroups, isPrimaryPage, otherDashboardPages, primaryPages,
@@ -111,7 +112,8 @@ function CharacterShortcuts({ members, characterId, open: initiallyOpen, onClick
     <ul>
       {members.map((member) => {
         const id = String(member.id);
-        const status = t(member.online ? "online" : "offline");
+        const presence = characterPresence(member);
+        const status = t(presence === "stale" ? "offline" : presence);
         return <li key={id}>
           <Link to="/characters/$id" params={{ id }} activeOptions={{ includeSearch: false }}
             className="dashboard-character-link" data-current={characterId === id || undefined}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAutoNames, learnedBookLevels, masteryBooks } from "../src/lib/mastery-tree.ts";
+import { applyAutoNames, learnedBookLevels, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
 
 test("books stay scoped to a mastery and series zero uses unlock order", () => {
   const books = masteryBooks([
@@ -24,4 +24,12 @@ test("levels link by native book and mastery, and automation keeps exact ordered
   assert.deepEqual(applyAutoNames(saved, selected, true), ["Legacy", "Aura ", "Aura", "Later"]);
   assert.deepEqual(applyAutoNames(saved, selected, false), ["Legacy"]);
   assert.equal(applyAutoNames(saved, ["Aura "], true), saved);
+});
+
+test("a mastery review retains saved native names and flags newly unavailable choices", () => {
+  const saved = ["Legacy"];
+  const draft = ["Legacy", "Aura ", "New book"];
+  assert.deepEqual(missingAutoNames(saved, draft, ["Aura ", "New book"]), []);
+  assert.deepEqual(missingAutoNames(saved, draft, ["Aura"]), ["Aura ", "New book"]);
+  assert.deepEqual(missingAutoNames(saved, ["Legacy"], []), []);
 });

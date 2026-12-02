@@ -8,6 +8,64 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let session = "a".repeat(32);
+    let bound = session.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1",
+            [json!({"bot_controls":true,"return_controls":true}).to_string()])?;
+        db.execute("INSERT INTO social_frames(character,installation,account,session)
+            SELECT id,installation_id,account_id,?1 FROM sroster_character WHERE id=1", [bound])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let browser = |uri: &str, payload: Option<Value>| service.clone().oneshot(
+        Request::builder().method(if payload.is_some() { "POST" } else { "GET" }).uri(uri)
+            .header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(payload.map_or_else(String::new, |body| body.to_string()))).unwrap(),
+    );
+    let native = |uri: &str, payload: Value| service.clone().oneshot(
+        Request::post(uri).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap(),
+    );
+    let dispatch = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let readback = json!({"server":"Legion","name":"Blade","success":true,"arrival_observed":true});
+    for retired in [false, true] {
+        let response = browser("/api/characters/1/commands", Some(
+            json!({"action":"return_to_town","request_id":Uuid::new_v4()}))).await.unwrap();
+        assert_eq!(response.status(), 202);
+        let receipt: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        let id = receipt["id"].as_str().unwrap();
+        let response = native("/v1/commands/next", dispatch.clone()).await.unwrap();
+        let claim: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(claim["command"]["id"], id);
+        assert_eq!(claim["command"]["observe_return_arrival"], true);
+        let acknowledge = format!("/v1/commands/{id}/ack");
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), 404);
+        let authorize = format!("/v1/commands/{id}/authorize");
+        assert_eq!(native(&authorize, dispatch.clone()).await.unwrap().status(), 204);
+        if retired {
+            app.db(|db| {
+                db.execute("UPDATE social_frames SET session=?1 WHERE character=1", ["b".repeat(32)])?;
+                Ok(())
+            }).await.unwrap();
+        }
+        let expected = if retired { 404 } else { 204 };
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), expected);
+        assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), expected);
+        let response = browser(&format!("/api/commands/receipts?ids={id}"), None).await.unwrap();
+        let receipts: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(receipts["commands"][0]["arrival_observed"], !retired);
+    }
+}
+
+#[tokio::test]
 async fn reverse_batches_validate_each_scroll_count_and_recheck_eligible_targets() {
     let (_tmp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
@@ -392,4 +450,122 @@ async fn batch_is_atomic_idempotent_and_receipts_follow_current_scopes() {
     .unwrap();
     assert_eq!(read(&owner).await[0]["status"], "unconfirmed");
     assert_eq!(read(&friend).await, json!([]));
+}
+
+#[tokio::test]
+async fn open_batch_receipts_follow_native_outcomes_and_live_access() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn snapshot(socket: &mut Socket, view: &Value) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(message)) = socket.next().await {
+                let Message::Text(message) = message else { continue };
+                let frame: Value = serde_json::from_str(message.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(&frame["view"], view);
+                    return frame["data"].clone();
+                }
+            }
+            panic!("Batch receipt subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_digest = auth::digest(&owner);
+    let publisher_digest = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_digest])?;
+        db.execute_batch(r#"
+            UPDATE sroster_character SET latest=json_set(latest,'$.bot_controls',json('true')) WHERE id=1;
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Blade','Another server',1,1,CURRENT_TIMESTAMP,unixepoch(),'{"bot_controls":true}','[]');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let request = async |builder: axum::http::request::Builder, data: Value| {
+        let response = service.clone().oneshot(builder.header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 32768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let (status, accepted) = request(Request::post("/api/commands/batch")
+        .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "fixture-csrf"),
+        json!({"action":"stop_bot","targets":[{"character":1,"request_id":Uuid::new_v4()},
+            {"character":2,"request_id":Uuid::new_v4()}]})).await;
+    assert_eq!(status, 202);
+    let blade = accepted["commands"][0]["id"].as_str().unwrap();
+    let other = accepted["commands"][1]["id"].as_str().unwrap();
+    let ids = [other.to_string(), blade.to_string()].into_iter()
+        .chain((0..98).map(|_| Uuid::new_v4().to_string())).collect::<Vec<_>>();
+    let path = format!("/api/commands/receipts?ids={}", ids.join(","));
+    let view = json!({"topic":"command_receipts","ids":ids});
+    let read = async |session: &str| {
+        let (status, data) = request(Request::get(path.as_str()).header("cookie", format!("sroster_session={session}")), Value::Null).await;
+        assert_eq!(status, 200);
+        data
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let open = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+        socket
+    };
+    let mut owner_socket = open(&owner).await;
+    let mut friend_socket = open(&friend).await;
+    let owner_initial = snapshot(&mut owner_socket, &view).await;
+    assert_eq!(owner_initial, read(&owner).await);
+    assert_eq!(owner_initial["commands"][0]["id"], other);
+    assert_eq!(owner_initial["commands"][0]["server"], "Another server");
+    assert_eq!(owner_initial["commands"][1]["id"], blade);
+    let shared_initial = snapshot(&mut friend_socket, &view).await;
+    assert_eq!(shared_initial, read(&friend).await);
+    assert_eq!(shared_initial["commands"].as_array().unwrap().len(), 1);
+    assert_eq!(shared_initial["commands"][0]["status"], "queued");
+
+    let publish = async |path: &str, body: Value| {
+        request(Request::post(path).header("authorization", format!("Bearer {credential}")), body).await
+    };
+    let (status, claimed) = publish("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    assert_eq!(status, 200);
+    assert_eq!(claimed["command"]["id"], blade);
+    assert_eq!(snapshot(&mut owner_socket, &view).await["commands"][1]["status"], "dispatched");
+    assert_eq!(snapshot(&mut friend_socket, &view).await["commands"][0]["status"], "dispatched");
+    let ack = format!("/v1/commands/{blade}/ack");
+    assert_eq!(publish(&ack, json!({"server":"Legion","name":"Blade","success":true})).await.0, 204);
+    assert_eq!(snapshot(&mut owner_socket, &view).await["commands"][1]["status"], "done");
+    assert_eq!(snapshot(&mut friend_socket, &view).await["commands"][0]["status"], "done");
+
+    let other = other.to_string();
+    app.db(move |db| {
+        db.execute("UPDATE gameplay_commands SET expires=unixepoch() WHERE id=?1", [other])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(snapshot(&mut owner_socket, &view).await["commands"][0]["status"], "expired");
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(snapshot(&mut friend_socket, &view).await, json!({"commands":[]}));
+    assert_eq!(read(&friend).await, json!({"commands":[]}));
+    server.abort();
 }

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
+import { missingAutoNames } from "./lib/mastery-tree";
 import { MasteryTree } from "./mastery-tree";
-import { display } from "./measurements";
+import { display, ReportedBuffs } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 
@@ -66,7 +69,11 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
     === JSON.stringify([settings.masteries, settings.skills]);
   const duplicate = new Set(draft.masteries).size !== draft.masteries.length || new Set(draft.skills).size !== draft.skills.length;
   const tooMany = draft.masteries.length > 32 || draft.skills.length > 256;
-  const allowed = !disabled && !equal && !duplicate && !tooMany;
+  const unavailable = [...new Set([
+    ...missingAutoNames(settings.masteries, draft.masteries, masteries),
+    ...missingAutoNames(settings.skills, draft.skills, skills),
+  ])];
+  const allowed = !disabled && !equal && !duplicate && !tooMany && unavailable.length === 0;
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (confirming) reviewTitle.current?.focus(); }, [confirming]);
   return <>
@@ -79,6 +86,9 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
       save={(rows) => update({ ...draft, skills: rows })} />
     {duplicate && <p role="status">{t("duplicates")}</p>}
     {tooMany && <p role="status">{t("limits", { masteries: (32).toLocaleString(locale), skills: (256).toLocaleString(locale) })}</p>}
+    {unavailable.length > 0 && <p role="status">{t("choicesChanged", {
+      names: new Intl.ListFormat(locale).format(unavailable),
+    })}</p>}
     {confirming && <section aria-label={t("review")}>
       <h3 ref={reviewTitle} tabIndex={-1}>{t("review")}</h3>
       <p>{t("reload", { profile: profileLabel(profile, locale) })}</p>
@@ -91,7 +101,7 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
     </section>}
     <div className="actions">
       {confirming ? <>
-        <Button disabled={!allowed} onClick={() => save(draft)}>{t("confirm")}</Button>
+        <Button disabled={!allowed} onClick={() => { if (allowed) save(draft); }}>{t("confirm")}</Button>
         <Button variant="outline" onClick={() => update(draft)}>{t("cancelReview")}</Button>
       </> : <Button disabled={!allowed} onClick={() => update(draft, true)}>{t("reviewChanges")}</Button>}
       <Button variant="outline" disabled={equal || disabled} onClick={() => update(settings)}>{t("discard")}</Button>
@@ -104,10 +114,10 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
 }) {
   const t = useCopy(masteryCopy);
   const locale = useLocale();
-  const result = useActivity(id);
+  const result = useActivity(id, "mastery");
   const snapshot = result.error ? null : result.data?.observations?.mastery;
   const [school, setSchool] = useState("");
-  const [tab, setTab] = useState<"tree" | "learned" | "catalog">("tree");
+  const [tab, setTab] = useCharacterTab(id, "masteries");
   const [search, setSearch] = useState("");
   const [edit, setEdit] = useState<{ scope: string; settings: AutoMastery; review: boolean } | null>(null);
   const client = useQueryClient();
@@ -228,10 +238,11 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
         <section className="panel">
           <h2 className="card-label">{t("gearAndBuffs")}</h2>
           <dl>
-            <div><dt>{t("weapon")}</dt><dd>{display(character.weapon, locale)}</dd></div>
-            <div><dt>{t("shield")}</dt><dd>{display(character.shield, locale)}</dd></div>
+            <div><dt>{t("weapon")}</dt><dd>{equipmentHandValue(character.weapon, locale)}</dd></div>
+            <div><dt>{t("shield")}</dt><dd>{equipmentHandValue(character.shield, locale)}</dd></div>
             <div><dt>{t("lowestDurability")}</dt><dd>{display(character.durability, locale)}</dd></div>
-            <div><dt>{t("activeBuffs")}</dt><dd>{display(character.buffs, locale)}</dd></div>
+            <div><dt>{t("sp")}</dt><dd>{display(character.sp, locale)}</dd></div>
+            <ReportedBuffs character={character} />
           </dl>
         </section>
       </div>

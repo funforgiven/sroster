@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{App, Result},
+    live_measurements::{Measurements, TrainingSighting},
     sharing::permissions::EFFECTIVE,
 };
 use axum::{
@@ -10,9 +11,17 @@ use axum::{
 };
 use chrono::Utc;
 use rusqlite::{Connection, Row, params, types::Type};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::{cmp::Reverse, collections::{HashMap, HashSet}};
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
+pub(crate) const INSTALLATION_ACTIVE: &str =
+    "EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)";
+pub(crate) const GAME_DISCONNECTED_AT: &str = "(SELECT f.game_disconnected_at FROM social_frames f
+    WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id)";
 
 // Reads and live snapshots resolve every grant against the current roster.
 pub const VISIBLE: &str =
@@ -22,7 +31,17 @@ const ACCESS: &str =
     "CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM active_character_grants g
     WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id)
     THEN 'play' ELSE 'read' END";
-const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at)";
+const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at),c.reported_at";
+const LIVE_JOB_GOODS: &str = "(SELECT json_group_object(
+    CASE kind WHEN 'job_pouch' THEN 'pouch_units' ELSE 'transport_units' END,json(job_units))
+    FROM current_live_inventory WHERE character=c.id AND kind IN ('job_pouch','transport')
+        AND job_units IS NOT NULL) AS live_job_goods";
+const PERSONAL_STORAGE_GOLD: &str = "(SELECT CASE
+    WHEN s.contents IS NULL AND s.at>c.reported_at THEN 'null'
+    ELSE s.contents->'bank_gold' END
+    FROM inventory_containers s WHERE s.character=c.id AND s.kind='storage'
+        AND s.installation=c.installation_id AND s.account IS c.account_id AND s.at>=c.reported_at
+    ) AS storage_gold";
 
 fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let raw: String = row.get(3)?;
@@ -34,12 +53,42 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["name"] = json!(row.get::<_, String>(1)?);
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
-    record["online"] = json!(now - seen <= ONLINE_SECONDS);
+    record["reported_at"] = json!(row.get::<_, i64>("reported_at")?);
+    if let Some(gold) = row.get::<_, Option<String>>("storage_gold")? {
+        record["bank_gold"] = json!(gold.parse::<u64>().ok());
+    }
+    let installation_active: bool = row.get("installation_active")?;
+    let publisher_fresh = installation_active && now - seen <= ONLINE_SECONDS;
+    let disconnected: Option<i64> = row.get("game_disconnected_at")?;
+    record["publisher_fresh"] = json!(publisher_fresh);
+    record["game_disconnected_at"] = json!(disconnected);
+    record["online"] = json!(publisher_fresh && disconnected.is_none());
     if record["online"] == false && let Some(fields) = record.as_object_mut() {
         fields.remove("ping");
+        fields.remove("botting_seconds");
     }
-    record["permissions"] = serde_json::from_str(&row.get::<_, String>(6)?)
-        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error)))?;
+    const PERMISSIONS_INDEX: usize = 7;
+    record["permissions"] = serde_json::from_str(&row.get::<_, String>(PERMISSIONS_INDEX)?)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(PERMISSIONS_INDEX, Type::Text, Box::new(error)))?;
+    let goods_index = row.as_ref().column_index("live_job_goods")?;
+    let current: Map<String, Value> = serde_json::from_str(&row.get::<_, String>(goods_index)?)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(goods_index, Type::Text, Box::new(error)))?;
+    if !current.is_empty() && let Some(fields) = record.as_object_mut() {
+        let mut counts = fields.remove("job_goods").and_then(|value| match value {
+            Value::Object(counts) => Some(counts),
+            _ => None,
+        }).unwrap_or_default();
+        for (source, units) in current {
+            if units.is_null() {
+                counts.remove(&source);
+            } else {
+                counts.insert(source, units);
+            }
+        }
+        if !counts.is_empty() {
+            fields.insert("job_goods".into(), Value::Object(counts));
+        }
+    }
     let xp = record["xp"].as_f64();
     let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
     if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {
@@ -66,15 +115,62 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
+fn training_summary<'a>(online: impl IntoIterator<Item=&'a Value>, live: &'a HashMap<i64, TrainingSighting>) -> Value {
+    let mut areas = Vec::new();
+    let mut seen_areas = HashSet::new();
+    let mut sightings = HashMap::new();
+    for member in online {
+        let current = member["id"].as_i64().and_then(|id| live.get(&id));
+        let named = |key: &str| member[key].as_str().filter(|name| !name.is_empty());
+        let reported_zone = named("zone");
+        let zone = match current.and_then(|reading| reading.region) {
+            Some(region) if member["region"].as_u64() != Some(u64::from(region)) =>
+                current.and_then(|reading| reading.zone.as_deref()),
+            _ => current.and_then(|reading| reading.zone.as_deref()).or(reported_zone),
+        };
+        if let Some(area) = zone.or_else(|| named("camp"))
+            && seen_areas.insert(area)
+        {
+            areas.push(area);
+        }
+        let mobs = current.and_then(|reading| reading.monsters.as_ref()).unwrap_or(&member["mobs"]);
+        for name in mobs.as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let insertion_order = sightings.len();
+            sightings.entry(name).or_insert((0, insertion_order)).0 += 1;
+        }
+    }
+    let mut ranked = sightings.into_iter().collect::<Vec<_>>();
+    ranked.sort_unstable_by_key(|(_, (count, order))| (Reverse(*count), *order));
+    let nearby_monsters = ranked.into_iter().take(3).map(|(name, _)| name).collect::<Vec<_>>();
+    json!({"areas":areas,"nearby_monsters":nearby_monsters})
+}
+
+pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, now: i64) -> Result<Value> {
+    let mut query = db.prepare(&format!(
+        "SELECT json_object('id',c.id,'zone',c.latest->'zone','region',c.latest->'region',
+                            'camp',c.latest->'camp','mobs',c.latest->'mobs')
+         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2
+            AND {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL ORDER BY c.server,c.name,c.id"
+    ))?;
+    let online = query.query_map(params![viewer, now - ONLINE_SECONDS], |row| {
+        let raw: String = row.get(0)?;
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error)))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(training_summary(&online, &measurements.training_sightings(db, viewer)?))
+}
+
+pub fn snapshot(db: &Connection, measurements: &Measurements, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active
+         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
         .query_map(params![owner, now - 86400], |r| {
             let mut record = member(r, now)?;
-            record["access"] = json!(r.get::<_, String>(5)?);
+            record["access"] = json!(r.get::<_, String>("access")?);
             Ok(record)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -83,15 +179,35 @@ pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let mean = rates
         .filter(|v| !v.is_empty())
         .map(|v| v.iter().sum::<f64>() / v.len() as f64);
-    Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean}))
+    Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean,
+        "training":training_summary(online, &measurements.training_sightings(db, owner)?)}))
 }
 
 pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    Ok(Json(
-        app.db(move |db| snapshot(db, player.id, Utc::now().timestamp()))
-            .await?,
-    ))
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| snapshot(&db.transaction()?, &measurements, player.id, Utc::now().timestamp()).map(Json)).await
+}
+
+pub async fn character_choices(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| character_choices_snapshot(db, viewer)).await?))
+}
+
+pub(crate) fn character_choices_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut statement = db.prepare(&format!(
+        "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
+    ))?;
+    let rows = statement.query_map([viewer], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?
+    })))?;
+    Ok(json!({"characters":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
+}
+
+pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| training_snapshot(&db.transaction()?, &measurements, viewer, Utc::now().timestamp()).map(Json)).await
 }
 
 pub async fn detail(
@@ -100,16 +216,29 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    let sql =
-        format!("SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
-    Ok(Json(
-        app.db(move |db| {
-            Ok(db.query_row(&sql, params![player.id, id], |r| {
-                Ok(json!({
-                    "character":member(r,Utc::now().timestamp())?,"access":r.get::<_,String>(5)?
-                }))
-            })?)
-        })
-        .await?,
-    ))
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        detail_snapshot(&tx, player.id, id).map(Json)
+    }).await
+}
+
+pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
+    let sql = format!(
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active,c.account_id
+         FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
+    );
+    let (mut character, access, account) = db.query_row(&sql, params![viewer, id], |row| {
+        Ok((member(row, Utc::now().timestamp())?, row.get::<_, String>("access")?,
+            row.get::<_, Option<i64>>("account_id")?))
+    })?;
+    if character["online"] == true
+        && let Some(account) = account
+        && let Some(since) = character["overview_since"].as_i64()
+        && let Some(at) = character["reported_at"].as_i64()
+        && let Some(average) = crate::history::ping::live_average(db, id, account, since, at)?
+    {
+        character["ping_average"] = json!(average);
+    }
+    Ok(json!({"character": character, "access": access}))
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,10 +6,12 @@ import {
   PawPrint, Shield, ShoppingBag, Sparkles, Truck, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, ApiError, type Character, type Item } from "./lib/api";
+import { api, ApiError, type Character, type InventoryCount, type Item } from "./lib/api";
+import { characterCopy } from "./lib/character-copy";
 import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
 import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
@@ -32,6 +34,19 @@ export function display(value: unknown, locale?: Locale): string {
     );
   return String(value);
 }
+
+export function ReportedBuffs({ character }: { character: Pick<Character, "buffs" | "online"> }) {
+  const t = useCopy(characterCopy);
+  const locale = useLocale();
+  const buffs = character.buffs;
+  return (
+    <div>
+      <dt>{t(character.online ? "activeBuffs" : "lastReportedBuffs")}</dt>
+      <dd>{buffs == null ? t("buffsUnavailable") : buffs.length ? display(buffs, locale) : t("noActiveBuffs")}</dd>
+    </div>
+  );
+}
+
 export function ItemTable(props: ComponentProps<typeof InventoryTable>) {
   const t = useCopy(inventoryCopy);
   const locale = useLocale();
@@ -71,18 +86,28 @@ const inventoryTabIcons: Record<Kind, LucideIcon> = {
 const inventoryKinds = Object.keys(containerTabCopy) as Kind[];
 interface Snapshot {
   at: number;
+  report_at?: number;
   changed_at?: number;
   contents: { size: number; items: Item[] } | null;
 }
+type ContainerResponse = {
+  containers: Partial<Record<Kind, Snapshot>>;
+  counts?: Partial<Record<Kind, { report_at: number | null; groups: InventoryCount[] | null }>>;
+};
 
-export function useCharacterContainers(id: string, enabled = true, carriedAndWorn = false) {
-  const queryKey = carriedAndWorn ? ["containers", id, "carried-and-worn"] : ["containers", id];
-  const live = useLiveView({ topic: "containers", character: Number(id), carried_and_worn: carriedAndWorn }, queryKey, enabled);
+export function useCharacterContainers(id: string, enabled = true,
+  { carriedAndWorn = false, includeCounts = false } = {}) {
+  const queryKey = ["containers", id, ...(carriedAndWorn ? ["carried-and-worn"] : []), ...(includeCounts ? ["counts"] : [])];
+  const search = new URLSearchParams();
+  if (carriedAndWorn) search.set("carried_and_worn", "true");
+  if (includeCounts) search.set("include_counts", "true");
+  const live = useLiveView({ topic: "containers", character: Number(id), carried_and_worn: carriedAndWorn,
+    ...(includeCounts ? { include_counts: true } : {}) }, queryKey, enabled);
   return useQuery({
     meta: { characterAccess: true },
     queryKey,
-    queryFn: ({ signal }) => api<{ containers: Partial<Record<Kind, Snapshot>> }>(
-      `/api/characters/${encodeURIComponent(id)}/containers${carriedAndWorn ? "?carried_and_worn=true" : ""}`,
+    queryFn: ({ signal }) => api<ContainerResponse>(
+      `/api/characters/${encodeURIComponent(id)}/containers${search.size ? `?${search}` : ""}`,
       { signal },
     ),
     enabled,
@@ -138,19 +163,31 @@ export function CharacterInventory({
 }) {
   const t = useCopy(inventoryCopy);
   const tab = useCopy(containerTabCopy);
+  const labels = useCopy(characterCopy);
   const locale = useLocale();
-  const [kind, setKind] = useState<Kind | "exchange">("carried");
+  const [kind, setKind] = useCharacterTab(id, "inventory");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [rule, setRule] = useState<{ kind: Kind; item: Item & { model: number } } | null>(null);
   const ruleTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setRule((current) => current?.kind === kind ? current : null);
+  }, [kind]);
   const carried = kind === "carried";
-  const query = useCharacterContainers(id, kind !== "exchange",
-    character.online && (carried || kind === "equipment" || kind === "job_equipment"));
+  const query = useCharacterContainers(id, kind !== "exchange", {
+    carriedAndWorn: character.online && (carried || kind === "equipment" || kind === "job_equipment"),
+    includeCounts: kind !== "exchange",
+  });
   const accessLost = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
-  const liveBag = carried && !query.isError ? sample?.contents : null;
-  const bag = liveBag?.items ?? character.inventory;
-  const receivedAt = liveBag ? sample?.at ?? character.received_at : character.received_at;
+  const bagSample = carried && !query.isError &&
+    (sample?.report_at == null || character.reported_at == null || sample.report_at === character.reported_at)
+    ? sample : undefined;
+  const countFrame = kind === "exchange" || query.isError ? undefined : query.data?.counts?.[kind];
+  const counts = !carried || bagSample || (!sample && countFrame?.report_at === character.reported_at)
+    ? countFrame?.groups : undefined;
+  const liveBag = bagSample?.contents;
+  const bag = bagSample ? liveBag?.items : character.inventory;
+  const receivedAt = bagSample?.at ?? character.received_at;
   const canSort = canWrite && character.online && character.sort_controls === true;
   const avatar = kind === "avatar";
   const job = kind === "job_equipment";
@@ -221,7 +258,8 @@ export function CharacterInventory({
             avatar={avatarItems}
           />
         </div>
-        <ItemCountSummary items={bag} characterId={characterId} source="carried" />
+        <ItemCountSummary items={bag} groups={counts} loading={query.isPending || query.isFetching}
+          characterId={characterId} source="carried" />
       </div>
     );
   } else if (items && viewMode === "grid" && kind !== "exchange") {
@@ -238,7 +276,7 @@ export function CharacterInventory({
             onPickRules={pickRulesHandler}
           />
         </div>
-        <ItemCountSummary items={items} characterId={characterId} source={kind} />
+        <ItemCountSummary items={items} groups={counts} loading={query.isPending} characterId={characterId} source={kind} />
       </div>
     );
   } else if (items?.length) {
@@ -275,7 +313,7 @@ export function CharacterInventory({
   return (
     <div className="stack">
       <InventoryPickRuleEditor id={id} character={character} csrf={csrf} canWrite={canEditPickRules}
-        item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
+        item={rule?.kind === kind ? rule.item : null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
         returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
       <Tabs.Root value={kind} onValueChange={setKind} className="stack">
         <Tabs.List className="segmented inventory-tabs" aria-label={t("containers")}>
@@ -308,6 +346,13 @@ export function CharacterInventory({
                     <span className="sro-gold-chip">
                       <Coins aria-hidden="true" />
                       {character.gold.toLocaleString(locale)}
+                    </span>
+                  )}
+                  {kind === "storage" && !query.isError && (
+                    <span className="sro-gold-chip">
+                      <Coins aria-hidden="true" />
+                      {labels("storageGold")}{" "}
+                      {display(character.bank_gold, locale)}
                     </span>
                   )}
                   {carried && bag && (

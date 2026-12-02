@@ -5,9 +5,10 @@ import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import {
-  scheduleClock, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
+  scheduleClock, scheduleClockPattern, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
 } from "./lib/schedule-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -16,6 +17,7 @@ interface Target {
   id: number;
   name: string;
   server: string;
+  binding: string;
 }
 interface Schedule {
   id: string;
@@ -32,10 +34,19 @@ interface Schedule {
   last_at: number | null;
   last_count: number | null;
 }
+interface SchedulePreview {
+  scope: "all_owned" | "character";
+  character: Target | null;
+  timezone: string;
+  selected_count: number;
+  eligible_now: number;
+  next_at: number | null;
+  utc_offset_seconds: number | null;
+}
 type Draft = Pick<
   Schedule,
   "id" | "revision" | "action" | "time" | "days" | "timezone" | "enabled"
-> & { target: string };
+> & { target: string; targetBinding: string | null };
 type ScheduleNotice = "removed" | "paused" | "resumed" | "updated" | "added";
 const actions = botActions;
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -49,9 +60,10 @@ function blank(): Draft {
     days: [...schedulePresets.everyDay],
     enabled: true,
     target: "all",
+    targetBinding: null,
   };
 }
-function fromSchedule(s: Schedule): Draft {
+function fromSchedule(s: Schedule, target: Target | undefined): Draft {
   return {
     id: s.id,
     revision: s.revision,
@@ -60,13 +72,23 @@ function fromSchedule(s: Schedule): Draft {
     days: s.days,
     timezone: s.timezone,
     enabled: s.enabled,
-    target: s.all_owned
-      ? "all"
-      : s.character === null
-        ? ""
-        : String(s.character),
+    target: s.all_owned ? "all" : target ? String(target.id) : "",
+    targetBinding: target?.binding ?? null,
   };
 }
+function scheduleFields(draft: Draft) {
+  return {
+    scope: draft.target === "all" ? "all_owned" : "character",
+    character: draft.target === "all" ? null : Number(draft.target),
+    target_binding: draft.targetBinding,
+    action: draft.action,
+    time: draft.time,
+    days: draft.days,
+    timezone: draft.timezone,
+    enabled: draft.enabled,
+  };
+}
+
 function when(at: number, timezone: string, locale: Locale) {
   return new Intl.DateTimeFormat(locale, {
     timeZone: timezone,
@@ -105,20 +127,24 @@ interface ScheduleReceipt {
   server: string;
   action: string;
   status: string;
+  arrival_observed?: boolean;
 }
 
-function ScheduleReceipts({ id, at }: { id: string; at: number }) {
+function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: string | null }) {
   const locale = useLocale();
   const t = useCopy(scheduleCopy);
   const actionLabel = useCopy(commandActionCopy);
+  const key = ["schedule-receipts", scope, id];
+  const live = useLiveView({ topic: "schedule_run", schedule: id }, key, scope !== null);
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["schedule-receipts", id, at],
-    queryFn: () =>
+    queryKey: key,
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
+    queryFn: ({ signal }) =>
       api<{ at: number | null; commands: ScheduleReceipt[] }>(
-        `/api/schedules/${id}/receipts`,
+        `/api/schedules/${id}/receipts`, { signal },
       ),
-    refetchInterval: 5000,
+    refetchInterval: !live && scope !== null ? 5000 : false,
   });
   if (result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (!result.data || result.data.at !== at)
@@ -131,7 +157,7 @@ function ScheduleReceipts({ id, at }: { id: string; at: number }) {
         <li key={command.id}>
           {command.server} · {command.name} — {Object.hasOwn(commandActionCopy, command.action)
             ? actionLabel(command.action as keyof typeof commandActionCopy) : t("unknownAction")} (
-          {commandReceiptStatus(command.action, command.status, locale)})
+          {commandReceiptStatus(command.action, command.status, locale, command.arrival_observed)})
         </li>
       ))}
     </ul>
@@ -147,14 +173,18 @@ export function Schedules({ csrf }: { csrf: string }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
   const session = useSession();
+  const scope = session.data?.cache_scope ?? null;
   const canWrite = !!csrf && !session.data?.user?.locked;
   const [notice, setNotice] = useState<ScheduleNotice | null>(null);
+  const key = ["schedules", scope];
+  const live = useLiveView({ topic: "schedule_list" }, key, scope !== null);
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["schedules"],
+    queryKey: key,
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryFn: ({ signal }) =>
       api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal }),
-    refetchInterval: 10000,
+    refetchInterval: !live && scope !== null ? 10000 : false,
   });
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const change = useMutation({
@@ -184,16 +214,7 @@ export function Schedules({ csrf }: { csrf: string }) {
       await api(`/api/schedules/${d.id}`, {
         method: "PUT",
         headers,
-        body: JSON.stringify({
-          revision: d.revision,
-          scope: d.target === "all" ? "all_owned" : "character",
-          character: d.target === "all" ? null : Number(d.target),
-          action: d.action,
-          time: d.time,
-          days: d.days,
-          timezone: d.timezone,
-          enabled: d.enabled,
-        }),
+        body: JSON.stringify({ revision: d.revision, ...scheduleFields(d) }),
       });
       return d.revision ? "updated" : "added";
     },
@@ -203,20 +224,46 @@ export function Schedules({ csrf }: { csrf: string }) {
         setDraft(blank());
         setInvalidTime(false);
       }
-      await client.invalidateQueries({ queryKey: ["schedules"] });
+      await client.invalidateQueries({ queryKey: key, exact: true });
     },
-    onError: () => client.invalidateQueries({ queryKey: ["schedules"] }),
+    onError: () => client.invalidateQueries({ queryKey: key, exact: true }),
   });
   function patch(values: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...values }));
     setNotice(null);
     if (values.time !== undefined) setInvalidTime(false);
   }
+  const currentTarget = result.data?.characters.find((target) => String(target.id) === draft.target);
+  const targetChanged = currentTarget !== undefined && currentTarget.binding !== draft.targetBinding;
   const targetAllowed = draft.target === "all" || (!result.isError
-    && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
+    && draft.targetBinding !== null && currentTarget?.binding === draft.targetBinding);
+  const editChanged = draft.revision > 0 && result.data != null
+    && result.data.schedules.find((saved) => saved.id === draft.id)?.revision !== draft.revision;
+  const draftBody = JSON.stringify(scheduleFields(draft));
+  const [previewBody, setPreviewBody] = useState(draftBody);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewBody(draftBody), 250);
+    return () => window.clearTimeout(timer);
+  }, [draftBody]);
+  const completeDraft = scope !== null && canWrite && !editChanged && targetAllowed && scheduleClockPattern.test(draft.time)
+    && draft.days.length > 0 && draft.timezone.trim().length > 0;
+  const previewReady = completeDraft && draftBody === previewBody;
+  const preview = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["schedule-preview", scope, previewBody],
+    enabled: previewReady,
+    queryFn: ({ signal }) => api<SchedulePreview>("/api/schedules/preview", {
+      method: "POST", headers, body: previewBody, signal,
+    }),
+    refetchInterval: previewReady ? 15_000 : false,
+    retry: false,
+  });
+  const previewData = previewReady && !preview.isError ? preview.data : undefined;
+  const previewTarget = previewData?.scope === "all_owned" ? t("everyOwned")
+    : previewData?.character ? `${previewData.character.server} · ${previewData.character.name}` : t("missingCharacter");
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (canWrite && targetAllowed && !change.isPending && draft.days.length)
+    if (canWrite && !editChanged && targetAllowed && !change.isPending && draft.days.length)
       change.mutate({ kind: "save", data: draft });
   }
   const preset = schedulePreset(draft.days);
@@ -236,7 +283,11 @@ export function Schedules({ csrf }: { csrf: string }) {
             <select
               value={targetAllowed ? draft.target : ""}
               required
-              onChange={(e) => patch({ target: e.target.value })}
+              onChange={(e) => {
+                const target = e.target.value;
+                const choice = result.data?.characters.find((candidate) => String(candidate.id) === target);
+                patch({ target, targetBinding: choice?.binding ?? null });
+              }}
             >
               <option value="">{t("chooseTarget")}</option>
               <option value="all">{t("everyOwned")}</option>
@@ -247,8 +298,9 @@ export function Schedules({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          {draft.target && !targetAllowed && result.isSuccess &&
-            <p role="status">{t("controlTarget")}</p>}
+          {draft.target && !targetAllowed && !editChanged && result.isSuccess &&
+            <p role="status">{t(targetChanged ? "reviewTarget" : "controlTarget")}</p>}
+          {editChanged && <p role="status">{t("editChanged")}</p>}
           <label>
             {t("what")}
             <select
@@ -267,7 +319,7 @@ export function Schedules({ csrf }: { csrf: string }) {
               {t("at")}
               <input
                 type="text"
-                pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+                pattern={scheduleClockPattern.source}
                 placeholder="HH:MM"
                 title={t("hourFormat")}
                 maxLength={5}
@@ -337,10 +389,20 @@ export function Schedules({ csrf }: { csrf: string }) {
             />
             {t("enabled")}
           </label>
+          {completeDraft && <p role="status" className="schedule-item-meta">
+            {previewReady && preview.isError ? <RequestErrorText error={preview.error} /> : previewData ? <>
+              {previewTarget} · {previewData.next_at === null ? t("pausedState") : t("nextRun", {
+                time: `${when(previewData.next_at + (previewData.utc_offset_seconds ?? 0), "UTC", locale)} (${previewData.timezone})`,
+              })}<br />
+              {t("eligibleNow", {
+                count: previewData.eligible_now.toLocaleString(locale), total: previewData.selected_count.toLocaleString(locale),
+              })}
+            </> : t("previewLoading")}
+          </p>}
           <div className="actions">
             <Button
               type="submit"
-              disabled={!canWrite || change.isPending || !targetAllowed || !draft.days.length}
+              disabled={!canWrite || editChanged || change.isPending || !targetAllowed || !draft.days.length}
             >
               {t(draft.revision ? "saveChanges" : "addSchedule")}
             </Button>
@@ -421,9 +483,9 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!canWrite || !s.available || change.isPending}
+                          disabled={!canWrite || change.isPending}
                           onClick={() => {
-                            setDraft(fromSchedule(s));
+                            setDraft(fromSchedule(s, c));
                             setNotice(null);
                             setInvalidTime(false);
                           }}
@@ -453,7 +515,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                       </div>
                     </div>
                     {expanded === s.id && s.last_at !== null && s.available && (
-                      <ScheduleReceipts id={s.id} at={s.last_at} />
+                      <ScheduleReceipts id={s.id} at={s.last_at} scope={scope} />
                     )}
                   </article>
                 );

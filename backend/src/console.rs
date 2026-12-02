@@ -1,7 +1,9 @@
 use crate::{
     auth,
-    commands::{RECEIPT_STATUS, SHARED_PICK_RECEIPT},
+    commands::{SHARED_PICK_RECEIPT, receipt_status_sql},
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
+    live::{Change, send},
     roster::VISIBLE,
 };
 use axum::{
@@ -10,10 +12,11 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
+use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
 pub(crate) mod native_log;
 
@@ -56,38 +59,40 @@ pub async fn uniques(
     State(app): State<App>, headers: HeaderMap, Query(filter): Query<UniqueFilter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
-        let mut stmt = db.prepare(&format!("SELECT e.id,e.at,c.server,e.label,c.id,c.name
-            FROM character_events e JOIN sroster_character c ON c.id=e.character
-            WHERE e.kind='unique' AND e.label IS NOT NULL AND e.at>=unixepoch()-86400
-              AND e.private_owner IS NULL AND {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)
-              AND (?2 IS NULL OR c.id=?2)
-            ORDER BY e.at DESC,e.id DESC LIMIT ?3"))?;
-        let sightings = stmt.query_map(params![viewer, filter.character, UNIQUE_ROWS as i64 + 1], |r| Ok((
-            r.get::<_, i64>(0)?,r.get::<_, i64>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?,
-            Reporter { id:r.get(4)?,name:r.get(5)? },
-        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let clipped = sightings.get(UNIQUE_ROWS).map(|row| row.1 + UNIQUE_SECONDS);
-        let mut recent = HashMap::<(String, String), usize>::new();
-        let mut announcements = Vec::<UniqueAnnouncement>::new();
-        for (id, at, server, name, reporter) in sightings.into_iter().rev() {
-            if clipped.is_some_and(|cutoff| at <= cutoff) { continue; }
-            let key = (server.clone(), name.clone());
-            if let Some(row) = recent.get(&key).and_then(|&index| announcements.get_mut(index))
-                && at - row.at <= UNIQUE_SECONDS && !row.reporters.iter().any(|seen| seen.id == reporter.id)
-            {
-                row.reporters.push(reporter);
-            } else {
-                recent.insert(key, announcements.len());
-                announcements.push(UniqueAnnouncement { id, at, server, name, reporters: vec![reporter] });
-            }
+    app.db(move |db| unique_snapshot(db, viewer, filter.character).map(Json)).await
+}
+
+pub(crate) fn unique_snapshot(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
+    let mut stmt = db.prepare(&format!("SELECT e.id,e.at,c.server,e.label,c.id,c.name
+        FROM character_events e JOIN sroster_character c ON c.id=e.character
+        WHERE e.kind='unique' AND e.label IS NOT NULL AND e.at>=unixepoch()-86400
+          AND e.private_owner IS NULL AND {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)
+          AND (?2 IS NULL OR c.id=?2)
+        ORDER BY e.at DESC,e.id DESC LIMIT ?3"))?;
+    let sightings = stmt.query_map(params![viewer, character, UNIQUE_ROWS as i64 + 1], |r| Ok((
+        r.get::<_, i64>(0)?,r.get::<_, i64>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?,
+        Reporter { id:r.get(4)?,name:r.get(5)? },
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let clipped = sightings.get(UNIQUE_ROWS).map(|row| row.1 + UNIQUE_SECONDS);
+    let mut recent = HashMap::<(String, String), usize>::new();
+    let mut announcements = Vec::<UniqueAnnouncement>::new();
+    for (id, at, server, name, reporter) in sightings.into_iter().rev() {
+        if clipped.is_some_and(|cutoff| at <= cutoff) { continue; }
+        let key = (server.clone(), name.clone());
+        if let Some(row) = recent.get(&key).and_then(|&index| announcements.get_mut(index))
+            && at - row.at <= UNIQUE_SECONDS && !row.reporters.iter().any(|seen| seen.id == reporter.id)
+        {
+            row.reporters.push(reporter);
+        } else {
+            recent.insert(key, announcements.len());
+            announcements.push(UniqueAnnouncement { id, at, server, name, reporters: vec![reporter] });
         }
-        // The phBot callback supplies a name. This bounds correlation without
-        // treating a reporter's current position as the spawn location.
-        announcements.reverse();
-        announcements.truncate(50);
-        Ok(Json(json!({"announcements":announcements})))
-    }).await
+    }
+    // The phBot callback supplies a name. This bounds correlation without
+    // treating a reporter's current position as the spawn location.
+    announcements.reverse();
+    announcements.truncate(50);
+    Ok(json!({"announcements":announcements}))
 }
 
 pub async fn list(
@@ -133,22 +138,36 @@ impl TryFrom<Filter> for FilterQuery {
     }
 }
 
+impl FilterQuery {
+    fn affected(&self, change: Change) -> bool {
+        let character = match change {
+            Change::HistoryEvents(character) if self.events => character,
+            Change::Commands(character) if self.commands => character,
+            Change::ConsoleLog(character) if self.log_categories != "[]" => character,
+            _ => return false,
+        };
+        self.character.is_none_or(|target| target == character)
+    }
+}
+
 async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
     let FilterQuery { character, events, commands, log_categories, cursor: (at, sequence) } = filter;
+    let receipt_status = receipt_status_sql();
     // Keep existing event and command cursor IDs. Native log IDs occupy the negative range.
     let sql=format!("WITH visible AS (
         SELECT c.id,c.name,c.server,c.account_id,c.installation_id,c.owner_id,c.owner_id=?1 AS owned FROM sroster_character c
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
-        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
+        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,{DROP_EVENT_KIND} AS kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
                NULL AS category,NULL AS x,NULL AS y,NULL AS sp,NULL AS version,NULL AS python_version,NULL AS arrival_observed
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
+        LEFT JOIN drop_items d ON d.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending','party_loot')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL,g.arrival_observed
+        {receipt_status},NULL,NULL,NULL,NULL,NULL,NULL,NULL,g.arrival_observed
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))
@@ -201,30 +220,40 @@ pub async fn upgrade(
 
 async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, filter: FilterQuery) {
     let mut reports = app.changes.subscribe();
-    let mut native = app.console_changes.subscribe();
+    let mut changes = app.view_changes.subscribe();
     let mut recheck = tokio::time::interval(Duration::from_secs(5));
+    recheck.set_missed_tick_behavior(MissedTickBehavior::Skip);
     recheck.tick().await;
     let mut previous = None;
-    let shows_native = filter.log_categories != "[]";
     loop {
         let Ok(viewer) = auth::user(&app, &headers).await else {
-            let _ = socket.send(Message::Close(Some(CloseFrame {
+            let _ = send(&mut socket, Message::Close(Some(CloseFrame {
                 code: close_code::POLICY, reason: "Session ended".into(),
             }))).await;
             return;
         };
         let Ok(next) = entries(&app, viewer.id, filter.clone()).await else { return; };
         if previous.as_ref() != Some(&next) {
-            if socket.send(Message::Text(next.to_string().into())).await.is_err() { return; }
+            if !send(&mut socket, Message::Text(next.to_string().into())).await { return; }
             previous = Some(next);
         }
-        tokio::select! {
-            _ = recheck.tick() => {},
-            result = reports.changed() => if result.is_err() { return; },
-            result = native.changed(), if shows_native => if result.is_err() { return; },
-            message = socket.recv() => match message {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                _ => return,
+        loop {
+            tokio::select! {
+                _ = recheck.tick() => break,
+                result = reports.changed() => {
+                    if result.is_err() { return; }
+                    break;
+                }
+                change = changes.recv() => match change {
+                    Ok(change) if filter.affected(change) => break,
+                    Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => return,
+                    Ok(_) => (),
+                },
+                message = socket.recv() => match message {
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
+                    _ => return,
+                }
             }
         }
     }
@@ -241,6 +270,119 @@ mod tests {
     use futures_util::StreamExt;
     use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn console_stream_updates_for_events_batch_receipts_and_scheduled_cancellation() {
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+        use uuid::Uuid;
+
+        type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+        async fn entries(socket: &mut Socket) -> Value {
+            let message = tokio::time::timeout(Duration::from_secs(2), socket.next())
+                .await.unwrap().unwrap().unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            frame["events"].clone()
+        }
+
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        let at = chrono::Utc::now().timestamp() - 2;
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1,latest=json_object('bot_controls',json('true')) WHERE id=1", [at])?;
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(2,'Private','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+            Ok(())
+        }).await.unwrap();
+        let api = router(app.clone());
+        let browser = async |method: &str, path: &str, body: Value| {
+            api.clone().oneshot(Request::builder().method(method).uri(path)
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+        };
+        let publish = async |path: &str, body: Value| {
+            api.clone().oneshot(Request::post(path)
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let service = api.clone();
+        let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        let open = async |query: &str| {
+            let mut request = format!("ws://{address}/api/console/live?{query}").into_client_request().unwrap();
+            request.headers_mut().insert("origin", app.origin.parse().unwrap());
+            request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+            connect_async(request).await.unwrap().0
+        };
+        let mut activity = open("source=events").await;
+        let mut commands = open("source=commands&character=1").await;
+        assert_eq!(entries(&mut activity).await, json!([]));
+        assert_eq!(entries(&mut commands).await, json!([]));
+
+        let native = |name: &str, label: &str| json!({"server":"Legion","name":name,"at":at,
+            "events":[{"id":Uuid::new_v4(),"at":at,"kind":"unique","label":label}]});
+        let event = native("Blade", "Tiger Girl");
+        assert_eq!(publish("/v1/events", event.clone()).await.status(), StatusCode::NO_CONTENT);
+        let events = entries(&mut activity).await;
+        assert_eq!(events[0]["label"], "Tiger Girl");
+        assert_eq!(publish("/v1/events", event).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(publish("/v1/events", native("Private", "Private sighting")).await.status(), StatusCode::NO_CONTENT);
+        assert!(tokio::time::timeout(Duration::from_millis(150), commands.next()).await.is_err());
+
+        let batch = json!({"action":"start_bot","targets":[{"character":1,"request_id":Uuid::new_v4()}]});
+        let response = browser("POST", "/api/commands/batch", batch.clone()).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let receipt: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        let command = receipt["commands"][0]["id"].as_str().unwrap();
+        let queued = entries(&mut commands).await;
+        assert_eq!(queued.as_array().unwrap().len(), 1);
+        assert_eq!(queued[0]["status"], "queued");
+        assert_eq!(browser("POST", "/api/commands/batch", batch).await.status(), StatusCode::ACCEPTED);
+        let target = json!({"server":"Legion","name":"Blade"});
+        assert_eq!(publish("/v1/commands/next", target.clone()).await.status(), StatusCode::OK);
+        assert_eq!(entries(&mut commands).await[0]["status"], "dispatched");
+        let mut acknowledged = target;
+        acknowledged["success"] = json!(true);
+        assert_eq!(publish(&format!("/v1/commands/{command}/ack"), acknowledged).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(entries(&mut commands).await[0]["status"], "done");
+        assert!(tokio::time::timeout(Duration::from_millis(150), activity.next()).await.is_err());
+
+        let schedule = Uuid::new_v4();
+        let now = chrono::Utc::now().timestamp();
+        let targets = app.db(move |db| {
+            db.execute("INSERT INTO schedules VALUES(?1,2,1,'stop_bot',0,127,'UTC',1,1,?2,NULL,NULL)",
+                params![schedule.to_string(), now])?;
+            let targets = crate::schedules::tick(db, now)?;
+            assert!(crate::schedules::tick(db, now)?.targets.is_empty());
+            Ok(targets)
+        }).await.unwrap();
+        assert_eq!(targets.targets.iter().copied().collect::<Vec<_>>(), [1]);
+        targets.notify(&app);
+        let scheduled = entries(&mut commands).await;
+        assert!(scheduled.as_array().unwrap().iter().any(|row| row["kind"] == "stop_bot" && row["status"] == "queued"));
+        let paused = browser("PATCH", &format!("/api/schedules/{schedule}"), json!({"revision":1,"enabled":false})).await;
+        assert_eq!(paused.status(), StatusCode::OK);
+        let updated = entries(&mut commands).await;
+        assert!(updated.as_array().unwrap().iter().any(|row| row["kind"] == "stop_bot" && row["status"] == "cancelled"));
+
+        let ordinary = browser("GET", "/api/console?source=commands&character=1", Value::Null).await;
+        let body: Value = serde_json::from_slice(&to_bytes(ordinary.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(body["events"], updated);
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        app.notify();
+        assert_eq!(entries(&mut activity).await, json!([]));
+        assert_eq!(entries(&mut commands).await, json!([]));
+        server.abort();
+    }
 
     #[tokio::test]
     async fn fast_native_batches_retry_across_report_rollover_and_keep_console_access_and_cursors() {
@@ -274,6 +416,7 @@ mod tests {
         let now = post("/v1/report", report(at)).await;
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
+        assert_eq!(now.headers().get(native_log::NAVIGATION_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -329,6 +472,18 @@ mod tests {
         let new_rows = read(&after).await;
         assert_eq!(new_rows.len(), 1);
         assert_eq!(new_rows[0]["sp"], 0);
+
+        batch["batch_id"] = json!("d".repeat(32));
+        batch["entries"] = json!([{"kind":"movement_obstacle","text":"unqualified text"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        batch["entries"] = json!([{"kind":"movement_obstacle"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
+        let walking = read("source=log&character=1&log_categories=walking").await;
+        assert_eq!(walking.len(), 2);
+        assert_eq!((walking[0]["kind"].as_str(), walking[1]["kind"].as_str()), (Some("movement_obstacle"), Some("walk")));
+        assert!(walking[0]["label"].is_null());
+        assert_eq!(snapshot(&mut stream).await, json!({"events":walking}));
+
         app.db(|db| {
             db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
             Ok(())

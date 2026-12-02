@@ -2,8 +2,8 @@ use super::super::{Layers, validate_layers};
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    live_measurements::Measurements,
-    roster::{ONLINE_SECONDS, VISIBLE},
+    live_measurements::Point,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::{ReportTarget, installation_hash},
 };
 use axum::{
@@ -19,26 +19,35 @@ use uuid::Uuid;
 const INTERVAL: i64 = 10;
 const LEASE: i64 = 15;
 
+pub(crate) fn clear(db: &Connection, character: i64) -> Result<()> {
+    db.execute("DELETE FROM map_radar_demands WHERE character=?1", [character])?;
+    db.execute("DELETE FROM map_radar_frames WHERE character=?1", [character])?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     group: Option<Uuid>,
 }
 
-fn targets(db: &Connection, live: &Measurements, actor: i64, focus: i64, group: Option<&str>) -> Result<Vec<i64>> {
-    let super::Scope { server, area, members, live_positions } = super::scope(db, live, actor, focus, group)?;
-    let Some(area) = area else { return Ok(Vec::new()); };
+fn targets(db: &Connection, scope: &super::Scope, actor: i64) -> Result<Vec<i64>> {
+    let Some(area) = &scope.area else { return Ok(Vec::new()); };
     let position = super::reporter_area_filter();
+    let floor = super::reporter_floor_filter();
+    let (calibrated, low, high, overlaps) = scope.floor_parameters();
     let mut query = db.prepare(&format!(
         "SELECT c.id FROM sroster_character c
          JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
          LEFT JOIN json_each(?7) l ON CAST(l.key AS INTEGER)=c.id
-         WHERE {VISIBLE} AND c.server=?2 AND {position} AND c.latest->>'radar_sampling'=1
+         WHERE {VISIBLE} AND c.server=?2 AND {position} AND {floor} AND c.latest->>'radar_sampling'=1
            AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+           AND {GAME_DISCONNECTED_AT} IS NULL
            AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
          ORDER BY c.reported_at DESC,c.id LIMIT ?6",
     ))?;
-    let rows = query.query_map(params![actor,server,area.region,json!(area.regions()).to_string(),members,super::MAX_REPORTERS as i64,live_positions], |row| row.get(0))?
+    let rows = query.query_map(params![actor,scope.server,area.region,json!(area.regions()).to_string(),scope.members,
+        super::MAX_REPORTERS as i64,scope.live_positions,calibrated,low,high,overlaps], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -49,10 +58,11 @@ pub async fn request(
 ) -> Result<Json<Value>> {
     let actor = auth::csrf_user(&app, &headers).await?.id;
     let group = selection.group.map(|id| id.to_string());
-    let live = app.live_measurements.clone();
+    let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let eligible = targets(&tx, &live, actor, focus, group.as_deref())?;
+        let scope = super::scope(&tx, &state, actor, focus, group.as_deref())?;
+        let eligible = targets(&tx, &scope, actor)?;
         let now = chrono::Utc::now().timestamp();
         for character in &eligible {
             tx.execute(
@@ -68,9 +78,10 @@ pub async fn request(
     }).await
 }
 
-fn authorized(db: &Connection, live: &Measurements, character: i64, actor: i64, focus: i64, group: Option<&str>) -> Result<bool> {
-    match targets(db, live, actor, focus, group) {
-        Ok(eligible) => Ok(eligible.contains(&character)),
+fn authorized(db: &Connection, app: &App, character: i64, actor: i64, focus: i64, group: Option<&str>, observer: Option<Point>) -> Result<bool> {
+    match super::scope(db, app, actor, focus, group) {
+        Ok(scope) => Ok(observer.is_none_or(|position| scope.accepts_observer(position))
+            && targets(db, &scope, actor)?.contains(&character)),
         Err(ApiError(StatusCode::NOT_FOUND, _)) => Ok(false),
         Err(err) => Err(err),
     }
@@ -80,7 +91,7 @@ pub async fn next(
     State(app): State<App>, headers: HeaderMap, Json(target): Json<ReportTarget>,
 ) -> Result<Json<Value>> {
     let hash = installation_hash(&headers)?;
-    let live = app.live_measurements.clone();
+    let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = target.resolve(&tx, &hash)?;
@@ -91,7 +102,7 @@ pub async fn next(
             params![character, now, INTERVAL], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         ).optional()?;
         if let Some((actor, focus, group)) = demand
-            && authorized(&tx, &live, character, actor, focus, group.as_deref())?
+            && authorized(&tx, &state, character, actor, focus, group.as_deref(), None)?
         {
             tx.execute("UPDATE map_radar_demands SET claimed_at=?2,claimed_report_at=?3,
                 claimed_installation=?4,claimed_account=?5 WHERE character=?1",
@@ -109,6 +120,7 @@ pub struct Sample {
     target: ReportTarget,
     claim: i64,
     layers: Layers,
+    observer: Option<Point>,
 }
 
 pub async fn result(
@@ -116,7 +128,10 @@ pub async fn result(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     validate_layers(&sample.layers)?;
-    let live = app.live_measurements.clone();
+    if sample.observer.is_some_and(|point| !point.valid()) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid radar observer position."));
+    }
+    let state = app.clone();
     let (character, updated) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = sample.target.resolve(&tx, &hash)?;
@@ -129,15 +144,17 @@ pub async fn result(
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         ).optional()?;
         if let Some((actor, focus, group)) = demand
-            && authorized(&tx, &live, character, actor, focus, group.as_deref())?
+            && authorized(&tx, &state, character, actor, focus, group.as_deref(), sample.observer)?
         {
             let updated = tx.execute(
-                "INSERT INTO map_radar_frames(character,installation,account,report_at,claim,at,layers)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7)
+                "INSERT INTO map_radar_frames(character,installation,account,report_at,claim,at,layers,observer_region,observer_z)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
                  ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
                    report_at=excluded.report_at,claim=excluded.claim,
-                   at=excluded.at,layers=excluded.layers WHERE excluded.claim>map_radar_frames.claim",
-                params![character,installation,account,sample.target.at,sample.claim,now,json!(sample.layers).to_string()],
+                   at=excluded.at,layers=excluded.layers,observer_region=excluded.observer_region,observer_z=excluded.observer_z
+                 WHERE excluded.claim>map_radar_frames.claim",
+                params![character,installation,account,sample.target.at,sample.claim,now,json!(sample.layers).to_string(),
+                    sample.observer.map(|point| point.region),sample.observer.map(|point| point.z)],
             )?;
             tx.commit()?;
             return Ok((character, updated));

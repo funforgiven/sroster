@@ -12,24 +12,28 @@ import type { RoutePreview } from "./route-preview";
 import { RoutePlanner } from "./route-planner";
 import { Gameplay } from "./gameplay";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice, type Coordinates, type Placement,
-  type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
+  type MapScriptDraft, type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, screenToSvg,
-  wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
+import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, outdoorRegion,
+  panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
+  type CaveMapScope } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
-import { useLiveMeasurements } from "./lib/live-measurements";
+import { characterCopy } from "./lib/character-copy";
+import { overviewTileCopy } from "./lib/layout-copy";
+import { formatStatistics } from "./lib/statistics-format";
+import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { routeCopy } from "./lib/route-copy";
-import { useMapPositions } from "./lib/map-positions";
+import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
 
 type Point = { x: number; y: number };
-type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
+type Marker = Point & { name: string; region: number; z?: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
 type RouteCapabilities = {
   job_ferries: boolean;
@@ -41,13 +45,17 @@ type RouteCapabilities = {
 };
 type Layers = Record<Layer, Marker[] | null>;
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
+type RouteView = "outdoors" | number;
 type Frame = {
   at: number | null;
   layers: Layers | null;
+  cave?: CaveMapScope;
 };
 type GroupRadar = {
   server: string;
   region: number | null;
+  floor_calibrated?: boolean;
+  height_range?: [number, number] | null;
   reporters: { id: number; name: string; at: number; layers: Layers }[];
   truncated: boolean;
 };
@@ -118,8 +126,8 @@ function Scene({
   focus: Located;
   members: Located[];
   at: number;
-  draft: string;
-  onDraft: (value: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
   worldEvents?: boolean;
   radar?: RadarSelection;
   viewer: ReturnType<typeof useMapViewer>;
@@ -134,7 +142,7 @@ function Scene({
     ...latestFocus,
     zone: inMapArea(reportedFocus, latestFocus) ? reportedFocus.zone : undefined,
   } : reportedFocus;
-  const terrainFocus = outdoorRegion(focus.x, focus.y) === focus.region ? focus : reportedFocus;
+  const terrainFocus = focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region ? focus : reportedFocus;
   const members: Located[] = reportedMembers.map((member) => member.online
     ? { ...member, ...positions.targets.get(member.id) } : member);
   const visual = (member: Located) => member.online ? positions.visual(member.id) ?? member : member;
@@ -142,6 +150,7 @@ function Scene({
   const t = useCopy(mapCopy);
   const routeText = useCopy(routeCopy);
   const coordinatesLabel = mapPointFormatter(locale);
+  const portalCoordinates = mapPointFormatter(locale, true);
   const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   const dropText = useCopy(dropCopy);
   const radarText = useCopy(radarCopy);
@@ -149,7 +158,8 @@ function Scene({
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
-  const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; area: number } | null>(null);
+  const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; view: RouteView } | null>(null);
+  const routeAreaSelect = useRef<HTMLSelectElement>(null);
   const [clickTarget, setClickTarget] = useState<Placement>("destination");
   const [localPlanning, setLocalPlanning] = useState(false);
   const planning = routePlanner?.open ?? localPlanning;
@@ -157,14 +167,19 @@ function Scene({
   const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
+  const routeLegs = route?.legs ?? [];
   const liveArea = itineraryArea(focus.region);
-  const routeAreas = Array.from(new Set(route?.legs.flatMap(([start]) => {
-    const area = start ? routePointArea(start) : null;
-    return area === null ? [] : [area];
-  })));
-  const inspectedArea = areaSelection && areaSelection.route === route && routeAreas.includes(areaSelection.area)
-    ? areaSelection.area : null;
-  const showLive = inspectedArea === null || inspectedArea === liveArea;
+  const caveLegs = routeLegs.flatMap(([start], leg) => {
+    if (!start) return [];
+    const area = routePointArea(start);
+    return area != null && area >= 0x8000 && Number.isFinite(start.z) ? [{ area, leg, height: start.z }] : [];
+  });
+  const hasOutdoorLegs = routeLegs.some(([start]) => start && routePointArea(start) === 0);
+  const selectedView = areaSelection?.route === route ? areaSelection?.view : undefined;
+  const inspectedCave = caveLegs.find(({ leg }) => leg === selectedView);
+  const inspectedArea = selectedView === "outdoors" && hasOutdoorLegs ? 0 : inspectedCave?.area ?? null;
+  const showLive = inspectedArea === null;
+  const canInspectOutdoors = hasOutdoorLegs && (liveArea !== 0 || inspectedArea === 0);
   const [context, setContext] = useState<{ point: Coordinates; id?: string } | null>(null);
   const [dragPoint, setDragPoint] = useState<Coordinates | null>(null);
   const drag = useRef<{ pointer: number; before?: string; point?: WaypointDraft;
@@ -233,6 +248,7 @@ function Scene({
   const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
   const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
+    && (eventFrame.floor_calibrated !== true || heightInRange(focus.z, eventFrame.height_range))
     ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
       && marker.at >= Math.max(eventFrame.now, at) - (eventSettings?.hours ?? 1) * 3600)
     : [];
@@ -248,7 +264,8 @@ function Scene({
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
   const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
-  const actorFrame = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id).get(focus.id);
+  const actorFrames = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id);
+  const actorFrame = matchingLiveFrame(reportedFocus, actorFrames.get(focus.id));
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true
@@ -285,7 +302,7 @@ function Scene({
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const nearbyKey = ["nearby", focus.id];
   const radarKey = ["map-radar", focus.id, group];
-  const showNearby = !paused && showLive && !group && focus.online;
+  const showNearby = !paused && showLive && ((!group && focus.online) || focus.region >= 0x8000);
   const showRadar = !paused && showLive && Boolean(group);
   const nearbyLive = useLiveView({ topic: "nearby", character: focus.id }, nearbyKey, showNearby);
   const radarLive = useLiveView({ topic: "radar", character: focus.id, group }, radarKey, showRadar);
@@ -308,23 +325,38 @@ function Scene({
     gcTime: 15000,
     retry: false,
   });
-  const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member));
+  const mapFloor = currentMapFloor(frame.isError ? undefined : frame.data?.cave, focus);
+  const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member)
+    && (member.id === focus.id || onMapFloor(mapFloor, member.z)));
   const areas = visible.flatMap((m) => {
     const a = camp(m, focus);
-    return a ? [{ ...a, id: m.id, name: m.name }] : [];
+    return a && onMapFloor(mapFloor, m.camp_z) ? [{ ...a, id: m.id, name: m.name }] : [];
   });
   const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
-  const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
+  const routeFloor = showLive && liveArea >= 0x8000 ? mapFloor : null;
+  const plottedLegs = routeLegs.flatMap((leg, index) => {
+    if (!leg[0] || !inRouteArea(leg[0]) || inspectedCave && inspectedCave.leg !== index) return [];
+    return routeLegOnFloor(leg, routeFloor).map((points) => ({ index, points }));
+  });
   const terrainSource = !showLive ? route?.terrain_source : undefined;
   const terrainAnchor = terrainSource && route && inspectedArea !== null
-    ? routeTerrainAnchor(route.legs, inspectedArea) : null;
+    ? routeTerrainAnchor(routeLegs, inspectedArea, inspectedCave?.leg) : null;
   const routeTerrain = terrainSource && terrainAnchor
     ? { focus: { id: focus.id, server: focus.server, ...terrainAnchor.position },
       source: { ...terrainSource, kind: "route" as const, leg: terrainAnchor.leg, waypoint: 0 } }
     : null;
-  const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
-    point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []
-  ) ?? [];
+  const beforeCrossing = inspectedCave ? routeLegs[inspectedCave.leg]?.at(-1) : undefined;
+  const afterCrossing = inspectedCave ? routeLegs[inspectedCave.leg + 1]?.[0] : undefined;
+  const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) => {
+    if (!point || !inRouteArea(point) || routeFloor && !onMapFloor(routeFloor, point.z)) return [];
+    if (inspectedCave && (!beforeCrossing || !afterCrossing || line <= beforeCrossing.line || line > afterCrossing.line)) return [];
+    return [{ line, point, name: fare?.source_name ?? source }];
+  }) ?? [];
+  const plottedArrivals = route?.teleport_steps?.flatMap(({ line, destination, fare, walk_on_arrival: point }) => {
+    if (!point || !inRouteArea(point) || routeFloor && !onMapFloor(routeFloor, point.z)) return [];
+    if (inspectedCave && routeArrivalLeg(routeLegs, point) !== inspectedCave.leg) return [];
+    return [{ line, point, name: fare?.destination_name ?? destination }];
+  }) ?? [];
   const points = planning && showLive ? orderedPoints(editor.current).flatMap((point, index) => {
     if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
     const position = coordinates(waypointStyle !== "manual" && !point.z.trim() ? { ...point, z: "0" } : point);
@@ -332,7 +364,8 @@ function Scene({
   }) : [];
   const anchors: Point[] =
     fit === "route" && plottedLegs.length
-      ? [...plottedLegs.flat(), ...plottedTriggers.map(({ point }) => point)]
+      ? [...plottedLegs.flatMap(({ points }) => points), ...plottedTriggers.map(({ point }) => point),
+        ...plottedArrivals.map(({ point }) => point)]
       : (fit === "waypoints" || fit === "route") && points.length
         ? [...points]
       : fit === "party" && visible.length
@@ -345,8 +378,8 @@ function Scene({
         { x: a.x + a.r, y: a.y + a.r },
       );
   }
-  const finalLeg = route?.legs.at(-1);
-  const circle = finalLeg && plottedLegs.includes(finalLeg) ? route?.training : undefined;
+  const terminal = route?.legs.at(-1)?.at(-1);
+  const circle = terminal && plottedLegs.some(({ points }) => points.at(-1) === terminal) ? route?.training : undefined;
   if (fit === "route" && circle && circle.radius != null) {
     anchors.push({ x: circle.x - circle.radius, y: circle.y - circle.radius },
       { x: circle.x + circle.radius, y: circle.y + circle.radius });
@@ -503,23 +536,28 @@ function Scene({
       { length: Math.ceil((end - start) / tick) + 1 },
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
-  const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
-  const liveParty = focus.online ? positions.party(focus.id) : undefined;
+  const plotLayers = focus.online && !frame.isError && mapFloor !== undefined ? frame.data?.layers : null;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
+  function capturedOnFloor(observer?: { region: number; z: number }) {
+    return mapFloor === null || observer?.region === focus.region && onMapFloor(mapFloor, observer.z);
+  }
+  const partyFrame = positions.frame(focus.id);
+  const liveParty = !layerAccessLost && capturedOnFloor(partyFrame?.map_observer) ? partyFrame?.party : undefined;
   const actorMotion = actorFrame?.position?.motion;
-  const liveLayerAccess = !layerAccessLost && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
+  const liveLayerAccess = !layerAccessLost && capturedOnFloor(actorFrame?.map_observer)
+    && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
   const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;
   const liveObjects = liveLayerAccess && actorFrame?.position && inMapArea(focus, actorFrame.position)
     ? actorFrame.nearby_objects : undefined;
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
+    && (groupRadar.data.floor_calibrated !== true || heightInRange(focus.z, groupRadar.data.height_range))
     ? groupRadar.data : null;
   const radarReporters = radarSnapshot?.reporters.filter((row) =>
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
   ) ?? [];
   const plottedReporters = radarReporters.filter(({ id }) => !hidden.includes(id));
-  const rosterNames = new Set(members.filter((member) => showCharacters || hidden.includes(member.id))
-    .map((member) => member.name.toLowerCase()));
+  const rosterNames = suppressedActorNames(members, showCharacters ? visible : [], hidden);
   function layerMarkers(kind: Layer): Marker[] | undefined {
     const reports = group ? plottedReporters.flatMap(({ layers, name }) => {
       const markers = layers[kind];
@@ -528,8 +566,10 @@ function Scene({
     const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : liveObjects?.[kind];
     const focused = live ?? plotLayers?.[kind];
     const markers = reports ? (reports.length ? reports.flat() : null) : focused;
-    return markers?.filter((marker) => inMapArea(focus, marker) &&
-      ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
+    const inView = markers?.filter((marker) => inMapArea(focus, marker) &&
+      (group || marker.z == null || onMapFloor(mapFloor, marker.z)));
+    // Group frames arrive newest first. Keep that sighting's reporter on a shared actor.
+    return inView && (kind === "players" || kind === "party") ? distinctMapActors(inView, rosterNames) : inView;
   }
   function markerTitle(kind: Layer, marker: Marker) {
     const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus.toLocaleString(locale)}` : "";
@@ -549,6 +589,11 @@ function Scene({
     setScale(1);
     setOffset({ x: 0, y: 0 });
   }
+  function inspectRouteArea(view: RouteView | null) {
+    setAreaSelection(route && view !== null ? { route, view } : null);
+    setContext(null);
+    center("route");
+  }
   function pan(dx: number, dy: number) {
     setOffset((v) => ({
       x: v.x + (dx * 80) / factor,
@@ -560,6 +605,12 @@ function Scene({
     const name = caveChoices?.find((choice) => choice.region === area)?.name;
     return name ? `${name} (${area})` : t("region", { id: String(area) });
   }
+  function routeCaveLegLabel({ area, leg, height }: (typeof caveLegs)[number]) {
+    return t("routeCaveLeg", { area: routeAreaLabel(area), leg: (leg + 1).toLocaleString(locale),
+      height: height.toLocaleString(locale, { maximumFractionDigits: 2 }) });
+  }
+  const inspectedLabel = inspectedCave ? routeCaveLegLabel(inspectedCave)
+    : inspectedArea === 0 ? routeAreaLabel(0) : undefined;
   const layerControls = (
     <>
       <fieldset
@@ -687,9 +738,9 @@ function Scene({
       <div className="map-heading">
         <div>
           <h2>
-            {!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea) : typeof focus.zone === "string"
+            {inspectedLabel ?? (typeof focus.zone === "string"
               ? focus.zone
-              : t("region", { id: String(focus.region) })}
+              : t("region", { id: String(focus.region) }))}
           </h2>
           <p>
             {focus.server} · {showLive
@@ -757,16 +808,14 @@ function Scene({
           </Button>
         </div>
       </div>
-      {route && routeAreas.some((area) => area !== liveArea) && <label>{t("routeArea")}{" "}
-        <select value={inspectedArea ?? ""} onChange={(event) => {
+      {route && (canInspectOutdoors || caveLegs.length > 0) && <label>{t("routeArea")}{" "}
+        <select ref={routeAreaSelect} value={inspectedArea === null ? "" : selectedView} onChange={(event) => {
           const value = event.target.value;
-          setAreaSelection(value === "" ? null : { route, area: Number(value) });
-          setContext(null);
-          center("route");
+          inspectRouteArea(value === "" ? null : value === "outdoors" ? value : Number(value));
         }}>
           <option value="">{t("reporterArea")}</option>
-          {routeAreas.filter((area) => area !== liveArea).map((area) =>
-            <option key={area} value={area}>{routeAreaLabel(area)}</option>)}
+          {canInspectOutdoors && <option value="outdoors">{routeAreaLabel(0)}</option>}
+          {caveLegs.map((leg) => <option key={leg.leg} value={leg.leg}>{routeCaveLegLabel(leg)}</option>)}
         </select>
       </label>}
       {showLive && planning && context && <div className="actions map-context-bar" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
@@ -802,8 +851,7 @@ function Scene({
             onPointerCancel={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
             onPointerLeave={(event) => { if (panDrag.current?.pointer === event.pointerId && !panDrag.current.captured) panDrag.current = null; }}
             onLostPointerCapture={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
-            aria-label={!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea)
-              : t("mapLabel", { region: String(focus.region), name: focus.name })}
+            aria-label={inspectedLabel ?? t("mapLabel", { region: String(focus.region), name: focus.name })}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
             {!paused && showLive && <MapTerrain focus={terrainFocus} centerX={cx} centerY={cy} factor={factor}
@@ -840,7 +888,7 @@ function Scene({
                   </title>
                 </circle>
               ))}
-            {plottedLegs.map((leg, index) => (
+            {plottedLegs.map(({ points: leg, index }) => (
               <g
                 key={leg[0].line}
                 className="map-route"
@@ -871,8 +919,13 @@ function Scene({
             {plottedTriggers.map(({ line, point, name }) => (
               <path key={line} className="map-route-trigger" d="M 0 -6 L 6 0 L 0 6 L -6 0 Z"
                 transform={`translate(${projectX(point.x)} ${projectY(point.y)})`}>
-                <title>{t("walkOnPortal")} · {name} · {coordinatesLabel(point)}</title>
+                <title>{t("walkOnPortal")} · {name} · {portalCoordinates(point)}</title>
               </path>
+            ))}
+            {plottedArrivals.map(({ line, point, name }) => (
+              <circle key={line} className="map-route-arrival" cx={projectX(point.x)} cy={projectY(point.y)} r="8">
+                <title>{t("portalLanding", { name, point: portalCoordinates(point) })}</title>
+              </circle>
             ))}
             {circle && circle.radius != null && circle.radius > 0 && <circle className="map-training-target"
               cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>
@@ -998,8 +1051,8 @@ function Scene({
             jobFerries={jobFerries}
             clickTarget={clickTarget}
             setClickTarget={setClickTarget}
-            script={draft}
-            setScript={onDraft}
+            draft={draft}
+            onDraft={onDraft}
             route={route}
             fromWaypoints={preview?.source != null}
             onPreview={(next, source) => {
@@ -1007,13 +1060,17 @@ function Scene({
               setAreaSelection(null);
               if (!source && next) center("route");
             }}
+            onViewArrival={(leg) => {
+              inspectRouteArea(leg);
+              requestAnimationFrame(() => routeAreaSelect.current?.focus());
+            }}
             onFit={() => center("route")}
             onFitWaypoints={() => center("waypoints")}
             onClear={() => {
               editor.clear();
               setPreview(null);
               setAreaSelection(null);
-              onDraft("");
+              onDraft({ applied: "" });
               setContext(null);
             }}
             onClose={() => togglePlanner(false)}
@@ -1088,8 +1145,8 @@ const LazyWorld3dViewer = lazy(() =>
 
 export function CharacterMap({ member, draft, onDraft }: {
   member: Character;
-  draft: string;
-  onDraft: (draft: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
 }) {
   const t = useCopy(mapCopy);
   const viewer = useMapViewer();
@@ -1102,7 +1159,7 @@ export function CharacterMap({ member, draft, onDraft }: {
   return (
     <div className="panel" {...viewer.activity}>
       <div className="row world3d-mode-bar">
-        <div className="segmented" role="tablist" aria-label="Map view mode">
+        <div className="segmented" role="tablist" aria-label={t("viewMode")}>
           <button
             type="button"
             role="tab"
@@ -1110,7 +1167,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             data-selected={mode === "2d" || undefined}
             onClick={() => setMode("2d")}
           >
-            Map
+            {t("mapTab")}
           </button>
           <button
             type="button"
@@ -1119,7 +1176,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             data-selected={mode === "3d" || undefined}
             onClick={() => setMode("3d")}
           >
-            3D
+            {t("world3dTab")}
           </button>
         </div>
         <MapViewerSettings viewer={viewer} />
@@ -1130,7 +1187,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
             draft={draft} onDraft={onDraft} viewer={viewer} />
         ) : (
-          <Suspense fallback={<p role="status">Loading 3D viewer…</p>}>
+          <Suspense fallback={<p role="status">{t("loading3d")}</p>}>
             <LazyWorld3dViewer
               key={member.id}
               characterId={member.id}
@@ -1148,7 +1205,7 @@ export type MapWorkspace = {
   selected?: number;
   radarGroup?: string;
   radarSampling?: boolean;
-  drafts: Record<number, string>;
+  drafts: Record<number, MapScriptDraft>;
 };
 
 type MapWorkspaceProps = {
@@ -1158,53 +1215,55 @@ type MapWorkspaceProps = {
 
 function RosterFocusVitals({ character }: { character: Character }) {
   const locale = useLocale();
+  const t = useCopy(mapCopy);
+  const stats = useCopy(overviewTileCopy);
+  const labels = useCopy(characterCopy);
+  const { percent } = formatStatistics(locale);
   const num = (value: unknown) => typeof value === "number" ? value.toLocaleString(locale, { maximumFractionDigits: 1 }) : "—";
   const pct = (value: unknown, max: unknown) =>
     typeof value === "number" && typeof max === "number" && max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   const xpPct = typeof character.xp_percent === "number" ? Math.max(0, Math.min(100, character.xp_percent)) : 0;
   return (
-    <section className="roster-focus-vitals" aria-label={`${character.name} live vitals`}>
-      <div className="card-label">{character.name} · Lv {character.level}</div>
+    <section className="roster-focus-vitals" aria-label={t("liveVitals", { name: character.name })}>
+      <div className="card-label">{character.name} · {labels("levelBadge", { level: character.level.toLocaleString(locale) })}</div>
       <div className="roster-vital-bars">
         <div className="roster-vital-row">
-          <span>HP</span>
+          <span>{stats("hp_vitals")}</span>
           <div className="stat-meter" data-kind="hp">
             <span className="stat-meter-fill" style={{ width: `${pct(character.hp, character.hp_max)}%` }} aria-hidden="true" />
             <span className="stat-meter-text">{num(character.hp)} / {num(character.hp_max)}</span>
           </div>
         </div>
         <div className="roster-vital-row">
-          <span>MP</span>
+          <span>{stats("mp_vitals")}</span>
           <div className="stat-meter" data-kind="mp">
             <span className="stat-meter-fill" style={{ width: `${pct(character.mp, character.mp_max)}%` }} aria-hidden="true" />
             <span className="stat-meter-text">{num(character.mp)} / {num(character.mp_max)}</span>
           </div>
         </div>
         <div className="roster-vital-row">
-          <span>EXP</span>
+          <span>{stats("xp_percent")}</span>
           <div className="stat-meter" data-kind="xp">
             <span className="stat-meter-fill" style={{ width: `${xpPct}%` }} aria-hidden="true" />
             <span className="stat-meter-text">
-              {typeof character.xp_percent === "number" ? `${character.xp_percent.toLocaleString(locale, { maximumFractionDigits: 2 })}%` : "—"}
+              {percent(character.xp_percent)}
             </span>
           </div>
         </div>
       </div>
       <dl className="kpi-grid">
         <div className="kpi" data-tone="ok">
-          <dt className="kpi-label">EXP / h</dt>
+          <dt className="kpi-label">{stats("xp_percent_per_hour")}</dt>
           <dd className="kpi-value">
-            {typeof character.xp_percent_per_hour === "number"
-              ? `${character.xp_percent_per_hour.toLocaleString(locale, { maximumFractionDigits: 2 })}%`
-              : "—"}
+            {percent(character.xp_percent_per_hour)}
           </dd>
         </div>
         <div className="kpi" data-tone="warn">
-          <dt className="kpi-label">Gold / h</dt>
+          <dt className="kpi-label">{stats("gold_per_hour")}</dt>
           <dd className="kpi-value">{num(character.gold_per_hour)}</dd>
         </div>
         <div className="kpi">
-          <dt className="kpi-label">Kills / h</dt>
+          <dt className="kpi-label">{stats("kills_per_hour")}</dt>
           <dd className="kpi-value">{num(character.kills_per_hour)}</dd>
         </div>
       </dl>
@@ -1331,9 +1390,15 @@ function FleetMap({
               <Scene
                 key={`${focus.id}/${focus.server}`}
                 focus={focus}
-                draft={drafts[focus.id] ?? ""}
-                onDraft={(value) =>
-                  setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
+                draft={drafts[focus.id] ?? { applied: "" }}
+                onDraft={(change) =>
+                  setWorkspace((previous) => ({
+                    ...previous,
+                    drafts: {
+                      ...previous.drafts,
+                      [focus.id]: { ...(previous.drafts[focus.id] ?? { applied: "" }), ...change },
+                    },
+                  }))
                 }
                 members={positions.filter((c) => c.server === focus.server)}
                 at={roster.data.now}
@@ -1355,10 +1420,9 @@ function FleetMap({
             </p>
           )}
           {Object.entries(drafts)
-            .filter(
-              ([id, text]) => text && !positions.some((c) => c.id === Number(id)),
-            )
-            .map(([id, text]) => (
+            .map(([id, draft]) => ({ id, text: draft.pasted || draft.applied }))
+            .filter(({ id, text }) => text && !positions.some((c) => c.id === Number(id)))
+            .map(({ id, text }) => (
               <details className="route-script" key={id}>
                 <summary>{t("recoverDraft")}</summary>
                 <label>

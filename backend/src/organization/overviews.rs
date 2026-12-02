@@ -227,12 +227,12 @@ fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
     Ok(())
 }
 
-fn response(db: &Connection, viewer: i64, settings: &Settings) -> Result<Json<Value>> {
+fn response(db: &Connection, viewer: i64, settings: &Settings) -> Result<Value> {
     let devices = preset();
     let grid = seed_grids(&devices);
-    Ok(Json(json!({"settings":settings,"preset":{"name":"As it comes","devices":devices,"grid":grid},
+    Ok(json!({"settings":settings,"preset":{"name":"As it comes","devices":devices,"grid":grid},
         "adoptions":gallery::adoptions(db,viewer,Surface::Overview)?,
-    })))
+    }))
 }
 
 fn normalize_layout(layout: &mut Layout, old: Option<&Layout>, placement: Option<&Placement>) -> Result<()> {
@@ -329,13 +329,17 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
     let viewer = auth::user(&app, &headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction()?;
-        let mut settings = load(&tx, viewer)?;
-        if !settings.overrides.is_empty() {
-            let visible = accessible(&tx, viewer)?;
-            settings.overrides.retain(|pick| visible.contains(&pick.character_id));
-        }
-        response(&tx, viewer, &settings)
+        snapshot(&tx, viewer).map(Json)
     }).await
+}
+
+pub(super) fn snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut settings = load(db, viewer)?;
+    if !settings.overrides.is_empty() {
+        let visible = accessible(db, viewer)?;
+        settings.overrides.retain(|pick| visible.contains(&pick.character_id));
+    }
+    response(db, viewer, &settings)
 }
 
 pub(crate) async fn preview(
@@ -358,7 +362,7 @@ pub(crate) async fn preview(
 
 pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings): Json<Settings>) -> Result<Json<Value>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
+    let (response, publications, removed_use) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = load(&tx, viewer)?;
         if old.revision != settings.revision {
@@ -373,16 +377,19 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
         }
         settings.revision = settings.revision.checked_add(1).ok_or_else(invalid)?;
         store(&tx, viewer, &settings)?;
+        let mut removed_use = false;
         for device in [Device::Computer, Device::Phone] {
             if old.defaults.get(device) != settings.defaults.get(device) {
-                gallery::clear_use(&tx, viewer, Surface::Overview, device)?;
+                removed_use |= gallery::clear_use(&tx, viewer, Surface::Overview, device)?;
             }
         }
-        gallery::refresh_sources(&tx, viewer, Surface::Overview, |source, device| settings.publication_board(source, device))?;
+        let publications = gallery::refresh_sources(&tx, viewer, Surface::Overview, |source, device| settings.publication_board(source, device))?;
         let response = response(&tx, viewer, &settings)?;
         tx.commit()?;
-        Ok(response)
-    }).await
+        Ok((response, publications, removed_use))
+    }).await?;
+    gallery::notify_save(&app, viewer, Surface::Overview, publications, removed_use);
+    Ok(Json(response))
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, type Item } from "./lib/api";
 import { guildStorageCopy } from "./lib/history-measurement-copy";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { ItemTable } from "./measurements";
 import { RequestErrorText } from "./request-error-text";
@@ -16,11 +17,21 @@ type Observer = {
   contents: { size: number; gold?: number; items: Item[] };
 };
 type Guild = { server: string; guild: string; observers: Observer[] };
+type GuildStorageResult = { guilds: Guild[] };
+type ObserverChoice = { id: number; server: string; guild: string };
 
-function GuildStore({ guild }: { guild: Guild }) {
+function matchesObserver(guild: Guild, choice: ObserverChoice) {
+  return guild.server === choice.server && guild.guild === choice.guild &&
+    guild.observers.some((observer) => observer.character_id === choice.id);
+}
+
+function GuildStore({ guild, selected, choose }: {
+  guild: Guild;
+  selected: number | null;
+  choose: (id: number | null) => void;
+}) {
   const locale = useLocale();
   const t = useCopy(guildStorageCopy);
-  const [selected, choose] = useState<number | null>(null);
   const latest = guild.observers[0];
   const sample =
     guild.observers.find((o) => o.character_id === selected) ?? latest;
@@ -95,16 +106,38 @@ export default function GuildStorage({
 }) {
   const locale = useLocale();
   const t = useCopy(guildStorageCopy);
+  const [selected, setSelected] = useState<ObserverChoice[]>([]);
+  const key = ["guild-storage", character ?? "all"];
+  const live = useLiveView({ topic: "guild_storage", character: character ? Number(character) : null,
+    same_guild: Boolean(character) }, key, true);
   const query = useQuery({
-    queryKey: ["guild-storage", character ?? "all"],
+    queryKey: key,
+    enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },
-    queryFn: () =>
-      api<{ guilds: Guild[] }>(
+    queryFn: ({ signal }) =>
+      api<GuildStorageResult>(
         "/api/history/guild-storage" +
-          (character ? "?" + new URLSearchParams({ character }) : ""),
+          (character ? "?" + new URLSearchParams({ character, same_guild: "true" }) : ""),
+        { signal },
       ),
-    refetchInterval: 10000,
+    refetchInterval: live ? false : 10000,
   });
+  useEffect(() => {
+    const guilds = query.data?.guilds;
+    if (!guilds) return;
+    setSelected((current) => {
+      const next = current.filter((choice) => guilds.some((guild) => matchesObserver(guild, choice)));
+      return next.length === current.length ? current : next;
+    });
+  }, [query.data]);
+
+  function choose(guild: Guild, id: number | null) {
+    setSelected((current) => {
+      const next = current.filter((choice) => !matchesObserver(guild, choice));
+      if (id !== null) next.push({ id, server: guild.server, guild: guild.guild });
+      return next;
+    });
+  }
   return (
     <>
       <h2 lang={locale}>{t("observations")}</h2>
@@ -121,6 +154,8 @@ export default function GuildStorage({
               g.observers.map((o) => o.character_id).sort((a, b) => a - b),
             ])}
             guild={g}
+            selected={selected.find((choice) => matchesObserver(g, choice))?.id ?? null}
+            choose={(id) => choose(g, id)}
           />
         ))
       ) : (

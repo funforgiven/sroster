@@ -1,6 +1,9 @@
 import type { Translation } from "./locale";
 
 export const shellCopy = {
+  pageMissing: ["Page unavailable", "Sayfa kullanılamıyor", "Seite nicht verfügbar", "Página no disponible", "Página indisponível"],
+  pageFailed: ["This page could not load", "Bu sayfa yüklenemedi", "Diese Seite konnte nicht geladen werden", "No se pudo cargar esta página", "Não foi possível carregar esta página"],
+  retryPage: ["Try again", "Yeniden dene", "Erneut versuchen", "Reintentar", "Tentar novamente"],
   language: ["Language", "Dil", "Sprache", "Idioma", "Idioma"],
   navigation: ["Main", "Ana gezinme", "Hauptnavigation", "Navegación principal", "Navegação principal"],
   roster: ["Roster", "Karakterler", "Charaktere", "Personajes", "Personagens"],
@@ -35,6 +38,7 @@ export const shellCopy = {
   character: ["Character", "Karakter", "Charakter", "Personaje", "Personagem"],
   characterShortcuts: ["Character shortcuts", "Karakter kısayolları", "Charakter-Kurzlinks", "Accesos a personajes", "Atalhos de personagens"],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "Online"],
+  gameDisconnected: ["Disconnected from the game", "Oyun bağlantısı kesildi", "Spielverbindung getrennt", "Desconectado del juego", "Desconectado do jogo"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Offline"],
   live: ["Live", "Canlı", "Live", "En directo", "Ao vivo"],
   connecting: ["Connecting", "Bağlanıyor", "Verbindung wird hergestellt", "Conectando", "Conectando"],

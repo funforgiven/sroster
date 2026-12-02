@@ -127,6 +127,7 @@ pub async fn queue(State(app): State<App>, Path(character): Path<i64>, headers: 
     }
     let action = match edit.panel { MatchingPanel::Party => "set_party", MatchingPanel::Academy => "set_academy" };
     let secrets = Arc::clone(&app.matching_passwords);
+    let measurements = Arc::clone(&app.live_measurements);
     let runtime = tokio::runtime::Handle::current();
     let id = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -135,7 +136,7 @@ pub async fn queue(State(app): State<App>, Path(character): Path<i64>, headers: 
         let parameters = json!({"profile":edit.profile,"expected_revision":edit.expected_revision,
             "password_change":if edit.password.is_empty() { "clear" } else { "replace" },
             "password_proof":secrets.proof(edit.request_id, &edit.password)});
-        let id = super::enqueue(&tx, user.id, character, action, edit.request_id, &parameters)?;
+        let id = super::enqueue(&tx, &measurements, &user, character, action, edit.request_id, &parameters)?;
         if prior { tx.commit()?; return Ok(id); }
         let until = Instant::now() + LIFETIME;
         secrets.insert(id.clone(), Pending { password: edit.password, session: user.session_digest().to_owned(), until })?;
@@ -150,6 +151,7 @@ pub async fn queue(State(app): State<App>, Path(character): Path<i64>, headers: 
         });
         Ok(id)
     }).await?;
+    super::notify_changed(&app, [character]);
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))))
 }
 

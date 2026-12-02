@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { commandReceiptStatus } from "./lib/console-events";
+import { useCharacterPosition } from "./lib/live-measurements";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel } from "./native-selection";
@@ -50,15 +51,16 @@ function validNumber(field: NumericField, raw: string | number | null | undefine
   }
 }
 
-export function reportedPosition(character: Character): Position | undefined {
-  if (!character.online) return;
-  const [region, x, y, z] = coordinates.map((field) => {
-    const measurement = character[field];
-    return typeof measurement === "number" ? validNumber(field, measurement) : undefined;
-  });
-  if (region !== undefined && x !== undefined && y !== undefined && z !== undefined) {
-    return { region, x, y, z };
-  }
+export function useTrainingPosition(character: Character): Position | undefined {
+  const position = useCharacterPosition(character);
+  if (position?.z !== undefined) return { ...position, z: position.z };
+}
+
+type CoordinateSource = { text: string } | { current: true };
+
+export function previewTrainingCoordinates(id: string, csrf: string, target: TrainingAreaTarget, source: CoordinateSource) {
+  return post<Position>(`/api/characters/${encodeURIComponent(id)}/training/coordinates`, csrf,
+    { profile: target.profile, area: target.area?.name, expected_revision: target.revision, ...source });
 }
 
 function changeDraft(draft: Draft, area: SavedTrainingArea | null): GeometryChanges | undefined {
@@ -107,10 +109,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
     setReview(false);
   }
   const preview = useMutation({
-    mutationFn: (text: string) => post<Position>(
-      `/api/characters/${encodeURIComponent(id)}/training/coordinates`, csrf,
-      { profile, area: area?.name, expected_revision: revision, text },
-    ),
+    mutationFn: (source: CoordinateSource) => previewTrainingCoordinates(id, csrf, target, source),
     onSuccess: usePosition,
   });
   const save = useMutation({
@@ -145,7 +144,6 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
   }, [client, id, status]);
 
   const changes = changeDraft(draft, area);
-  const livePosition = reportedPosition(character);
   const fieldsLocked = save.isPending || attempt !== null || preview.isPending;
   const needsPreview = coordinateText.trim() !== "";
   return <section className="stack" aria-label={t(area ? "editArea" : "addArea")}>
@@ -177,14 +175,12 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
               event.preventDefault();
-              if (current && !fieldsLocked && coordinateText.trim()) preview.mutate(coordinateText);
+              if (current && !fieldsLocked && coordinateText.trim()) preview.mutate({ text: coordinateText });
             }} /></label>
           <Button size="sm" type="button" variant="outline" disabled={!current || fieldsLocked || !coordinateText.trim()}
-            onClick={() => preview.mutate(coordinateText)}>{t("previewCoordinates")}</Button>
+            onClick={() => preview.mutate({ text: coordinateText })}>{t("previewCoordinates")}</Button>
         </div>
         <p id="training-coordinate-formats">{t("coordinateHelp")}</p>
-        {preview.error && <p role="alert"><RequestErrorText error={preview.error} /></p>}
-        {preview.isSuccess && <p role="status">{t("addedCoordinates")}</p>}
       </div>}
       <div className="actions">
         {(Object.keys(fields) as NumericField[]).map((field) => (
@@ -200,9 +196,11 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
         ))}
       </div>
       <div className="actions">
-        <Button size="sm" type="button" variant="outline" disabled={!livePosition || fieldsLocked}
-          onClick={() => { if (livePosition) { preview.reset(); usePosition(livePosition); } }}>{t("lastPosition")}</Button>
+        <Button size="sm" type="button" variant="outline" disabled={!current || fieldsLocked}
+          onClick={() => preview.mutate({ current: true })}>{t("useCurrentPosition")}</Button>
       </div>
+      {preview.error && <p role="alert"><RequestErrorText error={preview.error} /></p>}
+      {preview.isSuccess && <p role="status">{t("addedCoordinates")}</p>}
       {!current && <p role="status">{t("staleDraft")}</p>}
       {review && changes && <div className="stack">
         <p>{t("saveTarget", { area: changes.name, name: character.name, server: character.server, profile: profileLabel(profile, locale) })}</p>

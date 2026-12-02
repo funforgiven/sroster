@@ -7,6 +7,125 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn saved_settings_stream_matches_http_across_panels_and_profile_changes() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn next(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> (String, Value) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"]["topic"] == "profile_settings" {
+                    return (frame["view"]["panel"].as_str().unwrap().to_owned(), frame["data"].clone());
+                }
+            }
+            panic!("Profile settings subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let read = async |panel: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/{panel}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 262_144).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let protection_revision = "a".repeat(64);
+    let training_revision = "b".repeat(64);
+    let updated_revision = "c".repeat(64);
+    let report = |time, profile: &str, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":profile,"bot_controls":true,"protection_edit_revision":revision,"protection_edit_keys":["UseHP"],
+        "training_area_edit_revision":training_revision});
+    let protection = |time, profile: &str, revision: &str, enabled| json!({"server":"Legion","name":"Blade","at":time,
+        "profile":profile,"revision":revision,"values":{"UseHP":enabled}});
+    assert_eq!(publish("/v1/report", report(at, "Hunt", &protection_revision)).await, 204);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[
+        {"topic":"profile_settings","character":1,"panel":"protection"},
+        {"topic":"profile_settings","character":1,"panel":"training"}]}"#.into())).await.unwrap();
+    for _ in 0..2 {
+        let (panel, data) = next(&mut socket).await;
+        assert_eq!(read(&panel).await, (StatusCode::OK, data.clone()));
+        assert_eq!(data["profile"], "Hunt");
+        assert!(data["values"].is_null());
+    }
+    assert_eq!(publish("/v1/protection", protection(at, "Hunt", &protection_revision, true)).await, 204);
+    let (panel, saved) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert_eq!(saved["values"], json!({"UseHP":true}));
+    assert_eq!(read(&panel).await.1, saved);
+
+    let training = json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "area_revision":training_revision,"areas":[{"name":"Native camp","enabled":true}],
+        "standalone":{"revision":null,"rules":[{"enabled":true,"predicates":[{"kind":"not_tracing"}],"actions":["unsupported"]}]}});
+    assert_eq!(publish("/v1/training", training).await, 204);
+    let (panel, saved) = next(&mut socket).await;
+    assert_eq!(panel, "training");
+    assert_eq!(saved["areas"][0]["name"], "Native camp");
+    assert_eq!(saved["standalone"]["rules"][0]["predicates"][0]["kind"], "not_tracing");
+    assert_eq!(read(&panel).await.1, saved);
+
+    assert_eq!(publish("/v1/report", report(at + 1, "Hunt", &protection_revision)).await, 204);
+    assert_eq!(publish("/v1/protection", protection(at + 1, "Hunt", &protection_revision, true)).await, 204);
+    assert_eq!(read("protection").await.1["at"], at + 1);
+    assert!(tokio::time::timeout(Duration::from_millis(125), next(&mut socket)).await.is_err());
+
+    assert_eq!(publish("/v1/report", report(at + 2, "Hunt", &updated_revision)).await, 204);
+    let (panel, waiting) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert!(waiting["revision"].is_null());
+    assert_eq!(waiting["values"]["UseHP"], true);
+    assert_eq!(publish("/v1/protection", protection(at + 2, "Hunt", &protection_revision, false)).await, 409);
+    assert_eq!(publish("/v1/protection", protection(at + 2, "Hunt", &updated_revision, false)).await, 204);
+    let (panel, changed) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert_eq!(changed["revision"], updated_revision);
+    assert_eq!(changed["values"]["UseHP"], false);
+    assert_eq!(read(&panel).await.1, changed);
+
+    assert_eq!(publish("/v1/report", report(at + 3, "Town", &updated_revision)).await, 204);
+    for _ in 0..2 {
+        let (_, data) = next(&mut socket).await;
+        assert_eq!(data["profile"], "Town");
+        assert!(data["values"].is_null());
+        assert!(data["areas"].is_null());
+    }
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    for _ in 0..2 {
+        let (panel, data) = next(&mut socket).await;
+        assert!(data.is_null());
+        assert_eq!(read(&panel).await.0, 404);
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn party_buff_recipients_are_private_and_edit_only_observed_skill_keys() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
@@ -529,6 +648,282 @@ async fn training_coordinate_previews_resolve_outdoor_and_cave_forms_without_enq
 }
 
 #[tokio::test]
+async fn training_current_position_is_previewed_for_the_exact_report_and_edit_scope() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let session = "c".repeat(32);
+    let observed_session = session.clone();
+    let revision = "a".repeat(64);
+    let expected = revision.clone();
+    let at = chrono::Utc::now().timestamp() - 1;
+    let previous = json!({"region":23686,"x":-192.0,"y":0.0,"z":-6.5});
+    let saved = json!([
+        {"name":"Field","enabled":true,"radius_based":true,"region":23686,"z":-6.5},
+        {"name":"Polygon","enabled":false,"region":23686},
+    ]);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?2,latest=json_set(latest,
+            '$.profile','Hunt','$.training_area_edit_revision',?1,'$.region',23686,'$.x',-192.0,'$.y',0.0,'$.z',-6.5)
+            WHERE id=1", params![expected, at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&observed_session))?;
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,areas,area_revision)
+            SELECT id,installation_id,account_id,'Hunt',reported_at,?1,?2 FROM sroster_character WHERE id=1",
+            params![saved.to_string(), expected])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let preview = async |input: &Value| {
+        let response = api.clone().oneshot(Request::post("/api/characters/1/training/coordinates")
+            .header("cookie", format!("sroster_session={friend}")).header("content-type", "application/json")
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::from(input.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let create = json!({"profile":"Hunt","expected_revision":revision,"current":true});
+    assert_eq!(preview(&create).await.0, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await, (StatusCode::OK, previous.clone()));
+    let current = json!({"region":32769,"x":23.0,"y":-7.0,"z":0.0});
+    let live = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"teleport":1,"position":current});
+    let response = api.clone().oneshot(Request::post("/v1/telemetry/live")
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(live.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(preview(&create).await, (StatusCode::OK, current.clone()));
+    let mut edit = create.clone();
+    edit["area"] = json!("Field");
+    assert_eq!(preview(&edit).await, (StatusCode::OK, current));
+    for area in ["field", "Polygon", "Missing"] {
+        edit["area"] = json!(area);
+        assert_eq!(preview(&edit).await.0, 409);
+    }
+    edit["area"] = json!("Field");
+    edit["text"] = json!("32769,1,2,3");
+    assert_eq!(preview(&edit).await.0, 400);
+    let mut stale = create.clone();
+    stale["expected_revision"] = json!("b".repeat(64));
+    assert_eq!(preview(&stale).await.0, 409);
+    app.db(move |db| {
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await, (StatusCode::OK, previous));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.z') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await.0, 409);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await.0, 404);
+}
+
+#[tokio::test]
+async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, value: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {token}"))
+        } else {
+            request.header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        };
+        api.clone().oneshot(request.body(Body::from(value.to_string())).unwrap()).await.unwrap()
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 262_144).await.unwrap()).unwrap()["standalone"].clone()
+    };
+    let revision = "a".repeat(64);
+    let path = "b".repeat(64);
+    let function = "c".repeat(64);
+    let next_function = "d".repeat(64);
+    let native_if = json!([{"kind":"weekday","day":2},{"kind":"time","comparison":"at_or_after","clock":"22:10"}]);
+    let rule = |id: &str| json!({"predicates":native_if,"actions":[{"kind":"script","script_id":path},
+        {"kind":"disable_all"},{"kind":"local_python","function_id":id}]});
+    let native_frame = |id: &str| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "standalone":{"revision":revision,"rules":[{"enabled":false,"predicates":native_if,
+            "actions":["script","disable_all","local_python"]}]},
+        "standalone_builder":{"scripts":[{"id":path,"label":"Night route"}],"functions":[{"id":id,"label":"Finish route"}],
+            "editable_rules":[rule(id)]}});
+    let queue = async |change: Value| send("/api/characters/1/commands", json!({"action":"set_training",
+        "request_id":uuid::Uuid::new_v4(),"parameters":{"profile":"Hunt","expected_revision":revision,"standalone_change":change}})).await.status();
+    let claim = async || {
+        let response = send("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap()["command"].clone()
+    };
+    let report = send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"standalone_conditions_revision":revision})).await;
+    assert_eq!(report.status(), 204);
+    assert_eq!(report.headers()["x-sroster-condition-functions"], "1");
+    assert_eq!(report.headers()["x-sroster-condition-job-suit"], "1");
+    let mut invalid = native_frame(&function);
+    invalid["standalone_builder"]["editable_rules"][0]["actions"][2]["function_id"] = json!(path);
+    assert_eq!(send("/v1/training", invalid).await.status(), 400);
+    assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
+    assert!(read().await.get("builder").is_none());
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["builder"], json!({"scripts":[],"editable_rules":[null]}));
+    assert_eq!(queue(json!({"operation":"add","rule":rule(&function)})).await, 404);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[]})).await, 409);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 404);
+    let safe = json!({"predicates":[{"kind":"not_botting"}],"actions":[{"kind":"disable_all"}]});
+    assert_eq!(queue(json!({"operation":"replace","index":0,"previous_script_ids":[],"rule":safe})).await, 409);
+    assert_eq!(queue(json!({"operation":"add","rule":safe})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["rule"], safe);
+
+    let job_suit = json!({"predicates":[{"kind":"job_suit_not_equipped"}],"actions":[{"kind":"disable_all"}]});
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 409);
+    let mut job_frame = native_frame(&function);
+    job_frame["standalone"]["rules"][0]["predicates"] = job_suit["predicates"].clone();
+    job_frame["standalone"]["rules"][0]["actions"] = json!(["disable_all"]);
+    job_frame["standalone_builder"]["editable_rules"][0] = job_suit.clone();
+    assert_eq!(send("/v1/training", job_frame.clone()).await.status(), 400);
+    job_frame["standalone_builder"]["job_suit_predicate"] = json!(true);
+    assert_eq!(send("/v1/training", job_frame.clone()).await.status(), 204);
+    let published = read().await;
+    assert_eq!(published["builder"]["editable_rules"][0], job_suit);
+    assert_eq!(published["builder"]["job_suit_predicate"], true);
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["rule"], job_suit);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[]})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["operation"], "enable");
+    assert_eq!(queue(json!({"operation":"add","rule":job_suit})).await, 202);
+    assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
+    assert!(claim().await.is_null());
+    assert!(read().await["builder"].get("job_suit_predicate").is_none());
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\",\"run_bot\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["builder"]["scripts"][0]["label"], "Night route");
+    assert_eq!(read().await["builder"]["functions"][0]["label"], "Finish route");
+    assert_eq!(queue(json!({"operation":"add","rule":rule(&path)})).await, 409);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[function,path]})).await, 409);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 202);
+    assert_eq!(send("/v1/training", native_frame(&next_function)).await.status(), 204);
+    assert!(claim().await.is_null());
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 409);
+    let replace = json!({"operation":"replace","index":0,"previous_script_ids":[path,next_function],"rule":safe});
+    assert_eq!(queue(replace.clone()).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(claim().await.is_null());
+}
+
+#[tokio::test]
+async fn standalone_conditions_use_their_own_revision_and_permission() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = if status == 200 { serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384)
+            .await.unwrap()).unwrap() } else { Value::Null };
+        (status, data)
+    };
+    let queue = async |revision: &str, change: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_training","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"standalone_change":change}
+        }).to_string())).unwrap()).await.unwrap().status();
+    let revision = "a".repeat(64);
+    let newer = "b".repeat(64);
+    let report = |time, profile: &str, rev: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":profile,"bot_controls":true,"standalone_conditions_revision":rev});
+    let frame = |time, rev: &str, rules: Value| json!({"server":"Legion","name":"Blade","at":time,"profile":"Hunt",
+        "standalone":{"revision":rev,"rules":rules}});
+    let rules = json!([{"enabled":true,"predicates":[{"kind":"weekday","day":2},{"kind":"unsupported"}],
+        "actions":["script","local_python"]},{"enabled":false,"predicates":[],"actions":[]},
+        {"enabled":null,"predicates":[{"kind":"unsupported"}],"actions":["unsupported"]}]);
+    let disable = json!({"operation":"disable","index":0});
+    let remove = json!({"operation":"remove","index":1});
+    let target = json!({"server":"Legion","name":"Blade"});
+    assert_eq!(send("/v1/report", report(at, "Hunt", &revision)).await.status(), 204);
+    assert!(read().await.1["standalone"].is_null());
+    assert_eq!(send("/v1/training", frame(at, &newer, rules.clone())).await.status(), 409);
+    let mut invalid = rules.clone();
+    invalid[0]["predicates"][0]["day"] = json!(7);
+    assert_eq!(send("/v1/training", frame(at, &revision, invalid)).await.status(), 400);
+    assert_eq!(send("/v1/training", frame(at, &revision, rules.clone())).await.status(), 204);
+    let reading = read().await.1;
+    assert_eq!(reading["standalone"]["rules"], rules);
+    assert!(reading["conditions"].is_null());
+    assert_eq!(queue(&revision, disable.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"training_area\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, disable.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, json!({"operation":"enable","index":0})).await, 400);
+    assert_eq!(queue(&revision, json!({"operation":"disable","index":1})).await, 409);
+    assert_eq!(queue(&revision, json!({"operation":"remove","index":2})).await, 409);
+    assert_eq!(queue(&revision, disable).await, 202);
+    assert_eq!(send("/v1/report", report(at + 1, "Hunt", &newer)).await.status(), 204);
+    assert!(read().await.1["standalone"]["revision"].is_null());
+    assert_eq!(queue(&revision, remove.clone()).await, 409);
+    assert_eq!(queue(&newer, remove.clone()).await, 409);
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    assert_eq!(send("/v1/training", frame(at + 1, &newer, rules)).await.status(), 204);
+    assert_eq!(queue(&newer, remove.clone()).await, 202);
+    let claim = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["parameters"]["standalone_change"], remove);
+    assert_eq!(send("/v1/report", report(at + 2, "Another profile", &revision)).await.status(), 204);
+    assert!(read().await.1["standalone"].is_null());
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read().await.0, 404);
+}
+
+#[tokio::test]
 async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
@@ -569,6 +964,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let rules = json!([level, {"kind":"unsupported"}]);
     assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
     assert!(read().await["conditions"].is_null());
+    assert_eq!(read().await["condition_types"], json!([]));
     assert_eq!(send("/v1/training", frame(at, &newer, rules.clone())).await.status(), 409);
     let missing = json!([{"kind":"level","area":"Unknown","level":10}]);
     assert_eq!(send("/v1/training", frame(at, &revision, missing)).await.status(), 400);
@@ -577,6 +973,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     assert_eq!(send("/v1/training", frame(at, &revision, rules.clone())).await.status(), 204);
     assert_eq!(read().await["conditions"], rules);
     assert_eq!(read().await["condition_revision"], revision.as_str());
+    assert_eq!(read().await["condition_types"], json!([{"kind":"level","min":1,"max":255,"default":1}]));
 
     let add = json!({"operation":"add","area":"Gorge","level":20});
     assert_eq!(queue(&revision, add.clone()).await, 404);
@@ -585,6 +982,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
         Ok(())
     }).await.unwrap();
     assert_eq!(queue(&revision, json!({"operation":"add","area":"Hills","level":0})).await, 400);
+    assert_eq!(queue(&revision, json!({"operation":"add","area":"Hills","level":256})).await, 400);
     for denied in [json!({"operation":"remove","index":1}), json!({"operation":"clear"}),
         json!({"operation":"add","area":"Hills","level":10}), json!({"operation":"add","area":"Unknown","level":9})] {
         assert_eq!(queue(&revision, denied).await, 409);
@@ -603,6 +1001,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(claim["command"].is_null());
     assert!(read().await["condition_revision"].is_null());
+    assert_eq!(read().await["condition_types"], json!([]));
     assert_eq!(send("/v1/training", frame(at + 1, &newer, json!([level]))).await.status(), 204);
     assert_eq!(queue(&newer, json!({"operation":"clear"})).await, 202);
 }
@@ -932,7 +1331,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         Ok(())
     }).await.unwrap();
     for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"}),
-        json!({"party.distribution":"exp_share_items_share"}), json!({"party.distribution":"unrecognized"}),
+        json!({"party.distribution":"unrecognized"}),
         json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1}),
         json!({"party.Accept Delay":3601}), json!({"party.matchingEndLvl":0}),
         json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
@@ -943,6 +1342,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         assert_eq!(queue(&revision, change).await, 400);
     }
     for change in [
+        json!({"party.distribution":"exp_share_items_distribution"}),
         json!({"party.InviteList":["^Bard.*$"]}),
         json!({"party.InviteList":["^(Cleric|Bard)$","^(Cleric|Bard)$"]}),
         json!({"party.Party Leader Names":["^Leader$"]}),
@@ -979,6 +1379,84 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
             [], |r| r.get::<_, i64>(0))?, 1);
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn party_type_choices_follow_the_qualified_publisher_and_saved_profile() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 6;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/party")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap()
+    };
+    let queue = async |revision: &str, distribution: &str| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_party","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","expected_revision":revision,"changes":{"party.distribution":distribution}
+        }}).to_string())).unwrap()).await.unwrap().status();
+    let claim = async || {
+        let response = publish("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()["command"].clone()
+    };
+    let report = |time, revision: &str, locale, edit| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":"Hunt","game_locale":locale,"bot_controls":true,"party_distribution_edit":edit,
+        "party_edit_revision":revision,"party_edit_keys":["party.distribution","party.PartyAllowInvite"]});
+    let settings = |time, revision: &str, legacy: &str, extension: Option<&str>| {
+        json!({"server":"Legion","name":"Blade","at":time,"profile":"Hunt","revision":revision,
+            "values":{"party.distribution":legacy,"party.PartyAllowInvite":false},"party_distribution":extension})
+    };
+    let legacy = "a".repeat(64);
+    let current = "b".repeat(64);
+    let unsupported = "c".repeat(64);
+    let result = "d".repeat(64);
+    let dist_both = "exp_distribution_items_distribution";
+    let dist_item = "exp_share_items_distribution";
+    let share_items = "exp_distribution_items_share";
+    assert_eq!(publish("/v1/report", report(at, &legacy, 22, false)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at, &legacy, BOTH_SHARED, None)).await.status(), 204);
+    assert_eq!(read().await["values"][PARTY_DISTRIBUTION], BOTH_SHARED);
+    assert_eq!(publish("/v1/report", report(at + 1, &current, 22, true)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at + 1, &current, BOTH_SHARED, Some(dist_both))).await.status(), 400);
+    assert_eq!(publish("/v1/party", settings(at + 1, &current, "unrecognized", Some(dist_both))).await.status(), 204);
+    let readout = read().await;
+    assert_eq!(readout["values"][PARTY_DISTRIBUTION], dist_both);
+    let field = readout["fields"].as_array().unwrap().iter().find(|field| field["key"] == PARTY_DISTRIBUTION).unwrap();
+    let choices: Vec<_> = field["choices"].as_array().unwrap().iter().filter(|choice| choice["read_only"] != true)
+        .map(|choice| choice["value"].as_str().unwrap()).collect();
+    assert_eq!(choices, [dist_both, dist_item, share_items, BOTH_SHARED]);
+    assert_eq!(queue(&current, dist_item).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&current, dist_both).await, 409);
+    assert_eq!(queue(&current, "unrecognized").await, 400);
+    assert_eq!(queue(&current, dist_item).await, 202);
+    assert_eq!(publish("/v1/report", report(at + 2, &unsupported, 18, true)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at + 2, &unsupported, "unrecognized", Some(dist_both))).await.status(), 409);
+    assert_eq!(publish("/v1/party", settings(at + 2, &unsupported, "unrecognized", None)).await.status(), 204);
+    assert_eq!(queue(&unsupported, dist_item).await, 409);
+    assert!(claim().await.is_null());
+    assert_eq!(publish("/v1/report", report(at + 3, &result, 22, true)).await.status(), 204);
+    assert_eq!(queue(&result, share_items).await, 409);
+    assert_eq!(publish("/v1/party", settings(at + 3, &result, "unrecognized", Some(dist_item))).await.status(), 204);
+    assert_eq!(queue(&result, share_items).await, 202);
+    assert_eq!(claim().await["parameters"]["changes"][PARTY_DISTRIBUTION], share_items);
 }
 
 #[tokio::test]
@@ -1726,6 +2204,15 @@ async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
     assert_eq!(publisher("/v1/attack", frame(at + 1, &current, values)).await.status(), 204);
     assert_eq!(list_unit(&read().await), "player_names");
     assert_eq!(edit(&current, json!({"revive.ResurrectList":["Bard","^Cleric$"]})).await, 409);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET access='read',permissions='["social"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(edit(&current, changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["attack"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
     assert_eq!(edit(&current, changes.clone()).await, 202);
     let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();

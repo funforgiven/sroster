@@ -65,8 +65,13 @@ async fn advanced_layout_previews_are_private_and_match_saved_placements() {
             assert_eq!(send("POST", &preview_path, &editor, csrf, invalid).await.0, StatusCode::BAD_REQUEST);
         }
 
+        let mut earlier = request.clone();
+        earlier["x"] = json!(1);
+        let (status, earlier_preview) = send("POST", &preview_path, &editor, csrf, earlier).await;
+        assert_eq!(status, StatusCode::OK);
         let (status, preview) = send("POST", &preview_path, &editor, csrf, request.clone()).await;
         assert_eq!(status, StatusCode::OK);
+        assert_ne!(preview, earlier_preview);
         let moved = preview["blocks"].as_array().unwrap();
         assert_eq!(moved.iter().find(|part| part["kind"] == anchor).unwrap()["y"], at);
         assert_eq!(moved.iter().find(|part| part["kind"] == neighbor).unwrap()["y"], at + 5);

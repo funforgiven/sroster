@@ -216,16 +216,66 @@ impl Transition {
 #[serde(deny_unknown_fields)]
 struct TradeStart {
     expected_profile: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_loop_revision: Option<String>,
 }
 
 impl TradeStart {
     fn parse(parameters: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Pass the active profile for the trade loop.");
         let start: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
-        if !crate::telemetry::profile_name(&start.expected_profile) {
+        if !crate::telemetry::profile_name(&start.expected_profile)
+            || start.expected_loop_revision.as_deref().is_some_and(|revision| !crate::telemetry::hex_revision(revision))
+        {
             return Err(invalid());
         }
         Ok(start)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        let revision = self.expected_loop_revision.as_deref();
+        report["profile"].as_str() == Some(self.expected_profile.as_str())
+            && match report.get("trade_loop") {
+                Some(loop_state) => loop_state["runs"].as_u64().is_some_and(|count| count > 0)
+                    && revision.is_some() && loop_state["revision"].as_str() == revision,
+                None => revision.is_none(),
+            }
+    }
+}
+
+pub(crate) fn is_trade_loop_edit(action: &str, parameters: &Value) -> bool {
+    action == "set_trade_options" && parameters.get("loop_order").is_some()
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TradeLoopEdit {
+    profile: String,
+    expected_revision: String,
+    loop_order: Vec<u32>,
+}
+
+impl TradeLoopEdit {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Pass the active profile and saved trade run order.");
+        let edit: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        let mut seen = std::collections::BTreeSet::new();
+        if !crate::telemetry::profile_name(&edit.profile) || !crate::telemetry::hex_revision(&edit.expected_revision)
+            || edit.loop_order.len() > super::TRADE_LOOP_EDIT_LIMIT as usize
+            || !edit.loop_order.iter().all(|run| *run < super::TRADE_LOOP_EDIT_LIMIT && seen.insert(*run)) {
+            return Err(invalid());
+        }
+        Ok(edit)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        let state = &report["trade_loop"];
+        report["trade_loop_edit"] == true && report["trading"] == false
+            && report["profile"] == self.profile.as_str() && state["revision"] == self.expected_revision.as_str()
+            && state["runs"].as_u64().and_then(|count| u32::try_from(count).ok()).is_some_and(|count| {
+                (1..=super::TRADE_LOOP_EDIT_LIMIT).contains(&count) && self.loop_order.iter().all(|run| *run < count)
+                    && self.loop_order.iter().copied().ne(0..count)
+            })
     }
 }
 
@@ -322,6 +372,12 @@ fn transition_field(action: &str) -> Option<&'static str> {
 }
 
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
+    if is_trade_loop_edit(action, &value) {
+        return Ok(serde_json::json!(TradeLoopEdit::parse(value)?));
+    }
+    if crate::profile_settings::standalone::is_edit(action, &value) {
+        return Ok(serde_json::json!(crate::profile_settings::standalone::Edit::parse(value)?));
+    }
     if let Some(panel) = crate::profile_settings::Panel::for_action(action) {
         return crate::profile_settings::edit_parameters(panel, value);
     }
@@ -376,6 +432,12 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
     if report["bot_controls"] != true {
         return false;
     }
+    if crate::profile_settings::standalone::is_edit(action, parameters) {
+        return crate::profile_settings::standalone::Edit::parse(parameters.clone()).is_ok_and(|edit| edit.matches_report(report));
+    }
+    if is_trade_loop_edit(action, parameters) {
+        return TradeLoopEdit::parse(parameters.clone()).is_ok_and(|edit| edit.matches(report));
+    }
     if let Some(panel) = crate::profile_settings::Panel::for_action(action) {
         if super::matching_password::is_edit(parameters) {
             return super::matching_password::enabled(panel, parameters, report);
@@ -427,9 +489,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "start_trace" => Trace::parse(parameters.clone()).is_ok_and(|trace| trace.matches(report)),
         "stop_trace" => report["stop_trace_controls"] == true,
         "start_trade" => report["start_trade_controls"] == true && report["trading"] != true
-            && report["dead"] != true && TradeStart::parse(parameters.clone()).is_ok_and(|start| {
-                report["profile"].as_str() == Some(start.expected_profile.as_str())
-            }),
+            && report["dead"] != true && TradeStart::parse(parameters.clone()).is_ok_and(|start| start.matches(report)),
         "stop_trade" => report["stop_trade_controls"] == true && report["trading"] != false,
         "walk_to" => WalkTo::parse(parameters.clone()).is_ok_and(|walk| walk.matches(report)),
         "use_teleport" => UseTeleport::parse(parameters.clone()).is_ok_and(|tp| tp.matches(report)),
@@ -457,7 +517,123 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn trade_start_is_profile_scoped_and_stop_uses_its_own_capability() {
+    async fn trade_run_order_requires_the_exact_saved_loop_and_current_economy_access() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        let revision = "a".repeat(64);
+        let written = json!({"bot_controls":true,"profile":"Hunt","trading":false,"trade_loop_edit":true,
+            "trade_loop":{"runs":3,"revision":revision,"private_fields":["never project this"]}});
+        let latest = crate::telemetry::clean(114, written.as_object().unwrap());
+        assert_eq!(latest["trade_loop"], json!({"runs":3,"revision":revision}));
+        assert_eq!(latest["trade_loop_edit"], true);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(latest).to_string()])?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let queue = async |expected: &str, order: Value| {
+            let request = Request::post("/api/characters/1/commands")
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"action":"set_trade_options","request_id":uuid::Uuid::new_v4(),
+                    "parameters":{"profile":"Hunt","expected_revision":expected,"loop_order":order}}).to_string())).unwrap();
+            service.clone().oneshot(request).await.unwrap().status()
+        };
+        let claim = async || {
+            let request = Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap();
+            let response = service.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()["command"].clone()
+        };
+        assert_eq!(queue(&revision, json!([2, 0])).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET permissions='[\"economy_settings\"]' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue(&revision, json!([0, 0])).await, 400);
+        assert_eq!(queue(&revision, json!([0, 1, 2])).await, 409);
+        assert_eq!(queue(&revision, json!([3])).await, 409);
+        assert_eq!(queue(&revision, json!([2, 0])).await, 202);
+        let next = "b".repeat(64);
+        let reordered = next.clone();
+        app.db(move |db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.trade_loop.revision',?1) WHERE id=1", [reordered])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(claim().await.is_null());
+        assert_eq!(queue(&next, json!([2, 0])).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.trading',json('true')) WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(claim().await.is_null());
+        assert_eq!(queue(&next, json!([])).await, 409);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.trading',json('false')) WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue(&next, json!([])).await, 202);
+        let accepted = claim().await;
+        assert_eq!(accepted["parameters"], json!({"profile":"Hunt","expected_revision":next,"loop_order":[]}));
+        assert!(accepted.get("script").is_none());
+    }
+
+    #[tokio::test]
+    async fn single_profile_switch_requires_the_reviewed_profile_and_current_native_choice() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute_batch(r#"
+                UPDATE sroster_character SET latest='{"bot_controls":true,"profile":"Camp","available_profiles":["","Camp","Town"]}' WHERE id=1;
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let queue = async |from: &str, to: &str| {
+            service.clone().oneshot(Request::post("/api/characters/1/commands")
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(json!({"action":"set_profile","request_id":uuid::Uuid::new_v4(),
+                    "parameters":{"expected_profile":from,"profile":to}}).to_string())).unwrap())
+                .await.unwrap().status()
+        };
+        assert_eq!(queue("Camp", "").await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue("Town", "").await, 409);
+        assert_eq!(queue("Camp", "town").await, 409);
+        assert_eq!(queue("Camp", "Camp").await, 400);
+        assert_eq!(queue("Camp", "Town").await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.available_profiles[2]') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue("Camp", "").await, 202);
+        let claimed = service.oneshot(Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+        assert_eq!(claimed.status(), 200);
+        let body: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["command"]["parameters"], json!({"expected_profile":"Camp","profile":""}));
+        app.db(|db| {
+            assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE target=1 AND status='cancelled'")?.exists([])?);
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trade_start_is_bound_to_the_reviewed_loop_and_stop_is_independent() {
         let (_tmp, app, viewer) = fixture().await;
         let credential = format!("sroster_{}", auth::random());
         let digest = auth::digest(&credential);
@@ -488,6 +664,13 @@ mod tests {
             serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap())
                 .unwrap()["command"].clone()
         };
+        let set_loop = async |sample: Option<Value>| {
+            app.db(move |db| {
+                db.execute("UPDATE sroster_character SET latest=CASE WHEN ?1 IS NULL THEN json_remove(latest,'$.trade_loop')
+                    ELSE json_set(latest,'$.trade_loop',json(?1)) END WHERE id=1", [sample.map(|value| value.to_string())])?;
+                Ok(())
+            }).await.unwrap();
+        };
         assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 404);
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -496,6 +679,28 @@ mod tests {
         assert_eq!(queue("stop_trade", json!({})).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":"Wrong"})).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":"","route":"unexpected"})).await, 400);
+
+        let revision = "c".repeat(64);
+        let replacement = "d".repeat(64);
+        let mut observed = report;
+        observed["trade_loop"] = json!({"runs":0,"revision":revision,"local_only":"Private path"});
+        let empty = crate::telemetry::clean(114, observed.as_object().unwrap());
+        assert_eq!(empty["trade_loop"], json!({"runs":0,"revision":revision}));
+        observed["trade_loop"]["runs"] = json!(-1);
+        assert!(!crate::telemetry::clean(114, observed.as_object().unwrap()).contains_key("trade_loop"));
+        set_loop(Some(empty["trade_loop"].clone())).await;
+        let reviewed = json!({"expected_profile":"","expected_loop_revision":revision});
+        assert_eq!(queue("start_trade", reviewed.clone()).await, 409);
+        set_loop(Some(json!({"runs":2,"revision":revision}))).await;
+        assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 409);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"","expected_loop_revision":"invalid"})).await, 400);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"","expected_loop_revision":replacement})).await, 409);
+        assert_eq!(queue("start_trade", reviewed.clone()).await, 202);
+        set_loop(Some(json!({"runs":2,"revision":replacement}))).await;
+        assert!(claim().await.is_null());
+
+        set_loop(None).await;
+        assert_eq!(queue("start_trade", reviewed).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 202);
         app.db(|db| {
             db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Trade','$.trading',json('true')) WHERE id=1", [])?;
@@ -735,7 +940,41 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(queue(json!({})).await, 202);
-        assert_eq!(claim().await["action"], "sort_inventory");
+        let dispatched = claim().await;
+        assert_eq!(dispatched["action"], "sort_inventory");
+        let id = dispatched["id"].as_str().unwrap();
+        let receipt = async |id: &str| {
+            let request = Request::get(format!("/api/characters/1/commands?id={id}"))
+                .header("cookie", format!("sroster_session={friend}"))
+                .body(Body::empty())
+                .unwrap();
+            service.clone().oneshot(request).await.unwrap()
+        };
+        let snapshot = async |id: &str| -> Value {
+            let response = receipt(id).await;
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+        };
+        let in_flight = snapshot(id).await;
+        assert_eq!(in_flight["commands"].as_array().unwrap().len(), 1);
+        assert_eq!(in_flight["commands"][0]["id"], id);
+        assert_eq!(in_flight["commands"][0]["status"], "dispatched");
+        assert_eq!(snapshot(&uuid::Uuid::new_v4().to_string()).await["commands"], json!([]));
+
+        let ack = Request::post(format!("/v1/commands/{id}/ack"))
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"Blade","server":"Legion","success":true}"#))
+            .unwrap();
+        assert_eq!(service.clone().oneshot(ack).await.unwrap().status(), 204);
+        assert_eq!(snapshot(id).await["commands"][0]["status"], "done");
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(receipt(id).await.status(), 404);
     }
 
     #[tokio::test]

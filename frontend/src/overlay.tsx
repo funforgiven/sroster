@@ -4,9 +4,10 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { inventoryCopy } from "./lib/inventory-copy";
+import { useLiveView } from "./lib/live-views";
 import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
 import { overlayCopy } from "./lib/overlay-copy";
-import { publicOptions, publicRead, usePublicToken } from "./lib/public";
+import { publicOptions, usePublicToken, usePublicView } from "./lib/public";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -99,6 +100,7 @@ function refreshAfter(frame: Frame | undefined, interval: number) {
 }
 const corners = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
 const fields = ["hide_names", "panels", "level_xp", "hp_mp", "job", "session_totals", "drops", "split"] as const;
+const previewKey = ["overlay-preview"];
 
 function Meter({
   kind,
@@ -247,22 +249,19 @@ export function StreamSource() {
   return <LocaleContext.Provider value={locale}><StreamContent /></LocaleContext.Provider>;
 }
 
+const streamKey = "public-stream";
+function validOverlay(frame: Frame) {
+  return Array.isArray(frame?.panels) && Array.isArray(frame.drops);
+}
+
 function StreamContent() {
   const locale = useLocale();
   const t = useCopy(overlayCopy);
   const token = usePublicToken();
-  const result = useQuery({
-    queryKey: ["public-stream", token],
-    enabled: !!token,
-    retry: false,
-    gcTime: 0,
-    refetchInterval: ({ state }) => refreshAfter(state.data, 3000),
-    refetchIntervalInBackground: true,
-    queryFn: () => publicRead<Frame>("/api/public/stream", token),
-  });
+  const result = usePublicView(token, streamKey, "/api/public/stream", validOverlay, (data) => refreshAfter(data, 3000));
   return (
     <div className="stream-page" lang={locale}>
-      {!token || result.isError ? (
+      {!token || result.data === null || result.isError ? (
         <p className="sr-only" role="status">
           {t("unavailable")}
         </p>
@@ -466,16 +465,20 @@ export function Overlay({ csrf }: { csrf: string }) {
     queryKey: ["overlay"],
     queryFn: () => api<OverlayState>("/api/overlay"),
   });
+  const previewLive = useLiveView({ topic: "overlay_preview" }, previewKey, true);
   const preview = useQuery({
-    queryKey: ["overlay-preview"],
-    queryFn: () => api<Frame>("/api/overlay/preview"),
-    refetchInterval: ({ state }) => refreshAfter(state.data, 5000),
+    queryKey: previewKey,
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<Frame>("/api/overlay/preview", { signal }),
+    refetchInterval: previewLive ? false : ({ state }) => refreshAfter(state.data, 5000),
+    refetchOnWindowFocus: !previewLive,
   });
   const sample = useMutation({
     mutationFn: (kind: "characters" | "rare_drop" | "blue_drop") =>
       post("/api/overlay/preview/samples", csrf, { kind }),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ["overlay-preview"] }),
+    onSuccess: () => {
+      if (!previewLive) return client.invalidateQueries({ queryKey: previewKey });
+    },
   });
   const change = useMutation({
     mutationFn: async (action: Change) => {
@@ -505,7 +508,7 @@ export function Overlay({ csrf }: { csrf: string }) {
       setNotice(msg);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["overlay"] }),
-        client.invalidateQueries({ queryKey: ["overlay-preview"] }),
+        !previewLive && client.invalidateQueries({ queryKey: previewKey }),
       ]);
     },
     onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),

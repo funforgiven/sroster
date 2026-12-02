@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { LiveMeasurementsContext, type LivePosition } from "./live-measurements.ts";
+import { LiveMeasurementsContext, matchingLiveFrame, type LivePosition } from "./live-measurements.ts";
 import { itineraryArea } from "./map-coordinates.ts";
 
 export type { LivePosition } from "./live-measurements.ts";
@@ -9,11 +9,31 @@ type ReportedPosition = Pick<MapPosition, "region" | "x" | "y"> & {
   id: number;
   server: string;
   online: boolean;
+  reported_at?: number;
   z?: unknown;
 };
 type Positions = ReadonlyMap<number, MapPosition>;
 const empty: Positions = new Map();
 const transitionMs = 240;
+
+export function suppressedActorNames(members: readonly { id: number; name: string }[],
+  plotted: readonly { name: string }[], hidden: readonly number[]) {
+  const names = new Set(plotted.map(({ name }) => name.toLowerCase()));
+  for (const member of members) {
+    if (hidden.includes(member.id)) names.add(member.name.toLowerCase());
+  }
+  return names;
+}
+
+export function distinctMapActors<T extends { name: string }>(markers: readonly T[], suppressed: ReadonlySet<string>): T[] {
+  const seen = new Set(suppressed);
+  return markers.filter(({ name }) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function canAnimate(from: MapPosition | undefined, to: MapPosition): from is MapPosition {
   return !!from && (!from.motion || !to.motion || from.motion === to.motion)
@@ -46,7 +66,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
     const positions = new Map<number, MapPosition>();
     for (const report of reports) {
       if (report.online && report.server === server) {
-        positions.set(report.id, frames.get(report.id)?.position ?? {
+        positions.set(report.id, matchingLiveFrame(report, frames.get(report.id))?.position ?? {
           region: report.region, x: report.x, y: report.y,
           z: typeof report.z === "number" ? report.z : undefined, motion: "",
         });
@@ -98,7 +118,10 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
   const animation = display.key === key ? display.positions : empty;
   return {
     targets,
-    party: (id: number) => key ? frames.get(id)?.party : undefined,
+    frame(id: number) {
+      const report = key ? reports.find((candidate) => candidate.id === id && candidate.server === server) : undefined;
+      return report ? matchingLiveFrame(report, frames.get(id)) : undefined;
+    },
     visual(id: number) {
       const target = targets.get(id);
       const point = animation.get(id);

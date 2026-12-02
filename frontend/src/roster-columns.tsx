@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Columns3 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./lib/roster-column-widths";
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
@@ -190,7 +191,7 @@ export function columnCell(key: string, m: Character, now: number, locale: Local
     case "status":
       return (
         <span className="badge" data-tone={m.online ? "ok" : "warn"} data-dot>
-          {t(m.online ? "online" : "stale")}
+          {t(characterPresence(m))}
           {m.online && m.tracing === true && ` · ${t("tracing")}`}
         </span>
       );

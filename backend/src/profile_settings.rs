@@ -22,6 +22,7 @@ pub(crate) mod area_map;
 pub(crate) mod flowers;
 pub(crate) mod lure;
 pub(crate) mod restore;
+pub(crate) mod standalone;
 pub(crate) mod training;
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +58,10 @@ struct Choice {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+const PARTY_DISTRIBUTION: &str = "party.distribution";
+const BOTH_SHARED: &str = "exp_share_items_share";
+const VSRO_LOCALE: i64 = 22;
 
 static PROTECTION: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("protection-fields.json"))
@@ -134,7 +139,8 @@ impl AttackMembership {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Panel {
     Protection,
     Attack,
@@ -255,6 +261,12 @@ impl Panel {
             let keys: BTreeSet<_> = keys.iter().filter_map(Value::as_str)
                 .filter(|key| self.field(key).is_some()).collect();
             if !keys.is_empty() {
+                if matches!(self, Self::Party) && keys.contains(PARTY_DISTRIBUTION)
+                    && out.get("game_locale").and_then(Value::as_i64) == Some(VSRO_LOCALE)
+                    && input.get("party_distribution_edit").and_then(Value::as_bool) == Some(true)
+                {
+                    out.insert("party_distribution_edit".into(), json!(true));
+                }
                 out.insert(revision_key.into(), json!(revision));
                 out.insert(keys_key.into(), json!(keys));
                 if let Some(key) = crate::commands::matching_password::revision_key(self)
@@ -274,14 +286,18 @@ pub struct Frame {
     profile: String,
     values: Option<Map<String, Value>>,
     revision: Option<String>,
+    party_distribution: Option<String>,
     areas: Option<Vec<training::SavedArea>>,
     area_revision: Option<String>,
     local_scripts: Option<Vec<training::LocalScript>>,
-    saved_area_scripts: Option<Vec<training::LocalScript>>,
+    saved_area_scripts: Option<Vec<training::SavedAreaScript>>,
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
+    standalone: Option<standalone::Frame>,
+    standalone_builder: Option<standalone::Builder>,
     flowers: Option<flowers::State>,
     flower_revision: Option<String>,
+    flower_choices: Option<Vec<flowers::Choice>>,
     lure_script: Option<lure::ScriptFrame>,
 }
 
@@ -341,6 +357,10 @@ fn editable_value(field: &Field, value: &Value) -> bool {
     }
 }
 
+fn qualified_party_distribution(value: &Value) -> bool {
+    Panel::Party.field(PARTY_DISTRIBUTION).is_some_and(|field| editable_value(field, value))
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Edit {
@@ -378,6 +398,8 @@ pub(crate) fn edit_enabled(panel: Panel, parameters: &Value, report: &Value) -> 
             .zip(report[keys_key].as_array())
             .is_some_and(|(changes, keys)| {
                 changes.keys().all(|key| keys.iter().any(|item| item.as_str() == Some(key.as_str())))
+                    && (!matches!(panel, Panel::Party) || !changes.contains_key(PARTY_DISTRIBUTION)
+                        || report["party_distribution_edit"] == true)
             })
 }
 
@@ -424,6 +446,9 @@ fn party_buff_edit(previous: &Value, value: &Value) -> bool {
 }
 
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    if standalone::is_edit(action, parameters) {
+        return standalone::Edit::parse(parameters.clone())?.matches_saved(db, character);
+    }
     if action == training::EDIT_ACTION {
         return training::matches_saved_edit(db, character, parameters);
     }
@@ -508,6 +533,9 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
         settings.get(key) != Some(value)
     })
         && changes.iter().all(|(key, value)| settings.get(key).zip(panel.field(key)).is_some_and(|(previous, field)| {
+            if field.key == PARTY_DISTRIBUTION {
+                return qualified_party_distribution(previous);
+            }
             match editing_unit(panel, field, &membership) {
                 "ordered_names" => sorted_names(previous).zip(sorted_names(value))
                     .is_some_and(|(previous, value)| previous == value),
@@ -549,13 +577,31 @@ fn cast_skill_choices(skills: BTreeMap<String, Option<u8>>, saved: &str) -> Vec<
     choices
 }
 
-async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Result<StatusCode> {
+async fn ingest(panel: Panel, app: App, headers: HeaderMap, mut frame: Frame) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let (table, revision_key, keys_key) = panel.storage();
+    let upgraded_party = frame.party_distribution.is_some();
+    if let Some(choice) = frame.party_distribution.take() {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Unknown or invalid saved setting.");
+        let legacy = if choice == BOTH_SHARED { BOTH_SHARED } else { "unrecognized" };
+        let value = Value::String(choice);
+        if !matches!(panel, Panel::Party) || !qualified_party_distribution(&value) {
+            return Err(invalid());
+        }
+        let previous = frame.values.as_mut().and_then(|values| values.get_mut(PARTY_DISTRIBUTION))
+            .filter(|previous| previous.as_str() == Some(legacy)).ok_or_else(invalid)?;
+        *previous = value;
+    }
+    if let Some(builder) = frame.standalone_builder.take()
+        && !frame.standalone.as_mut().is_some_and(|rules| rules.set_builder(builder))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown or invalid saved setting."));
+    }
     if frame
         .values
         .as_ref()
-        .is_some_and(|entries| entries.iter().any(|(k, v)| !valid(panel, k, v)))
+        .is_some_and(|entries| entries.iter().any(|(k, v)| !valid(panel, k, v)
+            || (k == PARTY_DISTRIBUTION && !upgraded_party && !matches!(v.as_str(), Some(BOTH_SHARED | "unrecognized")))))
         || frame.revision.as_deref().is_some_and(|revision| {
             !hex_revision(revision) || frame.values.as_ref().is_none_or(Map::is_empty)
         })
@@ -578,9 +624,13 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.condition_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.conditions.is_none()
         })
+        || frame.standalone.as_ref().is_some_and(|rules| !matches!(panel, Panel::Training) || !rules.valid())
         || frame.flowers.as_ref().is_some_and(|state| !matches!(panel, Panel::Training) || !state.valid())
         || frame.flower_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.flowers.is_none()
+        })
+        || frame.flower_choices.as_ref().is_some_and(|choices| {
+            !matches!(panel, Panel::Training) || frame.flowers.is_none() || !flowers::valid_choices(choices)
         })
         || frame.lure_script.as_ref().is_some_and(|script| !matches!(panel, Panel::Attack) || !script.valid())
     {
@@ -589,13 +639,17 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             "Unknown or invalid saved setting.",
         ));
     }
-    app.db(move|db|{
+    let character = app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character,installation,account)=frame.target.resolve(&tx,&hash)?;
-        let (profile,revision,keys):(Option<String>,Option<String>,Option<String>)=tx.query_row(
+        let (profile,revision,keys,locale):(Option<String>,Option<String>,Option<String>,Option<i64>)=tx.query_row(
             &format!("SELECT json_extract(latest,'$.profile'),json_extract(latest,'$.{revision_key}'),
-            json_extract(latest,'$.{keys_key}') FROM sroster_character WHERE id=?1"),[character],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+            json_extract(latest,'$.{keys_key}'),json_extract(latest,'$.game_locale') FROM sroster_character WHERE id=?1"),
+            [character],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
         if profile.as_deref()!=Some(frame.profile.as_str()){return Err(ApiError(StatusCode::CONFLICT,"The active profile has changed."));}
+        if upgraded_party && locale != Some(VSRO_LOCALE) {
+            return Err(ApiError(StatusCode::CONFLICT,"Saved party type does not match the latest game locale."));
+        }
         if frame.revision.is_some() {
             let keys = keys.and_then(|value| serde_json::from_str::<BTreeSet<String>>(&value).ok());
             if frame.revision != revision || !keys.zip(frame.values.as_ref()).is_some_and(|(keys, values)| {
@@ -624,25 +678,28 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 }
             }
             for (path, revision) in [
-                ("$.training_conditions_edit_revision", frame.condition_revision.as_ref()),
-                ("$.training_flowers_edit_revision", frame.flower_revision.as_ref()),
+                ("$.training_conditions_edit_revision", frame.condition_revision.as_deref()),
+                ("$.training_flowers_edit_revision", frame.flower_revision.as_deref()),
+                ("$.standalone_conditions_revision", frame.standalone.as_ref().and_then(standalone::Frame::revision)),
             ] {
                 if let Some(expected) = revision {
                     let advertised: Option<String> = tx.query_row(
                         "SELECT json_extract(latest,?2) FROM sroster_character WHERE id=?1",
                         params![character,path], |r| r.get(0),
                     )?;
-                    if advertised.as_ref() != Some(expected) {
+                    if advertised.as_deref() != Some(expected) {
                         return Err(ApiError(StatusCode::CONFLICT,"Saved training data does not match the latest publisher revision."));
                     }
                 }
             }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
             let conditions = frame.conditions.map(|rules| json!(rules).to_string());
-            let flowers = frame.flowers.map(|state| json!(state).to_string());
+            let standalone = frame.standalone.map(|rules| json!(rules).to_string());
+            let flowers = frame.flowers.map(|state| json!(state.with_choices(frame.flower_choices)).to_string());
             tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4,
-                flowers=?5,flower_revision=?6 WHERE character=?7",
-                params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision, character])?;
+                flowers=?5,flower_revision=?6,standalone=?7 WHERE character=?8",
+                params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision,
+                    standalone, character])?;
             if frame.local_scripts.is_some() || frame.saved_area_scripts.is_some() {
                 let local = json!(frame.local_scripts.unwrap_or_default()).to_string();
                 let native = frame.saved_area_scripts.map(|scripts| json!(scripts).to_string());
@@ -653,101 +710,135 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 tx.execute("DELETE FROM training_script_catalogs WHERE character=?1", [character])?;
             }
         }
-        tx.commit()?;Ok(())
+        tx.commit()?;Ok(character)
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::ProfileSettings(character, panel));
+    if matches!(panel, Panel::Training) {
+        let _ = app.view_changes.send(crate::live::Change::TrainingAreas(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json<Value>> {
-    let user = auth::user(&app, &headers).await?;
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, panel, viewer, id).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> Result<Value> {
     let (table, revision_key, _) = panel.storage();
-    let result=app.db(move|db|{
-        let training = matches!(panel, Panel::Training);
-        let areas_column = if training { "p.areas" } else { "NULL" };
-        let area_revision_column = if training {
-            "CASE WHEN p.area_revision IN (json_extract(c.latest,'$.training_area_edit_revision'),
-                json_extract(c.latest,'$.saved_training_script_revision')) THEN p.area_revision END"
-        } else { "NULL" };
-        let condition_columns = if training {
-            "p.conditions, CASE WHEN p.condition_revision=json_extract(c.latest,'$.training_conditions_edit_revision') THEN p.condition_revision END"
-        } else { "NULL, NULL" };
-        let flower_columns = if training {
-            "p.flowers, CASE WHEN p.flower_revision=json_extract(c.latest,'$.training_flowers_edit_revision') THEN p.flower_revision END"
-        } else { "NULL, NULL" };
-        let password_column = crate::commands::matching_password::revision_key(panel)
-            .map(|key| format!("CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}')
-                THEN json_extract(c.latest,'$.{key}') END"))
-            .unwrap_or_else(|| "NULL".into());
-        let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
-            CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
-            {areas_column},{area_revision_column},{condition_columns},{flower_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0),
-            coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
-            coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
-            coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0),{password_column}
-            FROM sroster_character c LEFT JOIN {table} p
-            ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
-            WHERE {VISIBLE} AND c.id=?2");
-        let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,
-             membership,password_revision):
-            (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
-             Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership,Option<String>)=
-            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
-                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?,r.get(14)?)))?;
-        let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
-        let mut skills = BTreeMap::new();
-        if matches!(panel, Panel::Attack) && let Some((profile, values)) = profile.as_deref().zip(values.as_ref()) {
-            for (key, group) in CAST_SKILL_FIELDS {
-                if let Some(saved) = values[key].as_str() {
-                    let names = learned_cast_skills(db, id, profile, group)?;
-                    skills.insert(key, (names.is_some(), cast_skill_choices(names.unwrap_or_default(), saved)));
-                }
+    let training = matches!(panel, Panel::Training);
+    let areas_column = if training { "p.areas" } else { "NULL" };
+    let area_revision_column = if training {
+        "CASE WHEN p.area_revision IN (json_extract(c.latest,'$.training_area_edit_revision'),
+            json_extract(c.latest,'$.saved_training_script_revision')) THEN p.area_revision END"
+    } else { "NULL" };
+    let condition_columns = if training {
+        "p.conditions, CASE WHEN p.condition_revision=json_extract(c.latest,'$.training_conditions_edit_revision') THEN p.condition_revision END"
+    } else { "NULL, NULL" };
+    let flower_columns = if training {
+        "p.flowers, CASE WHEN p.flower_revision=json_extract(c.latest,'$.training_flowers_edit_revision') THEN p.flower_revision END"
+    } else { "NULL, NULL" };
+    let password_column = crate::commands::matching_password::revision_key(panel)
+        .map(|key| format!("CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}')
+            THEN json_extract(c.latest,'$.{key}') END"))
+        .unwrap_or_else(|| "NULL".into());
+    let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
+        CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
+        {areas_column},{area_revision_column},{condition_columns},{flower_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0),
+        coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
+        coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
+        coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0),{password_column},
+        coalesce(json_extract(c.latest,'$.party_distribution_edit'),0)
+        FROM sroster_character c LEFT JOIN {table} p
+        ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
+        WHERE {VISIBLE} AND c.id=?2");
+    let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,
+         membership,password_revision,party_distribution_edit):
+        (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
+         Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership,Option<String>,bool)=
+        db.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
+            r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?,r.get(14)?,r.get(15)?)))?;
+    let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
+    let mut skills = BTreeMap::new();
+    if matches!(panel, Panel::Attack) && let Some((profile, values)) = profile.as_deref().zip(values.as_ref()) {
+        for (key, group) in CAST_SKILL_FIELDS {
+            if let Some(saved) = values[key].as_str() {
+                let names = learned_cast_skills(db, id, profile, group)?;
+                skills.insert(key, (names.is_some(), cast_skill_choices(names.unwrap_or_default(), saved)));
             }
         }
-        let fields = panel.fields().iter().map(|field| {
-            let mut value = json!(field);
-            value["unit"] = json!(editing_unit(panel, field, &membership));
-            if let Some((available, choices)) = skills.get(field.key.as_str()) {
-                value["choices"] = json!(choices);
-                value["choices_available"] = json!(available);
-            }
-            value
-        }).collect::<Vec<_>>();
-        let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});
-        if matches!(panel, Panel::Attack) {
-            result["lure_script"] = json!(lure::read(db, user.id, id)?);
+    }
+    let party_distribution_edit = party_distribution_edit && revision.is_some()
+        && values.as_ref().and_then(|values| values.get(PARTY_DISTRIBUTION)).is_some_and(qualified_party_distribution);
+    let fields = panel.fields().iter().map(|field| {
+        let mut value = json!(field);
+        value["unit"] = json!(editing_unit(panel, field, &membership));
+        if let Some((available, choices)) = skills.get(field.key.as_str()) {
+            value["choices"] = json!(choices);
+            value["choices_available"] = json!(available);
         }
-        if matches!(panel, Panel::Attack)
-            && let Some((profile, saved)) = profile.as_deref().zip(values.as_ref().and_then(|values| values[PARTY_BUFFS].as_object()))
+        if field.key == PARTY_DISTRIBUTION && !party_distribution_edit
+            && let Some(choices) = value["choices"].as_array_mut()
         {
-            result["party_buff_ranks"] = json!(party_buff_ranks(db, id, profile, saved)?);
+            for choice in choices {
+                choice["read_only"] = json!(true);
+            }
         }
-        if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
-            result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
+        value
+    }).collect::<Vec<_>>();
+    let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});
+    if matches!(panel, Panel::Attack) {
+        result["lure_script"] = json!(lure::read(db, viewer, id)?);
+    }
+    if matches!(panel, Panel::Attack)
+        && let Some((profile, saved)) = profile.as_deref().zip(values.as_ref().and_then(|values| values[PARTY_BUFFS].as_object()))
+    {
+        result["party_buff_ranks"] = json!(party_buff_ranks(db, id, profile, saved)?);
+    }
+    if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
+        result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
+    }
+    if let Some(password_revision) = password_revision {
+        result["matching_password_revision"] = json!(password_revision);
+    }
+    if training {
+        let areas=areas.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+            .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
+        result["areas"]=json!(areas);
+        result["area_revision"]=json!(area_revision);
+        let (configured, native) = training::script_choices(db,viewer,id)?;
+        result["local_scripts"]=json!(configured);
+        result["saved_area_scripts"]=json!(native);
+        let conditions=conditions.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+            .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
+        result["condition_types"] = if condition_revision.is_some() && conditions.is_some() {
+            conditions::editable_types()
+        } else {
+            json!([])
+        };
+        result["conditions"]=json!(conditions);
+        result["condition_revision"]=json!(condition_revision);
+        if let Some(rules) = standalone::read_for_viewer(db, viewer, id)? {
+            result["standalone"] = json!(rules);
         }
-        if let Some(password_revision) = password_revision {
-            result["matching_password_revision"] = json!(password_revision);
+        let state=flowers.map(|raw|serde_json::from_str::<flowers::State>(&raw)).transpose()
+            .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved flower configuration unavailable."))?;
+        if let Some(state) = state {
+            let (state, choices, source) = state.read();
+            result["flowers"] = json!(state);
+            result["flower_choices"] = choices;
+            result["flower_choice_source"] = json!(source);
+        } else {
+            result["flowers"] = Value::Null;
+            result["flower_choices"] = json!([]);
+            result["flower_choice_source"] = Value::Null;
         }
-        if training {
-            let areas=areas.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
-                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
-            result["areas"]=json!(areas);
-            result["area_revision"]=json!(area_revision);
-            let (configured, native) = training::script_choices(db,user.id,id)?;
-            result["local_scripts"]=json!(configured);
-            result["saved_area_scripts"]=json!(native);
-            let conditions=conditions.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
-                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
-            result["conditions"]=json!(conditions);
-            result["condition_revision"]=json!(condition_revision);
-            let state=flowers.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
-                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved flower configuration unavailable."))?;
-            result["flowers"]=json!(state);
-            result["flower_revision"]=json!(flower_revision);
-            result["flower_choices"]=flowers::choices();
-        }
-        Ok(result)
-    }).await?;
-    Ok(Json(result))
+        result["flower_revision"]=json!(flower_revision);
+    }
+    Ok(result)
 }
 
 pub async fn protection(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {

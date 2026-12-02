@@ -1,25 +1,105 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
+export type StatisticsPeriod = "6h" | "24h" | "7d" | "30d";
+export type StallInventoryFilter = {
+  q: string;
+  sort: "slot" | "name" | "quantity" | "stall" | "consignment" | "stall_price" | "consignment_price";
+  descending: boolean;
+};
+export type GoldHistoryFilter = {
+  timezone: string;
+  days: number;
+  start: string;
+  basis: "selected" | "carried" | "adjusted";
+  character: number | null;
+  group: string | null;
+};
+export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
+  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
+  | "academy" | "guild";
+export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
-type View = { character: number } & (
-  | { topic: "containers"; carried_and_worn: boolean }
+type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox"
+  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "character_choices" | "gold_preferences"
+  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" }
+  | { topic: "command_receipts"; ids: readonly string[] }
+  | { topic: "layout_settings"; surface: "overview" | "roster" }
+  | { topic: "schedule_run"; schedule: string }
+  | { topic: "note_detail"; note: string }
+  | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
+  | { topic: "gold_history"; filter: GoldHistoryFilter }
+  | { topic: "gold_today"; character: number | null; timezone: string }
+  | { topic: "console_uniques" | "history_head"; character: number | null }
+  | { topic: "guild_storage"; character: number | null; same_guild: boolean }
+  | ({ character: number } & (
+  | { topic: "containers"; carried_and_worn: boolean; include_counts?: boolean }
+  | { topic: "item_card"; source: string; index: number }
   | { topic: "overview"; live: boolean }
-  | { topic: "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
+  | { topic: "statistics_today"; timezone: string }
+  | { topic: "statistics_history"; selection: { kind: "range"; range: StatisticsPeriod } | { kind: "mark"; mark: string } }
+  | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
+  | { topic: "training_area_map"; selection: { profile: string; area: string } }
+  | { topic: "profile_settings"; panel: ProfileSettingsPanel }
+  | { topic: "saved_item_rules"; catalog: SavedItemRuleCatalog }
+  | { topic: "pick_rule_catalog" | "quest_catalog" }
+  | { topic: "route_library" | "picture_links" | "public_links" }
+  | { topic: "route_calculation"; request: string }
+  | { topic: "stall_inventory"; filter: StallInventoryFilter }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "masteries" | "town_shops" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }
-);
+));
 
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
-  return [view.topic, view.character,
-    view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
+  if (view.topic === "command_receipts") return JSON.stringify([view.topic, view.ids.map((id) => id.toLowerCase())]);
+  if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
+  if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
+  if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);
+  if (view.topic === "note_list") {
+    const { q, done, character, offset } = view.filter;
+    return JSON.stringify([view.topic, q, done, character, offset]);
+  }
+  if (view.topic === "note_detail") return JSON.stringify([view.topic, view.note.toLowerCase()]);
+  if (view.topic === "gold_history") {
+    const { timezone, days, start, basis, character, group } = view.filter;
+    return JSON.stringify([view.topic, timezone, days, start, basis, character, group?.toLowerCase()]);
+  }
+  if (view.topic === "gold_today") return JSON.stringify([view.topic, view.character, view.timezone]);
+  if (view.topic === "statistics_today") {
+    return JSON.stringify([view.topic, view.character, view.timezone]);
+  }
+  if (view.topic === "statistics_history") {
+    const { selection } = view;
+    return JSON.stringify([view.topic, view.character, selection.kind,
+      selection.kind === "mark" ? selection.mark.toLowerCase() : selection.range]);
+  }
+  if (view.topic === "training_area_map") {
+    return JSON.stringify([view.topic, view.character, view.selection.profile, view.selection.area]);
+  }
+  if (view.topic === "profile_settings") {
+    return JSON.stringify([view.topic, view.character, view.panel]);
+  }
+  if (view.topic === "saved_item_rules") {
+    return JSON.stringify([view.topic, view.character, view.catalog]);
+  }
+  if (view.topic === "containers") {
+    return JSON.stringify([view.topic, view.character, view.carried_and_worn, view.include_counts === true]);
+  }
+  return [view.topic, "character" in view ? view.character : null,
+    view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()
         : view.topic === "commands" ? view.receipt?.toLowerCase()
-          : view.topic === "alchemy_history" ? view.range : ""].join(":");
+          : view.topic === "alchemy_history" ? view.range
+            : view.topic === "schedule_run" ? view.schedule.toLowerCase()
+              : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
+                : view.topic === "guild_storage" ? view.same_guild
+                  : view.topic === "stall_inventory" ? JSON.stringify([view.filter.q, view.filter.sort, view.filter.descending])
+                    : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;
@@ -27,6 +107,7 @@ type Subscription = { view: View; listeners: Set<ViewListener>; latest?: { data:
 
 export class LiveViews {
   private subscriptions = new Map<string, Subscription>();
+  private accessListeners = new Set<() => void>();
   private topics = new Set(legacyTopics);
   private send?: (views: View[]) => void;
 
@@ -68,8 +149,14 @@ export class LiveViews {
     for (const listener of record.listeners) listener(data, true);
   }
 
-  reset() {
+  onAccessChange(listener: () => void) {
+    this.accessListeners.add(listener);
+    return () => { this.accessListeners.delete(listener); };
+  }
+
+  resetAccess() {
     for (const record of this.subscriptions.values()) record.latest = undefined;
+    for (const listener of this.accessListeners) listener();
   }
 
   disconnect() {
@@ -83,7 +170,7 @@ export class LiveViews {
 
 export const LiveViewsContext = createContext<LiveViews | null>(null);
 
-export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
+export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean, { cacheNull = false } = {}) {
   const views = useContext(LiveViewsContext);
   const client = useQueryClient();
   const wire = JSON.stringify(view);
@@ -94,13 +181,14 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
     setReady(null);
     if (!views || !enabled) return;
     const target = JSON.parse(wire) as View;
-    if (!Number.isSafeInteger(target.character) || target.character <= 0) return;
+    if ("character" in target && target.character !== null &&
+        (!Number.isSafeInteger(target.character) || target.character <= 0)) return;
     const query = { queryKey: JSON.parse(cache) as QueryKey, exact: true };
     return views.add(target, (data, connected) => {
       if (!connected) {
         setReady(null);
         void client.invalidateQueries(query);
-      } else if (data === null) {
+      } else if (data === null && !cacheNull) {
         setReady({ views, key });
         void client.resetQueries(query);
       } else {
@@ -109,6 +197,33 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
         setReady({ views, key });
       }
     });
-  }, [cache, client, enabled, key, views, wire]);
+  }, [cache, cacheNull, client, enabled, key, views, wire]);
   return enabled && ready?.views === views && ready?.key === key;
+}
+
+export function useLiveCatalogMarker<Marker>(view: View, id: string, name: string, pageKeys: readonly string[], enabled = true) {
+  const client = useQueryClient();
+  const queryKey = ["catalog-marker", id, name];
+  const live = useLiveView(view, queryKey, enabled);
+  const marker = useQuery<Marker>({ queryKey, meta: { characterAccess: true }, enabled: false }).data;
+  const wasLive = useRef(false);
+
+  useEffect(() => {
+    const refresh = enabled && (live || wasLive.current);
+    wasLive.current = live;
+    if (!refresh) return;
+    const pages = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+      typeof queryKey[0] === "string" && pageKeys.includes(queryKey[0]) && queryKey[1] === id };
+    if (live && !marker) {
+      void client.resetQueries(pages);
+      return;
+    }
+    let current = true;
+    void client.cancelQueries(pages).then(() => {
+      if (current) void client.invalidateQueries(pages, { cancelRefetch: false });
+    });
+    return () => { current = false; };
+  }, [client, enabled, id, live, marker, pageKeys]);
+
+  return { live, marker };
 }

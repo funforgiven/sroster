@@ -5,6 +5,11 @@ import { statisticsCopy } from "./statistics-copy.ts";
 
 export const mapCopy = {
   worldMap: shellCopy.map,
+  viewMode: ["Map view mode", "Harita görünüm modu", "Kartenansicht", "Modo de vista del mapa", "Modo de visualização do mapa"],
+  mapTab: ["Map", "Harita", "Karte", "Mapa", "Mapa"],
+  world3dTab: ["3D", "3B", "3D", "3D", "3D"],
+  loading3d: ["Loading 3D viewer…", "3B görüntüleyici yükleniyor…", "3D-Ansicht wird geladen…", "Cargando el visor 3D…", "Carregando o visualizador 3D…"],
+  liveVitals: ["Live vitals for {name}", "{name} için canlı durum", "Aktuelle Werte für {name}", "Datos vitales en directo de {name}", "Dados vitais ao vivo de {name}"],
   live: shellCopy.live,
   character: shellCopy.character,
   position: statisticsCopy.position,
@@ -54,10 +59,14 @@ export const mapCopy = {
   routeLeg: ["Route leg from line {line}", "{line}. satırdan başlayan rota bölümü", "Routenabschnitt ab Zeile {line}", "Tramo de ruta desde la línea {line}", "Trecho da rota a partir da linha {line}"],
   plannedLeg: ["Route leg {number}", "Rota bölümü {number}", "Routenabschnitt {number}", "Tramo de ruta {number}", "Trecho da rota {number}"],
   routeArea: ["View route area", "Rota alanını görüntüle", "Routengebiet anzeigen", "Ver zona de la ruta", "Ver área da rota"],
+  routeCaveLeg: ["{area} · Leg {leg} · Z {height}", "{area} · Bölüm {leg} · Z {height}",
+    "{area} · Abschnitt {leg} · Z {height}", "{area} · Tramo {leg} · Z {height}", "{area} · Trecho {leg} · Z {height}"],
   reporterArea: ["Character’s area", "Karakterin alanı", "Gebiet der Figur", "Zona del personaje", "Área do personagem"],
   outdoorArea: ["Outdoors", "Açık dünya", "Außenwelt", "Exterior", "Exterior"],
   routeAreaPreview: ["Route preview", "Rota önizlemesi", "Routenvorschau", "Vista previa de la ruta", "Prévia da rota"],
   walkOnPortal: ["Walk-on portal", "Üzerine yürüyerek girilen geçit", "Portal zum Durchlaufen", "Portal a pie", "Portal a pé"],
+  portalLanding: ["Portal arrival · {name} · {point}", "Geçit varışı · {name} · {point}", "Portalankunft · {name} · {point}",
+    "Llegada del portal · {name} · {point}", "Chegada do portal · {name} · {point}"],
   scriptLine: ["Line {line}", "Satır {line}", "Zeile {line}", "Línea {line}", "Linha {line}"],
   start: ["Start", "Başlangıç", "Start", "Inicio", "Início"],
   destination: ["Destination", "Hedef", "Ziel", "Destino", "Destino"],
@@ -97,9 +106,10 @@ export const mapEventCopy = {
   limited: ["Showing the newest {limit} matching events. Narrow the filters to see fewer results.", "Eşleşen en yeni {limit} olay gösteriliyor. Daha az sonuç için filtreleri daralt.", "Die neuesten {limit} passenden Ereignisse werden angezeigt. Grenze die Filter für weniger Ergebnisse ein.", "Se muestran los {limit} eventos coincidentes más recientes. Ajusta los filtros para reducir los resultados.", "Exibindo os {limit} eventos correspondentes mais recentes. Refine os filtros para ver menos resultados."],
 } satisfies Record<string, Translation>;
 
-export function mapPointFormatter(locale: Locale) {
-  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  return ({ x, y }: { x: number; y: number }) => `X ${format.format(x)} · Y ${format.format(y)}`;
+export function mapPointFormatter(locale: Locale, withHeight = false) {
+  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: withHeight ? 2 : 1 });
+  return ({ x, y, z }: { x: number; y: number; z?: number | null }) =>
+    `X ${format.format(x)} · Y ${format.format(y)}${withHeight && z != null ? ` · Z ${format.format(z)}` : ""}`;
 }
 
 export function mapWaypointLabel(id: string, index: number, locale: Locale) {

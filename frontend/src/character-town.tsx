@@ -4,13 +4,14 @@ import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { SavedProfileSettings } from "./profile-settings";
 import { TownBuy } from "./town-buy";
 
 function TownGoods({ id }: { id: string }) {
   const t = useCopy(commerceCopy);
   const locale = useLocale();
-  const result = useActivity(id);
+  const result = useActivity(id, "town_shops");
   const [search, setSearch] = useState("");
   const [merchant, setMerchant] = useState("");
   const stock = result.data?.observations?.town_shops;
@@ -24,7 +25,6 @@ function TownGoods({ id }: { id: string }) {
     <h2 id="town-goods-heading">{t("nearbyGoods")}</h2>
     <ActivityStatus result={result} />
     {result.isSuccess && (stock ? <>
-      <p>{t("nearbyHelp")}</p>
       <div className="actions">
         <label>{t("itemQuery")}{" "}<input type="search" value={search}
           onChange={(event) => setSearch(event.target.value)} /></label>
@@ -54,11 +54,11 @@ export default function CharacterTown({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
   const t = useCopy(commerceCopy);
-  const [view, setView] = useState<"buy" | "options">("buy");
+  const [view, setView] = useCharacterTab(id, "town");
   return <>
     <div className="segmented" role="group" aria-label={t("townViews")}>
       <Button type="button" variant={view === "buy" ? "default" : "outline"}
-        aria-pressed={view === "buy"} onClick={() => setView("buy")}>{t("enabled")}</Button>
+        aria-pressed={view === "buy"} onClick={() => setView("buy")}>{t("buyTab")}</Button>
       <Button type="button" variant={view === "options" ? "default" : "outline"}
         aria-pressed={view === "options"} onClick={() => setView("options")}>{t("options")}</Button>
     </div>

@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
@@ -126,15 +127,17 @@ export function TownBuy({ id, character, csrf, canWrite }: {
   if (term) filter.set("q", term);
   if (enabled) filter.set("enabled", enabled);
   const search = filter.toString();
+  const updates = useSavedItemRules("town_buy", id);
   const request = useQuery({
     queryKey: ["town-buy", id, character.town_buy_revision, character.town_buy_edit, search],
-    queryFn: () => api<Page>(`/api/characters/${encodeURIComponent(id)}/town-buy?${search}`),
+    queryFn: ({ signal }) => api<Page>(`/api/characters/${encodeURIComponent(id)}/town-buy?${search}`, { signal }),
     meta: { characterAccess: true },
-    refetchInterval: 30000,
+    refetchInterval: updates.live ? false : 30000,
+    refetchOnWindowFocus: !updates.live,
   });
-  const page = request.data;
+  const page = request.data && updates.matches(request.data) ? request.data : undefined;
   const revision = page?.status === "ready" && page.editable && !request.error && character.online && canWrite && csrf
-    && page.revision === character.town_buy_revision ? page.revision : null;
+    && page.revision === character.town_buy_revision && updates.editable ? page.revision : null;
   const selected = draft && draft.revision === revision ? page?.items.find((item) => item.id === draft.itemId) : undefined;
 
   useEffect(() => {

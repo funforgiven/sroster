@@ -49,6 +49,7 @@ from functools import lru_cache, partial
 from html.parser import HTMLParser
 from http.client import HTTPSConnection
 from importlib import util
+from itertools import chain, islice
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -58,15 +59,12 @@ try:
 except ImportError:
     QtBind = None
 from phBot import (
-    get_active_skills,
     get_character_data,
     get_config_dir,
     get_inventory,
-    get_mastery,
     get_monsters,
     get_party,
     get_profile,
-    get_storage,
     get_training_area,
     get_zone_name,
     log,
@@ -84,7 +82,7 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-DEFAULT_REPORT_INTERVAL_SECONDS = 10
+DEFAULT_REPORT_INTERVAL_SECONDS = 20
 next_report = 0
 worker = None
 outcome = None
@@ -98,6 +96,7 @@ next_route_poll = 0
 last_route_attempt = float("-inf")
 next_reverse = 0
 reverse_arrival = None
+town_arrival = None
 active_config = None
 last_containers = None
 last_social = None
@@ -119,8 +118,9 @@ party_membership = None
 native_transitions = {}
 EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
-    6: "drop", 7: "death", 8: "alchemy", 9: "gm",
+    6: "drop", 7: "death", 8: "alchemy", 9: "gm", 10: "level_up",
 }
+LIVE_CALLBACK_KINDS = frozenset(EVENT_TYPES.values())
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
 MESSAGE_ARRIVAL_TYPES = {2: "private_message", 3: "gm_message"}
 session_event_scope = None
@@ -749,8 +749,16 @@ PARTY_MODES = {
                          ("LeaveIfLeaderIsInTrainingArea", "training_area")),
 }
 PARTY_MATCHING_LEVELS = ("party.matchingStartLvl", "party.matchingEndLvl")
-# Legion's native profiles use 3 for sharing both experience and items.
-PARTY_VSRO_DISTRIBUTIONS = {3: "exp_share_items_share"}
+PARTY_DISTRIBUTION = "party.distribution"
+# vSRO party setup uses bit 0 for experience share and bit 1 for item share.
+# phBot saves the invitation policy separately as PartyAllowInvite.
+PARTY_VSRO_DISTRIBUTIONS = {
+    0: "exp_distribution_items_distribution",
+    1: "exp_share_items_distribution",
+    2: "exp_distribution_items_share",
+    3: "exp_share_items_share",
+}
+PARTY_VSRO_DISTRIBUTION_CODES = {choice: code for code, choice in PARTY_VSRO_DISTRIBUTIONS.items()}
 # The matching vSRO profile and reference panel identify this value. Other ordinals need native fixtures.
 UNION_PARTY_VSRO_DISTRIBUTIONS = {0: "exp_free_items_random"}
 
@@ -898,7 +906,7 @@ def party_fields(profile):
         distribution = native.get("PartyInviteType")
         if type(distribution) is int:
             label = PARTY_VSRO_DISTRIBUTIONS.get(distribution) if optional_read("get_locale") == VSRO else None
-            values["party.distribution"] = label or "unrecognized"
+            values[PARTY_DISTRIBUTION] = label or "unrecognized"
         password = native.get("Password")
         if "party.Require Password" in values and isinstance(password, str):
             values["party.password_status"] = "configured" if password else "missing"
@@ -1194,7 +1202,7 @@ def edit_academy(saved, current, changes):
 
 def edit_party(saved, current, changes):
     if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
-            or {"party.distribution", "union.distribution", "party.password_status"}.intersection(changes)):
+            or {"union.distribution", "party.password_status"}.intersection(changes)):
         return None
     if changes.get("party.Require Password") is True and current.get("party.password_status") != "configured":
         return None
@@ -1205,6 +1213,14 @@ def edit_party(saved, current, changes):
     updated = deepcopy(saved)
     ordinary = {}
     for key, value in changes.items():
+        if key == PARTY_DISTRIBUTION:
+            party = updated.get("Party")
+            native = party.get("PartyInviteType") if isinstance(party, dict) else None
+            if (optional_read("get_locale") != VSRO or type(native) is not int or native not in PARTY_VSRO_DISTRIBUTIONS
+                    or not isinstance(value, str) or value not in PARTY_VSRO_DISTRIBUTION_CODES):
+                return None
+            party["PartyInviteType"] = PARTY_VSRO_DISTRIBUTION_CODES[value]
+            continue
         mode = PARTY_MODES.get(key)
         if mode is None:
             ordinary[key] = value
@@ -1220,17 +1236,20 @@ def edit_party(saved, current, changes):
     return (result, updated) if result != current else None
 
 
-def training_snapshot(profile, area):
-    if not valid_profile_name(profile):
-        return None
-    if area is None:
-        return {"profile": profile, "camp": None}
-    if not isinstance(area, dict) or not valid_label(area.get("name")):
-        return None
+def party_distribution_upload(values):
+    choice = (values or {}).get(PARTY_DISTRIBUTION)
+    if choice not in PARTY_VSRO_DISTRIBUTION_CODES:
+        return values, {}
+    # Receivers with only the legacy field still understand a shared or unknown value.
+    legacy = choice if choice == PARTY_VSRO_DISTRIBUTIONS[3] else "unrecognized"
+    return {**values, PARTY_DISTRIBUTION: legacy}, {"party_distribution": choice}
+
+
+def training_geometry(area):
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
         return None
-    snapshot = {"profile": profile, "camp": area["name"], "region": region % 65536}
+    geometry = {"region": region % 65536}
     for key, minimum, maximum in (("x", -1e6, 1e6), ("y", -1e6, 1e6), ("z", -1e6, 1e6),
                                   ("radius", 0, 1e16), ("pick_radius", 0, 1e16)):
         value = area.get(key)
@@ -1238,8 +1257,19 @@ def training_snapshot(profile, area):
             continue
         if type(value) not in (float, int) or not minimum <= value <= maximum:
             return None
-        snapshot[key] = float(value)
-    return snapshot
+        geometry[key] = float(value)
+    return geometry
+
+
+def training_snapshot(profile, area):
+    if not valid_profile_name(profile):
+        return None
+    if area is None:
+        return {"profile": profile, "camp": None}
+    if not isinstance(area, dict) or not valid_label(area.get("name")):
+        return None
+    geometry = training_geometry(area)
+    return {"profile": profile, "camp": area["name"], **geometry} if geometry is not None else None
 
 
 def saved_training_definitions(profile):
@@ -1283,6 +1313,31 @@ def saved_training_areas(profile):
             area["radius_based"] = True
         areas.append(area)
     return sorted(areas, key=lambda area: area["name"])
+
+
+def identify_training_area(area, saved):
+    if not isinstance(area, dict) or area.get("name") not in (None, ""):
+        return area
+    # Some phBot versions expose live geometry without the saved area name.
+    geometry = training_geometry(area)
+    if geometry is None:
+        return area
+    matches = [row for row in saved_training_areas(saved) or ()
+               if row["enabled"] and all(row.get(field) == value for field, value in geometry.items())]
+    return dict(area, name=matches[0]["name"]) if len(matches) == 1 else area
+
+
+def read_training_profile(me, profile):
+    if not valid_profile_name(profile) or not all(me.get(key) and valid_profile_name(me[key]) for key in ("server", "name")):
+        return None
+    return read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+
+
+def current_training_area(me):
+    profile, area = get_profile(), get_training_area()
+    if isinstance(area, dict) and area.get("name") in (None, ""):
+        area = identify_training_area(area, read_training_profile(me, profile))
+    return profile, area
 
 
 def editable_training_areas(profile):
@@ -1355,8 +1410,230 @@ def training_condition_revision(session, profile, state):
     return mastery_revision(session, "training-condition-edit:" + profile, state)
 
 
+def standalone_condition_state(profile):
+    rules = profile.get("Conditions") if isinstance(profile, dict) else None
+    return rules if isinstance(rules, list) and len(rules) <= 128 else None
+
+
+def standalone_condition_revision(session, profile, state):
+    return mastery_revision(session, "standalone-conditions:" + profile, state)
+
+
+STANDALONE_STATE_PREDICATES = {52: "job_suit_not_equipped", 58: "not_botting", 59: "not_tracing"}
+STANDALONE_STATE_IDS = {kind: native for native, kind in STANDALONE_STATE_PREDICATES.items()}
+
+
+def standalone_predicate(row, *, job_suit=False):
+    if isinstance(row, dict) and type(row.get("if")) is int and type(row.get("op")) is int:
+        native, op = row["if"], row["op"]
+        first, second = row.get("value_1"), row.get("value_2")
+        if op == 2 and first == second == "":
+            if 75 <= native <= 81:
+                return {"kind": "weekday", "day": native - 75}
+            if native in (58, 59) or (native == 52 and job_suit and set(row) == {"if", "op", "value_1", "value_2"}):
+                return {"kind": STANDALONE_STATE_PREDICATES[native]}
+        if native == 47 and op in (1, 4) and second == "" and isinstance(first, str):
+            if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", first):
+                return {"kind": "time", "clock": first, "comparison": "at_or_after" if op == 1 else "at_or_before"}
+        if native == 21 and op == 0 and (item := social_label(first)) is not None:
+            if isinstance(second, str) and re.fullmatch(r"[0-9]{1,10}", second) and int(second) < 2**32:
+                return {"kind": "item_count", "item": item, "count": int(second)}
+    return {"kind": "unsupported"}
+
+
+def standalone_action(row):
+    if isinstance(row, dict) and type(row.get("then")) is int and row.get("value_2") == "":
+        value = row.get("value")
+        if row["then"] == 74 and value == "":
+            return "disable_all"
+        if isinstance(value, str) and value:
+            return {17: "local_python", 34: "script"}.get(row["then"], "unsupported")
+    return "unsupported"
+
+
+def standalone_condition_frame(rules, revision, *, job_suit=False):
+    projected = []
+    for rule in rules:
+        enabled = rule.get("Enabled") if isinstance(rule, dict) else None
+        predicates = rule.get("if") if isinstance(rule, dict) else None
+        actions = rule.get("then") if isinstance(rule, dict) else None
+        projected.append({
+            "enabled": enabled if type(enabled) is bool else None,
+            "predicates": ([standalone_predicate(row, job_suit=job_suit) for row in predicates] if isinstance(predicates, list)
+                           and len(predicates) <= 32 else [{"kind": "unsupported"}]),
+            "actions": ([standalone_action(row) for row in actions] if isinstance(actions, list)
+                        and len(actions) <= 32 else ["unsupported"]),
+        })
+    frame = {"revision": revision, "rules": projected}
+    if len(payload_bytes(frame)) > 96 * 1024:
+        for rule in projected:
+            rule.update(predicates=[{"kind": "unsupported"}], actions=["unsupported"])
+    return frame
+
+
+def native_standalone_predicate(step):
+    if not isinstance(step, dict):
+        return None
+    kind = step.get("kind")
+    native, operator, value = None, 2, ""
+    if kind == "weekday" and set(step) == {"kind", "day"} and (day := social_int(step["day"], 0, 6)) is not None:
+        native = 75 + day
+    elif kind == "time" and set(step) == {"kind", "clock", "comparison"}:
+        clock, comparison = step["clock"], step["comparison"]
+        if (comparison in ("at_or_after", "at_or_before") and isinstance(clock, str)
+                and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock)):
+            native, operator, value = 47, 1 if comparison == "at_or_after" else 4, clock
+    elif isinstance(kind, str) and kind in STANDALONE_STATE_IDS and set(step) == {"kind"}:
+        native = STANDALONE_STATE_IDS[kind]
+    if native is not None:
+        return {"if": native, "op": operator, "value_1": value, "value_2": ""}
+
+
+def native_standalone_draft(draft, paths, functions):
+    if (not isinstance(draft, dict) or set(draft) != {"predicates", "actions"}
+            or any(not isinstance(draft[key], list) or not 1 <= len(draft[key]) <= 32 for key in draft)):
+        return None
+    predicates = [native_standalone_predicate(step) for step in draft["predicates"]]
+    if None in predicates:
+        return None
+    actions = []
+    for step in draft["actions"]:
+        if step == {"kind": "disable_all"}:
+            actions.append({"then": 74, "value": "", "value_2": ""})
+        else:
+            if not isinstance(step, dict):
+                return None
+            kind = step.get("kind")
+            if kind == "script":
+                field, native, choices = "script_id", 34, paths
+            elif kind == "local_python":
+                field, native, choices = "function_id", 17, functions
+            else:
+                return None
+            token = step.get(field)
+            if set(step) != {"kind", field} or not isinstance(token, str) or token not in choices:
+                return None
+            actions.append({"then": native, "value": str(choices[token]), "value_2": ""})
+    return {"Enabled": False, "if": predicates, "then": actions}
+
+
+def editable_standalone_rule(rule, script_ids, function_ids, *, job_suit=False):
+    if (not isinstance(rule, dict) or set(rule) != {"Enabled", "if", "then"} or type(rule["Enabled"]) is not bool
+            or any(not isinstance(rule[key], list) or not 1 <= len(rule[key]) <= 32 for key in ("if", "then"))):
+        return None
+    predicates = [standalone_predicate(row, job_suit=job_suit) for row in rule["if"]]
+    roundtrip = [native_standalone_predicate(row) for row in predicates]
+    if None in roundtrip or roundtrip != rule["if"]:
+        return None
+    actions = []
+    for row in rule["then"]:
+        if not isinstance(row, dict) or set(row) != {"then", "value", "value_2"}:
+            return None
+        kind = standalone_action(row)
+        if kind == "disable_all":
+            actions.append({"kind": kind})
+        elif kind == "script" and (token := script_ids.get(Path(row["value"]))) is not None:
+            actions.append({"kind": kind, "script_id": token})
+        elif kind == "local_python" and (token := function_ids.get(row["value"])) is not None:
+            actions.append({"kind": kind, "function_id": token})
+        else:
+            return None
+    return {"predicates": predicates, "actions": actions}
+
+
+def standalone_condition_builder(rules, frame, scripts, functions=(), *, job_suit=False):
+    script_ids = {path: token for token, _, path in scripts}
+    function_ids = {name: token for token, _, name in functions}
+    builder = {
+        "scripts": [{"id": token, "label": label} for token, label, _ in scripts],
+        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids, job_suit=job_suit)
+                           if summary["predicates"] != [{"kind": "unsupported"}]
+                           else None for rule, summary in zip(rules, frame["rules"])],
+    }
+    if functions:
+        builder["functions"] = [{"id": token, "label": label} for token, label, _ in functions]
+    if job_suit:
+        builder["job_suit_predicate"] = True
+    if len(payload_bytes(builder)) + len(payload_bytes(frame)) > 120 * 1024:
+        builder["editable_rules"] = [None] * len(rules)
+    return builder
+
+
+def standalone_condition_edit(command):
+    return command.get("action") == "set_training" and isinstance(command.get("parameters"), dict) and (
+        "standalone_change" in command["parameters"])
+
+
+def prepare_standalone_condition(config, me, command, saved, session):
+    params = command["parameters"]
+    change = params["standalone_change"]
+    current = standalone_condition_state(saved)
+    if current is None or params["expected_revision"] != standalone_condition_revision(session, params["profile"], current):
+        return None
+    if not isinstance(change, dict):
+        return None
+    operation = change.get("operation")
+    index = social_int(change.get("index"), 0, len(current) - 1)
+    row = current[index] if index is not None and isinstance(current[index], dict) else None
+    updated = deepcopy(saved)
+    rules = updated["Conditions"]
+    if operation in ("disable", "remove"):
+        if set(change) != {"operation", "index"} or row is None or type(row.get("Enabled")) is not bool:
+            return None
+        if operation == "remove":
+            del rules[index]
+        elif row["Enabled"]:
+            rules[index]["Enabled"] = False
+        else:
+            return None
+    else:
+        if operation not in ("add", "replace", "enable"):
+            return None
+        scripts = list(local_condition_scripts(config, me, session, params["profile"]))
+        functions = list(local_condition_functions(config, me, session, params["profile"]))
+        if operation == "add":
+            if set(change) != {"operation", "rule"} or len(rules) >= 128:
+                return None
+        else:
+            expected_field = "script_ids" if operation == "enable" else "previous_script_ids"
+            expected = change.get(expected_field)
+            fields = {"operation", "index", expected_field} | ({"rule"} if operation == "replace" else set())
+            if set(change) != fields or row is None or row.get("Enabled") is not False:
+                return None
+            draft = editable_standalone_rule(row, {path: token for token, _, path in scripts},
+                                             {name: token for token, _, name in functions}, job_suit=True)
+            if draft is None or expected != [step.get("script_id", step.get("function_id"))
+                                             for step in draft["actions"] if step["kind"] != "disable_all"]:
+                return None
+        if operation == "enable":
+            rules[index]["Enabled"] = True
+        else:
+            desired = native_standalone_draft(change["rule"], {token: path for token, _, path in scripts},
+                                              {token: name for token, _, name in functions})
+            if desired is None:
+                return None
+            if operation == "add":
+                rules.append(desired)
+            elif rules[index] != desired:
+                rules[index] = desired
+            else:
+                return None
+    return rules, updated
+
+
 FLOWER_SLOT_COUNT = 5
 FLOWER_ITEM_CODES = {"", *("ITEM_ETC_SUMMON_FLOWER_%02d" % index for index in range(1, 6))}
+
+
+def training_flower_choices():
+    if not callable(getattr(phBot, "get_item_string", None)):
+        return None
+    choices = []
+    for code in sorted(FLOWER_ITEM_CODES - {""}):
+        native = optional_read("get_item_string", code)
+        if isinstance(native, dict) and native.get("servername") == code:
+            choices.append({"value": code, "label": social_label(native.get("name")) or code})
+    return choices
 
 
 def training_flower_state(profile):
@@ -1395,7 +1672,7 @@ def training_flower_revision(session, profile, state):
     return mastery_revision(session, "training-flowers-edit:" + profile, state)
 
 
-def edit_training_flowers(saved, current, changes):
+def edit_training_flowers(saved, current, changes, choices=None):
     if not isinstance(changes, dict) or not changes or not changes.keys() <= {"enabled", "slots"}:
         return None
     projection = project_training_flowers(current)
@@ -1408,6 +1685,7 @@ def edit_training_flowers(saved, current, changes):
     edits = changes.get("slots", [])
     if not isinstance(edits, list) or len(edits) > FLOWER_SLOT_COUNT or (edits and projection["slots"] is None):
         return None
+    available = FLOWER_ITEM_CODES if choices is None else {"", *(choice["value"] for choice in choices)}
     seen = set()
     for change in edits:
         if not isinstance(change, dict) or not 2 <= len(change) <= 4 or not change.keys() <= {"slot", "enabled", "item", "spot"}:
@@ -1424,7 +1702,8 @@ def edit_training_flowers(saved, current, changes):
             slot["Enabled"] = change["enabled"]
         if "item" in change:
             item = change["item"]
-            if not isinstance(item, str) or item not in FLOWER_ITEM_CODES:
+            if (not isinstance(item, str) or item not in FLOWER_ITEM_CODES
+                    or (item != slot["Item"] and item not in available)):
                 return None
             slot["Item"] = item
         if "spot" in change:
@@ -1649,8 +1928,14 @@ def item_facts(model, native_model, native_code, catalog):
     rarity = catalog.rarities.get(key)
     if rarity is not None:
         facts["rare"] = rarity
-    if rarity is True and catalog.quality is not None and (grade := (catalog.quality.seal_grades or {}).get(key)):
-        facts["seal_grade"] = grade
+    quality = catalog.quality
+    if quality is not None:
+        if degree := quality.degrees.get(key):
+            facts["degree"] = degree
+        if requirements := (quality.requirements or {}).get(key):
+            facts["requirements"] = requirements
+        if rarity is True and (grade := (quality.seal_grades or {}).get(key)):
+            facts["seal_grade"] = grade
     combat = catalog.combat.get(key)
     if combat is not None and (stats := base_equipment_stats(*combat)):
         facts["base_stats"] = stats
@@ -1710,6 +1995,11 @@ def optional_read(name, *args):
             return None
 
 
+@lru_cache(maxsize=2048)
+def native_model_record(_scope, method, model):
+    return optional_read(method, model)
+
+
 def social_label(value, limit=120):
     if isinstance(value, str):
         text = value.strip()
@@ -1754,7 +2044,7 @@ def social_rows(native, maximum, project):
     return [rows[key] for key in sorted(rows)]
 
 
-def party_member(native, me, zones):
+def party_member(native, me, zones, remote_region=None):
     player = social_int(native.get("player_id"), 0, 2**32 - 1)
     nearby = None if player is None else player > 0
     x, y = native.get("x"), native.get("y")
@@ -1782,12 +2072,33 @@ def party_member(native, me, zones):
             if ((region == ours or region == member_section)
                     and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (our_x, our_y))):
                 result["distance"] = round(math.hypot(x - our_x, y - our_y), 1)
+    elif nearby is False and remote_region:
+        result["remote_region"] = remote_region
+        if remote_region not in zones:
+            raw_region = remote_region - 65536 if remote_region >= 0x8000 else remote_region
+            zones[remote_region] = native_zone_name(raw_region, remote_region)
+        if zones[remote_region] is not None:
+            result["zone"] = zones[remote_region]
     return result
 
 
-def party_roster(native, observer):
+def party_roster(native, observer, session=None):
     zones = {}
-    return social_rows(native, 32, lambda row: party_member(row, observer, zones))
+    members, leader = party_observation.match_members(session, native)
+
+    def project(row):
+        member_id, packet = members.get(id(row), (None, None))
+        observed = party_member(row, observer, zones, packet.region if packet is not None else None)
+        if packet is not None:
+            if observed["hp"] is None:
+                observed["hp"] = packet.hp
+            if observed["mp"] is None:
+                observed["mp"] = packet.mp
+        if leader is not None:
+            observed["leader"] = member_id == leader if member_id is not None else None
+        return observed
+
+    return social_rows(native, PARTY_MEMBER_LIMIT, project)
 
 
 def guild_member(native, zones):
@@ -1902,37 +2213,66 @@ def taxi_passengers(native):
     })
 
 
-def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby"):
+def guild_observations(me, locale):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
-    academy = optional_read("get_academy")
     zones = {}
+    members = social_rows(guild, 256, lambda row: guild_member(row, zones))
+    unions = social_rows(union, 64, lambda row: {
+        "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
+        "master": social_label(row.get("master")),
+    })
+    if locale == VSRO and (ranks := guild_ranks.for_roster(me, guild)) is not None:
+        for member in members:
+            member["member_class"] = ranks[member["name"]]
+    return {"guild": members, "guild_union": unions}
+
+
+def live_guild_observation(me, bound_guild):
+    raw_name = me.get("guild")
+    name = social_label(raw_name)
+    if raw_name != "" and name is None:
+        return None
+    if name != bound_guild:
+        return {"name": name}
+    locale = native_pick_locale(me)
+    observations = guild_observations(me, locale)
+    if name is not None:
+        rows = observations["guild"]
+        if rows is not None and not any(row["name"] == me["name"] for row in rows):
+            observations["guild"] = None
+        union = observations["guild_union"]
+        if union and not any(guild["name"] == name for guild in union):
+            observations["guild_union"] = None
+    return {"name": name, "observations": dict(observations, game_locale=locale)}
+
+
+def academy_observations(me, locale, *, require_membership=False):
+    academy = optional_read("get_academy")
+    rows = social_rows(academy, 64, lambda row: {
+        "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
+        "member_type": social_int(row.get("type"), 0, 255),
+    })
+    if require_membership and academy and not any(member["name"] == me.get("name") for member in rows or []):
+        rows = None
+    observations = {"academy": rows}
+    if locale == VSRO and (notice := academy_notice.for_member(me, academy, rows)) is not None:
+        observations["academy_notice"] = notice
+    return observations
+
+
+def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby", party_session=None):
+    locale = native_pick_locale(me)
     observations = {
-        "party": party_roster(party, me),
-        "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
-        "guild_union": social_rows(union, 64, lambda row: {
-            "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
-            "master": social_label(row.get("master")),
-        }),
-        "academy": social_rows(academy, 64, lambda row: {
-            "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
-            "member_type": social_int(row.get("type"), 0, 255),
-        }),
+        "party": party_roster(party, me, party_session),
+        **guild_observations(me, locale),
+        **academy_observations(me, locale),
         "players": players_observation(me, party, native_players, player_source),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
-    locale = native_pick_locale(me)
     if locale is not None and (observations["guild"] or observations["academy"]):
         observations["game_locale"] = locale
-    if locale == VSRO:
-        ranks = guild_ranks.for_roster(me, guild)
-        if ranks is not None:
-            for member in observations["guild"]:
-                member["member_class"] = ranks[member["name"]]
-        notice = academy_notice.for_member(me, academy, observations["academy"])
-        if notice is not None:
-            observations["academy_notice"] = notice
     return observations
 
 
@@ -1960,18 +2300,21 @@ def guild_container(me, native, catalog=None):
 
 PET_KINDS = ("attack", "wolf", "horse", "transport", "pick", "fellow")
 MAX_CARGO_UNITS = 2**53 - 1
+JOB_GOODS_CONTAINERS = {"pouch_units": "job_pouch", "transport_units": "transport"}
 
 
-def cargo_units(native, *, trade_transport=False):
+def cargo_units(native, *, trade_transport=False, complete=False):
     if not isinstance(native, dict) or not isinstance(native.get("items"), list):
         return None
     items = native["items"]
     size = native.get("size", len(items) if trade_transport else None)
     if type(size) is not int or not 0 <= len(items) <= size <= 2048:
         return None
+    if complete and len(items) != size and (trade_transport or items):
+        return None
     units = 0
     for item in items:
-        if item is None:
+        if empty_inventory_slot(item):
             continue
         if not isinstance(item, dict):
             return None
@@ -1988,7 +2331,7 @@ def cargo_units(native, *, trade_transport=False):
     return units
 
 
-def transport_goods_units(pets):
+def transport_goods_units(pets, *, complete=False):
     if not isinstance(pets, dict):
         return None
     total = 0
@@ -1996,7 +2339,7 @@ def transport_goods_units(pets):
         if not isinstance(pet, dict) or pet.get("type") not in PET_KINDS:
             return None
         if pet["type"] == "transport":
-            units = cargo_units(pet, trade_transport=True)
+            units = cargo_units(pet, trade_transport=True, complete=complete)
             if units is None or total + units > MAX_CARGO_UNITS:
                 return None
             total += units
@@ -2047,41 +2390,107 @@ def live_inventory_snapshot(config, server, bag):
     return {"carried": {"size": capacity, "items": carried}, "equipment": equipment}
 
 
+def live_cargo_snapshot(config, server, pets, job_pouch):
+    catalog = read_item_catalog(config, server)
+
+    def read(native, allow_empty=False):
+        contents = native_container(native, allow_empty=allow_empty, catalog=catalog)
+        if contents is None:
+            return None
+        slots = native["items"]
+        if len(slots) != contents["size"] and not (allow_empty and not slots):
+            return None
+        if len(contents["items"]) != sum(not empty_inventory_slot(item) for item in slots):
+            return None
+        for row in contents["items"]:
+            identity = item_identity(slots[row["slot"]])
+            if identity is not None and valid_label(identity[1]):
+                row["code"] = identity[1]
+        return contents
+
+    def for_pet(kind):
+        candidates = [pet for pet in pets.values() if pet["type"] == kind]
+        return read(candidates[0]) if len(candidates) == 1 else None
+
+    known_pets = isinstance(pets, dict) and all(
+        isinstance(pet, dict) and pet.get("type") in PET_KINDS for pet in pets.values())
+    containers = {"job_pouch": read(job_pouch, allow_empty=True),
+                  "pickup_pet": for_pet("pick") if known_pets else None,
+                  "transport": for_pet("transport") if known_pets else None}
+    goods = {"pouch_units": cargo_units(job_pouch, complete=True) if containers["job_pouch"] is not None else None,
+             "transport_units": transport_goods_units(pets, complete=True)}
+    return containers, goods
+
+
 def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
         "equipment": equipment_snapshot(slots, catalog),
         "job_pouch": native_container(job_pouch, allow_empty=True, catalog=catalog),
-        "storage": native_container(storage, catalog=catalog),
+        "storage": storage,
         "guild": guild_container(me, optional_read("get_guild_storage"), catalog),
         "pickup_pet": native_container(by_type.get("pick"), catalog=catalog),
         "transport": native_container(by_type.get("transport"), catalog=catalog),
     }
 
 
-def quest_observations(native, nearby_npcs):
+def quest_npc_model_name(scope, model):
+    record = native_model_record(scope, "get_monster", model)
+    if isinstance(record, dict) and social_label(record.get("servername")) is not None:
+        return social_label(record.get("name"))
+    return None
+
+
+def quest_objectives(native):
+    if not isinstance(native, (list, tuple)) or len(native) > 16:
+        return None
+    seen, rows = set(), []
+    for objective in native:
+        if not isinstance(objective, dict):
+            return None
+        identifier = social_int(objective.get("id"), 0, 2**32 - 1)
+        code = social_label(objective.get("servername"))
+        if identifier is None or (identifier, code) in seen:
+            return None
+        seen.add((identifier, code))
+        rows.append({"id": identifier, "code": code, "notice": social_label(objective.get("notice"), 300),
+                     "progress": social_int(objective.get("progress"), 0, 2**32 - 1),
+                     "completed": social_flag(objective.get("completed"))})
+    return rows
+
+
+def quest_observations(native, nearby_npcs, server, *, objectives=False):
     if not isinstance(native, dict) or len(native) > 128:
         return None
+    scope = server, game_epoch
     nearby_npcs = nearby_npcs.values() if isinstance(nearby_npcs, dict) else ()
-    names = {npc["model"]: name for npc in nearby_npcs if isinstance(npc, dict)
-             and social_int(npc.get("model"), 1, 2**32 - 1) is not None and (name := social_label(npc.get("name")))}
+    names = {}
+    for npc in nearby_npcs:
+        if (isinstance(npc, dict) and (model := social_int(npc.get("model"), 1, 2**32 - 1)) is not None
+                and (name := social_label(npc.get("name")))):
+            if names.setdefault(model, name) != name:
+                names[model] = None
     rows = []
     for quest_id, quest in native.items():
         if social_int(quest_id, 1, 2**32 - 1) is None or not isinstance(quest, dict):
             continue
-        name = social_label(quest.get("name"), 200)
+        code = social_label(quest.get("servername"))
+        name = social_label(quest.get("name"), 200) or code
         if name is None:
             continue
         npcs = quest.get("npc")
         candidates = npcs[:32] if isinstance(npcs, (list, tuple)) else ()
         models = sorted({model for model in candidates if social_int(model, 1, 2**32 - 1) is not None})[:16]
         rows.append({
-            "id": quest_id, "name": name, "code": social_label(quest.get("servername")),
-            "npcs": [{"model": model, "name": names.get(model)} for model in models],
+            "id": quest_id, "name": name, "code": code,
+            "npcs": [{"model": model, "name": names.get(model) or quest_npc_model_name(scope, model)}
+                     for model in models],
             "objectives_completed": social_flag(quest.get("objectives_completed")),
             "completed": social_flag(quest.get("completed")),
         })
+        if objectives and (details := quest_objectives(quest.get("objectives"))) is not None:
+            rows[-1]["objectives"] = details
     return sorted(rows, key=lambda quest: quest["id"]) if rows or not native else None
 
 
@@ -2139,6 +2548,22 @@ def mastery_revision(session, profile, settings):
     return hashlib.blake2s(raw.encode("ascii"), key=MASTERY_KEY).hexdigest()
 
 
+TRADE_LOOP_EDIT_LIMIT = 128
+
+
+def saved_trade_loop(saved):
+    trade = profile_section(saved, "Trade")
+    if isinstance(trade, dict) and isinstance(runs := trade.get("Loop"), list):
+        return runs
+
+
+def trade_loop_snapshot(saved, profile, session):
+    if not valid_profile_name(profile) or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session):
+        return None
+    if (runs := saved_trade_loop(saved)) is not None:
+        return {"runs": len(runs), "revision": mastery_revision(session, "trade-loop:" + profile, runs)}
+
+
 def native_catalog_path(config, key, server):
     if not isinstance(config, dict):
         return None
@@ -2154,10 +2579,15 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers", defaults=(None, None))
-ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades", defaults=(None,))
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers trade_transports",
+                         defaults=(None, None, None))
+ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades requirements",
+                         defaults=(None, None))
 MAX_ITEM_ATTRIBUTES = 32
 MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
+# vSRO: the native item type for trade transport summon items.
+TRADE_TRANSPORT_TYPE = (3, 3, 2)
+MAX_TRADE_TRANSPORTS = 128
 
 # Zero-based positions in the 43-field vSRO items.combat column. Attack
 # and weapon reinforcement use the outer bounds of two native pairs.
@@ -2264,6 +2694,34 @@ def item_quality_file(path):
         pass
 
 
+def item_requirement_values(values):
+    if not isinstance(values, dict):
+        return {}
+    result = {}
+    for key, allowed in (("race", ("chinese", "european")), ("gender", ("female", "male"))):
+        if values.get(key) in allowed:
+            result[key] = values[key]
+    if level := social_int(values.get("level"), 1, 255):
+        result["level"] = level
+    native = values.get("masteries")
+    if isinstance(native, list) and len(native) <= 4:
+        masteries = {}
+        for row in native:
+            if not isinstance(row, dict):
+                continue
+            kind = social_int(row.get("id"), 2, 65535)
+            name = social_label(row.get("name"))
+            level = social_int(row.get("level"), 1, 255)
+            if kind is not None and name is not None and level is not None:
+                choice = {"id": kind, "name": name, "level": level}
+                if masteries.setdefault(kind, choice) != choice:
+                    masteries[kind] = None
+        choices = [row for row in masteries.values() if row is not None]
+        if choices:
+            result["masteries"] = choices
+    return result
+
+
 def read_item_quality(source, catalog_path, rarities):
     if source is None:
         return None
@@ -2309,7 +2767,14 @@ def read_item_quality(source, catalog_path, rarities):
                 if key in seal_grades:
                     return None
                 seal_grades[key] = grade
-        return ItemQuality(degrees, options, ranges, hit_rate_increments, seal_grades)
+        requirements = {}
+        for model, code, raw in manifest.get("requirements", []):
+            key = (model, code)
+            if key in degrees and (values := item_requirement_values(raw)):
+                if key in requirements:
+                    return None
+                requirements[key] = values
+        return ItemQuality(degrees, options, ranges, hit_rate_increments, seal_grades, requirements)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -2336,7 +2801,8 @@ def read_item_catalog(config, server):
             columns = db.execute("PRAGMA table_info(items)").fetchall()
             if [row[1] for row in columns if row[5]] != ["id"]:
                 return None
-            has_combat = {"tid1", "tid2", "combat"} <= {row[1] for row in columns}
+            column_names = {row[1] for row in columns}
+            has_combat = {"tid1", "tid2", "combat"} <= column_names
             combat_columns = "tid1,tid2,combat" if has_combat else "NULL,NULL,NULL"
             rarities = {}
             combat = {}
@@ -2351,6 +2817,13 @@ def read_item_catalog(config, server):
                     rarities[(model, code)] = bool(rare)
                 if kind == 1 and family in EQUIPMENT_BASE_STATS and isinstance(raw, str) and 0 < len(raw) <= 1024:
                     combat[(model, code)] = (family, raw)
+            trade_transports = None
+            if {"tid1", "tid2", "tid3"} <= column_names:
+                rows = db.execute("SELECT id,servername FROM items WHERE tid1=? AND tid2=? AND tid3=? ORDER BY id LIMIT ?",
+                                  (*TRADE_TRANSPORT_TYPE, MAX_TRADE_TRANSPORTS + 1)).fetchall()
+                if len(rows) <= MAX_TRADE_TRANSPORTS and all(
+                        social_int(model, 1, 2**32 - 1) is not None and valid_label(code, 128) for model, code in rows):
+                    trade_transports = tuple(rows)
             try:
                 magic_options, modifiers = read_magic_options(db)
             except sqlite3.Error:
@@ -2361,11 +2834,24 @@ def read_item_catalog(config, server):
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size, item_quality_file(path)) != signature[2:]:
             return None
-        catalog = ItemCatalog(rarities, magic_options, combat, quality, modifiers)
+        catalog = ItemCatalog(rarities, magic_options, combat, quality, modifiers, trade_transports)
         item_catalog_cache = signature, catalog
         return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
+
+
+def trade_transport_choices(catalog):
+    if catalog is None or catalog.trade_transports is None:
+        return None
+    choices = []
+    for model, code in catalog.trade_transports:
+        native = item_model(model)
+        native_type = tuple(native.get(field) for field in ("tid1", "tid2", "tid3"))
+        if native.get("code") != code or native_type != TRADE_TRANSPORT_TYPE or not (name := native.get("name")):
+            return None
+        choices.append({"model": model, "name": name})
+    return choices
 
 
 def native_magic_attributes(catalog, model, code, records):
@@ -2750,7 +3236,7 @@ def catalog_quests(db):
         encoded = payload_bytes(rows)
     if len(encoded) > 4 * 1024 * 1024 - 2048:
         return None
-    return hashlib.sha256(encoded).hexdigest(), rows, ids
+    return hashlib.sha256(encoded).hexdigest(), rows, ids, frozenset(ids.values())
 
 
 def read_quest_catalog(config, server, active):
@@ -2776,9 +3262,11 @@ def read_quest_catalog(config, server, active):
             if (after.st_mtime_ns, after.st_size) != signature[1:] or result is None:
                 return None
             quest_catalog_cache = signature, result
-        revision, rows, ids = quest_catalog_cache[1]
+        revision, rows, ids, codes = quest_catalog_cache[1]
         for quest in active or ():
-            if quest.get("code") is not None and ids.get(quest["id"]) != quest["code"]:
+            code = quest.get("code")
+            quest_id = quest["id"]
+            if code is not None and (quest_id in ids or code in codes) and ids.get(quest_id) != code:
                 return None
         return revision, rows
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
@@ -3686,6 +4174,9 @@ def nearby_npc_distances(npcs, me):
     return sorted(candidates)
 
 
+NPC_GOODS_UNAVAILABLE = object()
+
+
 def cached_npc_goods():
     native = getattr(phBot, "get_npc_goods", None)
     if not callable(native):
@@ -3697,7 +4188,7 @@ def cached_npc_goods():
             try:
                 cache[model] = native(model)
             except Exception:
-                cache[model] = None
+                cache[model] = NPC_GOODS_UNAVAILABLE
         return cache[model]
 
     return read
@@ -3751,9 +4242,14 @@ def town_shops(npcs, me, goods):
             merchants.setdefault(model, name)
     limited = len(merchants) > 8
     shops, remaining = [], 96
+    lookup_failed = False
     for model, name in list(merchants.items())[:8]:
+        pages = goods(model)
+        if pages is NPC_GOODS_UNAVAILABLE:
+            lookup_failed = True
+            continue
         stock = []
-        for item in shop_items(goods(model)):
+        for item in shop_items(pages):
             if remaining == 0:
                 limited = True
                 break
@@ -3761,11 +4257,29 @@ def town_shops(npcs, me, goods):
             remaining -= 1
         if stock:
             shops.append({"model": model, "name": name, "items": stock})
-    return {"shops": shops, "limited": limited}
-    return None
+    if not shops and lookup_failed:
+        return None
+    return {"shops": shops, "limited": limited or lookup_failed}
 
 
-UNREAD_AREA = object()
+def fit_live_town_shops(core, frame, limit):
+    if frame["rows"] is None:
+        return frame
+    shops = []
+    bounded = {"rows": {"shops": shops, "limited": True}}
+    for shop in frame["rows"]["shops"]:
+        items = []
+        shops.append(dict(shop, items=items))
+        for item in shop["items"]:
+            items.append(item)
+            if len(payload_bytes(dict(core, town_shops=bounded))) > limit:
+                items.pop()
+                if not items:
+                    shops.pop()
+                return bounded
+    return bounded
+
+
 UNREAD_PETS = object()
 
 
@@ -3805,32 +4319,93 @@ def party_member_names(party):
 
 
 def active_buff_names(skills):
-    return sorted({name for row in skills.values() if isinstance(row, dict)
-                   and (name := social_label(row.get("name"))) is not None}) if isinstance(skills, dict) else []
+    if not isinstance(skills, dict) or len(skills) > 80:
+        return None
+    names = set()
+    for row in skills.values():
+        if not isinstance(row, dict):
+            return None
+        name = social_label(row.get("name")) or social_label(row.get("servername"))
+        if name is None:
+            return None
+        names.add(name)
+    return sorted(names)
 
 
-def carried_supplies(slots, capacity):
-    occupied = sum(1 for item in slots[BAG_START:capacity] if isinstance(item, dict) and item.get("servername"))
-    durability = min((item["durability"] for item in slots[:8] if isinstance(item, dict)
-                      and isinstance(item.get("durability"), (int, float))), default=None)
-    potions = {
-        stat.lower(): sum(
-            social_int(item.get("quantity"), 0, 2**53 - 1) or 0 for item in slots[BAG_START:]
-            if isinstance(item, dict) and isinstance(item.get("servername"), str)
-            and re.match(rf"^ITEM_(ETC_{stat}_POTION|(?:MALL|EVENT)_{stat}_SUPERSET)_", item["servername"])
+def nearby_monster_names(monsters):
+    if not isinstance(monsters, dict):
+        return None
+    counts = {}
+    for row in monsters.values():
+        name = social_label(row.get("name")) if isinstance(row, dict) else None
+        if name is not None:
+            counts[name] = counts.get(name, 0) + 1
+    if monsters and not counts:
+        return None
+    return sorted(counts, key=counts.get, reverse=True)[:4]
+
+
+ORDINARY_RETURN_SCROLL = "ITEM_ETC_SCROLL_RETURN_01"
+
+
+def carried_item_code(item):
+    code = item.get("servername")
+    if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
+        code = item_model(model).get("code")
+    return code if valid_label(code, 128) else None
+
+
+def carried_supplies(slots, capacity, locale=None):
+    durability = None
+    if len(slots) > OFF_HAND_SLOT:
+        durability = min(
+            (value for item in slots[:OFF_HAND_SLOT + 1] if isinstance(item, dict)
+             and type(value := item.get("durability")) in (int, float)
+             and 0 <= value <= 2**53 - 1),
+            default=None,
         )
-        for stat in ("HP", "MP")
-    }
-    return {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
+    reports_extra_supplies = locale == VSRO
+    supplies = {"free_slots": None, "durability": durability, "potions": None}
+    if reports_extra_supplies:
+        supplies["scrolls"] = None
+    if social_int(capacity, BAG_START, 256) is None or len(slots) < capacity:
+        return supplies
+    occupied = [item for item in slots[BAG_START:capacity] if not empty_inventory_slot(item)]
+    if any(not isinstance(item, dict) for item in occupied):
+        return supplies
+    supplies["free_slots"] = capacity - BAG_START - len(occupied)
+    counts = {"hp": 0, "mp": 0}
+    if reports_extra_supplies:
+        counts.update(vigor=0, scrolls=0)
+    for item in occupied:
+        code = carried_item_code(item)
+        if code is None:
+            return supplies
+        potion = re.match(r"^ITEM_(?:ETC_(HP|MP)_POTION|(?:MALL|EVENT)_(HP|MP)_SUPERSET)_", code)
+        if potion is not None:
+            key = (potion[1] or potion[2]).lower()
+        elif reports_extra_supplies and code.startswith("ITEM_ETC_ALL_POTION_"):
+            key = "vigor"
+        elif reports_extra_supplies and code == ORDINARY_RETURN_SCROLL:
+            key = "scrolls"
+        else:
+            continue
+        units = social_int(item.get("quantity"), 1, 2**32 - 1)
+        previous = counts[key]
+        counts[key] = previous + units if previous is not None and units is not None else None
+    if reports_extra_supplies:
+        supplies["scrolls"] = counts.pop("scrolls")
+    supplies["potions"] = {key: count for key, count in counts.items() if count is not None}
+    return supplies
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native_pets=UNREAD_PETS,
+def collect(me, containers=None, nearby=None, *, training_area=None, native_pets=UNREAD_PETS,
             social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     catalog = read_item_catalog(publisher_config, me.get("server"))
-    weapon = slots[6] if len(slots) > 6 else None
-    shield = slots[7] if len(slots) > 7 else None
+    weapon = slots[WEAPON_SLOT] if len(slots) > WEAPON_SLOT else None
+    shield = slots[OFF_HAND_SLOT] if len(slots) > OFF_HAND_SLOT else None
     code = (weapon or {}).get("servername") or ""
     role = next(
         (
@@ -3840,15 +4415,20 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         ),
         None,
     )
-    area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
+    profile, area = current_training_area(me) if training_area is None else training_area
+    area = area or {}
+    camp = area.get("name")
     native_party = get_party()
     native_players, player_source = None, "nearby"
     if nearby is not None or social is not None:
         native_players, player_source = nearby_player_source(publisher_config, me)
-    native_masteries = get_mastery()
+    native_masteries = optional_read("get_mastery")
     party = party_member_names(native_party)
     if social is not None:
-        social.update(social_snapshot(me, native_party, native_players, player_source=player_source))
+        party_session = None
+        if publisher_config and party_observation.record is not None and native_pick_locale(me) == VSRO:
+            party_session = event_scope(publisher_config, me["server"], me["name"], me.get("account_id")), game_epoch
+        social.update(social_snapshot(me, native_party, native_players, player_source=player_source, party_session=party_session))
     data = {
         key: me.get(key)
         for key in (
@@ -3879,6 +4459,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         data["region"], data["x"], data["y"], data["z"] = position
     if (locale := native_pick_locale(me)) is not None:
         data["game_locale"] = locale
+    if locale == VSRO and (choices := trade_transport_choices(catalog)) is not None:
+        data["trade_transport_choices"] = choices
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
@@ -3891,11 +4473,12 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         max_xp=me.get("max_exp"),
         job_xp=me.get("job_current_exp"),
         job_max_xp=me.get("job_max_exp"),
-        profile=get_profile(),
-        camp=area.get("name"),
+        profile=profile,
+        camp=camp if valid_label(camp) else None,
         camp_region=area.get("region"),
         camp_x=area.get("x"),
         camp_y=area.get("y"),
+        camp_z=area.get("z"),
         radius=area.get("radius"),
         pick_radius=area.get("pick_radius"),
         zone=get_zone_name(me["region"]),
@@ -3903,34 +4486,33 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         weapon=equipment(weapon),
         shield=equipment(shield),
         party_size=len(party | {me["name"]}),
-        masteries={
-            v["name"]: v["level"]
-            for v in (native_masteries or {}).values()
-            if v.get("name") and v.get("level")
-        },
-        buffs=active_buff_names(get_active_skills()),
+        buffs=active_buff_names(optional_read("get_active_skills")),
     )
-    mobs = {}
+    if isinstance(native_masteries, dict):
+        data["masteries"] = {
+            v["name"]: v["level"]
+            for v in native_masteries.values()
+            if isinstance(v, dict) and valid_label(v.get("name"))
+            and social_int(v.get("level"), 1, 255) is not None
+        }
     monsters = get_monsters()
     npcs = optional_read("get_npcs") if nearby is not None else None
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
-        nearby.update(nearby_snapshot(me, native_party, native_players, monsters, npcs))
+        observer = dict(me, region=position[0], x=position[1], y=position[2], z=position[3]) if position is not None else me
+        nearby.update(nearby_snapshot(observer, native_party, native_players, monsters, npcs))
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
-    for mob in (monsters or {}).values():
-        name = (mob.get("name") or "").strip()
-        if name:
-            mobs[name] = mobs.get(name, 0) + 1
-    data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
+    data["mobs"] = nearby_monster_names(monsters)
     if slots:
-        capacity = bag.get("size") or len(slots)
-        data["inventory"] = carried_items(slots, capacity, catalog)
-        data.update(carried_supplies(slots, capacity))
-    storage = get_storage() or {}
-    if storage.get("size") and storage.get("items"):
-        data["bank_gold"] = storage.get("gold")
+        capacity = bag.get("size", len(slots))
+        listed_capacity = social_int(capacity, BAG_START, 256) or len(slots)
+        data["inventory"] = carried_items(slots, listed_capacity, catalog)
+        data.update(carried_supplies(slots, capacity, locale))
+    storage = character_inventory.snapshot_personal_storage(me, optional_read("get_storage"), catalog)
+    if storage is not None and (balance := storage["bank_gold"]) is not None:
+        data["bank_gold"] = balance
     if containers is not None:
         pets = optional_read("get_pets") if native_pets is UNREAD_PETS else native_pets
         job_pouch = optional_read("get_job_pouch")
@@ -3941,7 +4523,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         ) if count is not None}
         if goods:
             data["job_goods"] = goods
-        data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
+        quest_npcs = npcs if nearby is not None else optional_read("get_npcs")
+        data["activity"] = {"quests": quest_observations(optional_read("get_quests"), quest_npcs, me["server"]),
                             "pets": pet_observations(pets)}
         shops = town_shops(npcs, me, npc_goods)
         if shops is not None:
@@ -4091,6 +4674,23 @@ def without_inventory_source_fields(rows, *fields):
     return trimmed
 
 
+def without_item_facts(rows, *fields):
+    trimmed = []
+    for row in rows:
+        facts = row.get("facts") or {}
+        if any(field in facts for field in fields):
+            row = dict(row, facts={key: value for key, value in facts.items() if key not in fields})
+        trimmed.append(row)
+    return trimmed
+
+
+def trim_inventory_details(container):
+    if not container:
+        return container
+    rows = without_item_facts(container["items"], "requirements", "degree")
+    return dict(container, items=without_inventory_source_fields(rows, "blue_attributes", "stat_values"))
+
+
 PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
 }
@@ -4183,6 +4783,11 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
+ReportCapabilities = namedtuple("ReportCapabilities",
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments quest_objectives",
+                                defaults=(False,) * 15)
+
+
 def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
@@ -4199,22 +4804,61 @@ def post(config, data, route="report", expected_credential=None):
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
     body = payload_bytes(data)
-    if route == "telemetry/live" and len(body) > 32 * 1024:
-        map_fields = ("nearby", "nearby_objects")
-        core = {key: value for key, value in data.items() if key not in map_fields}
-        body = payload_bytes(core)
-        for field in map_fields:
-            if field in data:
-                candidate = payload_bytes({**core, field: data[field]})
-                if len(candidate) <= 32 * 1024:
-                    core[field] = data[field]
-                    body = candidate
-    if route == "report" and len(body) > 65536 and "stall_item_details" in data:
-        data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
+    if route == "training" and len(body) > 256 * 1024 and "standalone_builder" in data:
+        body = payload_bytes({key: value for key, value in data.items() if key != "standalone_builder"})
+    if route == "training" and len(body) > 256 * 1024 and "standalone" in data:
+        body = payload_bytes({key: value for key, value in data.items() if key not in ("standalone", "standalone_builder")})
+    if route == "report" and len(body) > 65536 and "consignment_details" in data:
+        # The same complete revision can travel on the standalone upload.
+        data = {**data, "consignment_revision": 0}
+        data.pop("consignment_details")
+        data.pop("consignment", None)
         body = payload_bytes(data)
-        if len(body) > 65536:
+    if route == "telemetry/consignment" and len(body) > 262144 and "details" in data:
+        details = without_item_facts(data["details"], "requirements", "base_stats")
+        body = payload_bytes(dict(data, details=without_inventory_source_fields(details, "blue_attributes", "stat_values")))
+        if len(body) > 262144:
+            body = payload_bytes({key: value for key, value in data.items() if key != "details"})
+    if route == "telemetry/live" and len(body) > 32 * 1024:
+        optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
+        core = {key: value for key, value in data.items() if key not in optional_fields}
+        body = payload_bytes(core)
+        if len(body) > 32 * 1024 and "trace_targets" in core.get("values", {}):
+            # Keep core observations and withdraw an over-budget choice list as a whole.
+            values = dict(core["values"], trace_targets=None)
+            values.pop("trace_targets_source", None)
+            core["values"] = values
+            body = payload_bytes(core)
+        for field in optional_fields:
+            if field in data:
+                value = data[field]
+                candidate = payload_bytes({**core, field: value})
+                if field == "town_shops" and len(candidate) > 32 * 1024:
+                    value = fit_live_town_shops(core, value, 32 * 1024)
+                    candidate = payload_bytes(dict(core, town_shops=value))
+                if field == "quests" and len(candidate) > 32 * 1024 and value["rows"] is not None:
+                    value = {"rows": [{key: entry for key, entry in row.items() if key != "objectives"}
+                                      for row in value["rows"]]}
+                    candidate = payload_bytes(dict(core, quests=value))
+                if len(candidate) <= 32 * 1024:
+                    core[field] = value
+                    body = candidate
+        if "map_observer" in core and not core.keys() & {"party", "nearby", "nearby_objects"}:
+            del core["map_observer"]
+            body = payload_bytes(core)
+    if route == "report" and len(body) > 65536 and "stall_item_details" in data:
+        if data.get("stall_stock_revision"):
+            # Let the standalone update carry a complete revision with its item details.
+            data = {**data, "stall_stock_revision": 0}
             data.pop("stall_item_details")
+            data.pop("stall_stock", None)
             body = payload_bytes(data)
+        else:
+            data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
+            body = payload_bytes(data)
+            if len(body) > 65536:
+                data.pop("stall_item_details")
+                body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and isinstance(data.get("avatar"), dict):
         avatar = data["avatar"]
         trimmed = without_inventory_source_fields(avatar["items"], "blue_attributes")
@@ -4226,16 +4870,13 @@ def post(config, data, route="report", expected_credential=None):
     ):
         data = {**data, "inventory": without_inventory_source_fields(data["inventory"], "blue_attributes", "stat_values")}
         body = payload_bytes(data)
-    if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
-        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
-                     if "base_stats" in row.get("facts", {}) else row for row in data["inventory"]]
-        data = {**data, "inventory": inventory}
-        body = payload_bytes(data)
-    if route == "report" and len(body) > 65536 and any("seal_grade" in row.get("facts", {}) for row in data.get("inventory", [])):
-        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "seal_grade"})
-                     if "seal_grade" in row.get("facts", {}) else row for row in data["inventory"]]
-        data = {**data, "inventory": inventory}
-        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and data.get("inventory"):
+        for fields in (("requirements", "degree"), ("base_stats",), ("seal_grade",)):
+            inventory = without_item_facts(data["inventory"], *fields)
+            data = {**data, "inventory": inventory}
+            body = payload_bytes(data)
+            if len(body) <= 65536:
+                break
     if route == "report" and len(body) > 65536 and any("roll_source" in row for row in data.get("inventory", [])):
         inventory = [{key: value for key, value in row.items() if key != "roll_source"} for row in data["inventory"]]
         data = {**data, "inventory": inventory}
@@ -4263,7 +4904,13 @@ def post(config, data, route="report", expected_credential=None):
     if route == "report" and len(body) > 65536 and any("code" in row for row in data.get("inventory", [])):
         # Keep the carried slots when the optional catalog codes exceed the report budget.
         inventory = [{key: value for key, value in row.items() if key != "code"} for row in data["inventory"]]
-        body = payload_bytes({**data, "inventory": inventory})
+        data = {**data, "inventory": inventory}
+        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "consignment" in data:
+        # The standalone upload can carry the complete list without blocking roster delivery.
+        data = {**data, "consignment_revision": 0}
+        data.pop("consignment")
+        body = payload_bytes(data)
     if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
         observations = data["observations"]
         players = observations["players"]
@@ -4272,13 +4919,23 @@ def post(config, data, route="report", expected_credential=None):
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     if route == "telemetry/inventory" and len(body) > 262144:
-        containers = {kind: data[kind] for kind in ("carried", "equipment")}
-        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values"))
-                   for kind, value in containers.items()}
-        body = payload_bytes({**data, **trimmed})
+        frame = {key: value for key, value in data.items() if key not in ("containers", "job_goods")}
+        for kind in ("carried", "equipment"):
+            if kind in frame:
+                frame[kind] = trim_inventory_details(frame[kind])
+        body = payload_bytes(frame)
+        cargo = {}
+        goods = data.get("job_goods", {})
+        for kind, container in data.get("containers", {}).items():
+            candidate = {**cargo, kind: trim_inventory_details(container)}
+            counts = {field: units for field, units in goods.items() if JOB_GOODS_CONTAINERS[field] in candidate}
+            encoded = payload_bytes({**frame, "containers": candidate, "job_goods": counts})
+            if len(encoded) <= 262144:
+                cargo, body = candidate, encoded
+        if not cargo and "carried" not in frame:
+            return None  # A complete oversized source can still use the regular container report.
     if route == "containers" and len(body) > 1_048_576:
-        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values")) if value else value
-                   for kind, value in data["containers"].items()}
+        trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
     status = publisher_socket.upload(config, url, token, route, body)
     if status == 204:
@@ -4293,7 +4950,24 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3, "3d/assets/result": 20}.get(route, 8)) as response:
         if response.status == 204:
             if route == "report":
-                return response.getheader("X-Sroster-Native-Console") == "1"
+                return ReportCapabilities(response.getheader("X-Sroster-Native-Console") == "1",
+                                          response.getheader("X-Sroster-Live-Stall-Sales") == "1",
+                                          response.getheader("X-Sroster-Live-Cargo") == "1",
+                                          response.getheader("X-Sroster-Live-Guild") == "1",
+                                          response.getheader("X-Sroster-Live-Academy") == "1",
+                                          response.getheader("X-Sroster-Live-Quests") == "1",
+                                          response.getheader("X-Sroster-Live-Players") == "1",
+                                          response.getheader("X-Sroster-Party-Regions") == "1",
+                                          response.getheader("X-Sroster-Live-Level-Ups") == "1",
+                                          response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
+                                          response.getheader("X-Sroster-Live-Town-Shops") == "1",
+                                          response.getheader("X-Sroster-Console-Navigation") == "1",
+                                          response.getheader("X-Sroster-Live-Storage") == "1",
+                                          response.getheader("X-Sroster-Live-Avatar") == "1",
+                                          response.getheader("X-Sroster-Condition-Functions") == "1",
+                                          response.getheader("X-Sroster-Condition-Job-Suit") == "1",
+                                          response.getheader("X-Sroster-Training-Script-Assignments") == "1",
+                                          response.getheader("X-Sroster-Quest-Objectives") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -4309,9 +4983,9 @@ def post(config, data, route="report", expected_credential=None):
 def send(config, data, expected_credential=None):
     global outcome
     try:
-        live_console = post(config, data, expected_credential=expected_credential)
+        capabilities = post(config, data, expected_credential=expected_credential)
         outcome = "sent"
-        return live_console
+        return capabilities
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
         exc.close()
@@ -4329,7 +5003,8 @@ def event_scope(config, server, name, account):
 
 
 ChatReport = namedtuple("ChatReport", "config target session key_file")
-ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher")
+ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher authorize_dispatch")
+CHAT_AUTHORIZATION_SECONDS = 5
 CHAT_SEND_METHODS = {
     "all": "All", "private": "Private", "party": "Party", "guild": "Guild",
     "union": "Union", "stall": "Stall", "note": "Note", "global": "Global",
@@ -4503,7 +5178,8 @@ class ChatCapture:
                 self.report = None
                 self.clear_pairing()
                 return
-            send_enabled = bool(configured_chat_sends(report.config, report.target))
+            send_enabled = (self.pairing is not None and self.pairing.authorize_dispatch
+                            and bool(configured_chat_sends(report.config, report.target)))
             if (now < self.next_tick or (self.worker and self.worker.is_alive())
                     or (self.probed is report and not self.packets
                         and (self.pairing is None or not send_enabled))):
@@ -4531,6 +5207,7 @@ class ChatCapture:
         probe = post(report.config, {"target": report.target, "key_id": key_id},
                      "chat/binding", expected_credential=report.session[0][-1])
         binding = probe.get("binding") if isinstance(probe, dict) else None
+        authorize_dispatch = isinstance(probe, dict) and probe.get("authorize_dispatch") is True
         if (not isinstance(binding, str)
                 or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", binding)):
             binding = None
@@ -4539,9 +5216,10 @@ class ChatCapture:
                 return
             if binding is None:
                 self.clear_pairing()
-            elif self.pairing is None or self.pairing[:3] != (report.session, key_id, binding):
+            elif (self.pairing is None or self.pairing[:3] != (report.session, key_id, binding)
+                  or self.pairing.authorize_dispatch != authorize_dispatch):
                 self.clear_pairing()
-                self.pairing = ChatPairing(report.session, key_id, binding, cipher)
+                self.pairing = ChatPairing(report.session, key_id, binding, cipher, authorize_dispatch)
             self.probed = report
             return self.pairing
 
@@ -4557,7 +5235,8 @@ class ChatCapture:
             pairing = self.use_key(report, raw)
             if pairing is None:
                 return
-            if configured_chat_sends(report.config, report.target) and self.pending_send.empty():
+            if (pairing.authorize_dispatch and configured_chat_sends(report.config, report.target)
+                    and self.pending_send.empty()):
                 self.poll_send(report, pairing)
             cutoff = int(time.time()) - 590
             with self.lock:
@@ -4596,19 +5275,22 @@ class ChatCapture:
     def advertise_send(self, config, me, payload):
         with self.lock:
             pairing = self.pairing
-            if (pairing is None or pairing.session != chat_session()
+            if (pairing is None or not pairing.authorize_dispatch or pairing.session != chat_session()
                     or self.report is None or self.report.config != config):
                 return
         channels = native_chat_sends(config, me)
         if channels:
-            payload.update(chat_send_binding=pairing.binding, chat_send_channels=list(channels))
+            payload.update(chat_send_binding=pairing.binding, chat_send_channels=list(channels),
+                           chat_send_authorization=True)
 
     def poll_send(self, report, pairing):
         session = game_session_id(report.session[1])
-        response = post(report.config, {"target": report.target, "binding": pairing.binding, "session": session},
+        response = post(report.config, {"target": report.target, "binding": pairing.binding, "session": session,
+                                        "authorize_dispatch": True},
                         "chat/send/next", expected_credential=report.session[0][-1])
         message = response.get("message") if isinstance(response, dict) else None
-        if not isinstance(message, dict) or message.get("binding") != pairing.binding or message.get("session") != session:
+        if (not isinstance(message, dict) or message.get("authorize_dispatch") is not True
+                or message.get("binding") != pairing.binding or message.get("session") != session):
             return
         id = message.get("id")
         expires = message.get("expires")
@@ -4616,17 +5298,31 @@ class ChatCapture:
                 or type(expires) is not int or time.time() >= expires):
             return
         with self.lock:
-            if self.pairing is pairing and chat_session() == report.session and self.pending_send.empty():
-                self.pending_send.put_nowait((report, pairing, message))
+            if self.pairing is not pairing or chat_session() != report.session or not self.pending_send.empty():
+                return
+        dispatch_until = time.monotonic() + CHAT_AUTHORIZATION_SECONDS
+        body = {key: report.target[key] for key in ("server", "name")}
+        body.update(binding=pairing.binding, session=session)
+        try:
+            post(report.config, body, "chat/send/" + id + "/authorize", expected_credential=report.session[0][-1])
+        except error.HTTPError as exc:
+            exc.close()
+            return
+        except (OSError, ValueError):
+            return
+        with self.lock:
+            if (self.pairing is pairing and chat_session() == report.session and self.pending_send.empty()
+                    and time.monotonic() < dispatch_until and time.time() < expires):
+                self.pending_send.put_nowait((report, pairing, message, dispatch_until))
 
     def dispatch_send(self):
         try:
-            report, pairing, message = self.pending_send.get_nowait()
+            report, pairing, message, dispatch_until = self.pending_send.get_nowait()
         except queue.Empty:
             return
         with self.lock:
             if (self.pairing is not pairing or chat_session() != report.session
-                    or time.time() >= message["expires"]):
+                    or time.time() >= message["expires"] or time.monotonic() >= dispatch_until):
                 return
         try:
             me = get_character_data() or {}
@@ -4639,7 +5335,8 @@ class ChatCapture:
             channel, target, text = open_chat_send(pairing, message)
             sender = native_chat_sends(config, me).get(channel)
             with self.lock:
-                if self.pairing is not pairing or chat_session() != report.session or time.time() >= message["expires"]:
+                if (self.pairing is not pairing or chat_session() != report.session
+                        or time.time() >= message["expires"] or time.monotonic() >= dispatch_until):
                     return
             # The native message API runs once on phBot's event thread.
             success = sender is not None and (sender(text) if target is None else sender(target, text)) is True
@@ -4737,6 +5434,7 @@ gold_storage_moves = GoldStorageMoves()
 STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
 STALL_VISITOR_OPCODES = {0xB0B1, 0xB0B3, 0xB0B4, 0xB0B5, 0xB0BA, 0x30B7, 0x30B9}
 STALL_SLOTS = 10
+CONSIGNMENT_BUY_RESULT = 0xB50A
 VSRO_RENT_PAYLOAD_BYTES = {0: 0, 1: 10, 2: 8, 3: 16}
 
 
@@ -5225,6 +5923,13 @@ def avatar_moves(data):
         return moves
 
 
+def player_inventory_moves(data):
+    # The final flag introduces a second ordinary move, for example when equipping ammo.
+    if (len(data) == 7 and data[6] == 0) or (len(data) == 12 and data[6:8] == b"\x01\x00"):
+        offsets = (2, 8) if len(data) == 12 else (2,)
+        return [struct.unpack_from("<BBH", data, offset) for offset in offsets]
+
+
 class CharacterInventory:
     def __init__(self):
         self.reset()
@@ -5241,6 +5946,7 @@ class CharacterInventory:
         self.roll_publisher = None
         self.roll_scope = None
         self.chest_blocks = {}
+        self.observed_storage = None
 
     def capture_login(self, opcode, data):
         if opcode == CHARACTER_DATA_BEGIN:
@@ -5428,10 +6134,41 @@ class CharacterInventory:
                 self.roll_state = state._replace(pet=observed._replace(slots=kept))
             self.add_roll_sources(updates)
 
-    def chest_target(self, me, kind):
+    @staticmethod
+    def storage_target(me):
+        server = me.get("server")
+        name = me.get("name")
         account = social_int(me.get("account_id"), 1, 2**63 - 1)
-        reporter = (me.get("server"), me.get("name"), account)
-        if (me.get("model") != self.model or not all(reporter)
+        if valid_label(server) and valid_label(name) and account is not None:
+            return game_epoch, server, name, account
+
+    def snapshot_personal_storage(self, me, native, catalog=None):
+        target = self.storage_target(me)
+        if self.observed_storage is not None and self.observed_storage[0] != target:
+            self.observed_storage = None
+        contents = native_container(native, allow_empty=True, catalog=catalog)
+        if contents is None:
+            return None
+        slots = native["items"]
+        occupied = sum(not empty_inventory_slot(item) for item in slots)
+        if len(contents["items"]) != occupied:
+            return None
+        capacity = contents["size"]
+        if occupied:
+            if target is not None:
+                self.observed_storage = target, capacity
+        elif self.observed_storage != (target, capacity) or (slots and len(slots) != capacity):
+            # phBot may return a sized, empty array before storage has been opened.
+            return None
+        contents["bank_gold"] = social_int(native.get("gold"), 0, 2**53 - 1)
+        return contents
+
+    def chest_target(self, me, kind):
+        target = self.storage_target(me)
+        if target is None:
+            return None
+        reporter = target[1:]
+        if (me.get("model") != self.model
                 or (self.roll_scope is not None and reporter != self.roll_scope[:3])):
             return None
         guild = social_label(me.get("guild")) if kind == "guild" else None
@@ -5455,7 +6192,7 @@ class CharacterInventory:
                 chests.pop(kind, None)
                 continue
             contents = containers.get(kind)
-            if contents is None and chest.empty:
+            if kind == "guild" and contents is None and chest.empty:
                 # phBot can use an empty list for a visited, completely empty chest.
                 native = self.read_native_chest(kind)
                 if isinstance(native, dict) and native.get("size") == chest.capacity and native.get("items") == []:
@@ -5485,22 +6222,26 @@ class CharacterInventory:
                 kind: chest._replace(opened=False) for kind, chest in state.chests.items()
             })
 
-    def capture_chest_roll_frame(self, opcode, data):
-        state = self.roll_state
-        epoch = self.epoch
-        if state is None or epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
-            return
+    def chest_frame_target(self, me, kind):
+        if kind == "storage":
+            return self.storage_target(me) if native_pick_locale(me) == VSRO else None
+        if self.roll_state is not None and self.epoch == game_epoch:
+            return self.chest_target(me, kind)
+
+    def capture_chest_frame(self, opcode, data):
         kind, phase = CHEST_DATA_OPCODES[opcode]
+        if not isinstance(data, (bytes, bytearray)):
+            self.chest_blocks.pop(kind, None)
+            return
         now = time.monotonic()
         if phase == "begin":
             self.close_chests()
             state = self.roll_state
-            if state is None:
-                return
-            if kind in state.chests:
+            if state is not None and kind in state.chests:
                 self.roll_state = state._replace(chests={key: chest for key, chest in state.chests.items() if key != kind})
-            target = self.chest_target(optional_read("get_character_data") or {}, kind)
-            if target is not None and len(data) == 8 and epoch == game_epoch and self.roll_state is not None:
+            me = optional_read("get_character_data") or {}
+            target = self.chest_frame_target(me, kind)
+            if target is not None and len(data) == 8:
                 self.chest_blocks[kind] = ChestDataBlock(target, bytearray(), now + CHEST_FRAME_SECONDS)
             return
         block = self.chest_blocks.get(kind)
@@ -5512,11 +6253,21 @@ class CharacterInventory:
         self.chest_blocks.pop(kind, None)
         if phase != "end" or data or now > block.deadline:
             return
-        if self.chest_target(optional_read("get_character_data") or {}, kind) != block.target:
+        me = optional_read("get_character_data") or {}
+        if self.chest_frame_target(me, kind) != block.target:
             return
+        epoch = game_epoch
+        state = self.roll_state
         parsed = read_inventory_rolls(block.data, 0, 1)
-        if parsed is not None and parsed[0] == len(block.data) and self.roll_state is state:
-            chest = ChestInventoryRolls(block.target, block.data[0], parsed[1], block.data[1] == 0, True)
+        if parsed is None or parsed[0] != len(block.data) or epoch != game_epoch:
+            return
+        capacity, count = block.data[:2]
+        if kind == "storage":
+            # A populated native frame can arrive before phBot replaces its old slot list.
+            self.observed_storage = (block.target, capacity) if count == 0 else None
+        if (state is not None and self.roll_state is state and self.epoch == epoch
+                and (target := self.chest_target(me, kind)) is not None):
+            chest = ChestInventoryRolls(target, capacity, parsed[1], count == 0, True)
             self.roll_state = state._replace(chests={**state.chests, kind: chest})
 
     def chest_move(self, data, player, chests):
@@ -5610,12 +6361,11 @@ class CharacterInventory:
 
     @staticmethod
     def move_rolls(rolls, data):
-        # The final flag introduces a second ordinary move, for example when equipping ammo.
-        if not ((len(data) == 7 and data[6] == 0) or (len(data) == 12 and data[6:8] == b"\x01\x00")):
+        moves = player_inventory_moves(data)
+        if moves is None:
             rolls.clear()
             return
-        for offset in (2, 8) if len(data) == 12 else (2,):
-            source, destination, amount = struct.unpack_from("<BBH", data, offset)
+        for source, destination, amount in moves:
             CharacterInventory.move_slot_rolls(rolls, source, destination, amount, inventory_slots)
 
     @staticmethod
@@ -5705,7 +6455,27 @@ class CharacterInventory:
                 rolls[slot] = roll
         return rolls
 
-    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None):
+    def rolls_match_reporter(self, scope, me):
+        return (self.model == me.get("model") and self.roll_publisher == scope[3:]
+                and self.roll_scope in (None, scope))
+
+    @staticmethod
+    def apply_consignment_transfer(rolls, opcode, transfers):
+        if transfers is None:
+            return {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+        if opcode == CONSIGNMENT_REGISTER:
+            for slot, _, _, _, _ in transfers:
+                rolls.pop(slot, None)
+        else:
+            destinations = Counter(slot for _, slot, _ in transfers)
+            for _, slot, item in transfers:
+                rolls.pop(slot, None)
+                if destinations[slot] == 1 and (roll := rolled_item(item)) is not None:
+                    rolls[slot] = roll
+        return rolls
+
+    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None, *,
+                      consignment_item=None, consignment_transfers=None):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
             return
@@ -5728,6 +6498,16 @@ class CharacterInventory:
                     slot = data[offset]
                     rolls.pop(slot, None)
                     if (roll := rolled_item(pickup)) is not None:
+                        rolls[slot] = roll
+            elif operation == SERVER_ADD_ITEM:
+                if len(data) < 3 or data[2] >= 0xFE:
+                    rolls.clear()
+                else:
+                    slot = data[2]
+                    rolls.pop(slot, None)
+                    # The slot is followed by an opaque byte and a complete inventory item.
+                    record = read_vsro_item_record(data, 4, character_data=True)
+                    if record is not None and record[0] == len(data) and (roll := rolled_item(record[1])) is not None:
                         rolls[slot] = roll
             elif operation in (NPC_BUY, NPC_BUYBACK, NPC_TOKEN_BUY, ITEM_MALL_BUY):
                 destinations = shop_purchase_slots(data)
@@ -5773,6 +6553,16 @@ class CharacterInventory:
                 if record is not None and record[0] == len(data) and record[1]["tid2"] in AVATAR_ITEM_FAMILIES:
                     if (observed := equipment_observation(record[1])) is not None:
                         rolls[slot] = observed
+        elif opcode == CONSIGNMENT_BUY_RESULT and data[:1] == b"\x01":
+            if len(data) < 6 or not BAG_START <= data[5] < 0xFE:
+                rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+            else:
+                slot = data[5]
+                rolls.pop(slot, None)
+                if (roll := rolled_item(consignment_item)) is not None:
+                    rolls[slot] = roll
+        elif opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN) and data[:1] == b"\x01":
+            rolls = self.apply_consignment_transfer(rolls, opcode, consignment_transfers)
         elif opcode in INVENTORY_ROLL_BAG_CHANGES and (opcode != 0xB0B4 or data[:1] == b"\x01"):
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
@@ -5788,15 +6578,15 @@ class CharacterInventory:
 
 # Successful vSRO 0xB034 operations with exactly one affected player slot.
 INVENTORY_ROLL_MOVE_OFFSETS = {
-    0x07: 2, 0x09: 2, 0x0E: 2, 0x0F: 2,  # Drop, NPC sale, server add/delete.
+    0x07: 2, 0x09: 2, 0x0F: 2,  # Drop, NPC sale, server deletion.
     0x2F: 2, 0x30: 3,  # Player to/from Job equipment.
 }
 # Own and other inventories can change independently. These operations affect
 # only gold or the chest, pet, specialty bag or Job transport.
 NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
-# Exchange, stall purchase, consignment and alchemy can replace a carried
+# Exchange, stall purchase and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
-INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509, 0xB50A))
+INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152))
 INVENTORY_FUSE_RESULTS = frozenset((0xB150, 0xB151))
 INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C, AVATAR_OPTION_RESULT}
 
@@ -6027,6 +6817,8 @@ def stall_listing_rows(data, *, visitor_tail=False, owned=False):
 
 class StallSales:
     def __init__(self):
+        self.stock_revision = 0
+        self.open = None
         self.reset()
 
     def reset(self):
@@ -6035,10 +6827,14 @@ class StallSales:
         self.close(observed=False)
 
     def close(self, observed=True):
+        open_state = False if observed else None
+        changed = self.open is not open_state
         self.owned = False
-        self.open = False if observed else None
+        self.open = open_state
         self.listings = None
         self.sold = set()
+        if changed:
+            self.stock_revision += 1
 
     def sample(self, session, config, me, locale):
         sales = reports_character(config, me, "stall_sale_characters")
@@ -6055,6 +6851,20 @@ class StallSales:
 
     def stock(self):
         return self.stock_report()[0]
+
+    def publisher_state(self):
+        session = self.frame[0] if self.stock_enabled and self.frame else None
+        return session, self.stock_revision
+
+    def publisher_frame(self, config, server):
+        state = self.publisher_state()
+        stock, details = self.stock_report(config, server)
+        if self.publisher_state() != state:
+            return 0, {"stock": None}
+        fields = {"stock": stock}
+        if details:
+            fields["details"] = details
+        return state[1], fields
 
     def stock_report(self, config=None, server=None):
         if not self.stock_enabled or self.open is None:
@@ -6102,21 +6912,30 @@ class StallSales:
                     self.sold.difference_update(self.listings)
             elif kind == 1 and self.listings is not None:
                 listing = self.listings.get(data[2]) if len(data) == 15 else None
-                if listing is None or not self.update_price(data[3:13], listing):
+                updated = self.repriced_listing(data[3:13], listing) if listing is not None else None
+                if updated is None:
                     self.listings = None
+                else:
+                    self.listings = {**self.listings, data[2]: updated}
             elif kind == 5:
                 self.open = bool(data[2]) if len(data) == 5 and data[2] in (0, 1) else None
+            else:
+                return
+            self.stock_revision += 1
         elif self.owned and opcode == 0x30B7 and data[:1] == b"\x03":
-            return self.receipt(data)
+            previous = self.listings
+            receipt = self.receipt(data)
+            if self.listings is not previous:
+                self.stock_revision += 1
+            return receipt
 
     @staticmethod
-    def update_price(data, listing):
+    def repriced_listing(data, listing):
         quantity = int.from_bytes(data[:2], "little")
         total = int.from_bytes(data[2:], "little")
         if quantity != listing["quantity"] or total >= 2**63:
-            return False
-        listing["total_gold"] = total
-        return True
+            return None
+        return {**listing, "total_gold": total}
 
     def receipt(self, data):
         if len(data) < 6:
@@ -6225,7 +7044,7 @@ CONSIGNMENT_UPDATE = 0x350D
 CONSIGNMENT_OPCODES = {CONSIGNMENT_LIST, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
                        CONSIGNMENT_SETTLE, CONSIGNMENT_UPDATE}
 CONSIGNMENT_LIST_ROW = struct.Struct("<IBIIQ16xI")
-CONSIGNMENT_SINGLE_REQUEST = struct.Struct("<BBHHI4xQ")
+CONSIGNMENT_REQUEST_ROW = struct.Struct("<BHHI4xQ")
 CONSIGNMENT_REGISTER_ROW = struct.Struct("<BBII16xI")
 CONSIGNMENT_QUOTE_SECONDS = 10
 CONSIGNMENT_SETTLE_ROW = struct.Struct("<I")
@@ -6238,31 +7057,47 @@ def consignment_records(data, start, row):
     return row.iter_unpack(memoryview(data)[start:])
 
 
+def consignment_registrations(data):
+    records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
+    if records is None:
+        return None
+    rows = list(records)
+    if (len({listing for _, _, listing, _, _ in rows}) == len(rows)
+            and all(BAG_START <= slot < 0xFE and model for slot, _, _, model, _ in rows)):
+        return rows
+
+
 def consignment_returns(data):
     if len(data) < 2:
         return None
     offset = 2
     rows = []
+    listings = set()
     for _ in range(data[1]):
-        if offset + 5 > len(data) or data[offset + 4] < BAG_START:
+        if offset + 5 > len(data) or not BAG_START <= (slot := data[offset + 4]) < 0xFE:
             return None
         listing = int.from_bytes(data[offset:offset + 4], "little")
-        read = read_vsro_listing_item(data, offset + 5)
+        if listing in listings:
+            return None
+        read = read_vsro_item_record(data, offset + 5, equipment_options=True)
         if read is None:
             return None
         offset, item = read
-        rows.append((listing, item["model"], 0xFF))
+        listings.add(listing)
+        rows.append((listing, slot, item))
     return rows if offset == len(data) else None
 
 
 class ConsignmentObserver:
     def __init__(self):
+        self.revision = 0
+        self.observation = None
         self.reset()
 
     def reset(self):
         self.session = None
-        self.rows = None
-        self.at = None
+        if self.observation is not None and self.observation[2] is not None:
+            self.observe(None)
         self.registration_outstanding = 0
         self.registration_quote = None
 
@@ -6274,13 +7109,48 @@ class ConsignmentObserver:
             self.session = selected_session
         return self.session is not None
 
+    def observe(self, rows):
+        self.revision += 1
+        self.observation = self.revision, int(time.time()), rows
+
+    def report(self, catalog=None):
+        session, observation = self.session, self.observation
+        if session is None or observation is None:
+            return 0, None, []
+        revision, at, rows = observation
+        items, details = [], []
+        for listing, item in sorted((rows or {}).items()):
+            model = item["model"]
+            native = item_model(model)
+            record = {key: value for key, value in item.items() if key != "registered_gear"}
+            items.append({"id": listing, **record, "name": native.get("name")})
+            code = native.get("code")
+            if not code:
+                continue
+            detail = {"id": listing, "model": model, "code": code,
+                      **{key: native[key] for key in ("tid1", "tid2") if key in native}}
+            if facts := item_facts(model, native, code, catalog):
+                detail["facts"] = facts
+            gear = item.get("registered_gear")
+            if gear is not None and gear.code == code and gear.family == native.get("tid2") and native.get("tid1") == 1:
+                detail["plus"] = gear.effective_plus if gear.effective_plus is not None else gear.plus
+                detail["roll_source"] = equipment_instance_source(gear, catalog)
+            details.append(detail)
+        frame = None if rows is None else {"game_session": game_session_id(session[1]), "observed_at": at, "items": items}
+        if self.session != session or self.observation is not observation:
+            return 0, None, []
+        return revision, frame, details
+
     def snapshot(self):
-        if self.rows is None:
-            return None
-        return {"game_session": game_session_id(self.session[1]), "observed_at": self.at, "items": [
-            {"id": listing, **item, "name": item_model(item["model"]).get("name")}
-            for listing, item in sorted(self.rows.items())
-        ]}
+        return self.report()[1]
+
+    def publisher_state(self):
+        observation = self.observation
+        return self.session, observation[0] if observation is not None else 0
+
+    def publisher_frame(self, config, server):
+        revision, observation, details = self.report(read_item_catalog(config, server))
+        return revision, {"observation": observation, **({"details": details} if details else {})}
 
     def register_request(self, session, data):
         if self.session is None or self.session != session:
@@ -6290,14 +7160,17 @@ class ConsignmentObserver:
         # Overlapping requests stay unattributed even if one is later refused.
         if self.registration_outstanding != 1 or not isinstance(data, (bytes, bytearray)):
             return
-        if len(data) != CONSIGNMENT_SINGLE_REQUEST.size:
+        records = consignment_records(data, 1, CONSIGNMENT_REQUEST_ROW)
+        if records is None or not 1 <= data[0] <= 8:
             return
-        count, slot, quantity, reserved, model, price = CONSIGNMENT_SINGLE_REQUEST.unpack(data)
-        if count == 1 and slot >= BAG_START and quantity and reserved == 0 and model:
-            self.registration_quote = (slot, model, quantity, str(price),
-                                       time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
+        quotes = {}
+        for slot, quantity, reserved, model, price in records:
+            if not BAG_START <= slot < 0xFE or slot in quotes or not quantity or reserved != 0 or not model:
+                return
+            quotes[slot] = (model, quantity, str(price))
+        self.registration_quote = (quotes, time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
 
-    def capture(self, session, opcode, data):
+    def capture(self, session, opcode, data, transfers=None, source_gear=None):
         if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
             return
         quote = None
@@ -6308,12 +7181,18 @@ class ConsignmentObserver:
         if opcode != CONSIGNMENT_UPDATE and data[:1] != b"\x01":
             return  # A refused request leaves the last successful observation in place.
         if opcode == CONSIGNMENT_LIST:
-            self.rows = self.listed(data)
-        elif self.rows is None:
-            return  # Deltas alone cannot establish a complete list.
-        else:
-            self.rows = self.changed(opcode, data, quote)
-        self.at = int(time.time()) if self.rows is not None else None
+            previous = self.observation[2] if self.observation is not None else None
+            rows = self.listed(data)
+            if rows is not None and previous:
+                for listing, item in rows.items():
+                    remembered = previous.get(listing)
+                    if (remembered is not None and remembered["model"] == item["model"] and item["quantity"] == 1
+                            and remembered["expires_at"] == item["expires_at"]
+                            and "registered_gear" in remembered):
+                        item["registered_gear"] = remembered["registered_gear"]
+            self.observe(rows)
+        elif self.observation is not None and (rows := self.observation[2]) is not None:
+            self.observe(self.changed(rows, opcode, data, quote, transfers, source_gear))
 
     @staticmethod
     def listed(data):
@@ -6328,21 +7207,25 @@ class ConsignmentObserver:
                              "state": state, "expires_at": expires or None}
         return rows
 
-    def changed(self, opcode, data, quote):
-        rows = self.rows.copy()
+    def changed(self, rows, opcode, data, quote, transfers, source_gear):
+        rows = rows.copy()
         if opcode == CONSIGNMENT_REGISTER:
-            records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
-            if records is None:
+            if transfers is None:
                 return None
-            for slot, state, listing, model, expires in records:
-                if model == 0 or (listing in rows and rows[listing]["model"] != model):
+            quoted = {}
+            if quote is not None and time.monotonic() < quote[1]:
+                asked = {slot: model for slot, (model, _, _) in quote[0].items()}
+                accepted = {slot: model for slot, _, _, model, _ in transfers}
+                if len(accepted) == len(transfers) and accepted == asked:
+                    quoted = quote[0]
+            for slot, state, listing, model, expires in transfers:
+                if listing in rows and rows[listing]["model"] != model:
                     return None
-                quantity = price = None
-                if (data[1] == 1 and quote is not None and (slot, model) == quote[:2]
-                        and time.monotonic() < quote[4]):
-                    quantity, price = quote[2:4]
-                rows.setdefault(listing, {"model": model, "state": state, "quantity": quantity, "price": price,
-                                          "expires_at": expires or None})
+                _, quantity, price = quoted.get(slot, (None, None, None))
+                item = {"model": model, "state": state, "quantity": quantity, "price": price, "expires_at": expires or None}
+                if quantity == 1 and (gear := (source_gear or {}).get(slot)) is not None and gear.model == model:
+                    item["registered_gear"] = gear
+                rows.setdefault(listing, item)
             return rows if len(rows) <= 255 else None
         if opcode == CONSIGNMENT_SETTLE:
             records = consignment_records(data, 2, CONSIGNMENT_SETTLE_ROW)
@@ -6351,8 +7234,12 @@ class ConsignmentObserver:
             for (listing,) in records:
                 rows.pop(listing, None)
             return rows
-        records = (consignment_returns(data) if opcode == CONSIGNMENT_RETURN
-                   else consignment_records(data, 1, CONSIGNMENT_UPDATE_ROW))
+        if opcode == CONSIGNMENT_RETURN:
+            if transfers is None:
+                return None
+            records = ((listing, item["model"], 0xFF) for listing, _, item in transfers)
+        else:
+            records = consignment_records(data, 1, CONSIGNMENT_UPDATE_ROW)
         if records is None:
             return None
         for listing, model, state in records:
@@ -6371,12 +7258,81 @@ class ConsignmentObserver:
 consignment = ConsignmentObserver()
 
 
+def consignment_purchase_item(data):
+    if len(data) < 6 or not BAG_START <= data[5] < 0xFE:
+        return None
+    # Success, listing ID, destination bag slot, then a complete native item.
+    record = read_vsro_item_record(data, 6, character_data=True)
+    if record is not None and record[0] == len(data) and record[1]["tid1"] in (1, 2, 3):
+        return record[1]
+
+
+class ConsignmentPurchases:
+    def __init__(self):
+        self.session = None
+        self.recent = deque(maxlen=64)
+
+    def accept(self, session, listing, model):
+        if session != self.session:
+            self.session = session
+            self.recent.clear()
+        receipt = (listing, model)
+        if receipt in self.recent:
+            return False
+        self.recent.append(receipt)
+        return True
+
+
+consignment_purchases = ConsignmentPurchases()
+
+
+class NativeStockPublisher:
+    def __init__(self, route, observer):
+        self.route = route
+        self.observer = observer
+        self.worker = None
+        self.sent = None
+        self.retry_at = 0
+
+    def tick(self, config, now):
+        confirmed = last_confirmed_game_frame
+        session, revision = self.observer.publisher_state()
+        if (not confirmed or active_game_frame != confirmed or session != (confirmed[0], game_epoch)
+                or not revision or self.sent == (session, revision)
+                or now < self.retry_at or (self.worker and self.worker.is_alive())):
+            return
+        scope, report_at = confirmed
+        projected_revision, fields = self.observer.publisher_frame(config, scope[0])
+        if projected_revision != revision or self.observer.publisher_state() != (session, revision) or active_game_frame != confirmed:
+            return
+        body = {"name": scope[1], "server": scope[0], "at": report_at, "game_session": game_session_id(session[1]),
+                "revision": revision, **fields}
+        self.worker = threading.Thread(target=self.send, args=(config, body, session), daemon=True)
+        self.worker.start()
+
+    def send(self, config, body, session):
+        try:
+            post(config, body, self.route, session[0][-1])
+            self.sent = (session, body["revision"])
+        except error.HTTPError as exc:
+            backoff = {404: 30, 409: 1}.get(exc.code, 2)
+            exc.close()
+            self.retry_at = time.monotonic() + backoff
+        except (OSError, ValueError):
+            self.retry_at = time.monotonic() + 2
+
+
+consignment_publisher = NativeStockPublisher("telemetry/consignment", consignment)
+stall_stock_publisher = NativeStockPublisher("telemetry/stall", stall_sales)
+
+
 EXCHANGE_ACCEPTED = 0xB081
 EXCHANGE_STARTED = 0x3085
 EXCHANGE_OFFER = 0x308C
 EXCHANGE_COMPLETED = 0x3087
 EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
 EXCHANGE_SLOTS = 12
+SERVER_ADD_ITEM = 0x0E
 PICKUP_TO_BAG = 0x06
 PICKUP_TO_PET = 0x11
 PARTY_PICKUP_TO_BAG = 0x1C
@@ -6391,7 +7347,7 @@ ITEM_MALL_BUY = 0x18
 SHOP_PURCHASE_BUFFER = 64
 SHOP_PURCHASE_READBACK_SECONDS = 2
 # These replies can change a confirmed destination before phBot is sampled.
-SHOP_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509, 0xB50A}
+SHOP_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509}
 ShopPurchase = namedtuple("ShopPurchase", "session slots quantity at deadline")
 
 
@@ -6781,11 +7737,6 @@ SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
 
-@lru_cache(maxsize=2048)
-def spawn_catalog(epoch, method, model):
-    return optional_read(method, model)
-
-
 def spawn_gear_slot(native):
     kind, family = native.get("tid1"), native.get("tid2")
     if (kind, family) == (3, 4):
@@ -6810,7 +7761,7 @@ def spawn_gear(model, native, plus, *, avatar):
     return SpawnGear(model, None if avatar else spawn_gear_slot(native), avatar, display)
 
 
-class PlayerSpawnReader:
+class NativePacketReader:
     def __init__(self, data, offset):
         self.data = data
         self.offset = offset
@@ -6819,7 +7770,7 @@ class PlayerSpawnReader:
         start = self.offset
         self.offset += size
         if self.offset > len(self.data):
-            raise ValueError("Incomplete spawn record")
+            raise ValueError("Incomplete native packet")
         return self.data[start:self.offset]
 
     def unpack(self, fmt):
@@ -6829,8 +7780,189 @@ class PlayerSpawnReader:
         size, = self.unpack("H")
         raw = self.take(size)
         if decode:
-            return raw.decode(optional_read("get_encoding") or "ascii")
+            encoding = optional_read("get_encoding")
+            return raw.decode(encoding if isinstance(encoding, str) and encoding else "ascii")
 
+
+PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
+PARTY_OBSERVATION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
+PARTY_OPTIONS, PARTY_MEMBER_LIST = 0x01, 0x02
+PARTY_MEMBER_NAME, PARTY_MEMBER_VITALS, PARTY_MEMBER_ID, PARTY_MEMBER_POSITION = 0x01, 0x04, 0x10, 0x20
+PARTY_MEMBER_LIMIT = 32
+PartyPacketMember = namedtuple("PartyPacketMember", "name region hp mp")
+
+
+def read_party_member(reader, expected_id=None):
+    flags, = reader.unpack("B")
+    member_id = reader.unpack("I")[0] if flags & PARTY_MEMBER_ID else expected_id
+    if not member_id or (expected_id is not None and member_id != expected_id):
+        raise ValueError("Invalid native party member ID.")
+    name = None
+    if flags & PARTY_MEMBER_NAME:
+        name = social_label(reader.text(decode=True))
+        if name is None:
+            raise ValueError("Invalid native party member name.")
+        reader.take(4)  # Character model.
+    reader.take(bool(flags & 0x02))  # Level.
+    hp, mp = None, None
+    if flags & PARTY_MEMBER_VITALS:
+        vitals, = reader.unpack("B")
+        hp, mp = social_int(vitals & 0x0F, 0, 10), social_int(vitals >> 4, 0, 10)
+    region = None
+    if flags & PARTY_MEMBER_POSITION:
+        region, = reader.unpack("H")
+        # Skip X, Z, Y (signed shorts outdoors or signed ints in cave regions), world and layer.
+        reader.take(16 if region & 0x8000 else 10)
+    if flags & 0x40:
+        reader.text()  # Guild.
+    reader.take(bool(flags & 0x80) + 8 * bool(flags & 0x08))  # Job state and two masteries.
+    return flags, member_id, PartyPacketMember(name, region, hp, mp)
+
+
+def read_party_snapshot(reader):
+    header, party_id = reader.unpack("BI")
+    if header not in (PARTY_OPTIONS, PARTY_MEMBER_LIST, PARTY_OPTIONS | PARTY_MEMBER_LIST, 0xFF) or not party_id:
+        raise ValueError("Unsupported native party snapshot.")
+    leader = None
+    if header & PARTY_OPTIONS:
+        leader, _ = reader.unpack("IB")
+    if not (header & PARTY_MEMBER_LIST):
+        return header, party_id, leader, None
+    count, = reader.unpack("B")
+    if count > PARTY_MEMBER_LIMIT:
+        raise ValueError("Too many native party members.")
+    rows = {}
+    for _ in range(count):
+        _, member_id, member = read_party_member(reader)
+        if member.name is None or member_id in rows:
+            raise ValueError("Invalid native party membership.")
+        rows[member_id] = member
+    return header, party_id, leader, rows
+
+
+PartyPacketRoster = namedtuple("PartyPacketRoster", "session party_id leader members")
+
+
+class PartyObservation:
+    def __init__(self):
+        self.record = None
+        self.revision_epoch = 0
+        self.formation_epoch = 0
+
+    def reset(self):
+        self.record = None
+        self.revision_epoch += 1
+
+    def formed(self):
+        self.formation_epoch += 1
+        self.reset()
+
+    def match_members(self, session, roster):
+        record = self.record
+        if session is None or record is None or record.session != session or not isinstance(roster, dict):
+            return {}, None
+        members = {}
+        leader = None
+        for member_id, row in roster.items():
+            observed = record.members.get(member_id)
+            if observed is not None and isinstance(row, dict) and social_label(row.get("name")) == observed.name:
+                members[id(row)] = member_id, observed
+                if member_id == record.leader:
+                    leader = member_id
+        return members, leader if len(members) == len(roster) else None
+
+    def capture(self, session, reporter, opcode, data):
+        if not isinstance(data, (bytes, bytearray)) or len(data) > 16_384:
+            return
+        if opcode == PARTY_CREATED:
+            self.formed()
+            return
+        if opcode == PARTY_UPDATED and data[:1] == b"\x01":
+            self.reset()
+            return
+        record = self.record
+        if record is None or record.session != session:
+            record = PartyPacketRoster(session, None, None, {})
+        party_id, leader, rows = record.party_id, record.leader, record.members.copy()
+        reader = NativePacketReader(data, 0)
+        try:
+            if opcode == PARTY_MATCHED:
+                header, party_id, packet_leader, packet_rows = read_party_snapshot(reader)
+                same_party = party_id == record.party_id
+                if packet_rows is not None:
+                    rows = packet_rows
+                elif not same_party:
+                    rows = {}
+                if header & PARTY_OPTIONS:
+                    leader = packet_leader if packet_leader and (packet_rows is None or packet_leader in rows) else None
+                else:
+                    prior = record.members.get(leader)
+                    current = rows.get(leader)
+                    if not same_party or current is None or (prior is not None and prior.name != current.name):
+                        leader = None
+            else:
+                kind, = reader.unpack("B")
+                if kind == 2:  # Joined member snapshot.
+                    _, member_id, member = read_party_member(reader)
+                    if member.name is None or (len(rows) >= PARTY_MEMBER_LIMIT and member_id not in rows):
+                        raise ValueError("Invalid native party join.")
+                    if member_id == leader and member_id in rows and rows[member_id].name != member.name:
+                        leader = None
+                    rows[member_id] = member
+                elif kind == 3:
+                    member_id, _ = reader.unpack("IB")
+                    removed = rows.pop(member_id, None)
+                    if removed is not None and removed.name == reporter:
+                        self.reset()
+                        return
+                    if member_id == leader:
+                        leader = None
+                elif kind == 6 and len(data) >= 6 and data[5] & (PARTY_MEMBER_NAME | PARTY_MEMBER_POSITION | PARTY_MEMBER_VITALS):
+                    expected_id, = reader.unpack("I")
+                    flags, member_id, current = read_party_member(reader, expected_id)
+                    prior = rows.get(member_id)
+                    name = current.name
+                    if name is None:
+                        party = optional_read("get_party")
+                        member = party.get(member_id) if isinstance(party, dict) else None
+                        name = prior.name if prior is not None else None
+                        if isinstance(member, dict):
+                            name = social_label(member.get("name"))
+                        if prior is not None and name != prior.name:
+                            del rows[member_id]
+                            if member_id == leader:
+                                leader = None
+                            name = None
+                    if name is not None and (member_id in rows or len(rows) < PARTY_MEMBER_LIMIT):
+                        if prior is None or prior.name != name:
+                            if prior is not None and member_id == leader:
+                                leader = None
+                            prior = PartyPacketMember(name, None, None, None)
+                        rows[member_id] = PartyPacketMember(
+                            name, current.region if flags & PARTY_MEMBER_POSITION else prior.region,
+                            current.hp if flags & PARTY_MEMBER_VITALS else prior.hp,
+                            current.mp if flags & PARTY_MEMBER_VITALS else prior.mp,
+                        )
+                elif kind == 9:
+                    leader, = reader.unpack("I")
+                    if not leader:
+                        raise ValueError("Invalid native party leader.")
+                else:
+                    return
+            if reader.offset != len(data):
+                raise ValueError("Trailing native party data.")
+        except (ValueError, struct.error, LookupError):
+            self.reset()
+        else:
+            if opcode == PARTY_MATCHED and party_id != record.party_id:
+                self.formed()
+            self.record = PartyPacketRoster(session, party_id, leader, rows)
+
+
+party_observation = PartyObservation()
+
+
+class PlayerSpawnReader(NativePacketReader):
     def gear(self, *, avatars=False):
         size, count = self.unpack("BB")
         if not size or count > min(size, 5 if avatars else 9):
@@ -6839,7 +7971,7 @@ class PlayerSpawnReader:
         wearing_job_suit = False
         for _ in range(count):
             model, = self.unpack("I")
-            native = spawn_catalog(game_epoch, "get_item", model) if model else None
+            native = native_model_record(game_epoch, "get_item", model) if model else None
             if not isinstance(native, dict):
                 raise ValueError("Unknown spawn equipment model")
             kind, family = native.get("tid1"), native.get("tid2")
@@ -7071,7 +8203,7 @@ def skip_player_mask(reader, observer):
     if flag != 1:
         raise ValueError("Unsupported player mask flag")
     model, = reader.unpack("I")
-    native = spawn_catalog(game_epoch, "get_monster", model) if model else None
+    native = native_model_record(game_epoch, "get_monster", model) if model else None
     code = native.get("servername") if isinstance(native, dict) else None
     if not isinstance(code, str):
         raise ValueError("Unknown player mask model")
@@ -7095,9 +8227,9 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
             reader.take(6)  # Native zone descriptor and skill reference ID.
             uid = static_spawn_id(reader)
             return reader.offset, uid, None, None
-        native = spawn_catalog(game_epoch, "get_monster", model)
+        native = native_model_record(game_epoch, "get_monster", model)
         if native is None and group:
-            item = spawn_catalog(game_epoch, "get_item", model)
+            item = native_model_record(game_epoch, "get_item", model)
             if observer.is_portal_model(model):
                 if item is not None:
                     return None  # Both widths are plausible for an overlapping native model ID.
@@ -7189,7 +8321,7 @@ class NearbySpawns:
         skills, _, _ = self.native_layouts()
         layout = skills.get(skill)
         if layout is not None:
-            native = spawn_catalog(game_epoch, "get_skill", skill)
+            native = native_model_record(game_epoch, "get_skill", skill)
             if isinstance(native, dict) and native.get("servername") == layout[0]:
                 return layout[1]
 
@@ -7221,9 +8353,9 @@ class NearbySpawns:
             region = social_region(me.get("region"))
             rows = {}
             for uid, player in self.players.copy().items():
-                row = {"name": player.name}
+                row = {"name": player.name, "_spawn_life_state": player.life_state}
                 if not positions_only:
-                    row.update(guild=player.guild, _spawn_life_state=player.life_state, _spawn_guildless=player.guildless,
+                    row.update(guild=player.guild, _spawn_guildless=player.guildless,
                                _spawn_job_suit=any(piece.slot == JOB_SLOT for piece in player.gear),
                                items=[piece.display for piece in player.gear if piece.display is not None])
                 motion = self.active_motion(uid, player)
@@ -7350,7 +8482,7 @@ class NearbySpawns:
         player = self.players.get(uid)
         if player is None or not model:
             return
-        native = spawn_catalog(game_epoch, "get_item", model)
+        native = native_model_record(game_epoch, "get_item", model)
         if not isinstance(native, dict):
             return
         equip = opcode == ENTITY_EQUIP
@@ -7623,6 +8755,7 @@ class StoneAttempts:
         else:
             return
         buffer_event(session[0], {**connection_event("alchemy_attempt"), "label": label, "amount": plus,
+                     "alchemy_session": game_session_id(session[1]),
                      "alchemy_attempt": {"slot": slot, "success": success, "model": model, "stone": stone}})
 
 
@@ -7666,13 +8799,21 @@ def handle_joymax(opcode, data):
     if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
         character_inventory.capture_pet_roll_frame(opcode, data)
     if opcode in CHEST_DATA_OPCODES:
-        character_inventory.capture_chest_roll_frame(opcode, data)
+        character_inventory.capture_chest_frame(opcode, data)
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
     if opcode in WORLD3D_COMBAT_OPCODES:
         world3d_combat.capture(opcode, data)
-    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
+    if opcode == 0xB04C and town_arrival is not None:
+        observe_town_scroll_use(frame, data)
+    if opcode in ALCHEMY_INVENTORY_CHANGES:
+        remote_alchemy.inventory_changed(frame, opcode, data)
+    if opcode in (ENTITY_STATE, ENTITY_DESPAWN) and frame is not None:
+        pet_deaths.packet(frame, opcode, data)
+    if opcode in PARTY_OBSERVATION_OPCODES:
+        observe_party_membership(opcode, data, frame)
+    elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
@@ -7722,10 +8863,10 @@ def handle_joymax(opcode, data):
                 stall_purchases.reset()
             elif (purchase := stall_purchases.capture(session, opcode, data)) is not None:
                 record_item_acquisition(session, "item_purchase", *purchase)
+    elif opcode == CONSIGNMENT_BUY_RESULT:
+        observe_consignment_purchase(data, frame)
     elif opcode in CONSIGNMENT_OPCODES:
-        session = consignment_packet_session(opcode, data, frame)
-        if session is not None:
-            consignment.capture(session, opcode, data)
+        observe_consignment(opcode, data, frame)
     elif opcode in EXCHANGE_OPCODES:
         observe_exchange_acquisitions(opcode, data, frame)
     elif opcode == PREMIUM_OPCODE and isinstance(data, (bytes, bytearray)) and data[:2] == b"\x03\x01":
@@ -7774,6 +8915,35 @@ def consignment_packet_session(opcode, data, frame):
                 return session
 
 
+def observe_consignment(opcode, data, frame):
+    if not isinstance(data, (bytes, bytearray)):
+        return
+    session = consignment_packet_session(opcode, data, frame)
+    observe_list = session is not None and session == consignment.session
+    transfers = None
+    source_gear = None
+    if opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN) and data[:1] == b"\x01":
+        update_bag = False
+        native = native_economy_session() if character_inventory.roll_state is not None else None
+        if native is not None:
+            native_session, config, me = native
+            scope, _ = native_session
+            update_bag = (scope[2] is not None and native_pick_locale(me) == VSRO
+                          and reports_character(config, me, "equipment_roll_characters")
+                          and (frame is None or frame[0] == scope)
+                          and character_inventory.rolls_match_reporter(scope, me))
+        if observe_list or update_bag:
+            transfers = (consignment_registrations(data) if opcode == CONSIGNMENT_REGISTER
+                         else consignment_returns(data))
+        if update_bag:
+            if (observe_list and opcode == CONSIGNMENT_REGISTER and native_session == session
+                    and character_inventory.epoch == game_epoch and character_inventory.roll_state is not None):
+                source_gear = character_inventory.roll_state.player
+            character_inventory.capture_rolls(opcode, data, consignment_transfers=transfers)
+    if observe_list:
+        consignment.capture(session, opcode, data, transfers, source_gear)
+
+
 def item_watch_context(frame):
     native = (native_economy_session()
               if frame is not None and any_reporters_allowed(active_config, "item_watch_characters") else None)
@@ -7803,6 +8973,51 @@ def observe_exchange_acquisitions(opcode, data, frame):
         return
     for model, name in exchange_acquisitions.capture(session, opcode, data):
         record_item_acquisition(session, "item_trade", model, name)
+
+
+def observe_consignment_purchase(data, frame):
+    if not isinstance(data, (bytes, bytearray)) or data[:1] != b"\x01":
+        return
+    if frame is None and character_inventory.roll_state is None:
+        return
+    native = native_economy_session()
+    if native is None:
+        return
+    session, config, me = native
+    locale = native_pick_locale(me)
+    if locale != VSRO or (frame is not None and frame[0] != session[0]):
+        return
+    item = consignment_purchase_item(data)
+    if item is not None:
+        listing = int.from_bytes(data[1:5], "little")
+        if not consignment_purchases.accept(session, listing, item["model"]):
+            return
+    shop_purchases.reset()
+    if character_inventory.rolls_match_reporter(session[0], me):
+        character_inventory.capture_rolls(CONSIGNMENT_BUY_RESULT, data, consignment_item=item)
+    if (item is not None and item["name"] is not None and frame is not None
+            and item_watch_enabled(config, me, locale)):
+        record_item_acquisition(session, "item_purchase", item["model"], item["name"])
+
+
+def observe_party_membership(opcode, data, frame):
+    global next_report
+    if frame is None:
+        native = native_economy_session()
+        if native is None:
+            return
+        session, _, me = native
+    else:
+        me = optional_read("get_character_data") or {}
+        account = social_int(me.get("account_id"), 1, 2**63 - 1)
+        if frame[0][:3] != (me.get("server"), me.get("name"), account):
+            return
+        session = frame[0], game_epoch
+    if native_pick_locale(me) == VSRO:
+        revision_epoch = party_observation.revision_epoch
+        party_observation.capture(session, me["name"], opcode, data)
+        if party_observation.revision_epoch != revision_epoch:
+            next_report = min(next_report, time.monotonic() + 1)
 
 
 def premium_packet_session(frame):
@@ -7867,6 +9082,109 @@ def connection_event(kind):
     return {"kind": kind, "at": int(time.time()), "id": str(uuid.uuid4())}
 
 
+PetLifeReading = namedtuple("PetLifeReading", "kind model code name hp")
+PET_LIFE_WINDOW = 3
+PET_HEALTH_TYPES = ("attack", "wolf", "fellow")
+
+
+class PetDeathObserver:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.context = None
+        self.rows = {}
+        self.reported = {}
+        self.read_at = None
+        self.locale = None
+
+    def current(self, frame):
+        return self.context == (frame[0], game_epoch, gold_location_epoch)
+
+    def bind(self, frame):
+        if not self.current(frame):
+            self.reset()
+            self.context = (frame[0], game_epoch, gold_location_epoch)
+
+    def observe(self, frame, pets, locale, now):
+        self.bind(frame)
+        previous = self.rows if self.read_at is not None and now - self.read_at <= PET_LIFE_WINDOW else {}
+        self.read_at = now
+        self.locale = locale
+        self.rows = {}
+        if isinstance(pets, dict) and len(pets) <= 16:
+            for uid, pet in pets.items():
+                if social_int(uid, 1, 2**32 - 1) is None or not isinstance(pet, dict):
+                    continue
+                kind = pet.get("type")
+                model = social_int(pet.get("model"), 1, 2**32 - 1)
+                if kind not in PET_KINDS or model is None:
+                    continue
+                hp = social_int(pet.get("hp"), 0, 2**32 - 1)
+                maximum = social_int(pet.get("hp_max"), 1, 2**32 - 1)
+                if hp is not None and maximum is not None and hp > maximum:
+                    hp = None
+                row = PetLifeReading(kind, model, social_label(pet.get("servername")), social_label(pet.get("name")), hp)
+                prior = previous.get(uid)
+                if prior is not None and prior[:2] != row[:2]:
+                    self.reported.pop(uid, None)
+                    prior = None
+                if prior is not None and hp is not None and hp > 0 and prior.hp == 0:
+                    self.reported.pop(uid, None)
+                self.rows[uid] = row
+                if kind in PET_HEALTH_TYPES and hp == 0 and prior is not None and prior.hp is not None and prior.hp > 0:
+                    self.record(frame, uid, row, now)
+        self.prune(now)
+
+    def packet(self, frame, opcode, data):
+        if not self.current(frame) or self.locale != VSRO or not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode == ENTITY_DESPAWN and len(data) == 4:
+            self.rows.pop(int.from_bytes(data, "little"), None)
+        elif opcode == ENTITY_STATE and len(data) == 6:
+            uid, kind, value = struct.unpack("<IBB", data)
+            now = time.monotonic()
+            row = self.rows.get(uid)
+            if kind != 0 or row is None or now - self.read_at > PET_LIFE_WINDOW:
+                return
+            if value == 1:
+                self.reported.pop(uid, None)
+                self.rows[uid] = row._replace(hp=None)
+            elif value == 2 and row.kind not in ("horse", "transport"):
+                self.record(frame, uid, row, now)
+            elif value == 3:
+                self.rows.pop(uid, None)
+
+    def transport_callback(self, frame, uid):
+        self.bind(frame)
+        now = time.monotonic()
+        self.prune(now)
+        self.record(frame, uid, self.rows.get(uid), now)
+
+    def prune(self, now):
+        if self.read_at is not None and now - self.read_at > PET_LIFE_WINDOW:
+            self.rows.clear()
+        self.reported = {uid: at for uid, at in self.reported.items() if uid in self.rows or now - at <= PET_LIFE_WINDOW}
+
+    def record(self, frame, uid, row, now):
+        if uid in self.reported:
+            return
+        self.reported[uid] = now
+        event = connection_event("transport_death")
+        event["pet_session"] = game_session_id(game_epoch)
+        name = row.name if row is not None else None
+        if name is None and row is not None and row.code is not None:
+            model = optional_read("get_monster", row.model)
+            if isinstance(model, dict) and model.get("servername") == row.code:
+                name = social_label(model.get("name"))
+        if name is not None:
+            event["label"] = name
+        buffer_event(frame[0], event)
+
+
+pet_deaths = PetDeathObserver()
+
+
 def disconnected():
     global active_game_frame, lost_game_scope, game_loading, next_report, game_epoch
     global disconnect_request
@@ -7876,6 +9194,7 @@ def disconnected():
         if active_game_frame and active_game_frame[0] == scope and epoch == game_epoch and time.time() < expires:
             threading.Thread(target=acknowledge, args=(config, target, command_id, True),
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
+    disconnected_epoch = game_epoch
     game_epoch += 1
     game_loading = True
     drop_pickups.flush(None)
@@ -7887,14 +9206,18 @@ def disconnected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
     world3d_combat.reset()
+    pet_deaths.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
-        buffer_event(lost_game_scope, connection_event("game_disconnect"), at)
+        event = connection_event("game_disconnect")
+        event["disconnect_session"] = game_session_id(disconnected_epoch)
+        buffer_event(lost_game_scope, event, at)
         next_report = 0
 
 
@@ -7913,10 +9236,12 @@ def connected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
     world3d_combat.reset()
+    pet_deaths.reset()
     active_game_frame = None
 
 
@@ -7934,10 +9259,12 @@ def joined_game():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
     world3d_combat.reset()
+    pet_deaths.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -7955,6 +9282,7 @@ def teleported():
     exchange_acquisitions.reset()
     nearby_spawns.reset()
     world3d_combat.reset()
+    pet_deaths.reset()
     character_inventory.close_chests()
 
 
@@ -7972,7 +9300,9 @@ def observe_game_frame(config, report):
     report["session_events"] = observed_session_events(scope, report["at"]).copy()
     active_game_frame = (scope, report["at"])
     if lost_game_scope == scope:
-        buffer_event(scope, connection_event("back_in_game"))
+        event = connection_event("back_in_game")
+        event["reconnect_session"] = report["game_session"]
+        buffer_event(scope, event)
     lost_game_scope = None
 
 
@@ -7993,6 +9323,12 @@ def handle_event(t, data):
             raw_region = me.get("region")
             region = social_region(raw_region)
             x, y = me.get("x"), me.get("y")
+            position = native_position()
+            if position is not None:
+                region, x, y, z = position
+                event["position_z"] = z
+                if social_region(raw_region) != region:
+                    raw_region = region
             if region is not None and all(type(n) in (float, int) and -1_000_000 <= n <= 1_000_000 for n in (x, y)):
                 event["position"] = {"region": region, "x": x, "y": y}
                 name = native_zone_name(raw_region, region)
@@ -8017,6 +9353,19 @@ def handle_event(t, data):
             if name and name.isprintable():
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
+        frame = active_game_frame
+        if (kind == "transport_death" and frame is not None and frame[0] == scope
+                and isinstance(data, str) and re.fullmatch(r"[0-9]{1,10}", data)
+                and 0 < (uid := int(data)) < 2**32):
+            pet_deaths.transport_callback(frame, uid)
+            return
+        if kind == "level_up":
+            capable = live_game_events.level_frame
+            level = social_int(int(data), 1, 255)
+            if (level is None or frame is None or frame[0] != scope
+                    or capable is None or capable[0] != scope):
+                return
+            event.update(amount=level, level_session=game_session_id(game_epoch))
         if kind == "alchemy" and active_game_frame and active_game_frame[0] == scope:
             remote_alchemy.finished(scope)
         if kind in MAP_EVENT_TYPES:
@@ -8025,9 +9374,8 @@ def handle_event(t, data):
                 counts["deaths"] += 1
             else:
                 counts["drops"] += 1
-                if kind == "rare_drop":
+                if kind == "rare_drop" or drop.get("facts", {}).get("rare") is True:
                     counts["rare_drops"] += 1
-        frame = active_game_frame
         if (kind in ("drop", "rare_drop") and drop.get("tid1") == 1 and frame is not None
                 and frame[0] == scope and item_watch_enabled(config, me, native_pick_locale(me))):
             drop_pickups.observe((scope, game_epoch), model, event=event)
@@ -8050,13 +9398,15 @@ def alchemy_update(slot, success, plus):
             return
         slots = inventory_slots()
         item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
+        if remote_alchemy.displaced_during_run(scope, slot):
+            item = {}
         result = social_int(plus, 0, 255)
         tracked = remote_alchemy.attempt(scope, slot, slots, item, result)
         attempt = {"slot": slot, "success": bool(success)}
         model = tracked.identity[0] if tracked else social_int(item.get("model"), 1, 2**32 - 1)
         if model is not None:
             attempt["model"] = model
-        event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": "alchemy_attempt",
+        event = {**connection_event("alchemy_attempt"), "alchemy_session": game_session_id(game_epoch),
                  "label": tracked.name if tracked else social_label(item.get("name")), "amount": result,
                  "alchemy_attempt": attempt}
         buffer_event(scope, event)
@@ -8073,11 +9423,12 @@ def deliver_events(config, target, report_at, batch):
         exc.close()
         # The last native sample can have failed to reach the API. Fall back
         # only to a confirmed report for this exact installation and character.
-        if (code != 409 or not last_confirmed_game_frame or last_confirmed_game_frame[0] != target
-                or last_confirmed_game_frame[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
+        confirmed = last_confirmed_game_frame
+        if (code != 409 or confirmed is None or confirmed[0] != target
+                or confirmed[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
             return
         try:
-            post(config, dict(envelope, at=last_confirmed_game_frame[1], events=batch), "events", expected_credential=target[-1])
+            post(config, dict(envelope, at=confirmed[1], events=batch), "events", expected_credential=target[-1])
         except (OSError, ValueError):
             return
     except (OSError, ValueError):
@@ -8098,11 +9449,39 @@ def sample_stall_sales(scope, report):
                 and at - 86400 <= event["at"] <= at][:128]
 
 
+def sized_event_batch(scope, at, events):
+    budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
+    batch = []
+    for event in events:
+        size = len(payload_bytes(event)) + (2 if batch else 0)
+        if size > budget or len(batch) == 128:
+            break
+        batch.append(event)
+        budget -= size
+    return batch
+
+
+def event_within_retention(event, now):
+    age = 600 if "message_session" in event else 86400
+    return now - age <= event["at"] <= now + 75
+
+
+def event_reporter_selected(config, scope):
+    return scope[3] == config.get("endpoint") and selected(config, {"server": scope[0], "name": scope[1]})
+
+
+def allows_alchemy_attempt(config, scope, session, event):
+    if session is None or event.get("alchemy_session") != session:
+        return False
+    if event["alchemy_attempt"].get("stone") is None:
+        return True
+    return reports_character(config, {"server": scope[0], "name": scope[1]}, "alchemy_stone_characters")
+
+
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
-        entries = [entry for entry in event_buffer
-                   if now - (600 if "message_session" in entry[1] else 86400) <= entry[1]["at"] <= now + 75]
+        entries = [entry for entry in event_buffer if event_within_retention(entry[1], now)]
         event_buffer.clear()
         event_buffer.extend(entries)
     if not entries:
@@ -8113,13 +9492,23 @@ def publish_events(config, report=None, target=None):
         except (OSError, ValueError, KeyError):
             return
     stall_ids = {event["id"] for event in (report or {}).get("stall_sale_events", ())}
+    frame = (target, report["at"]) if report is not None else None
+    session = (report or {}).get("game_session")
     batches = {}
     for scope, event, anchor in entries:
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
+        if ((event["kind"] == "level_up" or "pet_session" in event)
+                and (scope != target or not live_game_events.allows_callback(event, frame, session))):
+            continue
+        if "alchemy_session" in event and (scope != target or not allows_alchemy_attempt(config, scope, session, event)):
+            continue
+        if ("reconnect_session" in event
+                and (scope != target or event["reconnect_session"] != session or session != game_session_id(game_epoch))):
+            continue
         if scope == target:
             at = report["at"]
-        elif anchor is not None and scope[3] == config["endpoint"] and selected(config, {"server":scope[0], "name":scope[1]}):
+        elif anchor is not None and event_reporter_selected(config, scope):
             # The last report still identifies the character while it is offline.
             at = anchor
         else:
@@ -8128,17 +9517,109 @@ def publish_events(config, report=None, target=None):
         if len(batch) < 128:
             batch.append(event)
     for (scope, at), events in batches.items():
-        # Match the event endpoint's size limit as well as its event count.
-        budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
-        batch = []
-        for event in events:
-            size = len(payload_bytes(event)) + (2 if batch else 0)
-            if size > budget:
-                break
-            batch.append(event)
-            budget -= size
+        batch = sized_event_batch(scope, at, events)
         if batch:
             deliver_events(config, scope, at, batch)
+
+
+class LiveGameEvents:
+    def __init__(self):
+        self.worker = None
+        self.next_attempt = 0
+        self.disconnect_worker = None
+        self.next_disconnect_attempt = 0
+        self.stall_sale_frame = None
+        self.level_frame = None
+        self.alchemy_frame = None
+        self.scoped_frame = None
+
+    def tick_disconnects(self, config, now):
+        token_file = (config or {}).get("token_file")
+        if not isinstance(token_file, str) or not token_file or now < self.next_disconnect_attempt:
+            return
+        if self.disconnect_worker and self.disconnect_worker.is_alive():
+            return
+        wall_time = int(time.time())
+        with event_lock:
+            pending = any(anchor is not None and event_within_retention(event, wall_time)
+                          and event_reporter_selected(config, scope) for scope, event, anchor in event_buffer)
+        if not pending:
+            return
+        self.next_disconnect_attempt = now + 1
+        self.disconnect_worker = threading.Thread(target=publish_events, args=(config,), daemon=True)
+        self.disconnect_worker.start()
+
+    def accept_report(self, frame, report):
+        fields = ("item_watch_observation", "party_loot_observation", "message_alerts")
+        self.scoped_frame = frame, report.get("game_session"), frozenset(key for key in fields if report.get(key) is True)
+
+    def scoped_event_fields(self, config, frame, session):
+        accepted = self.scoped_frame
+        if accepted is None or accepted[:2] != (frame, session):
+            return {}
+        (server, name, *_), _ = frame
+        reporter = {"server": server, "name": name}
+        enabled = accepted[2]
+        fields = {}
+        if "item_watch_observation" in enabled and reports_character(config, reporter, "item_watch_characters"):
+            fields.update(dict.fromkeys(("item_pickup", "item_purchase", "item_trade"), "acquisition_session"))
+        if "party_loot_observation" in enabled and matches(config.get("party_loot_characters"), reporter):
+            fields["party_loot"] = "party_loot_session"
+        if "message_alerts" in enabled and reports_character(config, reporter, "message_alert_characters"):
+            fields.update(dict.fromkeys(MESSAGE_ARRIVAL_TYPES.values(), "message_session"))
+        return fields
+
+    def allows_callback(self, event, frame, session):
+        if "pet_session" in event:
+            return frame is not None and session is not None and event["pet_session"] == session
+        if event["kind"] != "level_up":
+            return True
+        return frame is not None and self.level_frame == frame and session is not None and event.get("level_session") == session
+
+    def allows_live_event(self, config, event, frame, session, scoped_fields):
+        kind = event["kind"]
+        if kind in LIVE_CALLBACK_KINDS:
+            return self.allows_callback(event, frame, session)
+        if kind == "stall_sale":
+            return self.stall_sale_frame == frame and event.get("sale_session") == session
+        if kind == "alchemy_attempt":
+            return self.alchemy_frame == frame and allows_alchemy_attempt(config, frame[0], session, event)
+        if kind == "back_in_game":
+            return event.get("reconnect_session") == session
+        field = scoped_fields.get(kind)
+        return field is not None and event.get(field) == session
+
+    def tick(self, config, now):
+        if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
+            return
+        frame = last_confirmed_game_frame
+        if frame is None or frame != active_game_frame:
+            return
+        scope, at = frame
+        if not event_reporter_selected(config, scope):
+            return
+        wall_time = int(time.time())
+        session = game_session_id(game_epoch)
+        scoped_fields = self.scoped_event_fields(config, frame, session)
+        with event_lock:
+            events = [event for target, event, _ in event_buffer
+                      if target == scope and event_within_retention(event, wall_time)
+                      and self.allows_live_event(config, event, frame, session, scoped_fields)]
+        if not events:
+            return
+        batch = sized_event_batch(scope, at, events)
+        if batch:
+            self.next_attempt = now + 1
+            self.worker = threading.Thread(target=self.send, args=(config, frame, game_epoch, batch), daemon=True)
+            self.worker.start()
+
+    def send(self, config, frame, epoch, batch):
+        if not game_loading and epoch == game_epoch and frame == active_game_frame == last_confirmed_game_frame:
+            scope, at = frame
+            deliver_events(config, scope, at, batch)
+
+
+live_game_events = LiveGameEvents()
 
 
 def console_observed_name(raw, names):
@@ -8181,6 +9662,7 @@ class GoldLog:
     deposit = re.compile(timestamp + rb"Storage: Storing \[([1-9]\d{0,15})\] gold")
     pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
     walk = re.compile(timestamp + rb"Script: Walking to (-?\d{1,7}), (-?\d{1,7})")
+    movement_obstacle = re.compile(timestamp + rb"Stuck: Attempting to move out of obstacle")
     decimal = rb"(0|[1-9]\d{0,2}(?:,\d{3}){1,5}|[1-9]\d{0,15})"
     bracketed_name = rb"\[([^\[\]\r\n]{1,480})\]"
     experience = re.compile(timestamp + rb"Gained " + decimal + rb" experience and " + decimal + rb" SP experience")
@@ -8213,12 +9695,14 @@ class GoldLog:
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def gameplay_line(self, line, report, plugin_names, containers):
+    def gameplay_line(self, line, report, plugin_names, containers, navigation=False):
         match = self.walk.fullmatch(line)
         if match:
             x, y = map(int, match.groups())
             if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
                 return {"kind": "walk", "x": x, "y": y}
+        if navigation and self.movement_obstacle.fullmatch(line):
+            return {"kind": "movement_obstacle"}
         match = self.experience.fullmatch(line)
         if match:
             amount, sp = (int(field.replace(b",", b"")) for field in match.groups())
@@ -8267,7 +9751,7 @@ class GoldLog:
                 return {"kind": "plugin_connected", "label": console_plugin_name(name, plugin_names)}
         return None
 
-    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None):
+    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None, navigation=False):
         server, name = report["server"], report["name"]
         at = report["at"]
         capture = console and self.console
@@ -8330,7 +9814,7 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        entry = self.gameplay_line(line, report, plugin_names, containers or {})
+                        entry = self.gameplay_line(line, report, plugin_names, containers or {}, navigation)
                         if entry is not None:
                             entries.append(entry)
                 result = {}
@@ -8349,7 +9833,7 @@ class GoldLog:
 gold_log = GoldLog()
 
 
-ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture")
+ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture navigation")
 
 
 class ConsoleCapture:
@@ -8369,12 +9853,12 @@ class NativeConsolePublisher:
         frame = self.frame
         return frame is not None and frame.scope == scope and frame.source == source
 
-    def accept(self, scope, source, report, containers, enabled):
+    def accept(self, scope, source, report, containers, enabled, navigation=False):
         if not enabled or source is None or not source[0] or not report.get("game_session"):
             self.frame = None
             return
         capture = self.frame.capture if self.active(scope, source) else ConsoleCapture()
-        self.frame = ConsoleFrame(scope, source, report, containers, capture)
+        self.frame = ConsoleFrame(scope, source, report, containers, capture, navigation)
 
     def current(self, frame):
         return (self.frame is frame and frame.source[1] == game_epoch
@@ -8403,7 +9887,7 @@ class NativeConsolePublisher:
                 return
             evidence = capture.reader.read(frame.source[0], frame.scope, frame.source[1], dict(frame.report, at=at),
                                            console=True, plugin_names=config.get("native_log_plugin_names"),
-                                           containers=frame.containers)
+                                           containers=frame.containers, navigation=frame.navigation)
             entries = (evidence or {}).get("native_log")
             if not entries:
                 return
@@ -8411,6 +9895,11 @@ class NativeConsolePublisher:
         if not self.current(frame):
             return
         _, batch_id, entries = capture.pending
+        if not frame.navigation:
+            entries = [entry for entry in entries if entry["kind"] != "movement_obstacle"]
+            if not entries:
+                capture.pending = None
+                return
         body = {key: frame.report[key] for key in ("server", "name", "at", "game_session")}
         body.update(batch_id=batch_id, entries=entries)
         try:
@@ -8518,7 +10007,7 @@ native_assets = NativeAssetSupply()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
-            script_target=None, pick_rules_locale=None, asset_discovery=None):
+            script_target=None, pick_rules_locale=None, asset_discovery=None, flower_choices=None):
     global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -8579,6 +10068,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    data.pop("trade_loop", None)
+    data.pop("trade_loop_edit", None)
+    if (loop := trade_loop_snapshot(profile, active_profile, data.get("game_session"))) is not None:
+        data["trade_loop"] = loop
+        if (writable_profile and 1 <= loop["runs"] <= TRADE_LOOP_EDIT_LIMIT and data.get("bot_controls") is True
+                and setting_enabled(config, data, "trade_options", "set_profile")):
+            data["trade_loop_edit"] = True
     data.pop("lure_script_revision", None)
     lure_script = None
     lure_path = lure_script_path(profile)
@@ -8610,8 +10106,17 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             and setting_enabled(config, data, "training_conditions", "set_profile")):
         condition_revision = training_condition_revision(data["game_session"], active_profile, condition_state)
         data["training_conditions_edit_revision"] = condition_revision
+    data.pop("standalone_conditions_revision", None)
+    standalone_revision = None
+    rules = standalone_condition_state(profile)
+    if (rules is not None and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "standalone_conditions", "set_profile")):
+        standalone_revision = standalone_condition_revision(data["game_session"], active_profile, rules)
+        data["standalone_conditions_revision"] = standalone_revision
     flower_state = training_flower_state(profile)
     flowers = project_training_flowers(flower_state)
+    if flowers is None or flowers["slots"] is None:
+        flower_choices = None
     flower_revision = None
     if (flowers is not None and (flowers["enabled"] is not None or any(flowers["slots"] or []))
             and writable_profile and data.get("bot_controls") is True
@@ -8619,8 +10124,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         flower_revision = training_flower_revision(data["game_session"], active_profile, flower_state)
         data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
-    local_scripts = None
-    saved_area_scripts = None
+    script_definitions = None
     if areas is not None and writable_profile and data.get("bot_controls") is True:
         edit_areas = setting_enabled(config, data, "training_area_edit", "set_profile")
         edit_script = (any("has_script" in area for area in areas)
@@ -8636,10 +10140,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["training_area_edit_revision"] = area_revision
             if edit_script:
                 data["saved_training_script_revision"] = area_revision
-                local_scripts = [{"id": token, "label": label} for token, label, _ in
-                                 local_training_scripts(config, data, data["game_session"], active_profile)]
-                saved_area_scripts = [{"id": token, "label": name} for token, name, _, _ in
-                                      native_training_script_choices(area_state[0], data["game_session"], active_profile)]
+                data["training_named_gates"] = True
+                script_definitions = area_state[0]
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -8647,6 +10149,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if settings is not None and writable_profile and setting_enabled(config, data, "auto_mastery", "set_profile"):
             revision = mastery_revision(data["game_session"], active_profile, settings)
             mastery["edit_revision"] = data["mastery_edit_revision"] = revision
+    data.pop("party_distribution_edit", None)
     frames = {}
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
                                         ("attack", attack_fields, attack_revision),
@@ -8671,6 +10174,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             revision = fingerprint(data["game_session"], active_profile, values)
             data[panel + "_edit_revision"] = revision
             data[panel + "_edit_keys"] = sorted(values)
+            if panel == "party" and values.get(PARTY_DISTRIBUTION) in PARTY_VSRO_DISTRIBUTION_CODES:
+                data["party_distribution_edit"] = True
             if panel in MATCHING_PASSWORD_FIELDS:
                 secret_revision = matching_password_revision(data["game_session"], active_profile, panel, profile)
                 if secret_revision is not None:
@@ -8687,12 +10192,58 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     asset_source = native_assets.source(data["server"], asset_discovery)
     if asset_source is not None:
         data["native_asset_build"] = asset_source[0]["build"]
-    live_console = send(config, data, scope[-1])
+    if (reports_character(config, data, "live_measurement_characters")
+            and all(callable(getattr(phBot, name, None)) for name in ("get_npcs", "get_npc_goods"))):
+        data["town_shops_live"] = True
+    capabilities = send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
         return
-    last_confirmed_game_frame = (scope, data["at"])
-    native_console.accept(scope, log_source, data, containers, console_log and live_console is True)
+    local_scripts = None
+    saved_area_scripts = None
+    if script_definitions is not None:
+        session = data["game_session"]
+        configured = list(local_training_scripts(config, data, session, active_profile))
+        saved_scripts = native_training_script_choices(script_definitions, session, active_profile)
+        assignments = isinstance(capabilities, ReportCapabilities) and capabilities.training_script_assignments
+        local_scripts = [{"id": token, "label": name} for token, name, _ in configured]
+        saved_area_scripts = project_saved_area_scripts(saved_scripts, configured, include_assignments=assignments)
+    job_suit_predicate = isinstance(capabilities, ReportCapabilities) and capabilities.condition_job_suit
+    standalone_conditions = (standalone_condition_frame(rules, standalone_revision, job_suit=job_suit_predicate)
+                             if rules is not None else None)
+    standalone_builder = None
+    if standalone_conditions is not None and standalone_revision is not None:
+        scripts = list(local_condition_scripts(config, data, data["game_session"], active_profile))
+        functions = []
+        if isinstance(capabilities, ReportCapabilities) and capabilities.condition_functions:
+            functions = list(local_condition_functions(config, data, data["game_session"], active_profile))
+        standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts, functions,
+                                                           job_suit=job_suit_predicate)
+    confirmed = (scope, data["at"])
+    live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
+    live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
+    live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
+    live_game_events.alchemy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.alchemy_attempts else None
+    live_game_events.accept_report(confirmed, data)
+    live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
+    live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
+    live_measurements.avatar_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                      and capabilities.avatar and "avatar" in data else None)
+    live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
+    live_measurements.guild_name = social_label(data.get("guild"))
+    live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
+    live_measurements.quests_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.quests else None
+    live_measurements.quest_objectives_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                                and capabilities.quest_objectives else None)
+    live_measurements.town_shops_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                          and capabilities.town_shops and data.get("town_shops_live") is True else None)
+    live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
+    party_regions = isinstance(capabilities, ReportCapabilities) and capabilities.party_regions
+    live_measurements.party_region_frame = confirmed if party_regions else None
+    last_confirmed_game_frame = confirmed
+    live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
+    native_console.accept(scope, log_source, data, containers, console_log and live_console,
+                          navigation=live_console and capabilities.console_navigation)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):
@@ -8720,6 +10271,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         script_catalog = {"script_catalog": {"profile": active_profile, "choices": choices}}
     quest_rules.send(config, envelope, scope[-1], script_catalog)
     if social is not None:
+        if not party_regions and social.get("party"):
+            rows = [{key: value for key, value in row.items() if key not in ("remote_region", "zone")}
+                    if "remote_region" in row else row for row in social["party"]]
+            social = dict(social, party=rows)
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()
         if last_social is None or last_social[0] != snapshot or now >= last_social[1]:
@@ -8746,13 +10301,19 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                      "local_scripts": local_scripts,
                      "saved_area_scripts": saved_area_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
-                     "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
+                     "standalone": standalone_conditions,
+                     "standalone_builder": standalone_builder,
+                     "flowers": flowers, "flower_revision": flower_revision,
+                     "flower_choices": flower_choices} if panel == "training" else {}
             if panel == "attack" and lure_script is not None:
                 extra["lure_script"] = lure_script
+            if panel == "party":
+                values, extra = party_distribution_upload(values)
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if (panel != "protection" and values is None and extra.get("areas") is None
-                    and extra.get("flowers") is None and extra.get("lure_script") is None and prior_frame is None):
+                    and extra.get("standalone") is None and extra.get("flowers") is None
+                    and extra.get("lure_script") is None and prior_frame is None):
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
@@ -8794,13 +10355,29 @@ def report_interval_seconds(config):
 
 def poll_command(config, target, session):
     try:
-        response = post(config, target, "commands/next", expected_credential=session[0][-1])
+        claim = dict(target, game_session=game_session_id(session[1]), authorize_dispatch=True)
+        response = post(config, claim, "commands/next", expected_credential=session[0][-1])
         command = response.get("command")
         if command is not None and isinstance(command, dict):
             command["_local_session"] = session
             pending.put_nowait((config, target, command))
     except (OSError, ValueError, AttributeError, queue.Full):
         # Polling resumes on the next tick. Never log credentials or response bodies.
+        pass
+
+
+COMMAND_AUTHORIZATION_SECONDS = 5
+
+
+def authorize_command(config, target, command):
+    scope, epoch = command["_local_session"]
+    until = time.monotonic() + COMMAND_AUTHORIZATION_SECONDS
+    body = dict(target, game_session=game_session_id(epoch))
+    try:
+        post(config, body, "commands/" + command["id"] + "/authorize", expected_credential=scope[-1])
+        pending.put_nowait((config, target, {**command, "_dispatch_until": until}))
+    except (OSError, ValueError, queue.Full):
+        # A denial, timeout or lost response cannot authorize execution.
         pass
 
 
@@ -8834,7 +10411,7 @@ def poll_route(config, target, session):
         pass
 
 
-def native_route_script(job, me):
+def native_route_script(job, me, position=None):
     destination = job.get("destination")
     if not isinstance(destination, dict):
         return "unavailable", None
@@ -8845,11 +10422,12 @@ def native_route_script(job, me):
     walking = job["mode"] == "walking"
     crosses_section = False
     if walking:
-        current = social_region(me.get("region"))
+        current, start_x, start_y = (position[:3] if position is not None
+                                     else (social_region(me.get("region")), me.get("x"), me.get("y")))
         if current is None:
             return "unavailable", None
         crosses_section = current != region
-        if crosses_section and (outdoor_map_region(me.get("x"), me.get("y")) != current
+        if crosses_section and (outdoor_map_region(start_x, start_y) != current
                                 or outdoor_map_region(x, y) != region):
             return "unavailable", None
         values = phBot.generate_path(x, y)
@@ -8947,10 +10525,12 @@ def route_teleport_fares(config, me, script):
         return None
 
 
-def send_route(config, target, key, job_id, status, script, *, teleport_fares=None):
+def send_route(config, target, key, job_id, status, script, *, teleport_fares=None, origin=None):
     for attempt in range(2):
         try:
             body = dict(target, status=status, script=script)
+            if origin is not None:
+                body["origin"] = origin
             if teleport_fares is not None:
                 body["teleport_fares"] = [{key: value for key, value in fare.items() if key != "reverse_gold"}
                                           if fare is not None else None for fare in teleport_fares]
@@ -8982,6 +10562,7 @@ def handle_route():
         return
     status, script = "unavailable", None
     fares = None
+    origin = None
     try:
         live = get_character_data() or {}
         mode = job.get("mode")
@@ -8994,13 +10575,20 @@ def handle_route():
             if (active_game_frame and active_game_frame[0] == scope
                     and session == (scope, game_epoch) and now - last_route_attempt >= 5):
                 last_route_attempt = now
-                status, script = native_route_script(job, live)
+                position = native_position()
+                if position is not None:
+                    region, x, y, z = position
+                    if region >= 0x8000 or outdoor_map_region(x, y) == region:
+                        origin = {"game_session": game_session_id(game_epoch), "report_at": active_game_frame[1],
+                                  "sequence": live_measurements.sequence,
+                                  "position": {"region": region, "x": x, "y": y, "z": z}}
+                status, script = native_route_script(job, live, position)
                 if status == "ready" and mode == "allow_teleports":
                     fares = route_teleport_fares(config, live, script)
     except (ValueError, TypeError, OSError, OverflowError, RuntimeError):
         pass
     route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script),
-                                    kwargs={"teleport_fares": fares}, daemon=True)
+                                    kwargs={"teleport_fares": fares, "origin": origin}, daemon=True)
     route_worker.start()
 
 
@@ -9065,6 +10653,8 @@ class RadarPublisher:
             layers = nearby_snapshot(me, optional_read("get_party"), players,
                                      optional_read("get_monsters"), optional_read("get_npcs"))
             body = dict(target, claim=claim, layers=layers)
+            if position is not None:
+                body["observer"] = dict(zip(("region", "x", "y", "z"), position))
             self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)
         self.worker.start()
 
@@ -9092,10 +10682,10 @@ def live_nearby_actors(observer, players, monsters):
         return result
 
 
-def live_nearby_objects(observer):
+def live_nearby_objects(observer, npcs):
     result = {}
-    for kind, native in (("npcs", "get_npcs"), ("drops", "get_drops")):
-        markers = map_markers(optional_read(native), observer, drops=kind == "drops")
+    for kind, native in (("npcs", npcs), ("drops", optional_read("get_drops"))):
+        markers = map_markers(native, observer, drops=kind == "drops")
         if markers is not None:
             result[kind] = sorted(
                 (marker for marker in markers if marker["region"] and not marker.get("estimated")),
@@ -9115,28 +10705,63 @@ class LiveMeasurementPublisher:
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
+        self.zone = None
         self.party = None
         self.party_members = None
+        self.party_region_frame = None
         self.nearby = None
         self.nearby_objects = None
+        self.map_observer = None
+        self.pets = None
+        self.taxi = None
+        self.guild = None
+        self.guild_frame = None
+        self.guild_name = None
+        self.guild_scope = None
+        self.next_guild_read = 0
+        self.sent_guild = None
+        self.next_guild_refresh = 0
+        self.academy_frame = None
+        self.academy = None
+        self.sent_academy = None
+        self.next_academy_refresh = 0
+        self.quests_frame = None
+        self.quest_objectives_frame = None
+        self.quests = None
+        self.sent_quests = None
+        self.next_quests_refresh = 0
+        self.town_shops_frame = None
+        self.town_shops = None
+        self.sent_town_shops = None
+        self.next_town_shops_refresh = 0
+        self.players_frame = None
+        self.players = None
+        self.sent_players = None
+        self.next_players_refresh = 0
         self.inventory = None
+        self.cargo_frame = None
+        self.avatar_frame = None
+        self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
         self.next_inventory = 0
         self.inventory_retry = 0
         self.inventory_sequence = 0
+        self.storage_frame = None
+        self.storage_worker = None
+        self.last_storage = None
+        self.next_storage_read = 0
 
-    def read_details(self, name, bag, party):
+    def read_details(self, name, bag, party, locale):
         details = {}
         if isinstance(party, dict):
             details["party_size"] = len(party_member_names(party) | {name})
-        skills = optional_read("get_active_skills")
-        if isinstance(skills, dict):
-            details["buffs"] = active_buff_names(skills)[:32]
+        details["buffs"] = active_buff_names(optional_read("get_active_skills"))
         slots = bag.get("items") if isinstance(bag, dict) else None
-        if isinstance(slots, list) and slots:
-            capacity = social_int(bag.get("size"), BAG_START, 256) or len(slots)
-            details.update(carried_supplies(slots, capacity))
+        if isinstance(slots, list):
+            details.update(carried_supplies(slots, bag.get("size", len(slots)), locale))
+        else:
+            details.update(carried_supplies([], 0, locale))
         return details
 
     def tick(self, config, now):
@@ -9151,65 +10776,168 @@ class LiveMeasurementPublisher:
         if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
             return
         session = game_session_id(game_epoch)
+        self.publish_storage(config, me, confirmed, session, now)
+        guild_scope = confirmed, session, me.get("guild")
+        if self.guild_frame == confirmed and (self.guild_scope != guild_scope or now >= self.next_guild_read):
+            self.guild_scope = guild_scope
+            self.next_guild_read = now + 2
+            self.guild = live_guild_observation(me, self.guild_name)
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
-        detail_scope = confirmed, session, gold_location_epoch, region, position is not None
+        trace_allowed = action_enabled(config, me, "start_trace")
+        suit_actions = enabled_job_suit_actions(config, me)
+        detail_scope = (confirmed, session, gold_location_epoch, region, position is not None, trace_allowed,
+                        suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
+            native_region = me.get("region")
+            if social_region(native_region) != region:
+                native_region = region
+            self.zone = native_zone_name(native_region, region) if position is not None else None
             observed_rolls = character_inventory.rolls
+            inventory_observed_at = int(time.time())
             bag = optional_read("get_inventory")
             party = optional_read("get_party")
-            self.details = self.read_details(me["name"], bag, party)
+            pets = optional_read("get_pets")
+            self.pets = pet_observations(pets)
+            self.taxi = taxi_passengers(optional_read("get_taxi"))
+            npcs = optional_read("get_npcs") if position is not None or self.quests_frame == confirmed else None
+            if self.quests_frame == confirmed:
+                self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs, me["server"],
+                                                         objectives=self.quest_objectives_frame == confirmed)}
+            locale = native_pick_locale(me)
+            pet_deaths.observe(confirmed, pets, locale, now)
+            if self.academy_frame == confirmed:
+                self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
+            self.details = self.read_details(me["name"], bag, party, locale)
+            if suit_actions and locale == VSRO:
+                suit, _ = job_suit_options(me, (scope, game_epoch), complete_inventory_slots(bag), suit_actions)
+                self.details.update(suit)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
-            rows = party_roster(party, observer)
+            if self.town_shops_frame == confirmed:
+                shops = town_shops(npcs, observer, cached_npc_goods()) if position is not None else None
+                self.town_shops = {"rows": shops}
+            party_session = (scope, game_epoch) if self.party_region_frame == confirmed and locale == VSRO else None
+            rows = party_roster(party, observer, party_session)
             # An incomplete list cannot confirm that a previously shown member left.
             self.party_members = rows if rows is not None and len(rows) == len(party) else None
-            players, _ = nearby_player_source(config, observer, positions_only=True) if region else (None, None)
+            include_players = self.players_frame == confirmed
+            players, source = (nearby_player_source(config, observer, positions_only=not include_players)
+                               if region or include_players or trace_allowed else (None, None))
+            if trace_allowed:
+                choices, trace_source = qualified_trace_targets(observer, players, source, party)
+                self.details["trace_targets"] = choices
+                if trace_source is not None:
+                    self.details["trace_targets_source"] = trace_source
+            if include_players:
+                self.players = players_observation(observer, party, players, source)
             actors = map_actor_layers(observer, party, players)
             markers = actors["party"] if region else None
             self.party = None if markers is None else sorted(
                 (marker for marker in markers if marker["region"]), key=lambda marker: marker["name"].casefold(),
             )[:LIVE_PARTY_LIMIT]
-            self.nearby = live_nearby_actors(observer, actors["players"], optional_read("get_monsters")) if region else None
-            self.nearby_objects = live_nearby_objects(observer) if position is not None else None
+            monsters = optional_read("get_monsters")
+            self.details["mobs"] = nearby_monster_names(monsters)
+            self.nearby = live_nearby_actors(observer, actors["players"], monsters) if region else None
+            self.nearby_objects = live_nearby_objects(observer, npcs) if position is not None else None
+            self.map_observer = position if position is not None and region >= 0x8000 and any(
+                layer is not None for layer in (self.party, self.nearby, self.nearby_objects)
+            ) else None
             self.inventory = live_inventory_snapshot(config, target[0], bag)
+            self.inventory_observed_at = inventory_observed_at
             if self.inventory is not None:
-                locale = me.get("locale")
-                if type(locale) is not int:
-                    locale = optional_read("get_locale")
+                worn = {row["slot"]: row for row in self.inventory["equipment"]["items"]}
+                self.details.update(weapon=equipment(worn.get(WEAPON_SLOT)),
+                                    shield=equipment(worn.get(OFF_HAND_SLOT)))
                 character_inventory.project_rolls(config, me, scope, locale, observed_rolls,
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
+            if self.cargo_frame == confirmed:
+                cargo, goods = live_cargo_snapshot(config, target[0], pets, optional_read("get_job_pouch"))
+                state = character_inventory.roll_state
+                character_inventory.project_pickup_pet_rolls(config, scope, state.pet if state is not None else None,
+                                                            pets, cargo["pickup_pet"])
+                self.inventory = {**(self.inventory or {}), "containers": cargo, "job_goods": goods}
+            if self.avatar_frame == confirmed and locale == VSRO and account is not None and inventory_observed_at > report_at:
+                inventory = self.inventory or {}
+                avatar = character_inventory.snapshot(config, me, scope, locale)
+                self.inventory = dict(inventory, containers=dict(inventory.get("containers", {}), avatar=avatar))
         self.publish_inventory(config, confirmed, session, now)
         if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return
         values = native_stat_measurements(me)
-        for field in ("level", "job_level"):
-            if (value := social_int(me.get(field), 1, 255)) is not None:
-                values[field] = value
-        if (job := social_label(me.get("job_type"))) is not None:
-            values["job_type"] = job
-        for field in ("hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "job_xp", "job_max_xp", "gold", "sp", "kill_count"):
-            native = {"xp": "current_exp", "max_xp": "max_exp", "job_xp": "job_current_exp"}.get(field, field)
-            if (value := social_int(me.get(native), 0, 2**53 - 1)) is not None:
+        # Explicit absence replaces the last full report's optional native readings.
+        for field in ("exp_ratio", "gold_per_loop", "native_sp"):
+            values.setdefault(field, None)
+        if (level := social_int(me.get("level"), 1, 255)) is not None:
+            values["level"] = level
+        values["job_level"] = social_int(me.get("job_level"), 1, 255)
+        values["job_type"] = social_label(me.get("job_type"))
+        values["job_name"] = social_label(me.get("job_name"))
+        # An incomplete pair cannot inherit a denominator or a total from the full report.
+        for field, native in (("xp", "current_exp"), ("max_xp", "max_exp"),
+                              ("job_xp", "job_current_exp"), ("job_max_xp", "job_max_exp")):
+            values[field] = social_int(me.get(native), 0, 2**53 - 1)
+        for field in ("hp", "hp_max", "mp", "mp_max", "gold", "sp", "kill_count"):
+            if (value := social_int(me.get(field), 0, 2**53 - 1)) is not None:
                 values[field] = value
         if type(me.get("dead")) is bool:
             values["dead"] = me["dead"]
         values.update(self.details)
+        if self.zone is not None:
+            values["zone"] = self.zone
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
-        if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
+        if (position is None and not values and self.party is None and self.party_members is None
+                and self.nearby is None and self.town_shops_frame != confirmed):
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
-                    self.party, self.party_members, self.nearby, self.nearby_objects)
-        if identity == self.last and now < self.next_refresh:
+                    self.party, self.party_members, self.nearby, self.nearby_objects, self.map_observer, self.pets, self.taxi)
+        guild_identity = confirmed, session, self.guild
+        send_guild = (self.guild_frame == confirmed and self.guild is not None
+                      and (self.sent_guild != guild_identity or now >= self.next_guild_refresh))
+        academy_identity = confirmed, session, self.academy
+        send_academy = (self.academy_frame == confirmed and self.academy is not None
+                        and (self.sent_academy != academy_identity or now >= self.next_academy_refresh))
+        quest_identity = confirmed, session, self.quests
+        send_quests = (self.quests_frame == confirmed and self.quests is not None
+                       and (self.sent_quests != quest_identity or now >= self.next_quests_refresh))
+        town_shops_identity = confirmed, session, gold_location_epoch, region, self.town_shops
+        send_town_shops = (self.town_shops_frame == confirmed and self.town_shops is not None
+                           and (self.sent_town_shops != town_shops_identity or now >= self.next_town_shops_refresh))
+        player_identity = confirmed, session, gold_location_epoch, self.players
+        send_players = (self.players_frame == confirmed
+                        and (self.sent_players != player_identity or now >= self.next_players_refresh))
+        if (not (send_guild or send_academy or send_quests or send_town_shops or send_players)
+                and identity == self.last and now < self.next_refresh):
             return
         self.last = identity
         self.next_refresh = now + 3
         self.sequence += 1
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
-                "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()), "values": values}
+                "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()),
+                "values": values, "pets": {"rows": self.pets}, "taxi": {"rows": self.taxi}}
+        if send_guild:
+            self.sent_guild = guild_identity
+            self.next_guild_refresh = now + 3
+            body["guild"] = self.guild
+        if send_academy:
+            self.sent_academy = academy_identity
+            self.next_academy_refresh = now + 3
+            body["academy"] = self.academy
+        if send_quests:
+            self.sent_quests = quest_identity
+            self.next_quests_refresh = now + 3
+            body["quests"] = self.quests
+        if send_town_shops:
+            self.sent_town_shops = town_shops_identity
+            self.next_town_shops_refresh = now + 3
+            body["town_shops"] = self.town_shops
+        if send_players:
+            self.sent_players = player_identity
+            self.next_players_refresh = now + 3
+            body["players"] = {"players": self.players}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:
@@ -9220,20 +10948,30 @@ class LiveMeasurementPublisher:
             body["nearby"] = self.nearby
         if self.nearby_objects is not None:
             body["nearby_objects"] = self.nearby_objects
+        if self.map_observer is not None:
+            body["map_observer"] = dict(zip(("region", "x", "y", "z"), self.map_observer))
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 
     def send(self, config, body, credential):
         try:
             post(config, body, "telemetry/live", credential)
+            return
         except error.HTTPError as exc:
             retry = {404: 30, 409: 0}.get(exc.code, 2)
             exc.close()
             self.retry_after = time.monotonic() + retry
-            self.last = None
         except (OSError, ValueError):
             self.retry_after = time.monotonic() + 2
-            self.last = None
+        self.last = None
+        if "guild" in body:
+            self.sent_guild = None
+        if "academy" in body:
+            self.sent_academy = None
+        if "quests" in body:
+            self.sent_quests = None
+        if "town_shops" in body:
+            self.sent_town_shops = None
 
     def publish_inventory(self, config, confirmed, session, now):
         if (self.inventory is None or now < self.inventory_retry
@@ -9247,7 +10985,7 @@ class LiveMeasurementPublisher:
         self.inventory_sequence += 1
         scope, at = confirmed
         body = dict(self.inventory, server=scope[0], name=scope[1], at=at, game_session=session,
-                    sequence=self.inventory_sequence)
+                    sequence=self.inventory_sequence, observed_at=self.inventory_observed_at)
         self.inventory_worker = threading.Thread(target=self.send_inventory, args=(config, body, scope[-1]), daemon=True)
         self.inventory_worker.start()
 
@@ -9262,6 +11000,47 @@ class LiveMeasurementPublisher:
         except (OSError, ValueError):
             self.inventory_retry = time.monotonic() + 2
             self.last_inventory = None
+
+    def publish_storage(self, config, me, confirmed, session, now):
+        if (self.storage_frame != confirmed or now < self.next_storage_read
+                or (self.storage_worker and self.storage_worker.is_alive())):
+            return
+        scope, report_at = confirmed
+        observed_at = int(time.time())
+        if observed_at <= report_at:
+            return
+        self.next_storage_read = now + 1
+        catalog = read_item_catalog(config, scope[0])
+        state = character_inventory.roll_state
+        observed = state.chests.copy() if state is not None else {}
+        storage = character_inventory.snapshot_personal_storage(me, optional_read("get_storage"), catalog)
+        containers = {"storage": storage}
+        guild = social_label(me.get("guild"))
+        if guild is not None and guild == self.guild_name:
+            containers["guild"] = guild_container(me, optional_read("get_guild_storage"), catalog)
+        else:
+            guild = None
+            observed.pop("guild", None)
+        character_inventory.project_chest_rolls(config, me, scope, observed, containers)
+        identity = scope, session, guild, containers
+        if identity == self.last_storage:
+            return
+        self.last_storage = identity
+        body = {"server": scope[0], "name": scope[1], "at": report_at, "containers": containers,
+                "storage_observation": {"at": observed_at, "game_session": session, "guild": guild}}
+        self.storage_worker = threading.Thread(target=self.send_storage, args=(config, confirmed, game_epoch, body), daemon=True)
+        self.storage_worker.start()
+
+    def send_storage(self, config, confirmed, epoch, body):
+        try:
+            if not game_loading and game_epoch == epoch and active_game_frame == last_confirmed_game_frame == confirmed:
+                post(config, body, "containers", confirmed[0][-1])
+                return
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError):
+            pass
+        self.last_storage = None
 
 
 live_measurements = LiveMeasurementPublisher()
@@ -10055,7 +11834,7 @@ def native_position():
     return (region, *coords) if all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in coords) else None
 
 
-def at_reverse_destination(position, point):
+def near_travel_position(position, point):
     return (position is not None and position[0] == point[0]
             and math.hypot(position[1] - point[1], position[2] - point[2]) <= 6
             and abs(position[3] - point[3]) <= 3)
@@ -10064,7 +11843,7 @@ def at_reverse_destination(position, point):
 def use_reverse(config, me, cmd):
     global next_reverse, next_report, reverse_arrival
     parameters = cmd.get("parameters")
-    if not isinstance(parameters, dict) or me.get("dead") is True:
+    if not isinstance(parameters, dict) or me.get("dead") is True or town_arrival is not None:
         return False
     mode = parameters.get("mode")
     if not isinstance(mode, str) or mode not in REVERSE_MODES:
@@ -10095,7 +11874,7 @@ def use_reverse(config, me, cmd):
         next_reverse = 0
     if result is not True:
         return False
-    if point is not None and origin is not None and not at_reverse_destination(origin, point):
+    if point is not None and origin is not None and not near_travel_position(origin, point):
         wait = min(REVERSE_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
         if wait > 0:
             entry = action_entry(config, me, "reverse_return")
@@ -10130,10 +11909,103 @@ def check_reverse_arrival():
     if scope != waiting.session[0]:
         reverse_arrival = None
         return
-    arrived = (not expired and teleports == 1 and at_reverse_destination(native_position(), waiting.point)
+    arrived = (not expired and teleports == 1 and near_travel_position(native_position(), waiting.point)
                and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
     if arrived or expired or teleports > 1:
         reverse_arrival = None
+        next_report = time.monotonic() + 1
+        target = {"server": scope[0], "name": scope[1]}
+        threading.Thread(target=acknowledge, args=(waiting.config, target, waiting.command, True),
+                         kwargs={"expected_credential": scope[-1], "arrival_observed": arrived}, daemon=True).start()
+
+
+TOWN_ARRIVAL_WAIT = 25
+TownArrival = namedtuple("TownArrival", "config command session deadline teleport_epoch origin stacks uses")
+
+
+def ordinary_return_stacks():
+    bag = optional_read("get_inventory")
+    if not isinstance(bag, dict):
+        return None
+    slots = bag.get("items")
+    capacity = social_int(bag.get("size"), BAG_START, 256)
+    if not isinstance(slots, list) or capacity is None or len(slots) < capacity:
+        return None
+    stacks = {}
+    for slot in range(BAG_START, capacity):
+        item = slots[slot]
+        if empty_inventory_slot(item):
+            continue
+        code = carried_item_code(item) if isinstance(item, dict) else None
+        if code is None:
+            return None
+        if code == ORDINARY_RETURN_SCROLL:
+            count = social_int(item.get("quantity"), 1, 65535)
+            if count is None:
+                return None
+            stacks[slot] = count
+    return stacks
+
+
+def use_town_return(config, me, cmd):
+    global town_arrival
+    if town_arrival is not None or reverse_arrival is not None:
+        return False
+    wait = min(TOWN_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
+    if (cmd.get("observe_return_arrival") is True and native_pick_locale(me) == VSRO and wait > 0
+            and (stacks := ordinary_return_stacks()) and (origin := native_position()) is not None):
+        town_arrival = TownArrival(config, cmd["id"], cmd["_local_session"], time.monotonic() + wait,
+                                   gold_location_epoch, origin, stacks, 0)
+    try:
+        accepted = phBot.use_return_scroll() is True
+    except Exception:
+        town_arrival = None
+        raise
+    if not accepted:
+        town_arrival = None
+        return False
+    return None if town_arrival is not None else True
+
+
+def observe_town_scroll_use(frame, data):
+    global town_arrival
+    waiting = town_arrival
+    if (waiting is None or frame is None or waiting.session != (frame[0], game_epoch) or time.monotonic() >= waiting.deadline
+            or not isinstance(data, (bytes, bytearray)) or len(data) != 6 or data[0] != 1):
+        return
+    count = waiting.stacks.get(data[1])
+    if count is not None and int.from_bytes(data[2:4], "little") == count - 1:
+        town_arrival = waiting._replace(uses=waiting.uses + 1)
+
+
+def check_town_arrival():
+    global town_arrival, next_report
+    waiting = town_arrival
+    if waiting is None:
+        return
+    if game_loading or active_game_frame is None or (active_game_frame[0], game_epoch) != waiting.session:
+        town_arrival = None
+        return
+    expired = time.monotonic() >= waiting.deadline
+    teleports = gold_location_epoch - waiting.teleport_epoch
+    paired = teleports == 1 and waiting.uses == 1
+    ambiguous = teleports > 1 or waiting.uses > 1
+    if not expired and not paired and not ambiguous:
+        return
+    me = optional_read("get_character_data") or {}
+    scope = waiting.session[0]
+    account = social_int(me.get("account_id"), 1, 2**63 - 1)
+    if scope[:3] != (me.get("server"), me.get("name"), account):
+        if expired:
+            town_arrival = None
+        return
+    position = native_position() if not expired and paired else None
+    arrived = False
+    if position is not None and not near_travel_position(position, waiting.origin):
+        stacks = ordinary_return_stacks()
+        arrived = stacks is not None and sum(stacks.values()) == sum(waiting.stacks.values()) - 1
+    if arrived or expired or ambiguous:
+        town_arrival = None
         next_report = time.monotonic() + 1
         target = {"server": scope[0], "name": scope[1]}
         threading.Thread(target=acknowledge, args=(waiting.config, target, waiting.command, True),
@@ -10144,41 +12016,52 @@ def check_reverse_arrival():
 # between the job equipment slot and carried bag. Never accept packet data from HTTP.
 PARTY_LEAVE = 0x7061
 INVENTORY_MOVE = 0x7034
+WEAPON_SLOT = 6
+OFF_HAND_SLOT = 7
 JOB_SLOT = 8
 BAG_START = 13
 VSRO = 22
 JOB_ACTIONS = ("job_suit_on", "job_suit_off")
 TRANSITION_ACTIONS = ("leave_party", *JOB_ACTIONS)
-NativeTransition = namedtuple("NativeTransition", "config target command deadline session revision move")
+NativeTransition = namedtuple("NativeTransition", "config target command deadline session revision move party_formation")
 SuitMove = namedtuple("SuitMove", "source destination model code")
 
 
 def party_revision(me, session):
     global party_membership
+    epoch = party_observation.revision_epoch
     roster = optional_read("get_party")
+    if epoch != party_observation.revision_epoch:
+        return None
     if not isinstance(roster, dict) or not roster or len(roster) > 32:
         party_membership = None
         return "" if roster == {} else None
-    peers = {key for key, member in roster.items() if social_int(key, 1, 2**32 - 1) is not None
-             and isinstance(member, dict) and social_label(member.get("name")) not in (None, me["name"])}
+    peers = {
+        (key, name) for key, member in roster.items()
+        if social_int(key, 1, 2**32 - 1) is not None and isinstance(member, dict)
+        and (name := social_label(member.get("name"))) not in (None, me["name"])
+    }
     if not peers:
         party_membership = None
         return None
-    previous_scope, previous_peers, revision = party_membership or (None, set(), "")
-    if previous_scope != session or peers.isdisjoint(previous_peers):
+    previous_scope, previous_epoch, previous_peers, revision = party_membership or (None, None, set(), "")
+    if previous_scope != session or previous_epoch != epoch or peers.isdisjoint(previous_peers):
         revision = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
-    party_membership = (session, peers, revision)
+    party_membership = (session, epoch, peers, revision)
     return revision
 
 
-def inventory_slots():
-    bag = optional_read("get_inventory")
+def complete_inventory_slots(bag):
     if isinstance(bag, dict) and isinstance(bag.get("items"), list):
         size = social_int(bag.get("size"), BAG_START, 256)
         slots = bag["items"]
         if size is not None and len(slots) >= size:
             return slots[:size]
     return []
+
+
+def inventory_slots():
+    return complete_inventory_slots(optional_read("get_inventory"))
 
 
 def item_identity(item):
@@ -10198,14 +12081,15 @@ def job_suit_item(item):
         model = read_model(identity[0])
     except Exception:
         return None
-    if isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") == 7:
+    if (isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") == 7
+            and model.get("servername", identity[1]) == identity[1]):
         return identity
     return None
 
 
 def suit_in_slot(move, occupied, empty):
     slots = inventory_slots()
-    return (len(slots) > max(occupied, empty) and slots[empty] is None
+    return (len(slots) > max(occupied, empty) and empty_inventory_slot(slots[empty])
             and item_identity(slots[occupied]) == (move.model, move.code))
 
 
@@ -10215,7 +12099,10 @@ ALCHEMY_THRESHOLDS = {
     "powder_from": "powder", "astral_from": "astral", "steady_from": "steady",
     "immortal_from": "immortal", "lucky_from": "lucky",
 }
-AlchemyItem = namedtuple("AlchemyItem", "identity name target revision")
+ALCHEMY_INVENTORY_CHANGES = INVENTORY_ROLL_BAG_CHANGES | {
+    0xB034, 0x3040, 0xB04C, CONSIGNMENT_BUY_RESULT, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
+}
+AlchemyItem = namedtuple("AlchemyItem", "identity name target revision slot_version")
 
 
 def alchemy_revision(value):
@@ -10223,7 +12110,7 @@ def alchemy_revision(value):
     return hashlib.blake2s(encoded, key=ALCHEMY_KEY).hexdigest()
 
 
-def alchemy_item(slots, slot, epoch):
+def alchemy_item(slots, slot, epoch, slot_version):
     item = slots[slot] if BAG_START <= slot < len(slots) else None
     identity = item_identity(item)
     if identity is None or social_label(item.get("name")) is None:
@@ -10231,8 +12118,57 @@ def alchemy_item(slots, slot, epoch):
     plus = social_int(item.get("plus"), 0, 255)
     if plus is None or item.get("quantity") != 1:
         return None
-    return alchemy_revision((game_session_id(epoch), slot, identity, item["name"], plus,
+    return alchemy_revision((game_session_id(epoch), slot, slot_version, identity, item["name"], plus,
                              social_int(item.get("durability"), 0, 2**32 - 1)))
+
+
+def alchemy_changed_slots(opcode, data):
+    # None means the acknowledgement cannot identify the affected carried slots.
+    if not isinstance(data, (bytes, bytearray)):
+        return ()
+    if opcode == 0x3040:
+        return (data[0],) if len(data) == 3 else None
+    if opcode in (EXCHANGE_COMPLETED, 0xB152):
+        return None
+    if not data or data[0] != 1:
+        return ()
+    if opcode == 0xB04C:
+        return (data[1],) if len(data) >= 2 else None
+    if opcode == CONSIGNMENT_BUY_RESULT:
+        return (data[5],) if len(data) >= 6 and BAG_START <= data[5] < 0xFE else None
+    if opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN):
+        if opcode == CONSIGNMENT_REGISTER:
+            transfers = consignment_registrations(data)
+            return None if transfers is None else tuple(transfer[0] for transfer in transfers)
+        transfers = consignment_returns(data)
+        return None if transfers is None else tuple(transfer[1] for transfer in transfers)
+    if opcode != 0xB034 or len(data) < 2:
+        return None
+    operation = data[1]
+    if operation == 0:
+        moves = player_inventory_moves(data)
+        return None if moves is None else tuple(
+            slot for source, target, _ in moves if source != target for slot in (source, target)
+        )
+    if operation in CHEST_MOVES:
+        direction = CHEST_MOVES[operation][1]
+        if direction == "within":
+            return ()
+        return (data[3 if direction == "withdraw" else 2],) if len(data) == 4 else None
+    if operation in (PET_TO_PLAYER, PLAYER_TO_PET):
+        return (data[7 if operation == PET_TO_PLAYER else 6],) if len(data) == 8 else None
+    if operation in (BAG_TO_AVATAR, AVATAR_TO_BAG):
+        moves = avatar_moves(data)
+        return None if moves is None else tuple(source if operation == BAG_TO_AVATAR else target for source, target in moves)
+    if operation in (NPC_BUY, NPC_BUYBACK, NPC_TOKEN_BUY, ITEM_MALL_BUY):
+        purchase = shop_purchase_slots(data)
+        return None if purchase is None else purchase[0]
+    if operation in NON_PLAYER_INVENTORY_MOVES or operation in PET_INVENTORY_OPERATIONS:
+        return ()
+    offset = {PICKUP_TO_BAG: 2, PARTY_PICKUP_TO_BAG: 6, SERVER_ADD_ITEM: 2}.get(operation)
+    if offset is None:
+        offset = INVENTORY_ROLL_MOVE_OFFSETS.get(operation)
+    return (data[offset],) if offset is not None and len(data) > offset and data[offset] < 0xFE else None
 
 
 def plus_gear(item):
@@ -10273,6 +12209,10 @@ class RemoteAlchemy:
         self.queue = {}
         self.running = None
         self.revision = 0
+        self.observe_slots = False
+        self.bag_version = 0
+        self.slot_versions = Counter()
+        self.plus_slots = set()
 
     def bind(self, session):
         if session != self.session:
@@ -10280,10 +12220,36 @@ class RemoteAlchemy:
             self.queue.clear()
             self.running = None
             self.revision = 0
+            self.observe_slots = False
+            self.bag_version = 0
+            self.slot_versions.clear()
+            self.plus_slots.clear()
+
+    def slot_version(self, slot):
+        return self.bag_version, self.slot_versions[slot]
+
+    def item_revision(self, slots, slot):
+        return alchemy_item(slots, slot, self.session[1], self.slot_version(slot))
+
+    def inventory_changed(self, frame, opcode, data):
+        global next_report
+        if not self.observe_slots or frame is None or self.session != (frame[0], game_epoch):
+            return
+        changed = alchemy_changed_slots(opcode, data)
+        if changed is None:
+            self.bag_version += 1
+            self.slot_versions.clear()
+            review_changed = bool(self.queue or self.plus_slots)
+        else:
+            changed = {slot for slot in changed if BAG_START <= slot <= 255}
+            self.slot_versions.update(changed)
+            review_changed = not changed.isdisjoint(self.queue) or not changed.isdisjoint(self.plus_slots)
+        if review_changed:
+            next_report = min(next_report, time.monotonic() + 1)
 
     def tracked(self, slots):
         return [{"slot": slot, "name": row.name, "target": row.target,
-                 "ready": row.revision == alchemy_item(slots, slot, self.session[1])}
+                 "ready": row.revision == self.item_revision(slots, slot)}
                 for slot, row in self.queue.items()]
 
     def start_revision(self, slots, profile):
@@ -10296,7 +12262,11 @@ class RemoteAlchemy:
 
     def report(self, config, me, session):
         self.bind(session)
+        self.plus_slots.clear()
         actions = {action for action in ALCHEMY_ACTIONS if action_enabled(config, me, action)}
+        if not self.observe_slots and actions and native_pick_locale(me) == VSRO:
+            self.observe_slots = True
+            self.bag_version += 1
         if not actions:
             return {}
         slots = inventory_slots()
@@ -10314,9 +12284,10 @@ class RemoteAlchemy:
                 for slot in range(BAG_START, len(slots)):
                     if slot in self.queue:
                         continue
-                    revision = alchemy_item(slots, slot, session[1])
+                    revision = self.item_revision(slots, slot)
                     if revision is not None and plus_gear(slots[slot]):
                         choices[str(slot)] = revision
+                        self.plus_slots.add(slot)
             report["alchemy_plus_items"] = choices
         if "start_alchemy" in actions:
             revision = self.start_revision(slots, get_profile())
@@ -10336,13 +12307,13 @@ class RemoteAlchemy:
                 return False
             slots = inventory_slots()
             slot = native["slot"]
-            revision = alchemy_item(slots, slot, self.session[1])
+            revision = self.item_revision(slots, slot)
             if (slot in self.queue or revision is None or revision != parameters["expected_revision"]
                     or native["stop"] <= slots[slot]["plus"] or not plus_gear(slots[slot])):
                 return False
             item = slots[slot]
-            tracked = AlchemyItem(item_identity(item), social_label(item["name"]), native["stop"], revision)
-            if alchemy_item(inventory_slots(), slot, self.session[1]) != revision or phBot.add_alchemy(native) is not True:
+            tracked = AlchemyItem(item_identity(item), social_label(item["name"]), native["stop"], revision, self.slot_version(slot))
+            if self.item_revision(inventory_slots(), slot) != revision or phBot.add_alchemy(native) is not True:
                 return False
             self.queue[slot] = tracked
             self.revision += 1
@@ -10377,15 +12348,22 @@ class RemoteAlchemy:
             self.revision += 1
             next_report = time.monotonic() + 1
 
+    def displaced_during_run(self, scope, slot):
+        pending = self.queue.get(slot)
+        return (self.session == (scope, game_epoch) and self.running is True and pending is not None
+                and pending.slot_version != self.slot_version(slot))
+
     def attempt(self, scope, slot, slots, item, result):
         if self.session != (scope, game_epoch) or slot not in self.queue:
             return None
         pending = self.queue[slot]
+        if pending.slot_version != self.slot_version(slot):
+            return None
         if not item:
             return pending if self.running is True else None
         if item_identity(item) != pending.identity:
             return None
-        revision = alchemy_item(slots, slot, game_epoch)
+        revision = self.item_revision(slots, slot)
         if revision is not None and result is not None and item.get("plus") == result:
             self.queue[slot] = pending._replace(revision=revision)
         return pending
@@ -10394,18 +12372,19 @@ class RemoteAlchemy:
 remote_alchemy = RemoteAlchemy()
 
 
-def job_suit_state(config, me):
-    if not any(action_enabled(config, me, action) for action in JOB_ACTIONS):
-        return {}, None
-    slots = inventory_slots()
+def enabled_job_suit_actions(config, me):
+    return tuple(action for action in JOB_ACTIONS if action_enabled(config, me, action))
+
+
+def job_suit_state(slots):
     if not slots:
         return {}, None
     worn = slots[JOB_SLOT]
-    if worn is not None:
+    if not empty_inventory_slot(worn):
         suit = job_suit_item(worn)
         if suit is None:
             return {}, None
-        empty = next((i for i in range(BAG_START, len(slots)) if slots[i] is None), None)
+        empty = next((i for i in range(BAG_START, len(slots)) if empty_inventory_slot(slots[i])), None)
         move = None if empty is None else SuitMove(JOB_SLOT, empty, *suit)
         return {"job_suit_worn": True, "job_suit_name": social_label(worn.get("name"))}, move
     for slot in range(BAG_START, len(slots)):
@@ -10416,23 +12395,29 @@ def job_suit_state(config, me):
     return {"job_suit_worn": False}, None
 
 
+def job_suit_options(me, session, slots, actions):
+    fields, move = job_suit_state(slots)
+    if move is not None and "suit" not in native_transitions and me.get("dead") is not True:
+        action = "job_suit_off" if fields["job_suit_worn"] else "job_suit_on"
+        if action in actions:
+            revision = json.dumps((game_session_id(session[1]), action, move), separators=(",", ":"))
+            fields[action + "_revision"] = hashlib.sha256(revision.encode("ascii")).hexdigest()
+    return fields, move
+
+
 def transition_options(config, me, session):
     leave = action_enabled(config, me, "leave_party")
-    if not (leave or any(action_enabled(config, me, action) for action in JOB_ACTIONS)):
+    suit_actions = enabled_job_suit_actions(config, me)
+    if not (leave or suit_actions):
         return {}, None
-    if optional_read("get_locale") != VSRO:
+    if native_pick_locale(me) != VSRO:
         return {}, None
     party = party_revision(me, session) if leave else None
-    fields, move = job_suit_state(config, me)
+    fields, move = job_suit_options(me, session, inventory_slots(), suit_actions) if suit_actions else ({}, None)
     if party is not None:
         fields["party_joined"] = bool(party)
     if party and "party" not in native_transitions:
         fields["leave_party_revision"] = party
-    if move is not None and "suit" not in native_transitions and me.get("dead") is not True:
-        action = "job_suit_off" if fields["job_suit_worn"] else "job_suit_on"
-        if action_enabled(config, me, action):
-            revision = json.dumps((game_session_id(session[1]), action, move), separators=(",", ":"))
-            fields[action + "_revision"] = hashlib.sha256(revision.encode("ascii")).hexdigest()
     return fields, move
 
 
@@ -10446,7 +12431,9 @@ def start_native_transition(config, target, me, cmd):
     expected = fields.get(action + "_revision")
     if expected is None or cmd.get("parameters") != {"expected_revision": expected}:
         return False
+    party_formation = None
     if action == "leave_party":
+        party_formation = party_observation.formation_epoch
         if party_revision(me, session) != expected:
             return False
         kind, opcode, packet, move = "party", PARTY_LEAVE, b"", None
@@ -10455,7 +12442,9 @@ def start_native_transition(config, target, me, cmd):
             return False
         kind, opcode = "suit", INVENTORY_MOVE
         packet = bytes((0, move.source, move.destination, 0, 0))
-    native_transitions[kind] = NativeTransition(config, target, cmd["id"], cmd["expires"], session, expected, move)
+    native_transitions[kind] = NativeTransition(
+        config, target, cmd["id"], cmd["expires"], session, expected, move, party_formation,
+    )
     next_report = time.monotonic() + 1
     try:
         sent = phBot.inject_joymax(opcode, packet, False)
@@ -10491,7 +12480,7 @@ def check_native_transitions():
         except (OSError, ValueError):
             continue
         if kind == "party":
-            if party and party != waiting.revision:
+            if waiting.party_formation != party_observation.formation_epoch or (party and party != waiting.revision):
                 del native_transitions[kind]
                 continue
             confirmed = party == ""
@@ -10769,8 +12758,14 @@ guild_invite = GuildInvite()
 
 
 def trace_targets(config, me):
-    players, source = nearby_player_source(config, me)
-    party = nearby_party_players(me, optional_read("get_party"))
+    position = native_position()
+    observer = me if position is None else dict(me, region=position[0], x=position[1], y=position[2])
+    players, source = nearby_player_source(config, observer, positions_only=True)
+    return qualified_trace_targets(observer, players, source, optional_read("get_party"))
+
+
+def qualified_trace_targets(me, players, source, native_party):
+    party = nearby_party_players(me, native_party)
     identities = nearby_player_identities(me, players, source, party)
     if identities is None:
         return None, None
@@ -10818,8 +12813,18 @@ def change_trade(config, me, cmd):
     parameters = cmd.get("parameters")
     if action == "start_trade":
         profile = get_profile()
-        if (not valid_profile_name(profile) or parameters != {"expected_profile": profile}
+        if (not valid_profile_name(profile) or not isinstance(parameters, dict)
+                or parameters.keys() - {"expected_profile", "expected_loop_revision"}
+                or parameters.get("expected_profile") != profile
                 or me.get("dead") is True or me.get("trading") is True):
+            return False
+        saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+        loop = trade_loop_snapshot(saved, profile, game_session_id(game_epoch))
+        if loop is not None and loop["runs"] == 0:
+            return False
+        if "expected_loop_revision" in parameters and (loop is None or parameters["expected_loop_revision"] != loop["revision"]):
+            return False
+        if get_profile() != profile or not same_game_session(config, me, cmd):
             return False
         changed = phBot.start_trade()
     else:
@@ -11096,10 +13101,37 @@ PROFILE_WRITES = {
 
 def profile_write_spec(command):
     params = command.get("parameters")
+    if standalone_condition_edit(command):
+        return "standalone_conditions", "standalone_change"
+    if trade_loop_edit(command):
+        return "trade_options", "loop_order"
     if (command["action"] == "assign_training_script" and isinstance(params, dict)
             and params.get("scope") == "lure"):
         return "lure_script", "scope", "script_id"
     return PROFILE_WRITES[command["action"]]
+
+
+def trade_loop_edit(command):
+    params = command.get("parameters")
+    return command.get("action") == "set_trade_options" and isinstance(params, dict) and "loop_order" in params
+
+
+def prepare_trade_loop_edit(me, params, saved, session):
+    if me.get("trading") is not False:
+        return None
+    runs = saved_trade_loop(saved)
+    snapshot = trade_loop_snapshot(saved, params["profile"], session)
+    order = params["loop_order"]
+    if (runs is None or snapshot is None or snapshot["revision"] != params["expected_revision"]
+            or not 1 <= len(runs) <= TRADE_LOOP_EDIT_LIMIT or not isinstance(order, list) or len(order) > len(runs)
+            or not all(type(index) is int and 0 <= index < len(runs) for index in order)
+            or len(set(order)) != len(order) or order == list(range(len(runs)))):
+        return None
+    updated = deepcopy(saved)
+    original = updated["Trade"]["Loop"]
+    updated["Trade"]["Loop"] = [original[index] for index in order]
+    desired = trade_loop_snapshot(updated, params["profile"], session)["revision"]
+    return (desired, updated) if desired != snapshot["revision"] else None
 
 
 def matching_password_edit(command):
@@ -11186,6 +13218,10 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
+    if standalone_condition_edit(command):
+        return prepare_standalone_condition(config, me, command, saved, session)
+    if trade_loop_edit(command):
+        return prepare_trade_loop_edit(me, params, saved, session)
     if matching_password_edit(command):
         return prepare_matching_password(command, saved, session)
     if command["action"] == "assign_training_script":
@@ -11207,6 +13243,8 @@ def prepare_profile_edit(config, me, command, saved):
         if current is not None and expected == fingerprint(session, profile, current):
             if command["action"] == "set_attack":
                 return edit(saved, current, params["changes"], config=config, me=me)
+            if command["action"] == "edit_training_flowers":
+                return edit(saved, current, params["changes"], choices=training_flower_choices())
             return edit(saved, current, params["changes"])
         return None
     current = saved_mastery(saved)
@@ -11242,17 +13280,19 @@ class ProfileWriter:
         profile = parameters["profile"]
         if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
             return False
-        if command["action"] == "edit_training_area":
-            changes = parameters["changes"]
-            if isinstance(changes, dict) and changes.get("operation") == "delete":
-                current = get_training_area()
-                if isinstance(current, dict) and current.get("name") == changes.get("name"):
-                    return False
         paths = profile_write_files(me, profile)
         if paths is None or not active_profile_is(profile, paths[0]):
             return False
         base, hold, marker = paths
         saved = read_native_profile(str(base), base.name)
+        if command["action"] == "edit_training_area":
+            changes = parameters["changes"]
+            if isinstance(changes, dict) and changes.get("operation") == "delete":
+                current = identify_training_area(get_training_area(), saved)
+                if current is not None:
+                    name = current.get("name") if isinstance(current, dict) else None
+                    if not valid_label(name) or name == changes.get("name"):
+                        return False
         edit = prepare_profile_edit(config, me, command, saved)
         if edit is None:
             return False
@@ -11269,7 +13309,8 @@ class ProfileWriter:
         try:
             with hold.open("x", encoding="utf-8") as stream:
                 created = True
-                json.dump(saved, stream, ensure_ascii=False, allow_nan=False)
+                temporary = dict(saved, Conditions=[]) if standalone_condition_edit(command) else saved
+                json.dump(temporary, stream, ensure_ascii=False, allow_nan=False)
         except (OSError, ValueError):
             if created:
                 hold.unlink(missing_ok=True)
@@ -11378,6 +13419,11 @@ class ProfileWriter:
         saved = read_native_profile(str(job["base"]), job["base"].name) if original_active else None
         if command["action"] == "restore_profile_backup":
             observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
+        elif standalone_condition_edit(command):
+            observed = standalone_condition_state(saved)
+        elif trade_loop_edit(command):
+            loop = trade_loop_snapshot(saved, job["profile"], game_session_id(game_epoch))
+            observed = loop["revision"] if loop is not None else None
         elif command["action"] == "assign_training_script":
             observed = (lure_script_path(saved) if command["parameters"].get("scope") == "lure"
                         else editable_training_areas(saved))
@@ -11424,13 +13470,13 @@ def change_training_area(config, me, cmd):
             or set(parameters) != {"expected_profile", "expected_camp", "revision", "area"}):
         return False
     profile = get_profile()
-    snapshot = training_snapshot(profile, get_training_area())
     desired = parameters["area"]
-    if (snapshot is None or profile != parameters["expected_profile"]
-            or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]
-            or not valid_label(desired)):
+    if profile != parameters["expected_profile"] or not valid_label(desired):
         return False
-    saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+    saved = read_training_profile(me, profile)
+    snapshot = training_snapshot(profile, identify_training_area(get_training_area(), saved))
+    if snapshot is None or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]:
+        return False
     choices = training_choices(saved, snapshot)
     if (not choices or choices["training_area_revision"] != parameters["revision"]
             or desired not in choices["training_area_options"]):
@@ -11465,8 +13511,13 @@ def valid_quest_script_step(operation, args):
     return operation == "dismount" and not args
 
 
-def training_script_bytes(script, quest=False):
-    if (not isinstance(script, str) or (not quest and not script.isascii())
+def native_training_gate(value):
+    return valid_label(value, 120) and not any(ch in value for ch in "|\u2028\u2029\ufeff")
+
+
+def training_script_bytes(script, quest=False, *, native_gate_names=False):
+    use_names = quest or native_gate_names
+    if (not isinstance(script, str) or (not use_names and not script.isascii())
             or len(script) > 65536 or not script.endswith("\n")):
         return None
     lines = script[:-1].split("\n")
@@ -11478,7 +13529,7 @@ def training_script_bytes(script, quest=False):
         if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
             continue
         if operation == "teleport" and len(args) == 2 and all(
-                valid_label(gate, 120) if quest else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
+                native_training_gate(gate) if use_names else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
             continue
         if quest and valid_quest_script_step(operation, args):
             continue
@@ -11489,7 +13540,7 @@ def training_script_bytes(script, quest=False):
         if len(args) == 5 and not all(native_route_integer(value, 0, 255) for value in args[:2]):
             return None
         walked = True
-    return script.encode("utf-8" if quest else "ascii") if walked else None
+    return script.encode("utf-8" if use_names else "ascii") if walked else None
 
 
 def materialize_training_script(payload):
@@ -11517,39 +13568,54 @@ def materialize_training_script(payload):
     return path
 
 
-def configured_local_path(filename, suffix):
+def configured_pc_path(filename):
     if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
             or filename.startswith(("//", "\\\\"))):
         return None
     path = Path(filename)
-    if path.suffix.lower() != suffix or (path.drive and not path.is_absolute()):
+    if path.drive and not path.is_absolute():
         return None
-    path = CONFIG.parent / path
-    if not stat.S_ISREG(path.lstat().st_mode):
+    return CONFIG.parent / path
+
+
+def configured_local_path(filename, suffix):
+    path = configured_pc_path(filename)
+    if path is None or path.suffix.lower() != suffix or not stat.S_ISREG(path.lstat().st_mode):
         return None
     path = path.resolve(strict=True)
     return None if str(path).startswith(("//", "\\\\")) else path
 
 
-def read_local_training_script(filename, quest=False, lure=False):
+def is_reparse_point(info):
+    return getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT != 0
+
+
+def read_local_training_script(filename, quest=False, lure=False, *, directory=None):
     try:
         path = configured_local_path(filename, ".txt")
-        if path is None:
+        if path is None or (directory is not None and path.parent != directory):
             return None
         with path.open("rb") as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 65536:
                 return None
+            if directory is not None:
+                current = path.lstat()
+                if (not stat.S_ISREG(current.st_mode) or is_reparse_point(current)
+                        or not os.path.samestat(info, current) or directory.resolve(strict=True) != directory):
+                    return None
             raw = source.read(65537)
         if len(raw) > 65536:
             return None
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         text = raw.decode(encoding)
+        if (lure or directory is not None) and any(
+                (ord(ch) < 32 and ch not in "\t\r\n") or 127 <= ord(ch) <= 159 for ch in text):
+            return None
         if lure:
             # The operator approves these PC-local files. phBot interprets the original native commands.
             rows = text.splitlines()
-            if (len(rows) > 1024 or not any(row.strip() and not row.lstrip().startswith("#") for row in rows)
-                    or any((ord(ch) < 32 and ch not in "\t\r\n") or 127 <= ord(ch) <= 159 for ch in text)):
+            if len(rows) > 1024 or not any(row.strip() and not row.lstrip().startswith("#") for row in rows):
                 return None
             return path, hashlib.sha256(raw).hexdigest()
         lines = []
@@ -11557,8 +13623,8 @@ def read_local_training_script(filename, quest=False, lure=False):
             line = line.strip()
             if line and not line.startswith("#"):
                 operation, *args = (part.strip() for part in line.split(","))
-                lines.append(",".join([operation if quest else operation.lower(), *args]))
-        if training_script_bytes("\n".join(lines) + "\n", quest) is None:
+                lines.append(",".join([operation if quest or directory is not None else operation.lower(), *args]))
+        if training_script_bytes("\n".join(lines) + "\n", quest, native_gate_names=True) is None:
             return None
         return path, hashlib.sha256(raw).hexdigest()
     except (OSError, RuntimeError, ValueError):
@@ -11581,20 +13647,91 @@ def configured_local_choices(config, me, setting, files_key):
     return sorted(choices.items(), key=lambda item: item[0].casefold())
 
 
-def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False):
-    for label, filename in configured_local_choices(config, me, setting, files_key):
-        selected = read_local_training_script(filename, quest, lure)
-        if selected is not None:
-            path, digest = selected
-            if quest and len(str(path)) > 1024 or lure and not valid_label(str(path), 1024):
-                continue
-            purpose = "local-quest-script:" if quest else "local-" + setting.replace("_", "-") + ":"
-            token = mastery_revision(session, purpose + profile, [label, str(path), digest])
-            yield token, label, path
+SCRIPT_DIRECTORY_LIMIT = 8
+SCRIPT_DIRECTORY_ENTRIES = 256
+DISCOVERED_SCRIPT_CANDIDATES = 128
+
+
+def script_directory_members(path):
+    try:
+        root = configured_pc_path(path)
+        if root is None:
+            return ()
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
+            return ()
+        root = root.resolve(strict=True)
+        if str(root).startswith(("//", "\\\\")):
+            return ()
+        with os.scandir(root) as entries:
+            members = list(islice(entries, SCRIPT_DIRECTORY_ENTRIES + 1))
+        if len(members) > SCRIPT_DIRECTORY_ENTRIES:
+            return ()
+        return sorted(
+            (root / entry.name for entry in members if not entry.name.startswith(".")
+             and entry.name.lower().endswith(".txt") and entry.is_file(follow_symlinks=False)),
+            key=lambda file: (file.name.casefold(), file.name),
+        )
+    except (OSError, RuntimeError, ValueError):
+        return ()
+
+
+def discovered_script_files(config, me, setting, directories_key):
+    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT]
+    for label, directory in directories:
+        for file in script_directory_members(directory):
+            choice = f"{label} / {file.stem}"
+            if valid_label(choice) and choice.strip() == choice:
+                yield choice, str(file), file.parent
+
+
+def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False, *, directories_key=None):
+    configured = ((label, filename, None) for label, filename in configured_local_choices(config, me, setting, files_key))
+    discovered = islice(discovered_script_files(config, me, setting, directories_key),
+                         DISCOVERED_SCRIPT_CANDIDATES) if directories_key else ()
+    chosen_paths = set()
+    chosen_labels = set()
+    count = 0
+    purpose = "local-quest-script:" if quest else "local-" + setting.replace("_", "-") + ":"
+    for label, filename, directory in chain(configured, discovered):
+        selected = read_local_training_script(filename, quest, lure, directory=directory)
+        if selected is None:
+            continue
+        path, digest = selected
+        if (quest and len(str(path)) > 1024) or (lure and not valid_label(str(path), 1024)):
+            continue
+        key = label.casefold()
+        if directory is not None and (path in chosen_paths or key in chosen_labels):
+            continue
+        chosen_paths.add(path)
+        chosen_labels.add(key)
+        token = mastery_revision(session, purpose + profile, [label, str(path), digest])
+        yield token, label, path
+        count += 1
+        if count == 64:
+            return
 
 
 def local_training_scripts(config, me, session, profile):
-    return local_script_choices(config, me, session, profile, "training_script", "training_script_files")
+    return local_script_choices(config, me, session, profile, "training_script", "training_script_files",
+                                directories_key="training_script_directories")
+
+
+def local_condition_scripts(config, me, session, profile):
+    seen = set()
+    for token, label, path in local_script_choices(config, me, session, profile, "standalone_conditions",
+                                                  "condition_script_files", directories_key="condition_script_directories"):
+        if path not in seen and valid_label(str(path), 1024):
+            seen.add(path)
+            yield token, label, path
+
+
+def local_condition_functions(config, me, session, profile):
+    seen = set()
+    for label, name in configured_local_choices(config, me, "standalone_conditions", "condition_python_functions"):
+        if isinstance(name, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,119}", name) and name not in seen:
+            seen.add(name)
+            yield mastery_revision(session, "condition-python:" + profile, [label, name]), label, name
 
 
 def native_training_script_choices(definitions, session, profile):
@@ -11614,7 +13751,7 @@ def native_training_script_choices(definitions, session, profile):
         else:
             if not lines or any("\r" in line or "\n" in line for line in lines):
                 continue
-            payload = training_script_bytes("\n".join(lines) + "\n")
+            payload = training_script_bytes("\n".join(lines) + "\n", native_gate_names=True)
             if payload is None:
                 continue
             path = ""
@@ -11623,8 +13760,26 @@ def native_training_script_choices(definitions, session, profile):
         yield token, name, path, lines
 
 
+def project_saved_area_scripts(saved, configured, *, include_assignments):
+    approved = {}
+    if include_assignments:
+        for token, _, path in configured:
+            approved.setdefault(path, token)
+    choices = []
+    for token, name, path, _ in saved:
+        choice = {"id": token, "label": name}
+        if include_assignments:
+            if not path:
+                choice["assignment"] = {"kind": "inline"}
+            elif (local := approved.get(Path(path))) is not None:
+                choice["assignment"] = {"kind": "local", "id": local}
+        choices.append(choice)
+    return choices
+
+
 def local_quest_scripts(config, me, session, profile):
-    return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True)
+    return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True,
+                                directories_key="quest_script_directories")
 
 
 def local_lure_scripts(config, me, session, profile):
@@ -11737,10 +13892,11 @@ def prepare_saved_training_script(config, me, command, saved, session):
     else:
         if type(script_id) is not int or script_id <= 0:
             return None
-        payload = training_script_bytes(command.get("script"))
-        if payload is None:
+        script = command.get("script")
+        payload = training_script_bytes(script, native_gate_names=True)
+        if payload is None or len(payload) > 65536:
             return None
-        lines = payload.decode("ascii").splitlines()
+        lines = script[:-1].split("\n")
 
     updated = deepcopy(saved)
     area = updated["Loop"]["Script"][camp]
@@ -11766,11 +13922,10 @@ def assign_training_script(config, me, cmd):
     profile = get_profile()
     if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or parameters["profile"] != profile:
         return False
-    target = training_script_target(profile, get_training_area())
+    saved = read_training_profile(me, profile)
+    target = training_script_target(profile, identify_training_area(get_training_area(), saved))
     if target is None or target[0]["camp"] != parameters["camp"]:
         return False
-    filename = profile_filename(me, profile)
-    saved = read_native_profile(optional_read("get_config_path"), filename)
     revision = training_script_revision(game_session_id(game_epoch), saved, target)
     if revision is None or revision != parameters["expected_revision"]:
         return False
@@ -11778,16 +13933,18 @@ def assign_training_script(config, me, cmd):
     path = materialize_training_script(payload) if payload is not None else None
     if path is None or time.time() >= cmd["expires"] or not same_game_session(config, me, cmd):
         return False
-    if get_profile() != profile or training_script_target(profile, get_training_area()) != target:
+    if get_profile() != profile:
         return False
-    saved = read_native_profile(optional_read("get_config_path"), filename)
-    if training_script_revision(game_session_id(game_epoch), saved, target) != revision:
+    saved = read_training_profile(me, profile)
+    if (training_script_target(profile, identify_training_area(get_training_area(), saved)) != target
+            or training_script_revision(game_session_id(game_epoch), saved, target) != revision):
         return False
     if same_training_script(target[1], path):
         return True
     changed = phBot.set_training_script(str(path))
     next_report = 0
-    after = training_script_target(get_profile(), get_training_area())
+    active_profile, active_area = current_training_area(me)
+    after = training_script_target(active_profile, active_area)
     return changed is True and after is not None and after[0] == target[0] and same_training_script(after[1], path)
 
 
@@ -11799,11 +13956,12 @@ def change_radius(config, me, parameters):
     expected, radius = parameters["expected"], parameters["radius"]
     if type(radius) not in (int, float) or not math.isfinite(radius) or not 0 < radius <= 3.402824e38:
         return False
-    area = get_training_area() or {}
+    profile, area = current_training_area(me)
+    area = area or {}
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
         return False
-    current = {"profile": get_profile(), "camp": area.get("name") or None, "camp_region": region % 65536,
+    current = {"profile": profile, "camp": area.get("name") or None, "camp_region": region % 65536,
                "camp_x": area.get("x"), "camp_y": area.get("y"), "radius": area.get("radius")}
     if expected != current:
         return False
@@ -11811,7 +13969,7 @@ def change_radius(config, me, parameters):
 
 
 def handle_command():
-    global disconnect_request, next_report
+    global command_worker, disconnect_request, next_report
     try:
         config, target, cmd = pending.get_nowait()
     except queue.Empty:
@@ -11827,10 +13985,17 @@ def handle_command():
         actions = {"start_bot": start_bot, "stop_bot": stop_bot}
         name = cmd.get("action")
         action = actions.get(name)
+        dispatch_until = cmd.get("_dispatch_until")
         if (not game_loading and cfg == config and same_character and selected(cfg, me)
                 and type(cmd.get("expires")) is int and time.time() < cmd["expires"]
+                and (dispatch_until is None or time.monotonic() < dispatch_until)
+                and same_game_session(cfg, me, cmd)
                 and (pick_rule_access(cfg, me) == "edit" if name == "edit_pick_rules"
                      else command_enabled(cfg, me))):
+            if cmd.get("authorize_dispatch") is True and dispatch_until is None:
+                command_worker = threading.Thread(target=authorize_command, args=(config, target, cmd), daemon=True)
+                command_worker.start()
+                return
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
@@ -11887,30 +14052,29 @@ def handle_command():
                 if action:
                     success = bool(action())
                 elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
-                    scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
-                    if active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch):
-                        if name == "sort_inventory":
-                            # phBot acknowledges the request before its sorting worker finishes.
-                            success = phBot.sort_inventory() is True
-                        elif name == "return_to_town":
-                            success = phBot.use_return_scroll() is True
-                        elif name == "disconnect" and disconnect_request is None:
-                            # The native call returns None. Only the scoped disconnect callback confirms it.
-                            disconnect_request = (cfg, target, command_id, cmd["expires"], scope, game_epoch)
-                            try:
-                                phBot.disconnect()
-                            except Exception:
-                                if disconnect_request is None:
-                                    return  # A synchronous callback already acknowledged the command.
-                                disconnect_request = None
-                                raise
+                    if name == "sort_inventory":
+                        # phBot acknowledges the request before its sorting worker finishes.
+                        success = phBot.sort_inventory() is True
+                    elif name == "return_to_town":
+                        success = use_town_return(cfg, me, cmd)
+                        if success is None:
                             return
+                    elif name == "disconnect" and disconnect_request is None:
+                        # The native call returns None. Only the scoped disconnect callback confirms it.
+                        scope, epoch = cmd["_local_session"]
+                        disconnect_request = (cfg, target, command_id, cmd["expires"], scope, epoch)
+                        try:
+                            phBot.disconnect()
+                        except Exception:
+                            if disconnect_request is None:
+                                return  # A synchronous callback already acknowledged the command.
+                            disconnect_request = None
+                            raise
+                        return
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
-                             "reverse_return", "start_trade", "stop_trade", "donate_guild_gp", "invite_guild_member",
-                             "walk_to", "use_teleport", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -11919,16 +14083,19 @@ def handle_command():
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
     if publisher_socket.accepted and not publisher_socket.reported:
-        log("Sroster: live publisher WebSocket confirmed.")
+        log("Sroster: " + publisher_text("socket_confirmed", PUBLISHER_LOCALE))
         publisher_socket.reported = True
     global active_game_frame, lost_game_scope, disconnect_request
     global next_route_poll, route_worker
+    # Native disconnects can arrive while the full report and live upload workers are still busy.
+    live_game_events.tick_disconnects(active_config, time.monotonic())
     if network_panel is not None:
         network_panel.update()
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     check_native_transitions()
     check_reverse_arrival()
+    check_town_arrival()
     guild_invite.tick()
     frame = active_game_frame
     native_assets.tick(frame, game_epoch)
@@ -11950,7 +14117,7 @@ def event_loop():
     if now >= next_report and not (worker and worker.is_alive()):
         next_report = now + DEFAULT_REPORT_INTERVAL_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
-            log("Sroster: report unavailable (" + outcome + ")")
+            log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
         try:
             active_config = read_config()
@@ -11961,10 +14128,10 @@ def event_loop():
                     containers = {}
                     nearby = {}
                     social = {}
-                    native_area = get_training_area()
+                    training_area = current_training_area(me)
                     roll_state = character_inventory.roll_state
                     pets = optional_read("get_pets")
-                    payload = collect(me, containers, nearby, native_area=native_area, social=social,
+                    payload = collect(me, containers, nearby, training_area=training_area, social=social,
                                       native_pets=pets, publisher_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
@@ -11980,6 +14147,8 @@ def event_loop():
                     payload["walk_controls"] = action_enabled(active_config, me, "walk_to")
                     payload["teleport_controls"] = action_enabled(active_config, me, "use_teleport")
                     if action_enabled(active_config, me, "start_trace"):
+                        if reports_character(active_config, me, "live_measurement_characters"):
+                            payload["trace_targets_live"] = True
                         choices, source = trace_targets(active_config, me)
                         if choices is not None:
                             payload.update(trace_targets=choices, trace_targets_source=source)
@@ -11988,6 +14157,7 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    pet_deaths.observe(active_game_frame, pets, locale, now)
                     if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)
                     else:
@@ -12017,15 +14187,24 @@ def event_loop():
                     else:
                         native_vip.reset()
                     payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
-                    consignment_stock = consignment.snapshot()
-                    if consignment_stock is not None:
-                        payload["consignment"] = consignment_stock
+                    if payload["consignment_observation"]:
+                        revision, consignment_stock, details = consignment.report(read_item_catalog(active_config, me["server"]))
+                        if consignment_stock is not None and consignment_stock["observed_at"] > payload["at"]:
+                            revision, consignment_stock = 0, None
+                        payload["consignment_revision"] = revision
+                        if consignment_stock is not None:
+                            payload["consignment"] = consignment_stock
+                            if details:
+                                payload["consignment_details"] = details
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
-                    stock, stall_details = stall_sales.stock_report(active_config, me["server"])
-                    if stock is not None:
-                        payload["stall_stock"] = stock
-                        if stall_details:
-                            payload["stall_item_details"] = stall_details
+                    payload["stall_stock_observation"] = stall_sales.stock_enabled
+                    if stall_sales.stock_enabled:
+                        revision, stock_frame = stall_sales.publisher_frame(active_config, me["server"])
+                        payload["stall_stock_revision"] = revision
+                        if stock_frame["stock"] is not None:
+                            payload["stall_stock"] = stock_frame["stock"]
+                            if "details" in stock_frame:
+                                payload["stall_item_details"] = stock_frame["details"]
                     if payload["stall_sale_observation"]:
                         sales = sample_stall_sales(session[0], payload)
                         if sales:
@@ -12036,6 +14215,9 @@ def event_loop():
                     payload.update(remote_alchemy.report(active_config, me, session))
                     transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)
+                    if (locale == VSRO and enabled_job_suit_actions(active_config, me)
+                            and reports_character(active_config, me, "live_measurement_characters")):
+                        payload["job_suit_live"] = True
                     donation = guild_donation.observation(active_config, me, session)
                     if donation is not None:
                         payload["guild_donation"] = donation
@@ -12058,7 +14240,7 @@ def event_loop():
                     training = None
                     script_target = None
                     if isinstance(payload.get("profile"), str):
-                        profile = payload["profile"]
+                        profile, native_area = training_area
                         profiles = available_profiles(active_config, me, profile)
                         if profiles:
                             payload["available_profiles"] = profiles
@@ -12077,7 +14259,8 @@ def event_loop():
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
                                               kwargs={"script_target": script_target,
                                                       "pick_rules_locale": native_pick_locale(me),
-                                                      "asset_discovery": asset_discovery},
+                                                      "asset_discovery": asset_discovery,
+                                                      "flower_choices": training_flower_choices() if protection is not None else None},
                                               daemon=True)
                     worker.start()
                 else:
@@ -12087,11 +14270,6 @@ def event_loop():
                     premium.reset()
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
-                    with event_lock:
-                        pending_disconnect = any(anchor is not None for _, _, anchor in event_buffer)
-                    if pending_disconnect:
-                        worker = threading.Thread(target=publish_events, args=(active_config,), daemon=True)
-                        worker.start()
             else:
                 gold_log.source = None
                 stall_sales.reset()
@@ -12117,10 +14295,13 @@ def event_loop():
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
+    consignment_publisher.tick(active_config, now)
+    stall_stock_publisher.tick(active_config, now)
     native_console.tick(active_config, now)
+    live_game_events.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
-                      and not (command_worker and command_worker.is_alive()))
+                      and not (command_worker and command_worker.is_alive()) and pending.empty())
     check_routes = (any_reporters_allowed(active_config, "route_characters")
                     and now >= next_route_poll and now - last_route_attempt >= 5
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())
@@ -12147,7 +14328,69 @@ def event_loop():
         outcome = type(exc).__name__
 
 
-def parse_network_choices(raw):
+PUBLISHER_LANGUAGES = ("en", "tr", "de", "es", "pt-BR")
+PUBLISHER_COPY = {
+    "source": ("Send from", "Gönderim kaynağı", "Senden über", "Enviar desde", "Enviar por"),
+    "refresh": ("Refresh networks", "Ağları yenile", "Netzwerke aktualisieren", "Actualizar redes", "Atualizar redes"),
+    "save": ("Save network", "Ağı kaydet", "Netzwerk speichern", "Guardar red", "Salvar rede"),
+    "automatic": ("Automatic", "Otomatik", "Automatisch", "Automática", "Automática"),
+    "interface": ("Interface {id}", "Ağ arabirimi {id}", "Schnittstelle {id}", "Interfaz {id}", "Interface {id}"),
+    "adapter": ("Adapter {id} · {address}", "Bağdaştırıcı {id} · {address}", "Adapter {id} · {address}",
+                "Adaptador {id} · {address}", "Adaptador {id} · {address}"),
+    "saved": ("Saved: {network}", "Kayıtlı: {network}", "Gespeichert: {network}",
+              "Red guardada: {network}", "Rede salva: {network}"),
+    "preference_unreadable": (
+        "Saved network preference is unreadable. Choose a network and save it.",
+        "Kayıtlı ağ ayarı okunamadı. Bir ağ seçip kaydet.",
+        "Die gespeicherte Netzwerkeinstellung ist nicht lesbar. Wähle und speichere ein Netzwerk.",
+        "No se puede leer la red guardada. Elige una red y guárdala.",
+        "Não foi possível ler a rede salva. Escolha uma rede e salve.",
+    ),
+    "checking": ("Checking available networks…", "Kullanılabilir ağlar denetleniyor…",
+                 "Verfügbare Netzwerke werden geprüft…", "Comprobando redes disponibles…", "Verificando redes disponíveis…"),
+    "save_failed": ("Could not save the network preference. Try again.", "Ağ ayarı kaydedilemedi. Yeniden dene.",
+                    "Die Netzwerkeinstellung konnte nicht gespeichert werden. Versuche es erneut.",
+                    "No se pudo guardar la red. Inténtalo de nuevo.", "Não foi possível salvar a rede. Tente novamente."),
+    "list_unavailable": ("Network list unavailable.", "Ağ listesi kullanılamıyor.", "Netzwerkliste nicht verfügbar.",
+                         "Lista de redes no disponible.", "Lista de redes indisponível."),
+    "paused": ("Sending paused. Refresh networks or choose Automatic.",
+               "Gönderim duraklatıldı. Ağları yenile veya Otomatik seç.",
+               "Übertragung pausiert. Aktualisiere die Netzwerke oder wähle Automatisch.",
+               "Envío en pausa. Actualiza las redes o elige Automática.",
+               "Envio pausado. Atualize as redes ou escolha Automática."),
+    "sent": ("Last report sent.", "Son rapor gönderildi.", "Letzter Bericht gesendet.",
+             "Último informe enviado.", "Último relatório enviado."),
+    "report_unavailable": ("Last report unavailable.", "Son rapor kullanılamıyor.", "Letzter Bericht nicht verfügbar.",
+                           "Último informe no disponible.", "Último relatório indisponível."),
+    "waiting": ("Waiting for a report.", "Rapor bekleniyor.", "Warte auf einen Bericht.",
+                "Esperando un informe.", "Aguardando um relatório."),
+    "socket_confirmed": ("Live publisher WebSocket confirmed.", "Canlı eklentinin WebSocket bağlantısı doğrulandı.",
+                         "WebSocket-Verbindung des Plugins bestätigt.", "WebSocket del complemento en directo confirmado.",
+                         "WebSocket do plugin ao vivo confirmado."),
+    "report_diagnostic": ("Report unavailable ({code})", "Rapor kullanılamıyor ({code})",
+                          "Bericht nicht verfügbar ({code})", "Informe no disponible ({code})",
+                          "Relatório indisponível ({code})"),
+}
+
+
+def read_publisher_locale():
+    try:
+        value = (read_config() or {}).get("interface_language")
+    except (OSError, ValueError):
+        return "en"
+    if isinstance(value, str):
+        requested = value.strip().replace("_", "-").casefold()
+        for code in PUBLISHER_LANGUAGES:
+            if code.casefold() == requested:
+                return code
+    return "en"
+
+
+def publisher_text(key, locale, **values):
+    return PUBLISHER_COPY[key][PUBLISHER_LANGUAGES.index(locale)].format(**values)
+
+
+def parse_network_choices(raw, locale="en"):
     rows = json.loads(raw)
     if not isinstance(rows, list):
         raise ValueError("Invalid adapter listing")
@@ -12159,12 +14402,12 @@ def parse_network_choices(raw):
             source = network_source(row.get("InterfaceIndex"), row["IPAddress"].split("%", 1)[0])
         except ValueError:
             continue
-        name = social_label(row.get("InterfaceAlias"), 80) or f"Interface {source.interface}"
+        name = social_label(row.get("InterfaceAlias"), 80) or publisher_text("interface", locale, id=source.interface)
         choices[source] = f"{name} · {source.address}"
     return dict(sorted(choices.items(), key=lambda item: (item[1].casefold(), item[0])))
 
 
-def windows_network_choices():
+def windows_network_choices(locale="en"):
     if sys.platform != "win32":
         return {}
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -12178,42 +14421,46 @@ def windows_network_choices():
     result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=6,
                             creationflags=subprocess.CREATE_NO_WINDOW)
-    return parse_network_choices(result.stdout.decode("utf-8-sig"))
+    return parse_network_choices(result.stdout.decode("utf-8-sig"), locale)
 
 
 class NetworkPanel:
-    def __init__(self, gui):
+    def __init__(self, gui, locale="en"):
         self.gui = gui
+        self.locale = locale
         self.discovered = {}
         self.choices = []
         self.result = queue.SimpleQueue()
         self.scanning = False
         self.last_outcome = None
-        QtBind.createLabel(gui, "Send from", 12, 16)
-        self.selector = QtBind.createCombobox(gui, 95, 12, 340, 25)
-        QtBind.createButton(gui, "sroster_refresh_networks", "Refresh networks", 12, 48)
-        QtBind.createButton(gui, "sroster_save_network", "Save network", 145, 48)
+        QtBind.createLabel(gui, self.text("source"), 12, 16)
+        self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
+        QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
+        QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
         self.saved = QtBind.createLabel(gui, "", 12, 83)
-        self.report = QtBind.createLabel(gui, "Waiting for a report.", 12, 110)
+        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110)
         self.render()
 
-    def render(self, discovery_message=""):
-        options = {None: "Automatic", **self.discovered}
+    def text(self, key, **values):
+        return publisher_text(key, self.locale, **values)
+
+    def render(self, discovery_unavailable=False):
+        options = {None: self.text("automatic"), **self.discovered}
         try:
             source = read_network_source()
         except (OSError, ValueError):
             self.choices = list(options)
-            message = "Saved network preference is unreadable. Choose a network and save it."
+            message = self.text("preference_unreadable")
         else:
             if source not in options:
-                options[source] = f"Adapter {source.interface} · {source.address}"
+                options[source] = self.text("adapter", id=source.interface, address=source.address)
             # The first combo entry is selected by Qt when the list is rebuilt.
             self.choices = [source, *(key for key in options if key != source)]
-            message = f"Saved: {options[source]}"
+            message = self.text("saved", network=options[source])
         QtBind.clear(self.gui, self.selector)
         for option in self.choices:
             QtBind.append(self.gui, self.selector, options[option])
-        self.show_saved(message + discovery_message)
+        self.show_saved(message + (" · " + self.text("list_unavailable") if discovery_unavailable else ""))
 
     def show_saved(self, message):
         QtBind.setText(self.gui, self.saved, message)
@@ -12222,12 +14469,12 @@ class NetworkPanel:
         if self.scanning:
             return
         self.scanning = True
-        self.show_saved("Checking available networks…")
+        self.show_saved(self.text("checking"))
         threading.Thread(target=self.scan, daemon=True).start()
 
     def scan(self):
         try:
-            self.result.put(windows_network_choices())
+            self.result.put(windows_network_choices(self.locale))
         except (OSError, ValueError, subprocess.SubprocessError):
             self.result.put(None)
 
@@ -12239,7 +14486,7 @@ class NetworkPanel:
         try:
             replace_json(network_preferences_path(), source._asdict() if source else None)
         except OSError:
-            self.show_saved("Could not save the network preference. Try again.")
+            self.show_saved(self.text("save_failed"))
             return
         self.render()
 
@@ -12251,16 +14498,16 @@ class NetworkPanel:
         else:
             self.scanning = False
             self.discovered = discovered or {}
-            self.render(" · Network list unavailable." if discovered is None else "")
+            self.render(discovered is None)
         if outcome == self.last_outcome:
             return
         self.last_outcome = outcome
         if outcome == NETWORK_PAUSED:
-            message = "Sending paused. Refresh networks or choose Automatic."
+            message = self.text("paused")
         elif outcome == "sent":
-            message = "Last report sent."
+            message = self.text("sent")
         else:
-            message = "Last report unavailable." if outcome else "Waiting for a report."
+            message = self.text("report_unavailable" if outcome else "waiting")
         QtBind.setText(self.gui, self.report, message)
 
 
@@ -12274,7 +14521,8 @@ def sroster_save_network():
         network_panel.save()
 
 
+PUBLISHER_LOCALE = read_publisher_locale()
 network_panel = None
 if QtBind is not None:
-    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"))
+    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE)
     network_panel.refresh()

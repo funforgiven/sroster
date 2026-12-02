@@ -9,6 +9,7 @@ import {
   type InventoryRuleChanges, type InventoryRuleFrame,
 } from "./lib/inventory-pick-rules";
 import { useCopy } from "./lib/locale";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -40,22 +41,25 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
   const save = useProfileSave<SaveRequest>(id, csrf, canWrite);
   const [draft, setDraft] = useState<{ revision: string; changes: InventoryRuleChanges; review: boolean }>();
   const [submittedRevision, setSubmittedRevision] = useState<string>();
+  const observing = item !== null && itemPresent;
+  const updates = useSavedItemRules("pick_rules", id, observing);
   const request = useQuery({
     queryKey: ["pick-rules", id, "inventory", item?.model, character.pick_rules_revision,
       character.pick_rules_source, character.pick_rules_edit, character.profile, canWrite],
-    enabled: item !== null && itemPresent,
+    enabled: observing,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<InventoryRuleFrame>(
       `/api/characters/${encodeURIComponent(id)}/pick-rules?q=${item?.model}&limit=1`, { signal },
     ),
-    refetchInterval: ({ state }) => state.data?.status === "waiting" ? 3000 : false,
+    refetchInterval: ({ state }) => !updates.live && state.data?.status === "waiting" ? 3000 : false,
+    refetchOnWindowFocus: !updates.live,
   });
-  const frame = request.isError ? undefined : request.data;
+  const frame = !request.isError && request.data && updates.matches(request.data) ? request.data : undefined;
   const row = item && exactInventoryRule(item, frame);
   const profile = frame?.edit_profile;
   const revision = frame?.revision;
   const editable = !!row && !!revision && !!csrf && itemPresent && canWrite && character.online
-    && character.pick_rules_edit === true
+    && character.pick_rules_edit === true && updates.editable
     && !!frame?.fresh && profile != null && profile === character.profile
     && revision === character.pick_rules_revision && frame.source === (character.pick_rules_source ?? null)
     && !(save.status === "done" && revision === submittedRevision);
@@ -96,7 +100,7 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
           {item && <Dialog.Description>{item.name} · {item.model}</Dialog.Description>}
           {!itemPresent ? <p role="status">{t("moved")}</p>
             : request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
-            : request.isPending || frame?.status === "waiting" ? <p role="status">{t("waiting")}</p>
+            : !frame || frame.status === "waiting" ? <p role="status">{t("waiting")}</p>
             : !row ? <p>{t("missing")}</p>
             : reviewing ? <>
               <p>{shared ? t("shared", { profile: profileLabel(profile ?? "") }) : t("personal", {

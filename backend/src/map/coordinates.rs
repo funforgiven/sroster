@@ -25,6 +25,7 @@ pub(crate) fn outdoor_region(x: f64, y: f64) -> Option<u16> {
     (region != 0).then_some(region)
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct MapArea {
     pub region: u16,
     outdoor: bool,

@@ -100,7 +100,7 @@ pub(super) fn claim(db: &mut Connection, now: i64, public: &str) -> Result<Optio
         } else if let Some(subscription) = job.subscription
             && let Some(content) = delivery::content(&tx,&job.source)?
         {
-            if !delivery::audible(&tx,&job.source,now)? {
+            if !delivery::audible(&tx, &job.source, job.created, now)? {
                 "muted"
             } else {
                 let locale = Locale::for_player(&tx, job.source.player)?;

@@ -6,13 +6,15 @@ import { buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
 import type { Character, CharacterDetails } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
-import { LiveMeasurementsContext } from "./lib/live-measurements";
+import { LiveMeasurementsContext, matchingLiveFrame } from "./lib/live-measurements";
 import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 import { PremiumTimer, VipTimer } from "./premium-timer";
 import { RequestErrorText } from "./request-error-text";
@@ -40,15 +42,16 @@ function activity(character: Character) {
 
 function Live({ character }: { character: Character }) {
   const locale = useLocale();
-  const frame = useContext(LiveMeasurementsContext).get(character.id);
-  const position = (character.online && frame?.position) || character;
+  const frames = useContext(LiveMeasurementsContext);
+  const position = matchingLiveFrame(character, frames.get(character.id))?.position ?? character;
   const t = copyFor(statisticsCopy, locale);
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";
   const currentActivity = activity(character);
-  const status = !character.online ? t("stale") : currentActivity
+  const presence = characterPresence(character);
+  const status = presence !== "online" ? t(presence) : currentActivity
     ? `${t("connected")} · ${t(currentActivity)}` : t("connected");
-  const { session_events: counts, received_at: received } = character;
+  const { session_events: counts, received_at: received, ping_average: pingAverage } = character;
   const stats = [
     ["level", number(character.level), undefined],
     ["jobLevel", number(character.job_level), undefined],
@@ -94,7 +97,9 @@ function Live({ character }: { character: Character }) {
     ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
   ] as const;
   const rightDetails = [
-    ["ping", character.ping ? <span title={t("gameHostRoundTrip")}>{formatPing(character.ping.ms, locale)}</span> : "—"],
+    ["pingAverage", pingAverage ? <span title={t("pingAverageWindow", { count: number(pingAverage.samples) })}>
+      {formatPing(pingAverage.ms, locale)}
+    </span> : "—"],
     ["status", status],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
     ["spMinute", skillPointReading(nativeSp?.per_minute, typeof spRate === "number" ? spRate / 60 : undefined)],
@@ -111,7 +116,7 @@ function Live({ character }: { character: Character }) {
     <div className="row">
       <div className="actions">
         <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
-          {t(character.online ? "online" : "stale")}
+          {t(presence)}
         </span>
         <small className="muted">
           {t("lastReport")} <time dateTime={seen.toISOString()}>{seen.toLocaleString(locale)}</time>
@@ -160,7 +165,7 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
 }) {
   const locale = useLocale();
   const t = copyFor(statisticsCopy, locale);
-  const [view, setView] = useState<View>("Live");
+  const [view, setView] = useCharacterTab(String(character.id), "statistics");
   const [mark, setMark] = useState<string>();
   const id = character.id;
   return <div className="stack">

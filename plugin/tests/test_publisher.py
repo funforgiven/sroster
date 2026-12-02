@@ -14,7 +14,7 @@ import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 class PublisherTests(unittest.TestCase):
@@ -36,7 +36,8 @@ class PublisherTests(unittest.TestCase):
             "get_active_skills": {4: {"name": "Shield"}},
             "get_mastery": {3: {"name": "Fire", "level": 51}},
             "get_monsters": {5: {"name": "Wolf", "x":10, "y":20, "region":-17, "hidden":"omit"}, 6: {"name": "Wolf"}},
-            "get_storage": {"size": 1, "items": [None], "gold": 1000}, "log": None, "start_bot": True, "stop_bot": True,
+            "get_storage": {"size": 1, "items": [{"name": "Stored potion", "quantity": 1}], "gold": 1000},
+            "log": None, "start_bot": True, "stop_bot": True,
         }
         for name, result in fixtures.items():
             setattr(phbot, name, MagicMock(return_value=result))
@@ -57,9 +58,28 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(report["game_account_id"], 17)
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value.status = 204
-        opener.open.return_value.__enter__.return_value.getheader.return_value = "1"
+        opener.open.return_value.__enter__.return_value.getheader.side_effect = {
+            "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
+            "X-Sroster-Console-Navigation": "1",
+            "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
+            "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
+            "X-Sroster-Quest-Objectives": "1",
+            "X-Sroster-Live-Town-Shops": "1",
+            "X-Sroster-Live-Storage": "1",
+            "X-Sroster-Live-Avatar": "1",
+            "X-Sroster-Condition-Functions": "1",
+            "X-Sroster-Condition-Job-Suit": "1",
+            "X-Sroster-Training-Script-Assignments": "1",
+            "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
+        }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
-            self.assertTrue(self.plugin.send(self.config, report))
+            result = self.plugin.send(self.config, report)
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
+                                                                    guild=True, academy=True, quests=True, players=True,
+                                                                    party_regions=True, level_ups=True, alchemy_attempts=True,
+                                                                    town_shops=True, console_navigation=True, storage=True, avatar=True,
+                                                                    condition_functions=True, condition_job_suit=True,
+                                                                    training_script_assignments=True, quest_objectives=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -78,6 +98,31 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["quantity"], 19)
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
+
+    def test_full_and_live_buff_reads_distinguish_empty_and_unavailable(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        bag = plugin.get_inventory()
+        publisher = plugin.LiveMeasurementPublisher()
+        samples = [
+            ({1: {"name": "Ward"}, 2: {"name": "Ward"},
+              3: {"servername": "SKILL_FIXTURE_ONLY"}, 4: {"name": "Bénédiction", "servername": "NATIVE_CODE"}},
+             ["Bénédiction", "SKILL_FIXTURE_ONLY", "Ward"]),
+            ({}, []),
+            (None, None),
+            ({1: {"name": "Known"}, 2: {"name": ""}}, None),
+        ]
+        for native, expected in samples:
+            with self.subTest(native=native), patch.object(plugin.phBot, "get_active_skills", return_value=native):
+                self.assertEqual(plugin.collect(me)["buffs"], expected)
+                self.assertEqual(publisher.read_details(me["name"], bag, None, plugin.VSRO)["buffs"], expected)
+        with patch.object(plugin.phBot, "get_active_skills", side_effect=RuntimeError), \
+                patch.object(plugin.phBot, "get_mastery", return_value=None):
+            report = plugin.collect(me)
+            self.assertIsNone(report["buffs"])
+            self.assertNotIn("masteries", report)
+        with patch.object(plugin.phBot, "get_mastery", return_value={4: {"name": "Untrained", "level": 0}}):
+            self.assertEqual(plugin.collect(me)["masteries"], {})
 
     def test_publisher_reuses_one_secure_socket_and_falls_back_after_a_lost_acknowledgement(self):
         plugin = self.plugin
@@ -159,18 +204,69 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
         self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 32769, 32769])
 
-    def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
+    def test_normal_report_interval_preserves_legacy_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
-        self.assertEqual(interval(None), 10)
-        self.assertEqual(interval(self.config), 10)
-        for configured in (5, 20, 60):
+        self.assertEqual(interval(None), 20)
+        self.assertEqual(interval(self.config), 20)
+        for configured in (5, 10, 20, 60):
             self.assertEqual(interval({**self.config, "report_interval_seconds": configured}), configured)
         for malformed in (True, "5", 4, 61):
-            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 10)
+            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 20)
+
+    def test_legion_supplies_share_native_carried_counts_and_keep_other_scrolls_separate(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        bag = plugin.get_inventory()
+        slots = bag["items"]
+        slots.extend([None] * 8)
+        bag["size"] = 23
+        slots[8] = {"servername": "ITEM_ETC_SCROLL_RETURN_01", "quantity": 99}
+        slots[14] = {"servername": "ITEM_ETC_ALL_POTION_05", "quantity": 8, "name": "Vigor (translated)"}
+        slots[15] = {"model": 61, "quantity": 3}
+        slots[16] = {"servername": "ITEM_ETC_SCROLL_RETURN_01", "quantity": 2}
+        slots[17] = {"servername": "ITEM_MALL_REVERSE_RETURN_SCROLL", "quantity": 7}
+        slots[18] = {"servername": "ITEM_ETC_SCROLL_RETURN_02", "quantity": 3, "name": "Return Scroll"}
+        slots[19] = {"servername": "ITEM_ETC_ALL_SPOTION_01", "quantity": 4, "name": "Vigor Recovery Potion"}
+        slots[20] = {"servername": "ITEM_ETC_E050314_MINT", "quantity": 11}
+        slots[23] = {"servername": "ITEM_ETC_ALL_POTION_05", "quantity": 65}
+        expected_potions = {"hp": 19, "mp": 0, "vigor": 8}
+        publisher = plugin.LiveMeasurementPublisher()
+        with patch.object(plugin.phBot, "get_item", create=True, return_value={
+                "servername": "ITEM_ETC_SCROLL_RETURN_01", "tid1": 3, "tid2": 3, "tid3": 1}):
+            full = plugin.collect(me)
+            live = publisher.read_details(me["name"], bag, None, plugin.VSRO)
+            for reading in (full, live):
+                self.assertEqual(reading["potions"], expected_potions)
+                self.assertEqual(reading["scrolls"], 5)
+                self.assertEqual(reading["free_slots"], 2)
+                self.assertEqual(reading["durability"], 98)
+            empty = plugin.carried_supplies([None] * 22 + [{}], 23, plugin.VSRO)
+            self.assertEqual(empty, {"free_slots": 10, "durability": None,
+                                     "potions": {"hp": 0, "mp": 0, "vigor": 0}, "scrolls": 0})
+            self.assertNotIn("scrolls", plugin.carried_supplies(slots, 23, 56))
+            self.assertNotIn("vigor", plugin.carried_supplies(slots, 23, 56)["potions"])
+            missing = publisher.read_details(me["name"], None, None, plugin.VSRO)
+            for field in ("free_slots", "durability", "potions", "scrolls"):
+                self.assertIsNone(missing[field])
+            short_bag = {"items": slots[:15], "size": 23}
+            truncated = publisher.read_details(me["name"], short_bag, None, plugin.VSRO)
+            self.assertIsNone(truncated["free_slots"])
+            self.assertIsNone(truncated["potions"])
+            self.assertIsNone(truncated["scrolls"])
+            self.assertEqual(truncated["durability"], 98)
+            slots[6]["durability"] = 0
+            slots[13]["quantity"] = "invalid"
+            slots[14]["quantity"] = "invalid"
+            partial = plugin.carried_supplies(slots, 23, plugin.VSRO)
+            self.assertEqual(partial, {"free_slots": 2, "durability": 0, "potions": {"mp": 0}, "scrolls": 5})
+            slots[21] = {"name": "Unidentified occupied slot"}
+            unknown_item = plugin.carried_supplies(slots, 23, plugin.VSRO)
+            self.assertEqual(unknown_item, {"free_slots": 1, "durability": 0, "potions": None, "scrolls": None})
 
     def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
         plugin = self.plugin
         me = plugin.get_character_data()
+        bag = plugin.get_inventory()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
         publisher = plugin.LiveMeasurementPublisher()
@@ -186,27 +282,41 @@ class PublisherTests(unittest.TestCase):
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
                 "sequence": 1, "teleport": 0, "position": native, "party": [],
+                "pets": {"rows": None}, "taxi": {"rows": None},
             })
             self.assertEqual(upload["values"]["hp"], 100)
             self.assertLess(abs(upload["observed_at"] - time.time()), 2)
             self.assertEqual(upload["values"]["job_type"], "Hunter")
+            self.assertEqual(upload["values"]["job_name"], "Fixture")
             self.assertEqual(upload["values"]["xp"], 20)
+            self.assertEqual(upload["values"]["zone"], "Zone")
+            plugin.get_zone_name.assert_any_call(25000)
             self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
             self.assertEqual(upload["values"]["buffs"], ["Shield"])
+            self.assertEqual(upload["values"]["weapon"], "Dao +7")
+            self.assertIsNone(upload["values"]["shield"])
             self.assertNotIn("account", upload["values"])
             publisher.tick(self.config, 1.5)
             thread.assert_called_once()
             native["x"] += 2
+            bag["items"][6] = {}
+            bag["items"][7] = {"name": "Native arrows", "quantity": 88, "plus": 0}
             publisher.tick(self.config, 2)
             self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["x"], native["x"])
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 50)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["values"]["weapon"])
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["shield"], "Native arrows")
             thread.return_value.is_alive.return_value = True
             native["y"] += 2
             publisher.tick(self.config, 2.5)
             self.assertEqual(thread.call_count, 2)
             thread.return_value.is_alive.return_value = False
+            bag["size"] += 1
             publisher.tick(self.config, 3)
             self.assertEqual(thread.call_args.kwargs["args"][1]["position"]["y"], native["y"])
+            self.assertNotIn("weapon", thread.call_args.kwargs["args"][1]["values"])
+            self.assertNotIn("shield", thread.call_args.kwargs["args"][1]["values"])
+            bag["size"] -= 1
             publisher.tick({**self.config, "live_measurement_characters": []}, 7)
             self.assertEqual(thread.call_count, 3)
             publisher.tick(self.config, 7)
@@ -217,12 +327,35 @@ class PublisherTests(unittest.TestCase):
             me["hp"] = 0
             me["current_exp"] = 24
             me["botting"] = False
+            me["exp_ratio"] = 0
+            me["gold_per_loop"] = 0
             me["sp_hour"] = 50
+            me["job_level"] = 2
+            me["job_name"] = "Renamed fixture"
+            me["job_current_exp"] = 0
+            me["job_max_exp"] = 100
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["hp"], 0)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["xp"], 24)
             self.assertIs(thread.call_args.kwargs["args"][1]["values"]["botting"], False)
-            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["native_sp"], {"per_hour": 50})
+            latest = thread.call_args.kwargs["args"][1]["values"]
+            self.assertEqual(latest["native_sp"], {"per_hour": 50})
+            self.assertEqual(latest["exp_ratio"], 0)
+            self.assertEqual(latest["gold_per_loop"], 0)
+            self.assertEqual(latest["job_level"], 2)
+            self.assertEqual(latest["job_name"], "Renamed fixture")
+            self.assertEqual(latest["job_xp"], 0)
+            self.assertEqual(latest["job_max_xp"], 100)
+            del me["exp_ratio"], me["gold_per_loop"], me["sp_hour"]
+            del me["max_exp"], me["job_level"], me["job_current_exp"], me["job_max_exp"]
+            me["job_type"] = ""
+            me["job_name"] = ""
+            publisher.tick(self.config, 8.25)
+            latest = thread.call_args.kwargs["args"][1]["values"]
+            self.assertEqual(latest["xp"], 24)
+            for field in ("native_sp", "exp_ratio", "gold_per_loop", "max_xp", "job_type", "job_level", "job_name",
+                          "job_xp", "job_max_xp"):
+                self.assertIsNone(latest[field])
             current_calls = thread.call_count
             plugin.active_game_frame = (scope, 51)
             publisher.tick(self.config, 8.5)
@@ -231,6 +364,13 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 9)
             self.assertEqual(thread.call_count, current_calls + 1)
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 51)
+            native["region"] = 25001
+            plugin.get_zone_name.return_value = "New zone"
+            publisher.tick(self.config, 9.25)
+            update = thread.call_args.kwargs["args"][1]
+            self.assertEqual(update["position"]["region"], 25001)
+            self.assertEqual(update["values"]["zone"], "New zone")
+            plugin.get_zone_name.assert_any_call(25001)
 
     def test_live_party_positions_use_spawned_native_members_and_clear_the_last_marker(self):
         plugin = self.plugin
@@ -288,6 +428,182 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 7)
             self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
 
+    def test_unspawned_party_regions_follow_native_membership_and_receiver_capability(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=25000, x=6520, y=1090)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        native = {71: {"name": "Blade", "player_id": 11, "x": 6520, "y": 1090},
+                  75: {"name": "Scout", "player_id": 0, "x": 0, "y": 0}}
+        plugin.get_party.return_value = native
+        plugin.get_zone_name.side_effect = {25000: "Native field", 25001: "Native road", -32767: "Native cave"}.get
+
+        def position(region):
+            return struct.pack("<H", region) + bytes(16 if region & 0x8000 else 10)
+
+        def member(member_id, name, region):
+            label = name.encode("ascii")
+            return (struct.pack("<BIH", 0xFF, member_id, len(label)) + label
+                    + struct.pack("<IBB", 1907, 81, 0x9A) + position(region) + bytes(11))
+
+        def update(region):
+            return struct.pack("<BIB", 6, 75, 0x20) + position(region)
+
+        def scout(session=(scope, plugin.game_epoch)):
+            return next(row for row in plugin.party_roster(native, me, session) if row["name"] == "Scout")
+
+        matched = struct.pack("<BIIBB", 0xFF, 300, 71, 7, 2) + member(71, "Blade", 25000) + member(75, "Scout", 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        self.assertEqual(scout()["zone"], "Native road")
+        self.assertEqual(scout()["remote_region"], 25001)
+        self.assertIs(scout()["leader"], False)
+        self.assertIsNone(scout()["position"])
+        self.assertNotIn("distance", scout())
+        self.assertNotIn("remote_region", scout((scope, plugin.game_epoch + 1)))
+        self.assertIsNone(scout((scope, plugin.game_epoch + 1))["leader"])
+        native[71]["leader"] = True  # The qualified packet supplies the current role even if a legacy flag disagrees.
+        plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BI", 9, 75))
+        self.assertIs(scout()["leader"], True)
+        self.assertIs(next(row for row in plugin.party_roster(native, me, (scope, plugin.game_epoch))
+                           if row["name"] == "Blade")["leader"], False)
+        member_list = struct.pack("<BIB", 0x02, 300, 2) + member(71, "Blade", 25000) + member(75, "Scout", 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, member_list)
+        self.assertIs(scout()["leader"], True)
+        native[75] = dict(native[75], player_id=25, x=6526, y=1098)
+        self.assertNotIn("remote_region", scout())
+        self.assertEqual(scout()["distance"], 10.0)
+        native[75] = dict(native[75], player_id=0, x=0, y=0)
+
+        publisher = plugin.LiveMeasurementPublisher()
+        with patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            draft = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("remote_region", draft["party_members"][1])
+            publisher.party_region_frame = plugin.last_confirmed_game_frame
+            plugin.handle_joymax(plugin.PARTY_UPDATED, update(32769))
+            publisher.tick(self.config, 2)
+            draft = thread.call_args.kwargs["args"][1]
+            self.assertEqual(draft["party_members"][1]["remote_region"], 32769)
+            self.assertEqual(draft["party_members"][1]["zone"], "Native cave")
+            self.assertEqual((draft["party_members"][1]["hp"], draft["party_members"][1]["mp"]), (10, 9))
+            self.assertIs(draft["party_members"][1]["leader"], True)
+            self.assertEqual(draft["party"], [])
+
+        native[75]["name"] = "Another member"
+        changed_roster = plugin.party_roster(native, me, (scope, plugin.game_epoch))
+        self.assertTrue(all("remote_region" not in row for row in changed_roster))
+        renamed = next(row for row in changed_roster if row["name"] == "Another member")
+        self.assertIsNone(renamed["leader"])
+        native[75]["name"] = "Scout"
+        plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BIB", 3, 75, 4))
+        self.assertNotIn("remote_region", scout())
+        self.assertIsNone(scout()["leader"])
+        plugin.handle_joymax(plugin.PARTY_UPDATED, update(32769))
+        self.assertEqual(scout()["remote_region"], 32769)
+        plugin.handle_joymax(plugin.PARTY_UPDATED, update(0))
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_UPDATED, b"\x02" + member(75, "Scout", 25002))
+        self.assertEqual(scout()["remote_region"], 25002)
+        self.assertNotIn("zone", scout())
+        plugin.handle_joymax(plugin.PARTY_UPDATED, b"\x01\x0b\x00")
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched[:-1])
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        plugin.handle_joymax(plugin.PARTY_CREATED, b"")
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        plugin.joined_game()
+        self.assertIsNone(plugin.party_observation.record)
+
+    def test_party_packet_vitals_and_partial_snapshots_require_current_member_identity(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, 50)
+        session = (scope, plugin.game_epoch)
+        native = {71: {"name": "Blade", "player_id": 11},
+                  75: {"name": "Scout", "player_id": 0}}
+        plugin.get_party.return_value = native
+
+        def member(member_id, name, vitals, region):
+            label = name.encode("ascii")
+            return (struct.pack("<BIH", 0x35, member_id, len(label)) + label
+                    + struct.pack("<IBH", 1907, vitals, region) + bytes(10))
+
+        def options(party, leader):
+            plugin.handle_joymax(plugin.PARTY_MATCHED, struct.pack("<BIIB", 1, party, leader, 7))
+
+        def vitals(member_id, amounts):
+            plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BIBB", 6, member_id, 4, amounts))
+
+        def observed(name="Scout", login=session):
+            return next(row for row in plugin.party_roster(native, me, login) if row["name"] == name)
+
+        # The options block can precede a separately masked member list.
+        options(300, 71)
+        self.assertIsNone(observed()["leader"])
+        members = member(71, "Blade", 0x89, 25000) + member(75, "Scout", 0x36, 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, struct.pack("<BIB", 2, 300, 2) + members)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (6, 3))
+        self.assertIs(observed()["leader"], False)
+
+        formation = plugin.party_observation.formation_epoch
+        options(300, 75)
+        self.assertEqual(plugin.party_observation.formation_epoch, formation)
+        self.assertIs(observed()["leader"], True)
+        self.assertEqual(observed()["remote_region"], 25001)
+        vitals(75, 0xA0)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (0, 10))
+        self.assertEqual(observed()["remote_region"], 25001)
+        native[75]["hp_percent"] = 7
+        self.assertEqual((observed()["hp"], observed()["mp"]), (7, 10))
+        del native[75]["hp_percent"]
+        vitals(75, 0xF4)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (4, None))
+
+        native[75]["name"] = "New member"
+        vitals(75, 0xA5)
+        self.assertIsNone(observed("New member")["hp"])
+        self.assertIsNone(observed("New member")["leader"])
+        native[75]["name"] = "Scout"
+        self.assertIsNone(observed()["hp"])
+        vitals(75, 0xA4)
+        self.assertIsNone(observed(login=(scope, plugin.game_epoch + 1))["hp"])
+        options(301, 75)
+        self.assertGreater(plugin.party_observation.formation_epoch, formation)
+        self.assertIsNone(observed()["hp"])
+        self.assertNotIn("remote_region", observed())
+        self.assertIsNone(observed()["leader"])
+
+    def test_cave_layers_keep_the_observers_sampled_height_until_recaptured(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        position = {"region": 32769, "x": 20, "y": 30, "z": -10}
+        plugin.get_party.return_value = {1: {"name": "Scout", "player_id": 22, "x": 21, "y": 31}}
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=position), \
+             patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["map_observer"], position)
+            self.assertEqual(body["party"][0]["region"], 32769)
+            position["z"] = 12
+            publisher.tick(self.config, 1.5)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["position"]["z"], 12)
+            self.assertEqual(body["map_observer"]["z"], -10)
+            publisher.tick(self.config, 2)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["map_observer"], position)
+
     def test_focused_live_actors_follow_native_movement_and_independent_availability(self):
         plugin = self.plugin
         me = plugin.get_character_data()
@@ -309,6 +625,7 @@ class PublisherTests(unittest.TestCase):
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             self.assertTrue(spawns.call_args.kwargs["positions_only"])
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["mobs"], ["Mangyang"])
             first = thread.call_args.kwargs["args"][1]["nearby"]
             self.assertEqual(first, {
                 "region": 25000, "x": 6428.2, "y": 1086.7,
@@ -328,11 +645,154 @@ class PublisherTests(unittest.TestCase):
             spawns.return_value = {}
             plugin.get_monsters.return_value = None
             publisher.tick(self.config, 4)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["values"]["mobs"])
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "players": []})
             spawns.return_value = None
             plugin.get_monsters.return_value = {}
             publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["mobs"], [])
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "monsters": []})
+
+    def test_live_trace_choices_use_the_current_native_visibility_and_opt_in(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        config = dict(self.config, command_characters=[{"server": "Legion", "name": "Blade", "actions": ["start_trace"]}])
+        publisher = plugin.LiveMeasurementPublisher()
+        region = plugin.outdoor_map_region(180, 100)
+        observer = {"region": region, "x": 180, "y": 100, "z": 0}
+        visitor = {"name": "Native Visitor", "region": region, "x": 181, "y": 100, "_spawn_life_state": 1}
+        plugin.get_party.return_value = None
+        with patch.object(plugin.phBot, "start_trace", create=True), \
+             patch.object(plugin.phBot, "get_position", create=True, return_value=observer), \
+             patch.object(plugin.phBot, "get_players", create=True, return_value=None) as players, \
+             patch.object(plugin.nearby_spawns, "snapshot", return_value={9: visitor}) as spawns, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+
+            def read(current, tick):
+                publisher.tick(current, tick)
+                upload = thread.call_args.kwargs["args"][1]
+                self.assertEqual(upload["at"], 50)
+                return {key: value for key, value in upload["values"].items() if key.startswith("trace_targets")}
+
+            self.assertEqual(read(config, 1), {"trace_targets": ["Native Visitor"], "trace_targets_source": "spawns"})
+            self.assertTrue(spawns.call_args.kwargs["positions_only"])
+            visitor["_spawn_life_state"] = 2
+            self.assertEqual(read(config, 2), {"trace_targets": [], "trace_targets_source": "spawns"})
+            spawns.return_value = None
+            self.assertEqual(read(config, 3), {"trace_targets": None})
+            players.return_value = {9: {"name": "Current Native Name"}}
+            self.assertEqual(read(config, 4), {"trace_targets": ["Current Native Name"], "trace_targets_source": "nearby"})
+            self.assertEqual(read(dict(config, command_characters=[]), 4.5), {})
+
+    def test_pet_deaths_require_current_ownership_and_match_native_sources_once(self):
+        plugin = self.plugin
+        now = int(time.time())
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        frame = (scope, now)
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = frame
+        plugin.active_config = self.config
+        wolf = {"type": "wolf", "model": 23, "hp": 900, "hp_max": 1000, "name": "Owned wolf"}
+        pick = {"type": "pick", "model": 24, "hp": 0, "name": "", "servername": "COS_P_NATIVE"}
+        horse = {"type": "horse", "model": 25, "hp": 80, "name": "Owned horse"}
+        pets = {11: wolf, 12: pick, 13: horse}
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+
+        def state(uid, value, kind=0):
+            return plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", uid, kind, value))
+
+        def receipts():
+            return [event for _, event, _ in plugin.event_buffer if event["kind"] == "transport_death"]
+
+        with patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.phBot, "get_monster", create=True, return_value={
+                 "name": "Native pickup pet", "servername": "COS_P_NATIVE"}), \
+             patch.object(plugin.phBot, "get_pets", create=True, return_value=pets), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher = plugin.LiveMeasurementPublisher()
+            publisher.tick(self.config, 10)
+            state(90, 2)  # An unrelated actor died next to the reporter.
+            state(11, 2, kind=1)
+            plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", 11, 0, 2) + b"\x00")
+            state(12, 3)  # A despawn or expiry is not a death.
+            self.assertEqual(receipts(), [])
+            plugin.pet_deaths.observe(frame, pets, plugin.VSRO, 10.5)
+
+            clock.return_value = 11
+            state(11, 2)
+            state(11, 2)
+            wolf["hp"] = 0
+            publisher.tick(self.config, 11)
+            plugin.handle_event(3, "11")
+            self.assertEqual([event["label"] for event in receipts()], ["Owned wolf"])
+            state(12, 2)
+            plugin.handle_joymax(plugin.ENTITY_DESPAWN, struct.pack("<I", 12))
+            plugin.handle_event(3, "12")
+            state(13, 2)
+            plugin.handle_event(3, "13")
+            plugin.handle_event(3, "13")
+            self.assertEqual([event["label"] for event in receipts()], ["Owned wolf", "Native pickup pet", "Owned horse"])
+
+            clock.return_value = 12
+            wolf["hp"] = 100
+            publisher.tick(self.config, 12)
+            clock.return_value = 13
+            wolf["hp"] = 0
+            publisher.tick(self.config, 13)
+            self.assertEqual([event["label"] for event in receipts()].count("Owned wolf"), 2)
+            self.assertEqual(len({event["id"] for event in receipts()}), 4)
+            session = plugin.game_session_id(plugin.game_epoch)
+            self.assertTrue(all(event["pet_session"] == session for event in receipts()))
+            self.assertTrue(all(set(event) == {"id", "at", "kind", "label", "pet_session"} for event in receipts()))
+
+            plugin.live_game_events.tick(self.config, 13)
+            self.assertEqual(thread.call_args.kwargs["args"][-1], receipts())
+            plugin.teleported()
+            state(12, 2)
+            self.assertEqual(len(receipts()), 4)
+            plugin.joined_game()
+            report = {"at": now + 1, "game_session": plugin.game_session_id(plugin.game_epoch)}
+            with patch.object(plugin, "deliver_events") as deliver:
+                plugin.publish_events(self.config, report, scope)
+                deliver.assert_not_called()
+
+    def test_pet_health_fallback_does_not_join_across_unavailable_or_changed_readings(self):
+        plugin = self.plugin
+        frame = (plugin.event_scope(self.config, "Legion", "Blade", 17), int(time.time()))
+        plugin.active_game_frame = frame
+        observer = plugin.pet_deaths
+        wolf = {"type": "wolf", "model": 23, "hp": 90}
+        gone = {"type": "fellow", "model": 25, "hp": 0}
+        observer.observe(frame, {1: wolf}, 18, 10)
+        plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", 1, 0, 2))
+        observer.observe(frame, None, 18, 11)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 12)
+        observer.observe(frame, {1: wolf}, 18, 13)
+        observer.observe(frame, {1: gone}, 18, 14)
+        observer.observe(frame, {1: wolf}, 18, 15)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 20)
+        self.assertEqual(list(plugin.event_buffer), [])
+        observer.observe(frame, {1: wolf}, 18, 21)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 22)
+        self.assertEqual(len(plugin.event_buffer), 1)
+        plugin.handle_event(3, "108")
+        plugin.handle_event(3, "108")
+        self.assertEqual(len(plugin.event_buffer), 2)
+        _, transport, _ = plugin.event_buffer[-1]
+        self.assertEqual(transport["pet_session"], plugin.game_session_id(plugin.game_epoch))
+        self.assertNotIn("label", transport)
+
+    def test_monster_names_rank_native_sightings_with_stable_ties(self):
+        rows = {index: {"name": name, "model": 100 + index} for index, name in
+                enumerate(["First", "Second", "Third", "Fourth", "Fifth", "Fifth"])}
+        expected = ["Fifth", "First", "Second", "Third"]
+        self.assertEqual(self.plugin.nearby_monster_names(rows), expected)
+        with patch.object(self.plugin, "get_monsters", return_value=rows):
+            self.assertEqual(self.plugin.collect(self.plugin.get_character_data())["mobs"], expected)
+        self.assertIsNone(self.plugin.nearby_monster_names({4: {"model": 170}}))
 
     def test_focused_live_objects_preserve_ground_instances_and_disappear_independently(self):
         plugin = self.plugin
@@ -376,11 +836,12 @@ class PublisherTests(unittest.TestCase):
         core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}, "position": position}
         nearby = {"region": 25000, "x": 6428, "y": 1086, "monsters": [marker] * 128}
         nearby_objects = {"npcs": []}
+        pets = {"rows": []}
         client = MagicMock()
         client.open.return_value.__enter__.return_value.status = 204
         with patch.object(plugin, "publisher_client", return_value=client):
-            plugin.post(self.config, {**core, "nearby": nearby, "nearby_objects": nearby_objects}, "telemetry/live")
-            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby_objects": nearby_objects})
+            plugin.post(self.config, {**core, "nearby": nearby, "nearby_objects": nearby_objects, "pets": pets}, "telemetry/live")
+            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby_objects": nearby_objects, "pets": pets})
             small_actors = {**nearby, "monsters": []}
             plugin.post(self.config, {**core, "nearby": small_actors, "nearby_objects": {"drops": [marker] * 128}}, "telemetry/live")
             self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby": small_actors})
@@ -397,13 +858,20 @@ class PublisherTests(unittest.TestCase):
         slots[8] = {}
         slots[15] = {}
         session = plugin.game_session_id(plugin.game_epoch)
-        with patch.object(plugin.threading, "Thread") as thread:
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=55) as wall:
             thread.return_value.is_alive.return_value = False
+            publisher.inventory_worker = MagicMock()
+            publisher.inventory_worker.is_alive.return_value = True
             publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.inventory_worker.is_alive.return_value = False
+            wall.return_value = 56
+            publisher.tick(self.config, 1.1)
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual(thread.call_args.kwargs["target"], publisher.send_inventory)
             self.assertEqual((body["server"], body["name"], body["game_session"], body["at"], body["sequence"]),
                              ("Legion", "Blade", session, 50, 1))
+            self.assertEqual(body["observed_at"], 55)
             self.assertEqual(body["carried"], {"size": 16, "items": [
                 {"slot": 13, "name": "HP potion", "model": 8, "code": "ITEM_ETC_HP_POTION_01", "quantity": 19},
             ]})
@@ -419,6 +887,7 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 2)
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual(body["sequence"], 2)
+            self.assertEqual(body["observed_at"], 56)
             self.assertEqual(body["carried"]["items"][0]["slot"], 14)
             bag["items"] = slots[:-1]
             publisher.tick(self.config, 3)
@@ -440,6 +909,434 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(body["carried"], {"size": 16, "items": []})
             slots[14] = {"model": 123}
             self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
+
+    def test_live_cargo_is_independent_of_carried_inventory_and_requires_complete_readers(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        publisher.retry_after = 30
+        plugin.get_inventory.return_value = None
+        native_item = {"name": "Native potion", "model": 8, "servername": "ITEM_ETC_HP_POTION_01", "quantity": 3}
+        pets = {10: {"type": "pick", "model": 7493, "items": [None, native_item]},
+                12: {"type": "transport", "items": [{}]}}
+        with patch.object(plugin.threading, "Thread") as thread, \
+             patch.object(plugin.phBot, "get_pets", return_value=pets, create=True) as pet_reader, \
+             patch.object(plugin.phBot, "get_job_pouch", return_value={"size": 4, "items": []}, create=True) as pouch:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.cargo_frame = plugin.last_confirmed_game_frame
+            publisher.tick(self.config, 2)
+            first = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("carried", first)
+            self.assertEqual(first["containers"], {
+                "job_pouch": {"size": 4, "items": []}, "transport": {"size": 1, "items": []},
+                "pickup_pet": {"size": 2, "items": [{"slot": 1, "name": "Native potion", "model": 8,
+                                                      "code": "ITEM_ETC_HP_POTION_01", "quantity": 3}]},
+            })
+            self.assertEqual(first["job_goods"], {"pouch_units": 0, "transport_units": 0})
+            trade_good = {"name": "Native shipment", "model": 7, "servername": "ITEM_ETC_TRADE_CH_01", "quantity": 11}
+            pet_reader.return_value = {**pets, 13: pets[10], 14: {"type": "transport", "items": [native_item, trade_good]}}
+            pouch.return_value = {"size": 4, "items": [native_item]}
+            publisher.tick(self.config, 3)
+            update = thread.call_args.kwargs["args"][1]
+            self.assertEqual(update["sequence"], first["sequence"] + 1)
+            self.assertEqual(update["containers"], {
+                "job_pouch": None, "pickup_pet": None, "transport": None,
+            })
+            self.assertEqual(update["job_goods"], {"pouch_units": None, "transport_units": 11})
+            pet_reader.return_value = {14: {"type": "transport", "size": 5, "items": [trade_good]}}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["job_goods"], {"pouch_units": None, "transport_units": None})
+            self.assertEqual(pet_reader.call_count, 4)
+
+    def test_live_avatar_follows_native_moves_without_a_carried_inventory_read(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        plugin.get_inventory.return_value = None
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        frame = scope, 50
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = frame
+        native = plugin.character_inventory
+        native.epoch = plugin.game_epoch
+        native.model = me["model"]
+        native.login_publisher = scope[3:]
+        native.slots = {2: plugin.AvatarItem(92, "Native dress", 4, "dress", None)}
+        publisher = plugin.LiveMeasurementPublisher()
+        publisher.retry_after = 30
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=51) as clock:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.avatar_frame = frame
+            publisher.tick(self.config, 2)
+            worn = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("carried", worn)
+            self.assertEqual(worn["observed_at"], 51)
+            self.assertEqual(worn["containers"]["avatar"], {"size": 5, "items": [
+                {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4, "avatar_kind": "dress"},
+            ]})
+
+            native.capture_move(bytes((1, 0x23, 2, 15, 0, 0, 0)))
+            clock.return_value = 52
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["containers"]["avatar"], {"size": 5, "items": []})
+
+            native.capture_move(bytes((1, 0x23, 2, 15, 0, 0, 0)))
+            clock.return_value = 53
+            publisher.tick(self.config, 4)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["containers"]["avatar"])
+
+            clock.return_value = 56
+            plugin.active_game_frame = plugin.last_confirmed_game_frame = (scope, 55)
+            thread.reset_mock()
+            publisher.tick(self.config, 5)
+            thread.assert_not_called()
+
+    def test_live_pet_status_distinguishes_death_despawn_and_an_unavailable_reader(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        horse = {"type": "horse", "model": 831, "name": "Native horse", "hp": 60, "hp_max": 100,
+                 "mounted": False, "items": [None]}
+        with patch.object(plugin.phBot, "get_pets", return_value={67001: horse}, create=True) as read, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            initial = thread.call_args.kwargs["args"][1]
+            self.assertEqual(initial["pets"]["rows"][0]["hp"], 60)
+            self.assertFalse(initial["pets"]["rows"][0]["mounted"])
+            self.assertNotIn("67001", json.dumps(initial["pets"]))
+            self.assertNotIn("items", initial["pets"]["rows"][0])
+            horse.update(hp=0, mounted=True)
+            publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            publisher.tick(self.config, 2)
+            updated = thread.call_args.kwargs["args"][1]
+            self.assertEqual(updated["at"], 50)
+            self.assertEqual(updated["pets"]["rows"][0]["hp"], 0)
+            self.assertTrue(updated["pets"]["rows"][0]["mounted"])
+            read.return_value = {}
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": []})
+            read.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": None})
+            self.assertEqual(read.call_count, 4)
+
+    def test_live_guild_only_transmits_changes_or_renewals_after_capability_negotiation(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="Native Guild")
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        member = {"name": "Scout", "online": 0, "region": 25000, "authority": 0, "model": 1907}
+        roster = {986101: {"name": "Blade", "online": 1, "authority": 1}, 986102: member}
+        unions = {5310: {"name": "Native Guild", "count": 2, "master": "Blade"}}
+        with patch.object(plugin.phBot, "get_guild", create=True, return_value=roster) as source, \
+             patch.object(plugin.phBot, "get_guild_union", create=True, return_value=unions) as union, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("guild", thread.call_args.kwargs["args"][1])
+            publisher.guild_frame = confirmed
+            publisher.guild_name = "Native Guild"
+            publisher.tick(self.config, 1.5)
+            initial = thread.call_args.kwargs["args"][1]["guild"]
+            self.assertEqual(initial["name"], "Native Guild")
+            self.assertFalse(initial["observations"]["guild"][1]["online"])
+            self.assertIsNone(initial["observations"]["guild"][1]["region"])
+            self.assertEqual(initial["observations"]["guild_union"][0]["count"], 2)
+            self.assertNotIn("986102", json.dumps(initial))
+            self.assertNotIn("model", initial["observations"]["guild"][1])
+
+            me["hp"] -= 1
+            member.update(online=1)
+            publisher.tick(self.config, 2)
+            self.assertNotIn("guild", thread.call_args.kwargs["args"][1])
+            source.assert_called_once()
+            publisher.tick(self.config, 3.5)
+            updated = thread.call_args.kwargs["args"][1]
+            self.assertEqual(updated["at"], 50)
+            self.assertEqual(updated["guild"]["observations"]["guild"][1]["zone"], "Zone")
+            sent = thread.call_count
+            publisher.tick(self.config, 5.5)
+            self.assertEqual(thread.call_count, sent)
+            publisher.tick(self.config, 6.5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], updated["guild"])
+
+            source.return_value = {986102: member}
+            union.return_value = {}
+            publisher.tick(self.config, 7.5)
+            observations = thread.call_args.kwargs["args"][1]["guild"]["observations"]
+            self.assertIsNone(observations["guild"])
+            self.assertEqual(observations["guild_union"], [])
+            native_reads = source.call_count
+            me["guild"] = "Other Guild"
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], {"name": "Other Guild"})
+            me["guild"] = ""
+            publisher.tick(self.config, 8.5)
+            self.assertEqual(source.call_count, native_reads)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["guild"], {"name": None})
+
+            departed = (scope, 51)
+            publisher.guild_frame = plugin.last_confirmed_game_frame = plugin.active_game_frame = departed
+            publisher.guild_name = None
+            publisher.tick(self.config, 9)
+            final = thread.call_args.kwargs["args"][1]["guild"]
+            self.assertIsNone(final["name"])
+            self.assertEqual(final["observations"]["guild"], [])
+            self.assertEqual(final["observations"]["guild_union"], [])
+            self.assertEqual(source.call_count, native_reads)
+
+    def test_live_academy_qualifies_membership_and_notice_before_publishing_changes(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        scout = {"name": "Scout", "online": 1, "type": 2, "x": 1234, "y": 5678}
+        members = {"id": 237, 986101: {"name": "Blade", "online": 1, "type": 0}, 986102: scout}
+        plugin.academy_notice.record = (237, {"title": "First notice", "body": "Meet at the gate"})
+        with patch.object(plugin.phBot, "get_academy", create=True, return_value=members) as source, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("academy", thread.call_args.kwargs["args"][1])
+            publisher.academy_frame = confirmed
+            publisher.tick(self.config, 2)
+            initial = thread.call_args.kwargs["args"][1]["academy"]
+            self.assertEqual(initial["academy_notice"]["title"], "First notice")
+            self.assertTrue(initial["academy"][1]["online"])
+            self.assertEqual(initial["game_locale"], 22)
+            self.assertNotIn("986102", json.dumps(initial))
+            self.assertNotIn("id", initial)
+            self.assertNotIn("x", initial["academy"][1])
+
+            me["hp"] -= 1
+            scout.update(online=0)
+            plugin.academy_notice.record = (237, {"title": "Résumé", "body": "Today\nOutside"})
+            publisher.tick(self.config, 2.5)
+            self.assertNotIn("academy", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertFalse(changed["academy"]["academy"][1]["online"])
+            self.assertEqual(changed["academy"]["academy_notice"]["body"], "Today\nOutside")
+
+            source.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": None, "game_locale": 22})
+            source.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": [], "game_locale": 22})
+            source.return_value = {"id": 238, 986101: members[986101]}
+            publisher.tick(self.config, 6)
+            self.assertNotIn("academy_notice", thread.call_args.kwargs["args"][1]["academy"])
+            self.assertIsNone(plugin.academy_notice.record)
+            source.return_value = {"id": 238, 986102: scout}
+            publisher.tick(self.config, 7)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": None, "game_locale": 22})
+
+    def test_live_quests_send_native_changes_without_requiring_a_new_report(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        quest = {"name": "Native quest", "servername": "Q_LIVE", "npc": [2914],
+                 "objectives_completed": False, "completed": False,
+                 "objectives": [{"id": 0, "servername": "Q_STEP_1", "notice": "Collect a quest item",
+                                 "progress": 0, "completed": False}]}
+        with patch.object(plugin.phBot, "get_quests", create=True, return_value={22: quest}) as source, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value={9: {"model": 2914, "name": "Native NPC"}}) as nearby, \
+             patch.object(plugin.phBot, "get_monster", create=True, return_value={"servername": "NPC_FIXTURE", "name": "Native NPC"}) as models, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
+            publisher.quests_frame = confirmed
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"]["rows"], [
+                {"id": 22, "name": "Native quest", "code": "Q_LIVE", "npcs": [{"model": 2914, "name": "Native NPC"}],
+                 "objectives_completed": False, "completed": False},
+            ])
+            models.assert_not_called()
+            nearby.return_value = {}
+            quest["objectives_completed"] = True
+            publisher.quest_objectives_frame = confirmed
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertTrue(changed["quests"]["rows"][0]["objectives_completed"])
+            self.assertEqual(changed["quests"]["rows"][0]["npcs"], [{"model": 2914, "name": "Native NPC"}])
+            self.assertEqual(changed["quests"]["rows"][0]["objectives"], [
+                {"id": 0, "code": "Q_STEP_1", "notice": "Collect a quest item", "progress": 0, "completed": False},
+            ])
+            models.assert_called_once_with(2914)
+            source.return_value = {}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": []})
+            source.return_value = None
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+            me["hp"] -= 1
+            publisher.tick(self.config, 6)
+            self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+
+    def test_quest_objectives_keep_native_order_and_distinguish_empty_and_unavailable(self):
+        read = self.plugin.quest_objectives
+        self.assertIsNone(read(None))
+        self.assertEqual(read([]), [])
+        self.assertEqual(read([{"id": 4, "progress": -1}, {"id": 0, "progress": 7, "completed": True}]), [
+            {"id": 4, "code": None, "notice": None, "progress": None, "completed": None},
+            {"id": 0, "code": None, "notice": None, "progress": 7, "completed": True},
+        ])
+        self.assertIsNone(read([{"id": 0}, {"id": 0}]))
+
+    def test_over_budget_quest_objectives_leave_the_base_rows_readable(self):
+        core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}}
+        base = {"id": 22, "name": "Native quest", "npcs": []}
+        objectives = [{"id": idx, "notice": "標" * 300} for idx in range(16)]
+        quests = {"rows": [dict(base, id=quest_id, objectives=objectives) for quest_id in (1, 2, 3)]}
+        client = MagicMock()
+        client.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin, "publisher_client", return_value=client):
+            self.plugin.post(self.config, dict(core, quests=quests), "telemetry/live")
+        sent = json.loads(client.open.call_args.args[0].data)
+        self.assertEqual(sent, dict(core, quests={"rows": [dict(base, id=idx) for idx in (1, 2, 3)]}))
+
+    def test_quest_target_names_are_resolved_per_native_model_and_server(self):
+        plugin = self.plugin
+        quests = {22: {"name": "Fixture quest", "npc": [31, 32, 33, 34, 34]},
+                  23: {"name": "Second quest", "npc": [32]}}
+        nearby = {32: {"model": 31, "name": "Visible NPC"},
+                  400: {"model": 33, "name": "Ambiguous first"}, 500: {"model": 33, "name": "Ambiguous second"}}
+        rows = {31: {"servername": "NPC_FIXTURE_31", "name": "Catalog NPC"},
+                32: {"servername": "NPC_FIXTURE_32", "name": "Distant NPC"},
+                33: {"servername": "NPC_FIXTURE_33", "name": "Qualified NPC"},
+                34: {"name": "Unqualified NPC"}}
+        with patch.object(plugin.phBot, "get_monster", create=True, side_effect=rows.get) as models:
+            reading = plugin.quest_observations(quests, nearby, "Legion")
+            self.assertEqual(reading[0]["npcs"], [
+                {"model": 31, "name": "Visible NPC"}, {"model": 32, "name": "Distant NPC"},
+                {"model": 33, "name": "Qualified NPC"}, {"model": 34, "name": None},
+            ])
+            self.assertEqual(reading[1]["npcs"], [{"model": 32, "name": "Distant NPC"}])
+            self.assertEqual([entry.args[0] for entry in models.call_args_list], [32, 33, 34])
+            rows[32]["name"] = "Different server NPC"
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Legion"), reading)
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Other")[1]["npcs"],
+                             [{"model": 32, "name": "Different server NPC"}])
+            plugin.game_epoch += 1
+            rows[32]["name"] = "Next login NPC"
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Legion")[1]["npcs"],
+                             [{"model": 32, "name": "Next login NPC"}])
+
+    def test_live_town_shops_sends_merchant_changes_and_distinguishes_unavailable(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        merchant = {9: {"model": 20, "name": "Herbalist", "region": 12, "x": 21, "y": 29}}
+        stock = {0: {2: {"model": 132, "name": "Potion"}}, 1: {3: {"model": 132, "name": "Potion"}}}
+        with patch.object(plugin, "native_position", return_value=(12, 20, 30, 0)) as position, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value=merchant) as npcs, \
+             patch.object(plugin.phBot, "get_npc_goods", create=True, return_value=stock) as goods, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertNotIn("town_shops", thread.call_args.kwargs["args"][1])
+            goods.assert_not_called()
+            publisher.town_shops_frame = confirmed
+            publisher.tick(self.config, 2)
+            shops = thread.call_args.kwargs["args"][1]["town_shops"]["rows"]["shops"]
+            self.assertEqual(shops[0]["items"], [{"page": 0, "slot": 2, "model": 132, "name": "Potion"},
+                                                {"page": 1, "slot": 3, "model": 132, "name": "Potion"}])
+            position.return_value = (13, 20, 30, 0)
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": {"shops": [], "limited": False}})
+            npcs.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": None})
+            position.return_value = (12, 20, 30, 0)
+            npcs.return_value = merchant
+            goods.side_effect = ValueError("Reader unavailable")
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["town_shops"], {"rows": None})
+
+    def test_live_town_shop_clipping_keeps_a_valid_ordered_prefix(self):
+        items = [{"page": 0, "slot": slot, "model": 132, "name": "Potion"} for slot in (2, 3, 4)]
+        shop = {"model": 9, "name": "Herbalist", "items": items}
+        core = {"sequence": 3}
+        full = {"rows": {"shops": [shop], "limited": False}}
+        prefix = {"rows": {"shops": [dict(shop, items=items[:2])], "limited": True}}
+        budget = len(self.plugin.payload_bytes(dict(core, town_shops=prefix)))
+        self.assertEqual(self.plugin.fit_live_town_shops(core, full, budget), prefix)
+        self.assertEqual(len(full["rows"]["shops"][0]["items"]), 3)
+
+    def test_live_players_sends_native_gear_changes_with_current_report_scope(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        player = {"name": "Scout", "guild": "Native guild", "x": 4, "y": 5, "region": 12,
+                  "items": [{"model": 1203, "name": "Native blade", "plus": 0}]}
+        with patch.object(plugin.phBot, "get_players", create=True, return_value={98: player}) as native, \
+             patch.object(plugin, "nearby_spawns") as spawns, patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertNotIn("players", thread.call_args.kwargs["args"][1])
+            publisher.players_frame = confirmed
+            native.reset_mock()
+            publisher.tick(self.config, 2)
+            native.assert_called_once_with()
+            body = thread.call_args.kwargs["args"][1]
+            row = body["players"]["players"]["rows"][0]
+            self.assertEqual(row["gear"], [{"model": 1203, "name": "Native blade", "plus": 0, "level": None, "degree": None}])
+            self.assertNotIn("id", row)
+            player["items"][0]["plus"] = 5
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["at"], changed["at"])
+            self.assertEqual(changed["players"]["players"]["rows"][0]["gear"][0]["plus"], 5)
+
+            native.return_value = None
+            spawns.snapshot.return_value = {}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": {"source": "spawns", "rows": []}})
+            spawns.snapshot.assert_called_once()
+            self.assertFalse(spawns.snapshot.call_args.kwargs["positions_only"])
+            spawns.snapshot.return_value = None
+            plugin.get_party.return_value = None
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": None})
+            me["hp"] -= 1
+            publisher.tick(self.config, 6)
+            self.assertNotIn("players", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": None})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()
@@ -529,7 +1426,9 @@ class PublisherTests(unittest.TestCase):
 
     def test_report_size_keeps_generic_rarity_when_seal_grades_do_not_fit(self):
         report = self.plugin.collect(self.plugin.get_character_data())
-        facts = {"rare": True, "seal_grade": "星" * 48}
+        facts = {"rare": True, "seal_grade": "星" * 48, "degree": 12, "requirements": {
+            "race": "chinese", "level": 111, "masteries": [{"id": 257, "name": "Bicheon", "level": 111}],
+        }}
         report["inventory"] = [dict(slot=slot, name="N" * 110, quantity=1, model=4085, facts=facts)
                                for slot in range(13, 256)]
         self.assertGreater(len(self.plugin.payload_bytes(report)), 65536)
@@ -541,6 +1440,7 @@ class PublisherTests(unittest.TestCase):
         self.assertLessEqual(len(body), 65536)
         self.assertEqual(json.loads(body)["inventory"], [dict(row, facts={"rare": True}) for row in report["inventory"]])
         self.assertIn("seal_grade", report["inventory"][0]["facts"])
+        self.assertIn("requirements", report["inventory"][0]["facts"])
 
     def test_large_inventory_transmissions_preserve_blue_counts_when_labels_do_not_fit(self):
         labels = [{"id": i, "label": "増" * 120} for i in range(1, 33)]
@@ -577,7 +1477,7 @@ class PublisherTests(unittest.TestCase):
         client = MagicMock()
         client.open.return_value.__enter__.return_value.status = 204
         with patch.object(self.plugin.request, "build_opener", return_value=client) as build:
-            for route in ("report", "containers", "commands/next", "chat/send/next"):
+            for route in ("report", "containers", "commands/next", "commands/id/authorize", "chat/send/next"):
                 self.plugin.post(self.config, {"name":"Blade"}, route)
                 proxy, redirect, handler = build.call_args.args
                 self.assertEqual(proxy.proxies, {})
@@ -680,6 +1580,39 @@ class PublisherTests(unittest.TestCase):
             other.save()
             self.assertIsNone(self.plugin.read_network_source())
         self.assertEqual(self.plugin.CONFIG.read_bytes(), prior)
+
+    def test_network_panel_and_logs_support_the_five_publisher_languages(self):
+        from string import Formatter
+
+        plugin = self.plugin
+        self.assertEqual(plugin.PUBLISHER_LANGUAGES, ("en", "tr", "de", "es", "pt-BR"))
+        for key, messages in plugin.PUBLISHER_COPY.items():
+            self.assertEqual(len(messages), len(plugin.PUBLISHER_LANGUAGES), key)
+            source_fields = {name for _, name, _, _ in Formatter().parse(messages[0]) if name}
+            for message in messages:
+                self.assertTrue(message.strip(), key)
+                self.assertEqual({name for _, name, _, _ in Formatter().parse(message) if name}, source_fields, key)
+        for requested, expected in (("TR", "tr"), ("pt_br", "pt-BR"), ("fr", "en"), (None, "en")):
+            with patch.object(plugin, "read_config", return_value={"interface_language": requested}):
+                self.assertEqual(plugin.read_publisher_locale(), expected)
+        with patch.object(plugin, "read_config", side_effect=ValueError):
+            self.assertEqual(plugin.read_publisher_locale(), "en")
+
+        report = json.dumps([
+            {"InterfaceIndex": 7, "IPAddress": "192.0.2.7"},
+            {"InterfaceIndex": 8, "InterfaceAlias": "Native {adapter}", "IPAddress": "192.0.2.8"},
+        ])
+        discovered = plugin.parse_network_choices(report, "de")
+        self.assertEqual(discovered[plugin.network_source(7, "192.0.2.7")], "Schnittstelle 7 · 192.0.2.7")
+        self.assertEqual(discovered[plugin.network_source(8, "192.0.2.8")], "Native {adapter} · 192.0.2.8")
+        qt = MagicMock()
+        with patch.object(plugin, "QtBind", qt), patch.object(plugin, "outcome", plugin.NETWORK_PAUSED):
+            panel = plugin.NetworkPanel("fixture", "de")
+            qt.createButton.assert_any_call("fixture", "sroster_save_network", "Netzwerk speichern", 196, 48)
+            panel.update()
+            qt.setText.assert_called_with("fixture", panel.report, plugin.publisher_text("paused", "de"))
+        self.assertEqual(plugin.publisher_text("report_diagnostic", "es", code="HTTP 503"),
+                         "Informe no disponible (HTTP 503)")
 
     def test_native_experience_ratio_preserves_zero_and_omits_invalid_values(self):
         me = self.plugin.get_character_data.return_value
@@ -1741,6 +2674,40 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_taxi", create=True, return_value=native):
             self.assertEqual(self.plugin.social_snapshot({"name": "Blade", "guild": ""}, {})["taxi"], expected)
 
+    def test_live_taxi_sends_native_time_and_state_changes_between_full_reports(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        guest = {"remaining": 70, "party": True, "exchanging": False, "player_id": 25110}
+        with patch.object(plugin.phBot, "get_taxi", create=True, return_value={"Guest": guest}) as source, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            first = thread.call_args.kwargs["args"][1]["taxi"]["rows"][0]
+            self.assertEqual(first["remaining"], 70)
+            self.assertNotIn("player_id", first)
+            publisher.tick(self.config, 2)
+            thread.assert_called_once()
+            guest.update(remaining=190, exchanging=True)
+            publisher.tick(self.config, 3)
+            paid = thread.call_args.kwargs["args"][1]
+            self.assertEqual(paid["at"], 50)
+            self.assertEqual(paid["taxi"]["rows"][0]["remaining"], 190)
+            self.assertTrue(paid["taxi"]["rows"][0]["exchanging"])
+            guest.update(remaining=-1, party=False, exchanging=False)
+            publisher.tick(self.config, 4)
+            expired = thread.call_args.kwargs["args"][1]["taxi"]["rows"][0]
+            self.assertEqual(expired["remaining"], -1)
+            self.assertFalse(expired["party"])
+            source.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["taxi"], {"rows": []})
+            source.return_value = None
+            publisher.tick(self.config, 6)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["taxi"], {"rows": None})
+
     def test_social_upload_uses_the_accepted_report_and_refreshes_unchanged_rosters(self):
         data = self.plugin.collect(self.plugin.get_character_data())
         observed = {"party": [], "guild": None, "guild_union": None, "academy": None}
@@ -1936,15 +2903,20 @@ class PublisherTests(unittest.TestCase):
             aad = f"sroster-chat-v1\nsend\n{binding}\n{id}\n{sealed_for}".encode()
             sealed = AESGCM(key).encrypt(nonce, json.dumps(values).encode(), aad)
             return {"id": id, "binding": binding, "session": session, "expires": int(time.time()) + 40,
-                    "nonce": self.plugin.chat_b64(nonce), "ciphertext": self.plugin.chat_b64(sealed)}
+                    "nonce": self.plugin.chat_b64(nonce), "ciphertext": self.plugin.chat_b64(sealed),
+                    "authorize_dispatch": True}
 
         claimed = envelope(body)
+        supports_authorization = False
+        permit_unavailable = False
 
         def reply(_config, _payload, route, **_auth):
             if route == "chat/binding":
-                return {"binding": binding}
+                return {"binding": binding, "authorize_dispatch": True} if supports_authorization else {"binding": binding}
             if route == "chat/send/next":
                 return {"message": claimed}
+            if route.endswith("/authorize") and permit_unavailable:
+                raise OSError("permit unavailable")
             return None
 
         with patch.dict(sys.modules, phBotChat=native), \
@@ -1956,8 +2928,23 @@ class PublisherTests(unittest.TestCase):
             chat.transfer(chat.report)
             capabilities = {}
             chat.advertise_send(config, self.plugin.get_character_data(), capabilities)
-            self.assertEqual(capabilities, {"chat_send_binding": binding, "chat_send_channels": ["private", "party"]})
-            self.assertEqual(post.call_args.args[1], {"target": target, "binding": binding, "session": session})
+            self.assertEqual(capabilities, {})
+            self.assertEqual([call.args[2] for call in post.call_args_list], ["chat/binding"])
+            self.assertIsNotNone(chat.pairing)
+
+            supports_authorization = True
+            chat.accept_report(config, target, self.plugin.chat_session())
+            chat.transfer(chat.report)
+            chat.advertise_send(config, self.plugin.get_character_data(), capabilities)
+            self.assertEqual(capabilities, {"chat_send_binding": binding, "chat_send_channels": ["private", "party"],
+                                            "chat_send_authorization": True})
+            self.assertEqual(post.call_args_list[-2].args[1], {
+                "target": target, "binding": binding, "session": session, "authorize_dispatch": True,
+            })
+            self.assertEqual(post.call_args.args[1], {
+                "server": "Legion", "name": "Blade", "binding": binding, "session": session,
+            })
+            self.assertEqual(post.call_args.args[2], "chat/send/" + claimed["id"] + "/authorize")
             chat.dispatch_send()
             chat.dispatch_send()
             native.Private.assert_called_once_with("FixtureRecipient", "Fixture message")
@@ -1969,6 +2956,20 @@ class PublisherTests(unittest.TestCase):
             })
             self.assertNotIn("Fixture message", repr(post.call_args_list))
             self.assertNotIn("FixtureRecipient", repr(post.call_args_list))
+
+            claimed = envelope(body)
+            permit_unavailable = True
+            chat.transfer(chat.report)
+            self.assertTrue(chat.pending_send.empty())
+            self.assertIsNotNone(chat.pairing)
+            permit_unavailable = False
+            claimed = envelope(body)
+            with patch.object(self.plugin.time, "monotonic", return_value=100.0):
+                chat.transfer(chat.report)
+            self.assertFalse(chat.pending_send.empty())
+            with patch.object(self.plugin.time, "monotonic", return_value=100.0 + self.plugin.CHAT_AUTHORIZATION_SECONDS):
+                chat.dispatch_send()
+            self.assertEqual(native.Private.call_count, 1)
 
             claimed = envelope({**body, "channel": "guild", "target": None})
             chat.transfer(chat.report)
@@ -2055,7 +3056,11 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish_events(self.config)
             self.plugin.connected()
             self.plugin.joined_game()
+            previous_at = data["at"]
+            data = self.plugin.collect(self.plugin.get_character_data())
+            data["at"] = max(data["at"], previous_at + 1)
             self.plugin.observe_game_frame(self.config,data)
+            post_events(self.config, data, "report", hashlib.sha256(self.token.encode()).digest())
             self.plugin.publish_events(self.config,data)
         self.assertEqual(db.execute("SELECT kind,count(*) FROM gameplay_alerts GROUP BY kind ORDER BY kind").fetchall(),
                          [("back_in_game",1),("game_disconnect",1),("hunter",1),("thief",1)])
@@ -2229,16 +3234,25 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(plugin.stall_sales.stock(), {"open": True, "items": [
                 {"slot": 2, "model": 731, "name": "Native item", "quantity": 3,
                  "total_gold": 101, "tid1": 3, "tid2": 1}]})
+            revision, frame = plugin.stall_sales.publisher_frame(config, "Legion")
+            self.assertGreater(revision, 0)
+            self.assertTrue(frame["stock"]["open"])
             plugin.handle_joymax(0xB0BA, modifying)
             self.assertEqual(plugin.stall_sales.stock(), closed)
             plugin.handle_joymax(0xB0BA, add[:-1])
             plugin.handle_joymax(0xB0BA, open_for_buyers)
             self.assertIsNone(plugin.stall_sales.stock())
+            missing_revision, missing = plugin.stall_sales.publisher_frame(config, "Legion")
+            self.assertGreater(missing_revision, revision)
+            self.assertIsNone(missing["stock"])
             plugin.handle_joymax(0xB0BA, modifying)
             plugin.handle_joymax(0xB0BA, add)
             plugin.handle_joymax(0xB0BA, open_for_buyers)
             plugin.handle_joymax(0x30B7, b"\x03\x02\x05\x00Buyer\xff")
             self.assertEqual(plugin.stall_sales.stock(), empty)
+            empty_revision, observed = plugin.stall_sales.publisher_frame(config, "Legion")
+            self.assertGreater(empty_revision, missing_revision)
+            self.assertEqual(observed["stock"], empty)
             self.assertFalse(plugin.event_buffer)
             encoding.assert_not_called()
             plugin.handle_joymax(0xB0B2, b"\x01")
@@ -2332,7 +3346,8 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(observe.sample(session, config, me, plugin.VSRO))
             plugin.active_game_frame = (scope, int(time.time()))
             plugin.handle_joymax(0xB50E, stock)
-            frame = observe.snapshot()
+            revision, frame = observe.report()
+            self.assertGreater(revision, 0)
             self.assertEqual(frame["game_session"], plugin.game_session_id(plugin.game_epoch))
             self.assertEqual(frame["items"], [
                 {"id": 61, "model": 731, "name": "Native item", "quantity": 5, "price": str(2**64 - 1),
@@ -2342,7 +3357,7 @@ class PublisherTests(unittest.TestCase):
             ])
             plugin.handle_joymax(0xB50C, b"\x01\x00")  # Search results are never the owner list.
             plugin.handle_joymax(0xB50E, b"\x02\x0d\x70")
-            self.assertEqual(observe.snapshot(), frame)
+            self.assertEqual(observe.report(), (revision, frame))
             plugin.handle_joymax(0x350D, update(61, 731, 1))
             self.assertEqual(observe.snapshot()["items"][0]["state"], 1)
             plugin.handle_joymax(0x350D, update(70, 999, 255))
@@ -2358,8 +3373,9 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB50E, b"\x01\x01" + listed(82, 731, 0, 3, 101))
             plugin.handle_joymax(0xB508, registration)  # A repeated acknowledgment preserves known fields.
             self.assertEqual(observe.snapshot()["items"][0]["price"], "101")
+            previous_revision, _ = observe.report()
             plugin.handle_joymax(0xB509, returned[:-1])
-            self.assertIsNone(observe.snapshot())
+            self.assertEqual(observe.report(), (previous_revision + 1, None))
 
             plugin.handle_joymax(0xB50E, stock)
             plugin.handle_joymax(0x350D, update(61, 999, 1))
@@ -2436,6 +3452,173 @@ class PublisherTests(unittest.TestCase):
         full_row = struct.pack("<IBIIQQQI", 9, 0, 731, 8, 777, 5, 15, 1_800_000_001)
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
+
+    def test_consignment_transfers_preserve_unrelated_rolls_and_restore_returned_equipment(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        models = {
+            731: {"name": "Native blade", "servername": "ITEM_NATIVE_BLADE", "tid1": 1, "tid2": 6},
+            739: {"name": "Native potion", "tid1": 3, "tid2": 3},
+        }
+
+        def gear(variance):
+            return (struct.pack("<IIBQIBII", 0, 731, 7, variance, 92, 1, 321, 4)
+                    + b"\x01\x00\x02\x00")
+
+        def registration(slot, listing, model=731):
+            return struct.pack("<BBIIQQI", slot, 0, listing, model, 5, 15, 1_800_000_001)
+
+        def returned(listing, slot, record):
+            return struct.pack("<IB", listing, slot) + record
+
+        def variances():
+            return {slot: roll.variance for slot, roll in plugin.character_inventory.rolls.items()}
+
+        def listings():
+            return [row["id"] for row in plugin.consignment.snapshot()["items"]]
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+            header = struct.pack("<II", 0, me["model"]) + bytes(52)
+            bag = b"\x11\x04\x06" + gear(5) + b"\x0d" + gear(7) + b"\x0e" + gear(9) + b"\x10" + gear(11)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, header + bag + b"\x05\x00\x00")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.consignment.sample((scope, plugin.game_epoch), self.config, me, plugin.VSRO)
+            plugin.handle_joymax(plugin.CONSIGNMENT_LIST, b"\x01\x00")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9, 16: 11})
+
+            register = b"\x01\x02" + registration(13, 82) + registration(15, 83, 739)
+            pickup = (b"\x01\x02" + returned(82, 14, gear(7))
+                      + returned(83, 13, struct.pack("<IIH", 0, 739, 3)))
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, b"\x02\x00\x00")
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, b"\x02\x00\x00")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9, 16: 11})
+            self.assertEqual(listings(), [])
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, register)
+            self.assertEqual(variances(), {6: 5, 14: 9, 16: 11})
+            self.assertEqual(listings(), [82, 83])
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, pickup)
+            self.assertEqual(variances(), {6: 5, 14: 7, 16: 11})
+            self.assertEqual(plugin.character_inventory.rolls[14].blue_records, ((321, 4),))
+            self.assertEqual(listings(), [])
+            self.assertFalse(plugin.event_buffer)
+
+            quotes = b"\x02" + b"".join(struct.pack("<BHHIIQ", slot, 1, 0, 731, 0, price)
+                                        for slot, price in [(14, 42), (16, 99)])
+            plugin.handle_silkroad(plugin.CONSIGNMENT_REGISTER_REQUEST, quotes)
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, b"\x01\x02" + registration(16, 84) + registration(14, 85))
+            self.assertEqual(variances(), {6: 5})
+            _, listed, details = plugin.consignment.report()
+            self.assertEqual([row["price"] for row in listed["items"]], ["99", "42"])
+            self.assertNotIn("registered_gear", listed["items"][0])
+            self.assertEqual(details[0]["code"], "ITEM_NATIVE_BLADE")
+            self.assertEqual([row["roll_source"]["variance"] for row in details], [11, 7])
+            own_list = b"\x01\x03" + b"".join(struct.pack("<IBIIQQQI", listing, 0, 731, 1, price, 5, 15, 1_800_000_001)
+                                                   for listing, price in [(84, 99), (85, 42), (87, 77)])
+            plugin.handle_joymax(plugin.CONSIGNMENT_LIST, own_list)
+            self.assertEqual(plugin.consignment.report()[2][0]["roll_source"]["variance"], 11)
+            self.assertEqual(plugin.consignment.report()[2][1]["roll_source"]["variance"], 7)
+            self.assertNotIn("roll_source", plugin.consignment.report()[2][2])
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, b"\x01\x02" + returned(84, 16, gear(11)) + returned(85, 14, gear(7)))
+            self.assertEqual(listings(), [87])
+            self.assertEqual(variances(), {6: 5, 14: 7, 16: 11})
+
+            plugin.consignment.reset()
+            plugin.get_character_data.return_value = dict(me, account_id=18)
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, b"\x01\x01" + returned(84, 14, gear(13)))
+            plugin.get_character_data.return_value = dict(me, locale=plugin.ISRO)
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, b"\x01\x01" + registration(16, 84))
+            self.assertEqual(variances(), {6: 5, 14: 7, 16: 11})
+
+            plugin.get_character_data.return_value = me
+            ambiguous = b"\x01\x02" + returned(85, 14, gear(17)) + returned(86, 14, gear(19))
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, ambiguous)
+            self.assertEqual(variances(), {6: 5, 16: 11})
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, pickup[:-1])
+            self.assertEqual(variances(), {6: 5})
+
+    def test_consignment_purchase_uses_the_confirmed_bag_slot_and_native_item(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        models = {
+            731: {"name": "Native blade", "servername": "ITEM_NATIVE_BLADE", "tid1": 1, "tid2": 6, "max_stack": 1},
+            739: {"name": "Native potion", "tid1": 3, "tid2": 3},
+        }
+
+        def gear(variance, attributes=()):
+            options = b"".join(struct.pack("<II", key, value) for key, value in attributes)
+            return struct.pack("<IIBQIB", 0, 731, 7, variance, 92, len(attributes)) + options + b"\x01\x00\x02\x00"
+
+        def receipt(listing, slot, record):
+            return struct.pack("<BIB", 1, listing, slot) + record
+
+        def receive_login():
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, int(time.time()))
+            header = struct.pack("<II", 0, me["model"]) + bytes(52)
+            inventory = b"\x10\x03\x06" + gear(5) + b"\x0d" + gear(7) + b"\x0e" + gear(9) + b"\x05\x00\x00"
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, header + inventory)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+
+        def receive(data):
+            self.assertTrue(plugin.handle_joymax(plugin.CONSIGNMENT_BUY_RESULT, data))
+
+        def variances():
+            return {slot: roll.variance for slot, roll in plugin.character_inventory.rolls.items()}
+
+        def receipts():
+            return [(event["kind"], event["amount"], event["label"]) for _, event, _ in plugin.event_buffer]
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+            receive_login()
+            receive(b"\x02\x03\x05")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9})
+            self.assertEqual(receipts(), [])
+            blade = receipt(85, 13, gear(23, ((321, 4),)))
+            receive(blade)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 9})
+            self.assertEqual(plugin.character_inventory.rolls[13].blue_records, ((321, 4),))
+            self.assertEqual(receipts(), [("item_purchase", 731, "Native blade")])
+            target, event, _ = plugin.event_buffer[0]
+            self.assertEqual(target, scope)
+            self.assertEqual(event["acquisition_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(set(event), {"id", "at", "kind", "amount", "label", "acquisition_session"})
+
+            receive(receipt(86, 13, struct.pack("<IIH", 0, 739, 2)))
+            receive(blade)
+            self.assertEqual(variances(), {6: 5, 14: 9})
+            self.assertEqual(receipts(), [("item_purchase", 731, "Native blade"), ("item_purchase", 739, "Native potion")])
+            receive(receipt(87, 14, gear(24) + b"\x00"))
+            self.assertEqual(variances(), {6: 5})
+            self.assertEqual(len(receipts()), 2)
+
+            plugin.get_character_data.return_value = dict(me, account_id=18)
+            receive(receipt(88, 13, gear(24)))
+            self.assertEqual(len(receipts()), 2)
+            plugin.get_character_data.return_value = dict(me, locale=plugin.ISRO)
+            receive(receipt(88, 13, gear(24)))
+            self.assertEqual(len(receipts()), 2)
+
+            plugin.get_character_data.return_value = me
+            receive_login()
+            receive(blade)
+            self.assertEqual(len(receipts()), 3)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 9})
+            plugin.CONFIG.write_text(json.dumps(dict(config, item_watch_characters=[])))
+            receive(receipt(90, 14, gear(44)))
+            self.assertEqual(len(receipts()), 3)
+            self.assertEqual(variances(), {6: 5, 13: 23, 14: 44})
 
     def test_npc_purchase_watch_uses_the_confirmed_bag_and_needs_no_client_request(self):
         plugin = self.plugin
@@ -2660,6 +3843,38 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             self.assertEqual(len(plugin.event_buffer), 3)
 
+    def test_trade_transports_use_the_current_native_catalog_and_distinct_model_ids(self):
+        plugin = self.plugin
+        catalog_path = self.root / "Legion.db3"
+        with closing(sqlite3.connect(catalog_path)) as db:
+            db.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER,
+                    tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                INSERT INTO items VALUES (400,'ITEM_FIXTURE_TRADE_1',0,3,3,2),
+                    (401,'ITEM_FIXTURE_TRADE_2',0,3,3,2),(402,'ITEM_FIXTURE_REGULAR_HORSE',0,3,3,1);
+            """)
+            db.commit()
+        items = {
+            model: dict(servername=code, name="Binek", tid1=3, tid2=3, tid3=2)
+            for model, code in ((400, "ITEM_FIXTURE_TRADE_1"), (401, "ITEM_FIXTURE_TRADE_2"))
+        }
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        with patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO), \
+             patch.object(plugin, "native_catalog_path", return_value=catalog_path), \
+             patch.object(plugin.phBot, "get_item", create=True, side_effect=items.get):
+            payload = plugin.collect(me, publisher_config=self.config)
+            self.assertEqual(payload["trade_transport_choices"], [
+                {"model": 400, "name": "Binek"}, {"model": 401, "name": "Binek"},
+            ])
+            plugin.item_models.clear()
+            items[401]["servername"] = "ITEM_OTHER_SERVER"
+            self.assertNotIn("trade_transport_choices", plugin.collect(me, publisher_config=self.config))
+            with closing(sqlite3.connect(catalog_path)) as db:
+                db.execute("DELETE FROM items WHERE tid3=2")
+                db.commit()
+            plugin.item_catalog_cache = None
+            self.assertEqual(plugin.collect(me, publisher_config=self.config)["trade_transport_choices"], [])
+
     def test_blue_quality_uses_the_native_class_and_matching_catalog_revision(self):
         plugin = self.plugin
         catalog_path = self.root / "Legion.db3"
@@ -2679,6 +3894,9 @@ class PublisherTests(unittest.TestCase):
             "options": [[73, "MATTR_STR", 14, 1, 10], [70, "MATTR_STR", 10, 1, 6],
                         [91, "MATTR_DUR", 10, 25, 25]],
             "seal_grades": [[731, code, "Seal of Moon"], [731, "WRONG", "Legend"]],
+            "requirements": [[731, code, {"race":"european","gender":"male",
+                "masteries":[{"id":514,"name":"Wizard","level":101},{"id":518,"name":"Cleric","level":0}]}],
+                [731, "WRONG", {"race":"chinese","level":114}]],
         }
         manifest = catalog_path.with_suffix(".item-quality.json")
 
@@ -2696,7 +3914,10 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(label(73, 4), "Str 4 Increase")
             save()
             catalog = plugin.read_item_catalog(self.config, "Legion")
-            self.assertEqual(plugin.item_facts(731, {}, code, catalog), {"rare": True, "seal_grade": "Seal of Moon"})
+            self.assertEqual(plugin.item_facts(731, {}, code, catalog), {
+                "rare": True, "seal_grade": "Seal of Moon", "degree":10,
+                "requirements":{"race":"european","gender":"male","masteries":[{"id":514,"name":"Wizard","level":101}]},
+            })
             self.assertEqual(plugin.item_facts(731, {}, "WRONG", catalog), {})
             self.assertEqual(label(73, 1), "Str 1 Increase (+0%)")
             self.assertEqual(label(73, 4), "Str 4 Increase (+60%)")
@@ -3246,7 +4467,8 @@ class PublisherTests(unittest.TestCase):
         me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
         scope = plugin.event_scope(config, "Legion", "Blade", 17)
         models = {731: {"name": "Native weapon", "servername": "ITEM_NATIVE_WEAPON", "tid1": 1, "tid2": 6, "max_stack": 1},
-                  732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1}}
+                  732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1},
+                  733: {"name": "Native potion", "tid1": 3, "tid2": 3}}
         catalog = plugin.ItemCatalog({(731, "ITEM_NATIVE_WEAPON"): False}, {
             321: ("Strength", "Strength %1 Increase (+%2%)"),
         }, {})
@@ -3309,6 +4531,27 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, bytes((1, 6, 13)) + record(731, 4))
             slots[13] = weapon
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            plugin.active_config = config
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.get_character_data.return_value = me
+            added = bytes((1, plugin.SERVER_ADD_ITEM, 13, 0x23))
+            plugin.handle_joymax(0xB034, bytes((2, plugin.SERVER_ADD_ITEM)))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 25, (321, 8)))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 25, 14: 31})
+            self.assertEqual(sources()[13]["blue_attributes"], [{"id": 321, "label": "Strength 8 Increase"}])
+            plugin.handle_joymax(0xB034, added + record(731, 26) + b"\x00")
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 25))
+            plugin.handle_joymax(0xB034, added + struct.pack("<IIH", 0, 733, 2))
+            slots[13] = {"model": 733, "name": "Native potion", "quantity": 2}
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 19))
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})  # phBot still reports the potion.
+            plugin.handle_joymax(0xB034, added + record(731, 4))
+            slots[13] = weapon
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            self.assertFalse(plugin.event_buffer)
             plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27, (321, 6), (999, 2)))
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 27})
             self.assertEqual(sources()[14]["blue_options"], 2)
@@ -3361,7 +4604,7 @@ class PublisherTests(unittest.TestCase):
         def roll_views():
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
-            pet = plugin.collect_containers(me, bag, {}, pets, None, None)["pickup_pet"]
+            pet = plugin.collect_containers(me, bag, None, pets, None, None)["pickup_pet"]
             native.project_rolls(config, me, scope, plugin.VSRO, state.player if state else None, rows, complete=True)
             native.project_pickup_pet_rolls(config, scope, state.pet if state else None, pets, pet)
 
@@ -3432,7 +4675,7 @@ class PublisherTests(unittest.TestCase):
         bag = [None] * 16
         bag[13] = gear
         plugin.get_inventory.return_value = {"items": bag, "size": len(bag)}
-        plugin.get_storage.return_value = None
+        plugin.phBot.get_storage.return_value = None
         guild = {"size": 4, "items": [], "gold": 17}
         native = plugin.character_inventory
         catalog = {731: {**gear, "tid1": 1, "tid2": 6, "max_stack": 1}}
@@ -3452,7 +4695,8 @@ class PublisherTests(unittest.TestCase):
         def views():
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
-            containers = plugin.collect_containers(me, bag, plugin.get_storage(), {}, None, None)
+            storage = native.snapshot_personal_storage(me, plugin.phBot.get_storage())
+            containers = plugin.collect_containers(me, bag, storage, {}, None, None)
             native.project_rolls(self.config, me, scope, plugin.VSRO, state.player, rows, complete=True)
             native.project_chest_rolls(self.config, me, scope, state.chests, containers)
             return rows, containers
@@ -3474,8 +4718,10 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(frames["guild"])
 
             storage_slots = [{}, gear, gear, None]
-            plugin.get_storage.return_value = {"size": 4, "items": storage_slots}
+            plugin.phBot.get_storage.return_value = {"size": 4, "items": [None] * 4}
             receive_chest(0x3047, 0x3049, 0x3048, inventory(4, (1, 5), (2, 9)))
+            self.assertIsNone(views()[1]["storage"])
+            plugin.phBot.get_storage.return_value = {"size": 4, "items": storage_slots}
             self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 5, 2: 9})
             plugin.handle_joymax(0xB034, struct.pack("<BBBBH", 1, 0x01, 1, 2, 1))
             self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 9, 2: 5})
@@ -3658,21 +4904,32 @@ class PublisherTests(unittest.TestCase):
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 109
+            clock.return_value = 119
             self.plugin.event_loop()
             worker.assert_not_called()
-            clock.return_value = 110
+            clock.return_value = 120
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
-            clock.return_value = 121
-            self.plugin.event_loop()
-            worker.return_value.is_alive.return_value = False
-            self.plugin.gold_log.source = "previous selection"
-            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 132
+            clock.return_value = 139
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
+            clock.return_value = 141
+            self.plugin.event_loop()
+            worker.return_value.start.assert_called_once()
+            worker.return_value.is_alive.return_value = False
+            clock.return_value = 142
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
+            self.plugin.gold_log.source = "previous selection"
+            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
+            clock.return_value = 161
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
+            self.assertEqual(self.plugin.gold_log.source, "previous selection")
+            clock.return_value = 162
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertIsNone(self.plugin.gold_log.source)
 
     def test_console_log_capture_only_sends_typed_new_lines_after_opt_in(self):
@@ -3805,7 +5062,8 @@ class PublisherTests(unittest.TestCase):
             publisher.accept(scope, source, report, {}, True)
             initial_frame = publisher.frame
             with path.open("ab") as stream:
-                stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n")
+                stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n"
+                             b"[09:00:01] Stuck: Attempting to move out of obstacle\n")
             post.side_effect = OSError("reply lost")
             publisher.publish(self.config, initial_frame)
             sent = post.call_args.args[1]
@@ -3821,20 +5079,30 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(plugin.gold_log.read(str(logs), scope, source[1], next_report, console=False),
                              {"gold_pickup": {"from_at": 100, "amount": 25}})
             plugin.last_confirmed_game_frame = (scope, 120)
-            publisher.accept(scope, source, next_report, {}, True)
+            publisher.accept(scope, source, next_report, {}, True, navigation=True)
             self.assertIs(publisher.frame.capture, initial_frame.capture)
             with path.open("ab") as stream:
-                stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n")
+                stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n"
+                             b"[09:00:23] Stuck: Attempting to move out of obstacle\r\n"
+                             b"[09:00:24] Stuck: Attempting to move out of obstacle extra text\n"
+                             b"[09:00:25] Plugin: Stuck: Attempting to move out of obstacle\n")
             clock.return_value = 121
             post.side_effect = None
             publisher.publish(self.config, publisher.frame)
             self.assertEqual(post.call_args.args[1], dict(sent, at=120))
+            post.side_effect = OSError("reply lost")
             publisher.publish(self.config, publisher.frame)
-            self.assertEqual(post.call_args.args[1]["entries"], [{"kind": "experience_gain", "amount": 15, "sp": 0}])
-            self.assertNotEqual(post.call_args.args[1]["batch_id"], sent["batch_id"])
+            navigation_batch = post.call_args.args[1]
+            gain = {"kind": "experience_gain", "amount": 15, "sp": 0}
+            self.assertEqual(navigation_batch["entries"], [gain, {"kind": "movement_obstacle"}])
+            self.assertNotEqual(navigation_batch["batch_id"], sent["batch_id"])
+            publisher.accept(scope, source, next_report, {}, True)
+            post.side_effect = None
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_args.args[1], dict(navigation_batch, entries=[gain]))
             plugin.game_epoch += 1
             publisher.publish(self.config, publisher.frame)
-            self.assertEqual(post.call_count, 3)
+            self.assertEqual(post.call_count, 4)
             publisher.accept(scope, source, next_report, {}, False)
             self.assertFalse(publisher.active(scope, source))
 
@@ -3920,7 +5188,11 @@ class PublisherTests(unittest.TestCase):
         cfg = {**self.config, "command_characters": [{"name": "Blade", "server": "Legion"}]}
         self.plugin.CONFIG.write_text(json.dumps(cfg))
         me = {"name": "Blade", "server": "Legion"}
-        cmd = {**me, "id": str(uuid4()), "action": "stop_bot", "expires": int(time.time()) + 40}
+        scope = self.plugin.event_scope(cfg, me["server"], me["name"], self.plugin.get_character_data()["account_id"])
+        session = (scope, self.plugin.game_epoch)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        cmd = {**me, "id": str(uuid4()), "action": "stop_bot", "expires": int(time.time()) + 40,
+               "_local_session": session}
         with patch.object(self.plugin.threading, "Thread") as worker:
             self.plugin.pending.put((cfg, me, {**cmd, "name": "Bard"}))
             self.plugin.handle_command()
@@ -3933,10 +5205,104 @@ class PublisherTests(unittest.TestCase):
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
             self.assertTrue(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
             self.plugin.CONFIG.write_text(json.dumps(self.config))
             self.plugin.pending.put((cfg, me, cmd))
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
+
+    def test_claimed_start_and_stop_cannot_cross_game_login_or_account_changes(self):
+        from uuid import uuid4
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        target = {"name": me["name"], "server": me["server"]}
+        cfg = {**self.config, "command_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(cfg))
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        with patch.object(plugin, "post") as post, patch.object(plugin.threading, "Thread") as worker:
+            def claim(action):
+                cmd = {**target, "action": action, "id": str(uuid4()), "expires": int(time.time()) + 30}
+                post.return_value = {"command": cmd}
+                plugin.poll_command(cfg, target, session)
+                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1]),
+                                             "authorize_dispatch": True},
+                                        "commands/next", expected_credential=scope[-1])
+
+            claim("start_bot")
+            plugin.game_epoch += 1
+            plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+
+            plugin.game_epoch = session[1]
+            claim("stop_bot")
+            plugin.get_character_data.return_value = {**me, "account_id": me["account_id"] + 1}
+            replacement = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"] + 1)
+            plugin.active_game_frame = (replacement, int(time.time()))
+            plugin.handle_command()
+            plugin.stop_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+
+            plugin.get_character_data.return_value = me
+            plugin.active_game_frame = (scope, int(time.time()))
+            claim("start_bot")
+            plugin.handle_command()
+            plugin.start_bot.assert_called_once_with()
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
+
+            claim("stop_bot")
+            (self.root / "credential").write_text("sroster_" + "b" * 43)
+            plugin.handle_command()
+            plugin.stop_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+
+    def test_native_dispatch_waits_for_fresh_one_time_authorization(self):
+        from uuid import uuid4
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        target = {"name": me["name"], "server": me["server"]}
+        cfg = {**self.config, "command_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(cfg))
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+
+        with patch.object(plugin.threading, "Thread") as worker, patch.object(plugin, "post") as post:
+            def begin():
+                command = {**target, "action": "start_bot", "id": str(uuid4()), "expires": int(time.time()) + 30,
+                           "_local_session": session, "authorize_dispatch": True}
+                plugin.pending.put_nowait((cfg, target, command))
+                plugin.handle_command()
+                plugin.start_bot.assert_not_called()
+                self.assertIs(worker.call_args.kwargs["target"], plugin.authorize_command)
+                worker.call_args.kwargs["target"](*worker.call_args.kwargs["args"])
+                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1])},
+                                        f"commands/{command['id']}/authorize", expected_credential=scope[-1])
+
+            post.side_effect = plugin.error.HTTPError(None, 403, "permission changed", None, None)
+            begin()
+            self.assertTrue(plugin.pending.empty())
+            plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+
+            post.side_effect = None
+            post.return_value = None
+            with patch.object(plugin.time, "monotonic", return_value=100):
+                begin()
+            with patch.object(plugin.time, "monotonic", return_value=100 + plugin.COMMAND_AUTHORIZATION_SECONDS):
+                plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+
+            begin()
+            plugin.handle_command()
+            plugin.handle_command()
+            plugin.start_bot.assert_called_once_with()
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
 
     def test_radius_changes_only_for_the_opted_in_character_and_unchanged_camp(self):
         from uuid import uuid4
@@ -3946,7 +5312,9 @@ class PublisherTests(unittest.TestCase):
         def run(entry, command):
             cfg = {**self.config,"command_characters":[entry]}
             self.plugin.CONFIG.write_text(json.dumps(cfg))
-            self.plugin.pending.put((cfg,me,command))
+            scope = self.plugin.event_scope(cfg, me["server"], me["name"], self.plugin.get_character_data()["account_id"])
+            self.plugin.active_game_frame = (scope, int(time.time()))
+            self.plugin.pending.put((cfg, me, {"_local_session": (scope, self.plugin.game_epoch), **command}))
             self.plugin.handle_command()
         with patch.object(self.plugin.phBot, "set_training_radius",create=True,return_value=True) as native, patch.object(self.plugin.threading,"Thread") as worker:
             opt_in = {**me,"settings":["training_radius"]}
@@ -3954,6 +5322,7 @@ class PublisherTests(unittest.TestCase):
             run({**opt_in,"name":"Other"},cmd)
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"radius":34},"radius":36}})
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"Other"},"radius":36}})
+            run(opt_in, {**cmd, "_local_session": None})
             native.assert_not_called()
             run(opt_in,cmd)
             native.assert_called_once_with(36.0)
@@ -3962,6 +5331,68 @@ class PublisherTests(unittest.TestCase):
             self.plugin.get_training_area.return_value["name"] = ""
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"","camp":None},"radius":37}})
             native.assert_called_with(37.0)
+
+    def test_ordinary_town_return_requires_native_use_debit_and_teleport_in_one_login(self):
+        from uuid import uuid4
+
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        me["locale"] = 22
+        reporter = {"server": me["server"], "name": me["name"]}
+        config = {**self.config, "command_characters": [{**reporter, "actions": ["return_to_town"]}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, int(time.time()))
+        slots = plugin.get_inventory()["items"]
+        origin = {"region": 25001, "x": 6410, "y": 970, "z": 0}
+        destination = {"region": 25000, "x": 6337, "y": 961, "z": 0}
+
+        def enqueue():
+            command = {**reporter, "id": str(uuid4()), "action": "return_to_town",
+                       "observe_return_arrival": True, "expires": int(time.time()) + 50,
+                       "_local_session": (scope, plugin.game_epoch)}
+            slots[14] = {"servername": plugin.ORDINARY_RETURN_SCROLL, "quantity": 2}
+            position.return_value = origin
+            plugin.pending.put((config, reporter, command))
+            plugin.handle_command()
+            return command["id"]
+
+        with patch.object(plugin.phBot, "get_position", create=True) as position, \
+             patch.object(plugin.phBot, "use_return_scroll", create=True, return_value=True) as native, \
+             patch.object(plugin.threading, "Thread") as worker:
+            command = enqueue()
+            worker.assert_not_called()
+            plugin.teleported()
+            position.return_value = destination
+            # An unrelated slot, refusal and malformed success cannot prove an ordinary scroll debit.
+            for use in (b"\x01\x0d\x01\x00\xec\x08", b"\x02\x0e\x00", b"\x01\x0e"):
+                plugin.observe_town_scroll_use(plugin.active_game_frame, use)
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            plugin.observe_town_scroll_use(plugin.active_game_frame, b"\x01\x0e\x01\x00\xec\x08")
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            slots[14]["quantity"] = 1
+            plugin.check_town_arrival()
+            plugin.check_town_arrival()
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.kwargs["args"][2:], (command, True))
+            self.assertTrue(worker.call_args.kwargs["kwargs"]["arrival_observed"])
+
+            worker.reset_mock()
+            command = enqueue()
+            plugin.town_arrival = plugin.town_arrival._replace(deadline=0)
+            plugin.check_town_arrival()
+            self.assertEqual(worker.call_args.kwargs["args"][2:], (command, True))
+            self.assertFalse(worker.call_args.kwargs["kwargs"]["arrival_observed"])
+
+            worker.reset_mock()
+            enqueue()
+            plugin.game_epoch += 1
+            plugin.check_town_arrival()
+            worker.assert_not_called()
+            self.assertIsNone(plugin.town_arrival)
+            self.assertEqual(native.call_count, 3)
 
     def test_travel_actions_require_explicit_native_scope_and_disconnect_confirmation(self):
         from uuid import uuid4
@@ -4152,8 +5583,8 @@ class PublisherTests(unittest.TestCase):
                              ["West Gate", "Cave Floor", "East Gate"])
             cave = self.plugin.reverse_destination_point("-32767", "1115", "-935", "20")
             self.assertEqual(cave, (32769, -24272.5, -93.5, 2.0))
-            self.assertTrue(self.plugin.at_reverse_destination((32769, -24272.5, -93.5, 2.0), cave))
-            self.assertFalse(self.plugin.at_reverse_destination((32770, -24272.5, -93.5, 2.0), cave))
+            self.assertTrue(self.plugin.near_travel_position((32769, -24272.5, -93.5, 2.0), cave))
+            self.assertFalse(self.plugin.near_travel_position((32770, -24272.5, -93.5, 2.0), cave))
             for level, expected in [(49, False), (50, True), (80, True), (81, False)]:
                 places = self.plugin.reverse_options(config, {**me, "level": level})["reverse_places"]
                 self.assertEqual("Cave Floor" in places, expected)
@@ -4264,6 +5695,37 @@ class PublisherTests(unittest.TestCase):
             inject.assert_not_called()
             self.assertFalse(worker.call_args.kwargs["args"][-1])
             worker.reset_mock()
+
+            def observe_party(group):
+                names = [(member_id, row["name"].encode("ascii")) for member_id, row in party.items()]
+                body = struct.pack("<BIIBB", 0xFF, group, 1, 3, len(names))
+                for member_id, name in names:
+                    body += struct.pack("<BIH", 0x11, member_id, len(name)) + name + struct.pack("<I", 1907)
+                self.plugin.party_observation.capture(session, me["name"], self.plugin.PARTY_MATCHED, body)
+
+            observe_party(400)
+            reviewed = options()["leave_party_revision"]
+            observe_party(400)
+            self.assertEqual(options()["leave_party_revision"], reviewed)
+            observe_party(401)
+            replacement = options()["leave_party_revision"]
+            self.assertNotEqual(replacement, reviewed)
+            send(reviewed)
+            inject.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            worker.reset_mock()
+
+            send(replacement)
+            inject.assert_called_once_with(0x7061, b"", False)
+            self.plugin.party_observation.capture(session, me["name"], self.plugin.PARTY_CREATED, b"")
+            self.plugin.get_party.return_value = {}
+            self.plugin.check_native_transitions()
+            self.assertNotIn("party", self.plugin.native_transitions)
+            worker.assert_not_called()
+            inject.reset_mock()
+
+            self.plugin.get_party.return_value = party
+            replacement = options()["leave_party_revision"]
             waiting = send(replacement)
             inject.assert_called_once_with(0x7061, b"", False)
             self.assertNotIn("leave_party_revision", options())
@@ -4289,10 +5751,12 @@ class PublisherTests(unittest.TestCase):
         session = (scope, self.plugin.game_epoch)
         slots = self.plugin.get_inventory.return_value["items"]
         suit = {"model": 789, "servername": "ITEM_CH_JOB_FIXTURE", "name": "Fixture suit"}
+        slots[8] = {}
         slots[14] = suit
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=22), \
              patch.object(self.plugin.phBot, "get_item", create=True, side_effect=lambda model: {
                  "tid1": 1, "tid2": 7 if model == suit["model"] else 6,
+                 "servername": suit["servername"] if model == suit["model"] else "OTHER",
              }), patch.object(self.plugin.phBot, "inject_joymax", create=True, return_value=None) as inject, \
              patch.object(self.plugin.threading, "Thread") as worker:
             def options():
@@ -4306,6 +5770,13 @@ class PublisherTests(unittest.TestCase):
                 return command["id"]
 
             self.assertFalse(options()["job_suit_worn"])
+            bag = self.plugin.get_inventory.return_value
+            actions = self.plugin.enabled_job_suit_actions(config, me)
+            complete = self.plugin.complete_inventory_slots(bag)
+            self.assertEqual(self.plugin.job_suit_options(me, session, complete, actions)[0], options())
+            truncated = self.plugin.complete_inventory_slots({**bag, "items": bag["items"][:8]})
+            self.assertEqual(self.plugin.job_suit_options(me, session, truncated, actions), ({}, None))
+            self.assertIsNone(self.plugin.job_suit_item({**suit, "servername": "OTHER"}))
             old = options()["job_suit_on_revision"]
             slots[14], slots[15] = None, suit
             send("job_suit_on", old)
@@ -4317,7 +5788,7 @@ class PublisherTests(unittest.TestCase):
             slots[8] = suit
             self.plugin.check_native_transitions()
             worker.assert_not_called()
-            slots[15] = None
+            slots[15] = {}
             self.plugin.check_native_transitions()
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, waiting, True))
             self.assertTrue(options()["job_suit_worn"])
@@ -4326,7 +5797,7 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("job_suit_off_revision", options())
             send("job_suit_off", off)
             self.assertFalse(worker.call_args.kwargs["args"][-1])
-            slots[15] = None
+            slots[15] = {}
             worker.reset_mock()
             send("job_suit_off", options()["job_suit_off_revision"])
             inject.assert_called_with(0x7034, bytes((0, 8, 15, 0, 0)), False)
@@ -4415,7 +5886,9 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
         self.plugin.CONFIG.write_text(json.dumps(config))
         active = self.root / "Legion_Blade.Default.json"
-        saved = {"Loop": {"Script": {"Field": {"Enabled": True, "Path": ""}}}}
+        field = {"Enabled": True, "Path": "", "Region": 65519, "X": 129.25, "Y": -5,
+                 "Radius": 35, "Pick Radius": 30}
+        saved = {"Loop": {"Script": {"Field": field}}}
         active.write_text(json.dumps(saved))
         area = self.plugin.get_training_area.return_value
         area["path"] = ""
@@ -4427,7 +5900,8 @@ class PublisherTests(unittest.TestCase):
             return {"parameters": {"profile": "Default", "camp": "Field", "script_id": 1,
                                    "expected_revision": self.plugin.training_script_revision(
                                        self.plugin.game_session_id(self.plugin.game_epoch), saved,
-                                       self.plugin.training_script_target("Default", area))},
+                                       self.plugin.training_script_target("Default",
+                                           self.plugin.identify_training_area(area, saved)))},
                     "script": script, "_local_session": (scope, self.plugin.game_epoch),
                     "expires": int(time.time()) + 30}
 
@@ -4442,12 +5916,16 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "custom,1\n"}))
             self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "teleport,../../x,GATE_CH\n"}))
             self.assertFalse(self.plugin.assign_training_script(config, me, {
+                **command, "script": script + "teleport,İskele Görevlisi,Tayun (Doğu)\n",
+            }))
+            self.assertFalse(self.plugin.assign_training_script(config, me, {
                 **command, "_local_session": (scope, self.plugin.game_epoch + 1),
             }))
             area["pick_radius"] += 1
             self.assertFalse(self.plugin.assign_training_script(config, me, command))
             area["pick_radius"] -= 1
             assign.assert_not_called()
+            del area["name"]
             self.assertTrue(self.plugin.assign_training_script(config, me, command))
             file = Path(assign.call_args.args[0])
             self.assertEqual(file.parent, self.root / "SrosterTrainingScripts")
@@ -4477,7 +5955,7 @@ class PublisherTests(unittest.TestCase):
             {"Name": "Hill", "Type": 0, "Value": "8"},
         ]}}
         base.write_text(json.dumps(initial))
-        payload = "walk,40,-8,0\nwait,300\n"
+        payload = "walk,40,-8,0\nteleport,İskele Görevlisi,Tayun (Doğu)\nwait,300\n"
 
         def command(native, camp, script_id):
             state = self.plugin.editable_training_areas(native)
@@ -4502,6 +5980,7 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.publish(config, report, {}, protection=(str(base), base.name))
                 frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
             self.assertEqual(frame["area_revision"], report["saved_training_script_revision"])
+            self.assertTrue(report["training_named_gates"])
             self.assertNotIn("training_area_edit_revision", report)
             self.assertEqual([row["has_script"] for row in frame["areas"]], [True, True])
             self.assertNotIn("private", json.dumps(frame))
@@ -4509,6 +5988,9 @@ class PublisherTests(unittest.TestCase):
 
             request = command(initial, "Hill", 1)
             self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**request, "script": "start_bot\n"}, initial))
+            self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {
+                **request, "script": "walk,40,-8,0\nteleport,Gate\u2028extra,Tayun\n",
+            }, initial))
             self.plugin.pending.put((config, target, request))
             self.plugin.handle_command()
             toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
@@ -4583,12 +6065,66 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, command, saved))
         self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Hunt"))[0][0], choice_id)
 
+    def test_training_script_directories_discover_only_approved_native_files(self):
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        directory = self.root / "Local native walks"
+        directory.mkdir()
+        outside = self.root / "unapproved.txt"
+        outside.write_text("walk,1,2,3\n")
+        route = directory / "Salıncak.TXT"
+        route.write_bytes(("walk,10,20,0\r\nteleport,İskele Görevlisi,Donwhang\r\n"
+                           "wait,500\r\nwalk,-32761,30,40,0\r\n").encode("utf-16"))
+        named = directory / "Already listed.txt"
+        named.write_text("walk,5,6,7\n")
+        (directory / "Quest only.txt").write_text("walk,10,20,0\nquest,Clerk,Fixture,safe\n")
+        (directory / "Uppercase command.txt").write_text("Walk,1,2,3\n")
+        (directory / ".Hidden.txt").write_text("walk,1,2,3\n")
+        (directory / "Wrong suffix.md").write_text("walk,1,2,3\n")
+        (directory / "Subfolder").mkdir()
+        (directory / "Subfolder" / "Unapproved inside.txt").write_text("walk,1,2,3\n")
+        try:
+            (directory / "Linked file.txt").symlink_to(outside)
+        except OSError:
+            pass
+        entry = {**target, "settings": ["training_script"],
+                 "training_script_files": {"My pinned route": str(named)},
+                 "training_script_directories": {"Hunting": directory.name, "Missing": "unavailable"}}
+        config = {**self.config, "command_characters": [entry]}
+        session = plugin.game_session_id(plugin.game_epoch)
+        choices = list(plugin.local_training_scripts(config, target, session, "Hunt"))
+        self.assertEqual([(label, path) for _, label, path in choices], [
+            ("My pinned route", named.resolve()), ("Hunting / Salıncak", route.resolve()),
+        ])
+        self.assertFalse(list(plugin.local_training_scripts(config, {**target, "server": "Other"}, session, "Hunt")))
+        self.assertFalse(list(plugin.local_quest_scripts(config, target, session, "Hunt")))
+        with patch.object(plugin, "SCRIPT_DIRECTORY_ENTRIES", 2):
+            self.assertEqual(list(plugin.local_training_scripts(config, target, session, "Hunt")), choices[:1])
+        no_scope = {**config, "command_characters": [{**entry, "settings": []}]}
+        self.assertFalse(list(plugin.local_training_scripts(no_scope, target, session, "Hunt")))
+
+        saved = {"Loop": {"Script": {"Hill": {"Enabled": False, "Path": "", "Data": [], "Radius": 32}}}}
+        choice_id = choices[1][0]
+        revision = plugin.training_area_edit_revision(session, "Hunt", plugin.editable_training_areas(saved))
+        command = {"action": "assign_training_script", "parameters": {"scope": "saved", "profile": "Hunt",
+                   "camp": "Hill", "script_id": None, "local_script_id": choice_id, "expected_revision": revision}}
+        _, updated = plugin.prepare_profile_edit(config, target, command, saved)
+        self.assertEqual(updated["Loop"]["Script"]["Hill"], {
+            "Enabled": False, "Path": str(route.resolve()), "Data": [], "Radius": 32,
+        })
+        no_directory = {**config, "command_characters": [{**entry, "training_script_directories": {}}]}
+        self.assertIsNone(plugin.prepare_profile_edit(no_directory, target, command, saved))
+        route.write_text("walk,12,30,0\n")
+        self.assertIsNone(plugin.prepare_profile_edit(config, target, command, saved))
+        route.unlink()
+        self.assertIsNone(plugin.prepare_profile_edit(config, target, command, saved))
+
     def test_saved_training_scripts_copy_native_inline_data_or_the_current_local_reference(self):
         target = {"server": "Legion", "name": "Blade"}
         config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
         source = self.root / "native private route.txt"
         source.write_text("walk,-20,30,0\nwait,400\n")
-        inline = ["walk,-32761,10,20,2.5", "wait,1500", "teleport,GATE_CH,GATE_WC"]
+        inline = ["walk,-32761,10,20,2.5", "wait,1500", "teleport,Ferry Ticket Seller Doji,Ferry Ticket Seller Tayun"]
         destination = {"Enabled": False, "X": 12, "Radius": 45, "Polygon": [], "Path": "", "Data": []}
         definitions = {
             "Destination": destination,
@@ -4608,6 +6144,18 @@ class PublisherTests(unittest.TestCase):
         selected = choices()
         self.assertEqual(set(selected), {"Current area", "PC route"})
         self.assertNotEqual(selected["Current area"], choices("Other profile")["Current area"])
+        native = list(self.plugin.native_training_script_choices(definitions, session, "Hunt"))
+        old = self.plugin.project_saved_area_scripts(native, [], include_assignments=False)
+        self.assertEqual(old, [{"id": token, "label": name} for name, token in selected.items()])
+        unconfigured = self.plugin.project_saved_area_scripts(native, [], include_assignments=True)
+        self.assertEqual(unconfigured, [{**old[0], "assignment": {"kind": "inline"}}, old[1]])
+        configured = [dict(config["command_characters"][0], training_script_files={"Approved route": str(source)})]
+        local = list(self.plugin.local_training_scripts({**config, "command_characters": configured}, target, session, "Hunt"))
+        self.assertEqual(len(local), 1)
+        projected = self.plugin.project_saved_area_scripts(native, local, include_assignments=True)
+        self.assertEqual(projected, [unconfigured[0], {**old[1], "assignment": {"kind": "local", "id": local[0][0]}}])
+        self.assertNotIn(source.name, json.dumps(projected))
+        self.assertNotIn("Ferry Ticket Seller", json.dumps(projected))
         revision = self.plugin.training_area_edit_revision(session, "Hunt", self.plugin.editable_training_areas(saved))
 
         def assignment(token, camp="Destination"):
@@ -4683,6 +6231,46 @@ class PublisherTests(unittest.TestCase):
         path.write_bytes(native.replace("wait,300", "wait,500").encode("utf-16"))
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, request, profile))
 
+    def test_training_area_name_uses_only_matching_enabled_native_geometry(self):
+        me = self.plugin.get_character_data()
+        path = self.root / "Legion_Blade.Default.json"
+        native = {"region": -17, "x": 129.25, "y": -5, "z": 0, "radius": 35, "pick_radius": 30,
+                  "path": "C:/private/walk.txt"}
+        self.plugin.get_training_area.return_value = native
+        field = {"Enabled": True, "Region": 65519, "X": 129.25, "Y": -5, "Z": 0,
+                 "Radius": 35, "Pick Radius": 30, "Path": "C:/private/walk.txt"}
+        areas = {"Field": field, "Disabled twin": {**field, "Enabled": False},
+                 "Another floor": {**field, "Z": 18}}
+        saved = {"Loop": {"Script": areas}}
+        path.write_text(json.dumps(saved))
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(path)) as config_path:
+            report = self.plugin.collect(me)
+            self.assertEqual(report["camp"], "Field")
+            self.assertEqual(report["radius"], native["radius"])
+            self.assertNotIn("private", json.dumps(report))
+            self.assertNotIn("name", native)
+            config_path.assert_called_once()
+
+            qualified = self.plugin.identify_training_area(native, saved)
+            snapshot = self.plugin.training_snapshot("Default", qualified)
+            self.assertEqual(snapshot["region"], 65519)
+            self.assertEqual(snapshot["camp"], "Field")
+
+            areas["Same geometry"] = dict(field)
+            path.write_text(json.dumps(saved))
+            self.assertIsNone(self.plugin.collect(me)["camp"])
+            self.assertIsNone(self.plugin.training_snapshot("Default", self.plugin.identify_training_area(native, saved)))
+            del areas["Same geometry"]
+
+            self.assertNotIn("name", self.plugin.identify_training_area({**native, "pick_radius": 31}, saved))
+            self.assertEqual(self.plugin.identify_training_area({**native, "name": "Native name"}, saved)["name"],
+                             "Native name")
+            wrong_profile = self.root / "Legion_Blade.Other.json"
+            wrong_profile.write_text(json.dumps(saved))
+            config_path.return_value = str(wrong_profile)
+            self.assertIsNone(self.plugin.collect(me)["camp"])
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 
@@ -4690,7 +6278,8 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [{**target, "settings": ["training_area"]}]}
         self.plugin.CONFIG.write_text(json.dumps(config))
         active = self.root / "Legion_Blade.Default.json"
-        scripts = {"Field": {"Enabled": True}, "Next camp": {"Enabled": False, "Path": "private-script"}}
+        field = {"Enabled": True, "Region": 65519, "X": 129.25, "Y": -5, "Radius": 35, "Pick Radius": 30}
+        scripts = {"Field": field, "Next camp": {"Enabled": False, "Path": "private-script"}}
         profile = {"Loop": {"Script": scripts}, "Other": "private-setting"}
         active.write_text(json.dumps(profile))
         area = self.plugin.get_training_area.return_value
@@ -4732,6 +6321,14 @@ class PublisherTests(unittest.TestCase):
 
             new_choices = self.plugin.training_choices(profile, snapshot)
             fresh = {**parameters, "revision": new_choices["training_area_revision"]}
+            del area["name"]
+            scripts["Duplicate geometry"] = dict(field)
+            active.write_text(json.dumps(profile))
+            ambiguous = self.plugin.training_choices(profile, snapshot)
+            self.assertFalse(dispatch({**fresh, "revision": ambiguous["training_area_revision"]}))
+            native.assert_not_called()
+            del scripts["Duplicate geometry"]
+            active.write_text(json.dumps(profile))
             self.assertTrue(dispatch(fresh))
             native.assert_called_once_with("Next camp")
             self.assertEqual(area["radius"], 35)
@@ -4785,7 +6382,11 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(rows[1]["monsters"], [{"code": "MOB_WOLF", "name": "Wolf"},
                                                    {"code": "MOB_UNKNOWN", "name": None}])
             self.assertEqual(self.plugin.read_quest_catalog(config, "Legion", []), (manifest, rows))
+            active_with_uncatalogued_quest = [{"id": 44, "code": "Q_ART"}, {"id": 124, "code": "Q_NEW"}]
+            self.assertEqual(self.plugin.read_quest_catalog(config, "Legion", active_with_uncatalogued_quest),
+                             (manifest, rows))
             self.assertIsNone(self.plugin.read_quest_catalog(config, "Legion", [{"id": 44, "code": "Q_OTHER"}]))
+            self.assertIsNone(self.plugin.read_quest_catalog(config, "Legion", [{"id": 124, "code": "Q_ART"}]))
             self.assertIsNone(self.plugin.read_quest_catalog(config, "Other", []))
             self.assertIsNone(self.plugin.read_quest_catalog({"quest_catalogs": {"Legion": "../Legion.db3"}}, "Legion", []))
 
@@ -5000,6 +6601,22 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(frame["area_revision"], report["training_area_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
 
+        me = self.plugin.get_character_data()
+        target = {"server": me["server"], "name": me["name"]}
+        scope = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        area = self.plugin.get_training_area.return_value
+        del area["name"]  # The saved profile has no matching live geometry.
+        command = {"action": "edit_training_area", "parameters": {
+            "profile": "Hunt", "expected_revision": revision,
+            "changes": {**remove, "remove_linked_conditions": True},
+        }, "_local_session": (scope, self.plugin.game_epoch)}
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(path)), \
+             patch.object(self.plugin.phBot, "set_profile", create=True, return_value=True) as select_profile:
+            self.assertFalse(self.plugin.profile_writer.start(config, target, me, command))
+            select_profile.assert_not_called()
+        self.assertEqual(json.loads(path.read_text()), native)
+
     def test_training_settings_and_saved_areas_keep_native_paths_and_conditions_local(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "training-fields.json"
         catalog = json.loads(fields_path.read_text())
@@ -5064,6 +6681,189 @@ class PublisherTests(unittest.TestCase):
         ):
             self.assertIsNone(self.plugin.edit_training(native, current, invalid))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+
+    def test_standalone_builder_keeps_order_and_rechecks_the_current_local_file_on_enable(self):
+        plugin = self.plugin
+        route = self.root / "approved.txt"
+        route.write_text("walk,6400,800,0\nwait,250\n", encoding="utf-8")
+        denied = self.root / "unqualified.txt"
+        denied.write_text("profile,Other\n", encoding="utf-8")
+        character = {"server": "Legion", "name": "Blade"}
+        config = dict(self.config, command_characters=[{**character, "settings": ["standalone_conditions"],
+            "condition_script_files": {"Approved walk": str(route), "Unqualified": str(denied)}}])
+        session = plugin.game_session_id(plugin.game_epoch)
+        profile = "Hunt"
+        native = {"Conditions": [], "Loop": {"Conditions": []}}
+        scripts = list(plugin.local_condition_scripts(config, character, session, profile))
+        self.assertEqual([entry[1] for entry in scripts], ["Approved walk"])
+        token = scripts[0][0]
+        clock = {"kind": "time", "clock": "23:00", "comparison": "at_or_before"}
+        draft = {"predicates": [{"kind": "weekday", "day": 0}, clock, {"kind": "not_botting"}],
+                 "actions": [{"kind": "script", "script_id": token}, {"kind": "disable_all"}]}
+
+        def edit(saved, change):
+            params = {"profile": profile, "expected_revision": plugin.standalone_condition_revision(session, profile, saved["Conditions"]),
+                      "standalone_change": change}
+            return plugin.prepare_profile_edit(config, character, {"action": "set_training", "parameters": params}, saved)
+
+        _, saved = edit(native, {"operation": "add", "rule": draft})
+        self.assertEqual(saved["Conditions"], [{"Enabled": False, "if": [
+            {"if": 75, "op": 2, "value_1": "", "value_2": ""},
+            {"if": 47, "op": 4, "value_1": "23:00", "value_2": ""},
+            {"if": 58, "op": 2, "value_1": "", "value_2": ""},
+        ], "then": [{"then": 34, "value": str(route.resolve()), "value_2": ""}, {"then": 74, "value": "", "value_2": ""}]}])
+        frame = plugin.standalone_condition_frame(saved["Conditions"], "a" * 64)
+        builder = plugin.standalone_condition_builder(saved["Conditions"], frame, scripts)
+        self.assertEqual(builder["editable_rules"], [draft])
+        self.assertNotIn(str(route), json.dumps(builder))
+        self.assertIsNone(edit(saved, {"operation": "enable", "index": 0, "script_ids": []}))
+        _, enabled = edit(saved, {"operation": "enable", "index": 0, "script_ids": [token]})
+        self.assertTrue(enabled["Conditions"][0]["Enabled"])
+        self.assertEqual(enabled["Loop"], native["Loop"])
+
+        changed = {**draft, "actions": list(reversed(draft["actions"]))}
+        replace = {"operation": "replace", "index": 0, "previous_script_ids": [token], "rule": changed}
+        self.assertIsNone(edit(enabled, replace))
+        _, replaced = edit(saved, replace)
+        self.assertEqual([row["then"] for row in replaced["Conditions"][0]["then"]], [74, 34])
+        self.assertFalse(replaced["Conditions"][0]["Enabled"])
+        route.write_text("walk,6401,800,0\n", encoding="utf-8")
+        self.assertIsNone(edit(saved, {"operation": "enable", "index": 0, "script_ids": [token]}))
+        self.assertIsNone(edit(saved, replace))
+        self.assertIsNone(edit(native, {"operation": "add", "rule": draft}))
+        self.assertIsNone(edit(native, {"operation": "add", "rule": {**draft, "actions": [{"kind": "script", "path": str(route)}]}}))
+        unknown = dict(saved, Conditions=[{**saved["Conditions"][0], "if": [None]}])
+        self.assertIsNone(edit(unknown, {"operation": "enable", "index": 0, "script_ids": [token]}))
+
+    def test_standalone_job_suit_predicate_round_trips_and_negotiates_older_receivers(self):
+        plugin = self.plugin
+        session = plugin.game_session_id(plugin.game_epoch)
+        predicate = {"kind": "job_suit_not_equipped"}
+        draft = {"predicates": [predicate], "actions": [{"kind": "disable_all"}]}
+        native_predicate = {"if": 52, "op": 2, "value_1": "", "value_2": ""}
+
+        def edit(saved, change):
+            params = {"profile": "Hunt", "expected_revision": plugin.standalone_condition_revision(session, "Hunt", saved["Conditions"]),
+                      "standalone_change": change}
+            return plugin.prepare_profile_edit(self.config, {}, {"action": "set_training", "parameters": params}, saved)
+
+        _, saved = edit({"Conditions": [], "Other": {"Keep": True}}, {"operation": "add", "rule": draft})
+        self.assertFalse(saved["Conditions"][0]["Enabled"])
+        self.assertEqual(saved["Conditions"][0]["if"], [native_predicate])
+        self.assertEqual(saved["Other"], {"Keep": True})
+        rules = saved["Conditions"]
+        revision = plugin.standalone_condition_revision(session, "Hunt", rules)
+        legacy = plugin.standalone_condition_frame(rules, revision)
+        self.assertEqual(legacy["rules"][0]["predicates"], [{"kind": "unsupported"}])
+        self.assertEqual(plugin.standalone_condition_builder(rules, legacy, []), {"scripts": [], "editable_rules": [None]})
+        current = plugin.standalone_condition_frame(rules, revision, job_suit=True)
+        self.assertEqual(current["rules"][0]["predicates"], [predicate])
+        self.assertEqual(plugin.standalone_condition_builder(rules, current, [], job_suit=True),
+                         {"scripts": [], "editable_rules": [draft], "job_suit_predicate": True})
+        enable = {"operation": "enable", "index": 0, "script_ids": []}
+        _, enabled = edit(saved, enable)
+        self.assertTrue(enabled["Conditions"][0]["Enabled"])
+        self.assertEqual(enabled["Conditions"][0]["if"], [native_predicate])
+
+        for changed in ({"if": 51}, {"op": 1}, {"value_1": "nonempty"}, {"value_2": "nonempty"}, {"Other": True}):
+            old_row = {**saved["Conditions"][0], "if": [{**native_predicate, **changed}]}
+            self.assertIsNone(edit({**saved, "Conditions": [old_row]}, enable))
+        self.assertIsNone(edit(saved, {"operation": "add", "rule": {**draft, "predicates": [{**predicate, "value": 1}]}}))
+
+    def test_standalone_builder_maps_only_approved_native_function_names(self):
+        plugin = self.plugin
+        character = {"server": "Legion", "name": "Blade"}
+        settings = {**character, "settings": ["standalone_conditions"], "condition_python_functions": {
+            "Finish route": "finish_route_probe", "Raw expression": "finish_route_probe()",
+            "Arguments": "finish_route_probe,0", "Duplicate route": "finish_route_probe",
+        }}
+        # The publisher uses the first configured label in sorted order for an approved name.
+        config = dict(self.config, command_characters=[settings])
+        session = plugin.game_session_id(plugin.game_epoch)
+        profile = "Hunt"
+        functions = list(plugin.local_condition_functions(config, character, session, profile))
+        self.assertEqual([(label, name) for _, label, name in functions], [("Duplicate route", "finish_route_probe")])
+        self.assertEqual(list(plugin.local_condition_functions(config, {**character, "name": "Bard"}, session, profile)), [])
+        token = functions[0][0]
+        self.assertNotEqual(token, next(plugin.local_condition_functions(config, character, session, "Other"))[0])
+        local_python = {"kind": "local_python", "function_id": token}
+        draft = {"predicates": [{"kind": "not_tracing"}], "actions": [local_python, {"kind": "disable_all"}, local_python]}
+
+        def edit(current, operation, selected_config=config):
+            revision = plugin.standalone_condition_revision(session, profile, current)
+            command = {"action": "set_training", "parameters": {"profile": profile, "expected_revision": revision,
+                                                                 "standalone_change": operation}}
+            return plugin.prepare_profile_edit(selected_config, character, command, {"Conditions": current})
+
+        rows, _ = edit([], {"operation": "add", "rule": draft})
+        self.assertIs(rows[0]["Enabled"], False)
+        raw_function = {"then": 17, "value": "finish_route_probe", "value_2": ""}
+        self.assertEqual(rows[0]["then"], [raw_function, {"then": 74, "value": "", "value_2": ""}, raw_function])
+        frame = plugin.standalone_condition_frame(rows, "a" * 64)
+        self.assertEqual(frame["rules"][0]["actions"], ["local_python", "disable_all", "local_python"])
+        self.assertEqual(plugin.standalone_condition_builder(rows, frame, [])["editable_rules"], [None])
+        builder = plugin.standalone_condition_builder(rows, frame, [], functions)
+        self.assertEqual(builder["editable_rules"], [draft])
+        self.assertEqual(builder["functions"], [{"id": token, "label": "Duplicate route"}])
+        self.assertNotIn("finish_route_probe", json.dumps(builder))
+
+        activation = {"operation": "enable", "index": 0, "script_ids": [token, token]}
+        activated, _ = edit(rows, activation)
+        self.assertIs(activated[0]["Enabled"], True)
+        unapproved = {**config, "command_characters": [{**settings, "condition_python_functions": {}}]}
+        self.assertIsNone(edit(rows, activation, unapproved))
+        self.assertIsNone(edit(rows, {**activation, "script_ids": [token]}))
+        self.assertIsNone(edit([], {"operation": "add", "rule": {**draft, "actions": [
+            {"kind": "local_python", "function_id": "finish_route_probe"},
+        ]}}))
+        self.assertIsNone(edit([], {"operation": "add", "rule": {**draft, "actions": [
+            {"kind": "script", "script_id": token},
+        ]}}))
+
+    def test_standalone_conditions_hide_local_values_and_save_only_the_reviewed_row(self):
+        plugin = self.plugin
+        inputs = {
+            "Enabled": True,
+            "if": [{"if": 76, "op": 2, "value_1": "", "value_2": ""},
+                   {"if": 47, "op": 4, "value_1": "20:45", "value_2": ""},
+                   {"if": 21, "op": 0, "value_1": "Jewel Box", "value_2": "10"},
+                   {"if": 52, "op": 2, "value_1": "private-native-argument", "value_2": ""}],
+            "then": [{"then": 17, "value": "private_function", "value_2": ""},
+                     {"then": 34, "value": "C:/private/path.txt", "value_2": ""},
+                     {"then": 74, "value": "", "value_2": ""}],
+            "Unknown": {"field": "retained"},
+        }
+        native = {"Conditions": [inputs, {"Enabled": False, "if": [], "then": []}, None],
+                  "Loop": {"Conditions": [{"Type": 0, "Name": "Hills", "Value": "11"}]}}
+        session = plugin.game_session_id(plugin.game_epoch)
+        revision = plugin.standalone_condition_revision(session, "Hunt", native["Conditions"])
+        frame = plugin.standalone_condition_frame(native["Conditions"], revision)
+        self.assertEqual(frame["rules"][0], {"enabled": True, "predicates": [
+            {"kind": "weekday", "day": 1}, {"kind": "time", "clock": "20:45", "comparison": "at_or_before"},
+            {"kind": "item_count", "item": "Jewel Box", "count": 10}, {"kind": "unsupported"},
+        ], "actions": ["local_python", "script", "disable_all"]})
+        self.assertIsNone(frame["rules"][2]["enabled"])
+        self.assertNotIn("private", json.dumps(frame))
+        self.assertEqual(plugin.standalone_condition_frame([], None), {"revision": None, "rules": []})
+        self.assertIsNone(plugin.standalone_condition_state({"Loop": native["Loop"]}))
+
+        def prepare(operation, index, saved=native, expected=revision):
+            cmd = {"action": "set_training", "parameters": {"profile": "Hunt", "expected_revision": expected,
+                    "standalone_change": {"operation": operation, "index": index}}}
+            self.assertEqual(plugin.profile_write_spec(cmd), ("standalone_conditions", "standalone_change"))
+            return plugin.prepare_profile_edit(self.config, {}, cmd, saved)
+
+        desired, disabled = prepare("disable", 0)
+        self.assertEqual(desired[0], {**inputs, "Enabled": False})
+        self.assertEqual(disabled["Loop"], native["Loop"])
+        self.assertEqual(native["Conditions"][0]["Enabled"], True)
+        self.assertIsNone(prepare("remove", 0, disabled))
+        disabled_revision = plugin.standalone_condition_revision(session, "Hunt", desired)
+        post_remove, removed = prepare("remove", 0, disabled, disabled_revision)
+        self.assertEqual(post_remove, native["Conditions"][1:])
+        self.assertEqual(removed["Loop"], native["Loop"])
+        for operation, index in (("enable", 0), ("disable", 1), ("remove", 2), ("remove", True)):
+            self.assertIsNone(prepare(operation, index))
 
     def test_training_condition_edits_preserve_native_order_and_unsupported_rows(self):
         unknown = {"Name": "West", "Type": 2, "Value": "private-fixture"}
@@ -5178,14 +6978,29 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [
             {"server": "Legion", "name": "Blade", "settings": ["training_flowers"]},
         ]}
-        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+        first = "ITEM_ETC_SUMMON_FLOWER_01"
+        last = "ITEM_ETC_SUMMON_FLOWER_05"
+        native_items = {
+            first: {"servername": "OTHER_ITEM", "name": "Mismatched name"},
+            last: {"servername": last, "name": " Flor de neve "},
+        }
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True), \
+                patch.object(self.plugin.phBot, "get_item_string", side_effect=native_items.get, create=True):
+            self.assertIsNone(edit({"slots": [{"slot": 2, "item": first}]}))
+            self.assertIsNotNone(edit({"slots": [{"slot": 2, "item": last}]}))
+            choices = self.plugin.training_flower_choices()
+            self.assertEqual(choices, [{"value": last, "label": "Flor de neve"}])
             report = self.plugin.collect(self.plugin.get_character_data())
             report["bot_controls"] = True
-            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name), flower_choices=choices)
             frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
             self.assertEqual(frame["flowers"], projection)
+            self.assertEqual(frame["flower_choices"], choices)
             self.assertEqual(frame["flower_revision"], report["training_flowers_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
+            del native_items[last]
+            self.assertEqual(self.plugin.training_flower_choices(), [])
+            self.assertIsNone(edit({"slots": [{"slot": 2, "item": last}]}))
 
     def test_quest_options_publish_and_preserve_other_loop_settings(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "quest-option-fields.json"
@@ -5230,6 +7045,30 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.quest_option_fields({"Loop": {"Higher Quests": False, "Higher Quests Level": 0}}),
                          {"loop.Higher Quests": False, "loop.Higher Quests Level": 0})
 
+    def test_trade_loop_order_preserves_opaque_rows_and_other_options(self):
+        plugin = self.plugin
+        session = plugin.game_session_id(plugin.game_epoch)
+        runs = [{"Unknown": ["first", "C:/native/private.txt"]}, ["second", False], {"Unmapped": 7}]
+        native = {"Trade": {"Loop": runs, "Repeat Trade Loop Count": 5}, "Other": {"preserve": True}}
+        expected = plugin.trade_loop_snapshot(native, "Hunt", session)["revision"]
+
+        def change(order, *, source=native, trading=False):
+            request = {"action": "set_trade_options", "parameters": {
+                "profile": "Hunt", "expected_revision": expected, "loop_order": order}}
+            self.assertEqual(plugin.profile_write_spec(request), ("trade_options", "loop_order"))
+            return plugin.prepare_profile_edit(self.config, {"trading": trading}, request, source)
+
+        revision, updated = change([2, 0])
+        self.assertEqual(updated, {**native, "Trade": {**native["Trade"], "Loop": [runs[2], runs[0]]}})
+        self.assertEqual(revision, plugin.trade_loop_snapshot(updated, "Hunt", session)["revision"])
+        self.assertEqual(len(native["Trade"]["Loop"]), 3)
+        self.assertEqual(change([])[1]["Trade"]["Loop"], [])
+        for invalid in ([True], [-1], [3], [0, 0], [0, 1, 2], {"run": 0}):
+            self.assertIsNone(change(invalid))
+        self.assertIsNone(change([2, 0], trading=True))
+        self.assertIsNone(change([2, 0], trading=None))
+        self.assertIsNone(change([2, 0], source={**native, "Trade": {"Loop": list(reversed(runs))}}))
+
     def test_trade_options_publish_and_edit_one_transport_mode_without_touching_the_route(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "trade-option-fields.json"
         catalog = json.loads(fields_path.read_text())
@@ -5258,6 +7097,10 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(report["trade_options_edit_keys"], sorted(observed))
         self.assertEqual(frame["revision"], report["trade_options_edit_revision"])
         self.assertNotIn("private-fixture", json.dumps(frame))
+        self.assertEqual(report["trade_loop"], self.plugin.trade_loop_snapshot(native, "Hunt", report["game_session"]))
+        self.assertEqual(report["trade_loop"]["runs"], 1)
+        self.assertTrue(report["trade_loop_edit"])
+        self.assertNotIn("private-fixture", json.dumps(report))
         for mode, flag in self.plugin.TRADE_TRANSPORT_FLAGS.items():
             changes = {mode_key: mode, "trade.Attack Radius": 0, "trade.Repeat Trade Loop Count": 10000}
             command = {"action": "set_trade_options", "parameters": {
@@ -5631,24 +7474,48 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(plugin.matching_password_revision(session, "Hunt", "academy", legacy))
         self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, clear, legacy))
 
-    def test_party_type_reads_only_the_verified_locale_and_preserves_the_native_value(self):
-        native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False}}
+    def test_party_type_round_trips_v_sro_sharing_bits_and_preserves_invitation_policy(self):
+        mapping = {
+            0: "exp_distribution_items_distribution", 1: "exp_share_items_distribution",
+            2: "exp_distribution_items_share", 3: "exp_share_items_share",
+        }
+        native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False, "Party Leader Names": ["Leader"]},
+                  "Union Party": {"UnionPartyType": 0}}
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=self.plugin.VSRO):
-            current = self.plugin.party_fields(native)
-            self.assertEqual(current, {"party.distribution": "exp_share_items_share", "party.PartyAllowInvite": False})
-            for code in (0, 1, 2, 4, 7):
+            for code, choice in mapping.items():
+                source = {**native, "Party": {**native["Party"], "PartyInviteType": code}}
+                current = self.plugin.party_fields(source)
+                self.assertEqual(current["party.distribution"], choice)
+                legacy, extension = self.plugin.party_distribution_upload(current)
+                self.assertEqual(legacy["party.distribution"], choice if code == 3 else "unrecognized")
+                self.assertFalse(legacy["party.PartyAllowInvite"])
+                self.assertEqual(extension, {"party_distribution": choice})
+                for next_code, next_choice in mapping.items():
+                    changes = {"party.distribution": next_choice}
+                    if next_code == code:
+                        self.assertIsNone(self.plugin.edit_party(source, current, changes))
+                    else:
+                        desired, updated = self.plugin.edit_party(source, current, changes)
+                        self.assertEqual(desired, {**current, "party.distribution": next_choice})
+                        self.assertEqual(updated, {**source, "Party": {**source["Party"], "PartyInviteType": next_code}})
+            for code in (-1, 4, 7):
                 unknown = {"Party": {**native["Party"], "PartyInviteType": code}}
                 fields = self.plugin.party_fields(unknown)
                 self.assertEqual(fields["party.distribution"], "unrecognized")
+                self.assertEqual(self.plugin.party_distribution_upload(fields), (fields, {}))
                 self.assertIsNone(self.plugin.edit_party(unknown, fields, {"party.distribution": "exp_share_items_share"}))
                 desired, updated = self.plugin.edit_party(unknown, fields, {"party.PartyAllowInvite": True})
                 self.assertEqual(desired, {**fields, "party.PartyAllowInvite": True})
-                self.assertEqual(updated["Party"], {"PartyInviteType": code, "PartyAllowInvite": True})
+                self.assertEqual(updated["Party"], {**unknown["Party"], "PartyAllowInvite": True})
             for value in (None, False, "3"):
                 self.assertIsNone(self.plugin.party_fields({"Party": {"PartyInviteType": value}}))
             self.assertIsNone(self.plugin.party_fields({"Party": {}}))
+            current = self.plugin.party_fields(native)
+            for value in ("unrecognized", 1, [], None):
+                self.assertIsNone(self.plugin.edit_party(native, current, {"party.distribution": value}))
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=0):
             self.assertEqual(self.plugin.party_fields(native)["party.distribution"], "unrecognized")
+            self.assertIsNone(self.plugin.edit_party(native, current, {"party.distribution": mapping[0]}))
 
     def test_union_party_settings_publish_and_keep_lists_independent(self):
         native = {"Party": {"InviteList": ["^Leader$"]}, "Union Party": {
@@ -6432,21 +8299,23 @@ class PublisherTests(unittest.TestCase):
         with sqlite3.connect(source) as db:
             db.executescript("CREATE TABLE quest(id INTEGER PRIMARY KEY, quest_servername TEXT, enabled BOOLEAN,"
                              "return_scroll BOOLEAN, script TEXT); INSERT INTO quest VALUES(0,'Q_ZERO',0,1,'');")
-        route = self.root / "fixture-quest.txt"
+        scripts = self.root / "Native quest walks"
+        scripts.mkdir()
+        route = scripts / "fixture-quest.txt"
         route.write_text("walk,10,20,0\nquest,Çoban,Quest from phBot,safe\n", encoding="utf-8")
-        other = self.root / "unknown.txt"
+        other = scripts / "unknown.txt"
         other.write_text("walk,10,20,0\nDoScript\n", encoding="utf-8")
         me = self.plugin.get_character_data()
         config = {**self.config, "quest_rule_characters": [{"server": "Legion", "name": "Blade"}],
                   "command_characters": [{"server": "Legion", "name": "Blade", "settings": ["quest_rules"],
-                                          "quest_script_files": {"Turn in quest": route.name, "Unknown": other.name}}]}
+                                          "quest_script_directories": {"Quest return": scripts.name}}]}
         session = self.plugin.game_session_id(self.plugin.game_epoch)
         choices = list(self.plugin.local_quest_scripts(config, me, session, "Hunt"))
         self.assertEqual(len(choices), 1)
         token, label, path = choices[0]
-        self.assertEqual((label, path), ("Turn in quest", route))
+        self.assertEqual((label, path), ("Quest return / fixture-quest", route.resolve()))
         self.assertNotEqual(token, list(self.plugin.local_quest_scripts(config, me, session, "Camp"))[0][0])
-        self.assertIsNone(self.plugin.read_local_training_script(route.name))
+        self.assertIsNone(self.plugin.read_local_training_script(str(route)))
         rules = self.plugin.read_quest_rules("Legion", "Blade")
         params = {"profile": "Hunt", "catalog_revision": "a" * 64, "quests": [{"id": 0, "code": "Q_ZERO"}],
                   "expected_revision": self.plugin.character_rules_revision(session, "quest-rules", rules), "changes": {},
@@ -7172,6 +9041,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(stamped, scope)
             self.assertEqual(event["label"], "Native Sword")
             self.assertEqual(event["amount"], 3)
+            self.assertEqual(event["alchemy_session"], plugin.game_session_id(plugin.game_epoch))
             self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True, "model": 100,
                 "stone": {"kind": "magic", "model": 200, "name": "Native Magic Stone"}})
             plugin.handle_joymax(0xB151, success)
@@ -7274,6 +9144,81 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(report()["alchemy_queue"], [])
             self.plugin.phBot.reset_alchemy.assert_called_once_with()
 
+    def test_alchemy_reviews_follow_confirmed_carried_slot_changes(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        me["locale"] = plugin.VSRO
+        target = {"server": me["server"], "name": me["name"]}
+        config = {**self.config, "command_characters": [{**target, "actions": list(plugin.ALCHEMY_ACTIONS)}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        session = scope, plugin.game_epoch
+        plugin.active_game_frame = scope, int(time.time())
+        slots = plugin.get_inventory.return_value["items"]
+        sword = {"model": 100, "servername": "ITEM_TEST_SWORD", "name": "Sword", "plus": 3, "quantity": 1}
+        slots[14], slots[15] = sword.copy(), sword.copy()
+        alchemy = plugin.remote_alchemy
+
+        def report():
+            return alchemy.report(config, me, session)
+
+        def execute(action, parameters):
+            return alchemy.execute(config, me, {"action": action, "parameters": parameters, "_local_session": session})
+
+        def add(revision):
+            return execute("add_alchemy_plus", {"slot": 14, "expected_revision": revision, "target": 5,
+                "success_ms": 2000, "failure_ms": 5000, "attempts": 100, "powder_from": None,
+                "astral_from": None, "steady_from": None, "immortal_from": None, "lucky_from": None,
+                "skip_failure": False, "stop_destroyed": True})
+
+        def move(source, destination):
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, source, destination, 1, 0))
+
+        with patch.multiple(plugin.phBot, create=True, get_item=MagicMock(return_value={"tid1": 1, "tid2": 6}),
+                            add_alchemy=MagicMock(return_value=True), start_alchemy=MagicMock(return_value=True),
+                            reset_alchemy=MagicMock(return_value=True)):
+            first = report()["alchemy_plus_items"]["14"]
+            plugin.next_report = 10 ** 10
+            move(7, 13)
+            plugin.handle_joymax(0xB034, b"\x02\x00")  # Native refusal.
+            self.assertEqual(report()["alchemy_plus_items"]["14"], first)
+            self.assertEqual(plugin.next_report, 10 ** 10)
+            slots[14], slots[15] = slots[15], slots[14]
+            move(14, 15)
+            self.assertLess(plugin.next_report, 10 ** 10)
+            self.assertFalse(add(first))
+            plugin.phBot.add_alchemy.assert_not_called()
+            self.assertTrue(add(report()["alchemy_plus_items"]["14"]))
+            start = {"expected_revision": report()["alchemy_start_revision"]}
+            move(7, 13)
+            self.assertEqual(report()["alchemy_start_revision"], start["expected_revision"])
+
+            # Its second move affects the queued slot while every reported item field stays the same.
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHBBBBH", 1, 0, 7, 13, 1, 1, 0, 15, 14, 1))
+            changed = report()
+            self.assertFalse(changed["alchemy_queue"][0]["ready"])
+            self.assertNotIn("alchemy_start_revision", changed)
+            self.assertFalse(execute("start_alchemy", start))
+            plugin.phBot.start_alchemy.assert_not_called()
+            self.assertTrue(execute("clear_alchemy_queue", {"expected_revision": changed["alchemy_clear_revision"]}))
+
+            self.assertTrue(add(report()["alchemy_plus_items"]["14"]))
+            self.assertTrue(execute("start_alchemy", {"expected_revision": report()["alchemy_start_revision"]}))
+            slots[14]["plus"] = 4
+            plugin.alchemy_update(14, True, 4)
+            self.assertTrue(report()["alchemy_queue"][0]["ready"])
+            # An unreadable successful player-inventory change withholds identity for the whole bag.
+            plugin.handle_joymax(0xB034, b"\x01\x00\x0e")
+            plugin.alchemy_update(14, True, 4)
+            self.assertFalse(report()["alchemy_queue"][0]["ready"])
+            self.assertNotIn("model", plugin.event_buffer[-1][1]["alchemy_attempt"])
+            self.assertIsNone(plugin.event_buffer[-1][1]["label"])
+
+            plugin.game_epoch += 1
+            rebound = alchemy.report(config, me, (scope, plugin.game_epoch))
+            self.assertEqual(rebound["alchemy_queue"], [])
+            self.assertNotEqual(rebound["alchemy_plus_items"]["14"], first)
+
     def test_auto_trade_rechecks_profile_and_login_and_keeps_native_state_independent(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}
@@ -7284,6 +9229,13 @@ class PublisherTests(unittest.TestCase):
         scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
         self.plugin.active_game_frame = (scope, int(time.time()))
         expected = {"expected_profile": "Default"}
+        profile_path = self.root / "Legion_Blade.Default.json"
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+
+        def save_loop(rows):
+            saved = {"Trade": {"Loop": rows}}
+            profile_path.write_text(json.dumps(saved))
+            return self.plugin.trade_loop_snapshot(saved, "Default", session)
 
         def run(action, parameters, epoch=None):
             cmd = {**target, "id": str(uuid4()), "action": action, "expires": int(time.time()) + 50,
@@ -7296,6 +9248,7 @@ class PublisherTests(unittest.TestCase):
 
         with patch.object(self.plugin.phBot, "start_trade", create=True, return_value=False) as start, \
              patch.object(self.plugin.phBot, "stop_trade", create=True, return_value=True) as stop, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(profile_path)), \
              patch.object(self.plugin.threading, "Thread") as worker:
             self.assertFalse(run("start_trade", expected, self.plugin.game_epoch + 1))
             self.assertFalse(run("start_trade", {"expected_profile": "Past"}))
@@ -7314,9 +9267,26 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.collect(me)["trading"])
             self.assertTrue(self.plugin.collect(me)["botting"])
 
+            empty = save_loop([])
+            self.assertEqual(empty["runs"], 0)
+            self.assertFalse(run("start_trade", {**expected, "expected_loop_revision": empty["revision"]}))
+            self.assertFalse(run("start_trade", expected))
+            # Opaque fixture rows exercise ordering without assuming phBot's row fields.
+            routes = [{"fixture": "first"}, {"fixture": "second"}]
+            selected = save_loop(routes)
+            reviewed = {**expected, "expected_loop_revision": selected["revision"]}
+            revised = save_loop(list(reversed(routes)))
+            self.assertEqual(revised["runs"], selected["runs"])
+            self.assertNotEqual(revised["revision"], selected["revision"])
+            self.assertFalse(run("start_trade", reviewed))
+            self.assertEqual(start.call_count, 2)
+            self.assertTrue(run("start_trade", {**expected, "expected_loop_revision": revised["revision"]}))
+            self.assertIsNone(save_loop({"unexpected": []}))
+            self.assertFalse(run("start_trade", {**expected, "expected_loop_revision": revised["revision"]}))
+
             me["trading"] = True
             self.assertFalse(run("start_trade", expected))
-            self.assertEqual(start.call_count, 2)
+            self.assertEqual(start.call_count, 3)
             entry["actions"] = ["stop_trade"]
             self.plugin.get_profile.return_value = None
             self.assertTrue(run("stop_trade", {}))
@@ -7471,6 +9441,36 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(native(cave_job, cave), ("ready", "walk,32769,-24247,-167,0"))
             self.assertEqual(native(job, cave), ("unavailable", None))
 
+    def test_native_route_result_carries_the_position_used_for_pathfinding(self):
+        from uuid import uuid4
+
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "route_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        at = int(time.time())
+        plugin.active_game_frame = (scope, at)
+        plugin.live_measurements.sequence = 9
+        login = plugin.game_session_id(plugin.game_epoch)
+        origin = {"region": -32767, "x": -24376, "y": 2, "z": 2}
+        job = {**target, "id": str(uuid4()), "mode": "walking", "expires": at + 35,
+               "destination": {"region": 32769, "x": -24368, "y": 2, "z": 2}}
+        plugin.pending_route.put((config, target, (scope, plugin.game_epoch), job))
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=origin), \
+             patch.object(plugin.phBot, "generate_path", create=True, return_value=[(-32767, -24368, 2)]) as walk, \
+             patch.object(plugin.threading, "Thread") as worker, \
+             patch.object(plugin.time, "monotonic", return_value=10):
+            plugin.handle_route()
+            walk.assert_called_once_with(-24368, 2)
+        result = worker.call_args.kwargs
+        self.assertEqual(result["args"][-2:], ("ready", "walk,32769,-24368,2,2"))
+        self.assertEqual(result["kwargs"]["origin"], {"game_session": login, "report_at": at, "sequence": 9,
+                                                       "position": {**origin, "region": 32769}})
+        with patch.object(plugin, "post") as send:
+            result["target"](*result["args"], **result["kwargs"])
+            self.assertEqual(send.call_args.args[1]["origin"], result["kwargs"]["origin"])
+
     def test_requested_radar_samples_only_the_confirmed_scope_and_native_login(self):
         plugin = self.plugin
         config = {**self.config, "radar_characters": [{"server": "Legion", "name": "Blade"}]}
@@ -7506,6 +9506,7 @@ class PublisherTests(unittest.TestCase):
             send = thread.call_args.kwargs
             self.assertEqual(send["target"], radar.send)
             self.assertEqual(send["args"][1]["claim"], at)
+            self.assertEqual(send["args"][1]["observer"], position)
             self.assertEqual(send["args"][1]["layers"]["npcs"], [])
             self.assertEqual(send["args"][1]["layers"]["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
             read.assert_called_once()
@@ -7597,6 +9598,7 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_quests", create=True, return_value={
             1044: {"name": "Primer", "npc": [34, 34, 18, "bad"], "servername": "Q_TEST",
                    "completed": False, "objectives_completed": True, "unsafe": "omit"},
+            1045: {"name": "", "servername": "Q_NEW", "objectives_completed": False},
             0: {"name": "Invalid"},
         }) as quests, patch.object(self.plugin.phBot, "get_npcs", create=True, return_value={
             500: {"model": 34, "name": "Quest manager"},
@@ -7610,7 +9612,9 @@ class PublisherTests(unittest.TestCase):
             pets.assert_called_once_with()
             self.assertEqual(report["quests"], [{"id": 1044, "name": "Primer", "code": "Q_TEST",
                 "npcs": [{"model": 18, "name": None}, {"model": 34, "name": "Quest manager"}],
-                "objectives_completed": True, "completed": False}])
+                "objectives_completed": True, "completed": False},
+                {"id": 1045, "name": "Q_NEW", "code": "Q_NEW", "npcs": [],
+                 "objectives_completed": False, "completed": None}])
             self.assertEqual([pet["kind"] for pet in report["pets"]], ["fellow", "pick"])
             self.assertEqual(report["pets"][0]["hp_max"], 450)
             self.assertIsNone(report["pets"][1]["hp"])
@@ -7647,7 +9651,7 @@ class PublisherTests(unittest.TestCase):
             report = self.plugin.collect(self.plugin.get_character_data(), captured)
         self.assertEqual(captured["equipment"]["items"][0]["slot"], 6)
         self.assertEqual(captured["equipment"]["items"][0]["model"], 4108)
-        self.assertEqual(captured["storage"]["items"], [])
+        self.assertEqual(captured["storage"]["items"], [{"slot": 0, "name": "Stored potion", "quantity": 1}])
         self.assertIsNone(captured["transport"])
         self.assertEqual(captured["pickup_pet"]["items"], [{"slot":1,"name":"Elixir","quantity":3}])
         with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=100) as clock:
@@ -7664,6 +9668,122 @@ class PublisherTests(unittest.TestCase):
                              [captured, {"pickup_pet":None}, changed])
             self.assertTrue(all(call.kwargs["expected_credential"] == hashlib.sha256(self.token.encode()).digest()
                                 for call in uploads))
+
+    def test_live_storage_sends_only_changed_native_contents_in_the_confirmed_scope(self):
+        plugin = self.plugin
+        publisher = plugin.LiveMeasurementPublisher()
+        me = dict(plugin.get_character_data(), guild="Birch")
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        confirmed = scope, 100
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = confirmed
+        plugin.game_loading = False
+        session = plugin.game_session_id(plugin.game_epoch)
+        self.assertIsNotNone(scope[-1])
+
+        def thread(*, target, args, daemon):
+            return SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False)
+
+        storage = plugin.phBot.get_storage.return_value
+        guild = {"size": 2, "items": [None, {"name": "Willow", "quantity": 4}], "gold": 0}
+        with patch.object(plugin, "post") as post, \
+             patch.object(plugin.phBot, "get_storage", return_value=storage) as read_storage, \
+             patch.object(plugin.phBot, "get_guild_storage", create=True, return_value=guild) as read_guild, \
+             patch.object(plugin.threading, "Thread", side_effect=thread), \
+             patch.object(plugin.time, "time", return_value=100) as clock:
+            publisher.publish_storage(self.config, me, confirmed, session, 1)
+            publisher.storage_frame = confirmed
+            publisher.guild_name = "Birch"
+            publisher.publish_storage(self.config, me, confirmed, session, 2)
+            read_guild.assert_not_called()
+            post.assert_not_called()
+
+            clock.return_value = 101
+            publisher.publish_storage(self.config, me, confirmed, session, 3)
+            payload = post.call_args.args[1]
+            self.assertEqual(payload["at"], 100)
+            self.assertEqual(payload["storage_observation"], {"at": 101, "game_session": session, "guild": "Birch"})
+            self.assertEqual(payload["containers"]["storage"]["items"][0]["name"], "Stored potion")
+            self.assertEqual(payload["containers"]["storage"]["bank_gold"], 1000)
+            self.assertEqual(payload["containers"]["guild"], {"size": 2, "items": [
+                {"slot": 1, "name": "Willow", "quantity": 4}], "gold": 0, "observed": True})
+            self.assertEqual(post.call_args.args[2:], ("containers", scope[-1]))
+
+            clock.return_value = 102
+            publisher.publish_storage(self.config, me, confirmed, session, 4)
+            self.assertEqual(post.call_count, 1)
+            read_storage.return_value = dict(storage, gold=0)
+            clock.return_value = 103
+            publisher.publish_storage(self.config, me, confirmed, session, 5)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(post.call_args.args[1]["containers"]["storage"]["bank_gold"], 0)
+
+            read_guild.reset_mock()
+            clock.return_value = 104
+            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 6)
+            payload = post.call_args.args[1]
+            self.assertEqual(set(payload["containers"]), {"storage"})
+            self.assertIsNone(payload["storage_observation"]["guild"])
+            read_guild.assert_not_called()
+
+            plugin.game_epoch += 1
+            publisher.send_storage(self.config, confirmed, plugin.game_epoch - 1, payload)
+            self.assertEqual(post.call_count, 3)
+            self.assertIsNone(publisher.last_storage)
+
+    def test_personal_storage_requires_a_current_visit_to_show_empty_slots_and_zero_balance(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        reader = plugin.phBot.get_storage
+
+        def read(native, reporter=me):
+            reader.return_value = native
+            containers = {}
+            report = plugin.collect(reporter, containers)
+            return containers["storage"], report.get("bank_gold")
+
+        def open_empty(capacity):
+            plugin.handle_joymax(0x3047, bytes(8))
+            plugin.handle_joymax(0x3049, bytes((capacity,)))
+            plugin.handle_joymax(0x3049, b"\0")
+            plugin.handle_joymax(0x3048, b"")
+
+        empty = {"size": 4, "items": [None, {}, None, None], "gold": 0}
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True) as locale:
+            plugin.joined_game()
+            self.assertIsNone(plugin.character_inventory.roll_state)
+            self.assertEqual(read(empty), (None, None))
+            self.assertEqual(read(dict(empty, items=[])), (None, None))
+            # An interrupted or mismatched chest read is not qualifying evidence.
+            plugin.handle_joymax(0x3047, bytes(8))
+            plugin.handle_joymax(0x3049, b"\x04\0")
+            plugin.teleported()
+            plugin.handle_joymax(0x3048, b"")
+            self.assertEqual(read(empty), (None, None))
+            open_empty(5)
+            self.assertEqual(read(empty), (None, None))
+            open_empty(4)
+            self.assertEqual(read(empty), ({"size": 4, "items": [], "bank_gold": 0}, 0))
+            self.assertEqual(read(None), (None, None))
+            self.assertEqual(read(dict(empty, items=[])), ({"size": 4, "items": [], "bank_gold": 0}, 0))
+            self.assertEqual(read(dict(empty, items=[None])), (None, None))
+            self.assertEqual(read(dict(empty, items=[None, {"model": 5}, None, None])), (None, None))
+            self.assertEqual(read(empty, dict(me, account_id=18)), (None, None))
+            self.assertEqual(read(empty), (None, None))
+
+            # A populated API read can establish the visit without a packet mapping.
+            locale.return_value = 18
+            open_empty(4)
+            self.assertEqual(read(empty), (None, None))
+            full = dict(empty, items=[None, {"name": "Native potion", "quantity": 2}, None, None], gold=7)
+            contents, balance = read(full)
+            self.assertEqual(contents["items"], [{"slot": 1, "name": "Native potion", "quantity": 2}])
+            self.assertEqual(contents["bank_gold"], 7)
+            self.assertEqual(balance, 7)
+            self.assertEqual(read(dict(empty, gold=None)), ({"size": 4, "items": [], "bank_gold": None}, None))
+            self.assertEqual(read(empty), ({"size": 4, "items": [], "bank_gold": 0}, 0))
+            plugin.disconnected()
+            plugin.joined_game()
+            self.assertEqual(read(empty), (None, None))
 
     def test_job_equipment_marks_only_a_confirmed_vsro_slot(self):
         slots = self.plugin.get_inventory.return_value["items"]
@@ -7927,6 +10047,299 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
         self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
+    def test_live_game_events_retry_against_the_latest_confirmed_report(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.handle_event(0, "Fixture unique")
+        plugin.handle_event(5, "731")
+        plugin.handle_event(7, "")
+        plugin.handle_event(3, "50")
+        plugin.handle_event(4, "Fixture attacker")
+        plugin.handle_event(9, "Fixture GM")
+        plugin.handle_event(1, "Fixture hunter")
+        plugin.handle_event(2, "Fixture thief")
+        plugin.handle_event(8, "")
+        attempt = {"id": str(uuid4()), "at": at, "kind": "alchemy_attempt",
+                   "alchemy_attempt": {"slot": plugin.BAG_START, "success": True}}
+        plugin.buffer_event(scope, attempt)
+        other_scope = plugin.event_scope(self.config, "Other", "Blade", scope[2])
+        plugin.buffer_event(other_scope, {"id": "other", "at": at, "kind": "unique"})
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 10)
+            thread.assert_not_called()
+            plugin.last_confirmed_game_frame = (scope, at)
+            publisher.tick(dict(self.config, characters=[]), 10)
+            publisher.tick(dict(self.config, endpoint="https://other.example/v1/report"), 10)
+            thread.assert_not_called()
+
+            publisher.tick(self.config, 10)
+            pending = thread.call_args.kwargs
+            first = pending["args"][-1]
+            self.assertEqual([event["kind"] for event in first],
+                             ["unique", "rare_drop", "death", "transport_death", "attack", "gm", "hunter", "thief", "alchemy"])
+            self.assertEqual(first[0]["label"], "Fixture unique")
+            self.assertEqual(first[1]["amount"], 731)
+            self.assertEqual(first[5]["label"], "Fixture GM")
+            self.assertNotIn("label", first[8])
+            post.side_effect = plugin.error.HTTPError("", 409, "Stale report", None, None)
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+            self.assertEqual(post.call_args.kwargs["expected_credential"], scope[-1])
+
+            plugin.active_game_frame = (scope, at + 1)
+            publisher.tick(self.config, 11)
+            thread.assert_called_once()
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.tick(self.config, 11)
+            retry = thread.call_args.kwargs
+            self.assertEqual(retry["args"][-1], first)
+            post.side_effect = None
+            retry["target"](*retry["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], first)
+            self.assertEqual(post.call_count, 2)
+            publisher.tick(self.config, 12)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
+            plugin.publish_events(self.config, dict(report, at=at + 1), scope)
+            self.assertEqual(post.call_args.args[1]["events"], [attempt])
+
+    def test_alchemy_attempts_upload_live_with_the_confirmed_login_and_keep_heartbeat_fallback(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        config = dict(self.config, alchemy_stone_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        slots = plugin.get_inventory.return_value["items"]
+        slots[14] = {"model": 100, "name": "Native Blade", "plus": 4}
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        plugin.alchemy_update(14, True, 4)
+        elixir = plugin.event_buffer[-1][1]
+        self.assertEqual(elixir["alchemy_session"], report["game_session"])
+        self.assertEqual(elixir["alchemy_attempt"], {"slot": 14, "success": True, "model": 100})
+        stone = {**plugin.connection_event("alchemy_attempt"), "alchemy_session": report["game_session"],
+                 "alchemy_attempt": {"slot": 14, "success": False, "model": 100,
+                                     "stone": {"kind": "magic", "model": 200, "name": "Native Stone"}}}
+        retired = dict(stone, id=str(uuid4()), alchemy_session=plugin.game_session_id(plugin.game_epoch - 1))
+        plugin.buffer_event(scope, stone)
+        plugin.buffer_event(scope, retired)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(config, 10)
+            thread.assert_not_called()
+            post.side_effect = OSError
+            plugin.publish_events(config, report, scope)
+            self.assertEqual(post.call_args.args[1]["events"], [elixir, stone])
+
+            publisher.alchemy_frame = plugin.active_game_frame
+            publisher.tick(dict(config, alchemy_stone_characters=[]), 10)
+            self.assertEqual(thread.call_args.kwargs["args"][-1], [elixir])
+            publisher.tick(config, 11)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [elixir, stone])
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+
+            newer = dict(report, at=at + 1)
+            plugin.observe_game_frame(config, newer)
+            post.side_effect = None
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_count, 2)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.alchemy_frame = plugin.active_game_frame
+            publisher.tick(config, 12)
+            pending = thread.call_args.kwargs
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], [elixir, stone])
+            self.assertEqual([event for _, event, _ in plugin.event_buffer], [retired])
+
+    def test_live_scoped_events_require_enabled_confirmed_report_and_current_login(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        characters = self.config["characters"]
+        config = dict(self.config, item_watch_characters=characters, party_loot_characters=characters,
+                      message_alert_characters=characters)
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+        report = plugin.collect(plugin.get_character_data())
+        report.update(item_watch_observation=True, party_loot_observation=True, message_alerts=True)
+        plugin.observe_game_frame(config, report)
+        frame = plugin.active_game_frame
+        scope, at = frame
+        login = report["game_session"]
+        session = scope, plugin.game_epoch
+        plugin.last_confirmed_game_frame = frame
+
+        plugin.record_item_acquisition(session, "item_pickup", 731, "Native elixir")
+        plugin.record_item_acquisition(session, "item_purchase", 738, "Native scroll")
+        plugin.record_item_acquisition(session, "item_trade", 737, "Native material")
+        party = dict(plugin.connection_event("party_loot"), party_loot_session=login,
+                     amount=731, label="Native elixir", party_loot={"recipient": "Bard"})
+        plugin.buffer_event(scope, party)
+        plugin.handle_chat(2, "Fixture sender", "Fixture private body")
+        plugin.handle_chat(3, "Fixture GM", "Fixture GM body")
+        expected = [event for _, event, _ in plugin.event_buffer]
+        self.assertEqual([event["kind"] for event in expected],
+                         ["item_pickup", "item_purchase", "item_trade", "party_loot", "private_message", "gm_message"])
+        for arrival in expected[-2:]:
+            self.assertEqual(set(arrival), {"id", "at", "kind", "message_session"})
+        plugin.record_item_acquisition((scope, plugin.game_epoch - 1), "item_purchase", 739, "Retired login")
+        expired = dict(plugin.connection_event("private_message"), at=at - 601, message_session=login)
+        plugin.buffer_event(scope, expired)
+        other = plugin.event_scope(config, "Other", "Blade", scope[2])
+        plugin.record_item_acquisition((other, plugin.game_epoch), "item_pickup", 731, "Different reporter")
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(config, 10)
+            publisher.accept_report(frame, dict(report, item_watch_observation=False, party_loot_observation=False,
+                                                message_alerts=False))
+            publisher.tick(config, 10)
+            publisher.accept_report(frame, report)
+            muted = dict(config, item_watch_characters=[], message_alert_characters=[])
+            muted.pop("party_loot_characters")  # The witness requires an explicit allowlist.
+            publisher.tick(muted, 10)
+            thread.assert_not_called()
+
+            publisher.tick(config, 10)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], expected)
+            post.side_effect = OSError
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+            self.assertEqual(post.call_args.kwargs["expected_credential"], scope[-1])
+
+            newer = dict(report, at=at + 1)
+            plugin.observe_game_frame(config, newer)
+            publisher.tick(config, 11)
+            thread.assert_called_once()
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.accept_report(plugin.active_game_frame, newer)
+            publisher.tick(config, 11)
+            pending = thread.call_args.kwargs
+            post.side_effect = None
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], expected)
+            publisher.tick(config, 12)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual(post.call_count, 2)
+
+    def test_live_level_up_requires_receiver_support_and_the_captured_login(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        plugin.handle_event(10, "115")
+        self.assertFalse(plugin.event_buffer)
+
+        publisher.level_frame = plugin.active_game_frame
+        plugin.handle_event(10, "too high")
+        plugin.handle_event(10, "256")
+        self.assertFalse(plugin.event_buffer)
+        plugin.handle_event(10, "115")
+        event = plugin.event_buffer[0][1]
+        self.assertEqual(event["kind"], "level_up")
+        self.assertEqual(event["amount"], 115)
+        self.assertEqual(event["level_session"], report["game_session"])
+        self.assertNotIn("label", event)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 10)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [event])
+            post.side_effect = OSError
+            pending["target"](*pending["args"])
+            self.assertEqual(plugin.event_buffer[0][1], event)
+
+            post.side_effect = None
+            newer = dict(report, at=at + 1, level=115)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, newer["at"])
+            publisher.level_frame = None
+            plugin.publish_events(self.config, newer, scope)
+            self.assertEqual(post.call_count, 1)
+            publisher.level_frame = plugin.active_game_frame
+            plugin.publish_events(self.config, newer, scope)
+            self.assertEqual(post.call_args.args[1]["events"], [event])
+
+            plugin.handle_event(10, "116")
+            publisher.tick(self.config, 12)
+            pending = thread.call_args.kwargs
+            plugin.joined_game()
+            pending["target"](*pending["args"])
+            plugin.game_loading = False
+            relog = dict(newer, at=at + 2, game_session=plugin.game_session_id(plugin.game_epoch))
+            plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, relog["at"])
+            publisher.level_frame = plugin.active_game_frame
+            plugin.publish_events(self.config, relog, scope)
+            publisher.tick(self.config, 14)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(thread.call_count, 2)
+
+    def test_live_stall_sales_require_the_capable_confirmed_report_and_exact_login(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = (scope, at)
+        session = plugin.game_session_id(plugin.game_epoch)
+        receipt = {"id": str(uuid4()), "at": at, "kind": "stall_sale", "sale_session": session,
+                   "balance_from_at": at, "stall_sale": {"slot": 2, "buyer": "Fixture", "listing": None}}
+        old = {**receipt, "id": str(uuid4()), "sale_session": "a" * 32}
+        plugin.buffer_event(scope, old)
+        plugin.buffer_event(scope, receipt)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            publisher.tick(self.config, 10)
+            thread.assert_not_called()
+            publisher.stall_sale_frame = plugin.last_confirmed_game_frame
+            publisher.tick(self.config, 11)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [receipt])
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["events"], [receipt])
+            self.assertEqual([event for _, event, _ in plugin.event_buffer], [old])
+
+    def test_live_drop_waits_for_pickup_correlation_and_rechecks_login_before_send(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        scope, _ = plugin.active_game_frame
+        session = (scope, plugin.game_epoch)
+        with patch.object(plugin.phBot, "get_item", create=True, return_value={"name": "Fixture bow", "tid1": 1, "tid2": 6}), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            plugin.handle_event(6, "731")
+            plugin.drop_pickups.observe(session, 731, pickup={"blue_options": 2})
+            publisher.tick(self.config, clock.return_value)
+            thread.assert_not_called()
+            clock.return_value += plugin.DROP_PICKUP_QUIET_SECONDS
+            plugin.drop_pickups.flush(session)
+            publisher.tick(self.config, clock.return_value)
+            pending = thread.call_args.kwargs
+            drop = pending["args"][-1][0]
+            self.assertEqual(drop["label"], "Fixture bow")
+            self.assertEqual(drop["drop_pickup"], {"session": plugin.game_session_id(session[1]), "blue_options": 2})
+            plugin.joined_game()
+            pending["target"](*pending["args"])
+            post.assert_not_called()
+            self.assertEqual(plugin.event_buffer[0][1], drop)
+
     def test_session_event_counts_cover_native_callbacks_and_reset_on_scope_change(self):
         plugin = self.plugin
         me = plugin.get_character_data.return_value
@@ -7952,10 +10365,32 @@ class PublisherTests(unittest.TestCase):
         plugin.observe_game_frame(self.config, third)
         self.assertEqual(third["session_events"], dict(zero, started_at=third["at"]))
 
+    def test_session_rare_count_uses_the_callback_or_exact_native_model(self):
+        plugin = self.plugin
+        native = {
+            731: {"name": "Same name", "code": "MODEL_731", "tid1": 1, "tid2": 6},
+            732: {"name": "Same name", "code": "OTHER_732", "tid1": 1, "tid2": 6},
+        }
+        catalog = plugin.ItemCatalog({(731, "MODEL_731"): True, (732, "MODEL_732"): True}, {}, {})
+        with patch.object(plugin, "item_model", side_effect=native.get), \
+             patch.object(plugin, "read_item_catalog", return_value=catalog):
+            plugin.handle_event(6, "731")
+            plugin.handle_event(6, "732")
+            plugin.handle_event(5, "732")
+        self.assertEqual(plugin.session_events["drops"], 3)
+        self.assertEqual(plugin.session_events["rare_drops"], 2)
+        first, second, third = [event for _, event, _ in plugin.event_buffer]
+        self.assertEqual(first["kind"], "drop")
+        self.assertTrue(first["drop_item"]["facts"]["rare"])
+        self.assertNotIn("facts", second["drop_item"])
+        self.assertEqual(third["kind"], "rare_drop")
+
     def test_map_events_snapshot_the_reporter_at_the_callback(self):
         me = self.plugin.get_character_data.return_value
         names = {32775: "Native cave", 25000: "\n"}
-        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get) as find_zone:
+        positions = [{"region": -32761, "x": -540.25, "y": 13, "z": 0}, None, None, None]
+        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get) as find_zone, \
+                patch.object(self.plugin.phBot, "get_position", side_effect=positions, create=True):
             me.update(region=-32761, x=-542.5, y=14)
             self.plugin.handle_event(7, "")
             me.update(region=25000, x=10, y=20)
@@ -7971,13 +10406,73 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish_events(self.config, report)
             sent = post.call_args.args[1]["events"]
         self.assertEqual([event["kind"] for event in sent], ["death", "drop", "rare_drop", "attack", "death"])
-        self.assertEqual(sent[0]["position"], {"region": 32775, "x": -542.5, "y": 14})
+        self.assertEqual(sent[0]["position"], {"region": 32775, "x": -540.25, "y": 13})
+        self.assertEqual(sent[0]["position_z"], 0)
         self.assertEqual(sent[0]["position_zone"], "Native cave")
         self.assertTrue(all("position_zone" not in event for event in sent[1:]))
+        self.assertTrue(all("position_z" not in event for event in sent[1:]))
         self.assertEqual(sent[1]["position"], {"region": 25000, "x": 10, "y": 20})
         self.assertEqual(sent[2]["position"], sent[1]["position"])
         self.assertNotIn("position", sent[3])
         self.assertNotIn("position", sent[4])
+
+    def test_disconnect_upload_can_retry_during_a_busy_full_report_and_native_work(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, attempted_at = plugin.active_game_frame
+        confirmed_at = attempted_at - 20
+        plugin.last_confirmed_game_frame = (scope, confirmed_at)
+        plugin.active_config = self.config
+        plugin.worker = MagicMock()
+        plugin.worker.is_alive.return_value = True
+        publisher.worker = MagicMock()
+        publisher.worker.is_alive.return_value = True
+        plugin.disconnected()
+        plugin.disconnected()
+        event = plugin.event_buffer[0][1]
+        self.assertTrue(plugin.game_loading)
+        self.assertEqual(len(plugin.event_buffer), 1)
+        self.assertEqual(event["disconnect_session"], report["game_session"])
+
+        with patch.object(plugin.profile_writer, "tick", return_value=True), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            publisher.tick_disconnects(dict(self.config, characters=[]), 10)
+            publisher.tick_disconnects(dict(self.config, endpoint="https://other.example/v1/report"), 10)
+            publisher.tick_disconnects(dict(self.config, token_file=None), 10)
+            thread.assert_not_called()
+            plugin.event_loop()
+            thread.assert_called_once()
+            self.assertIsNot(publisher.disconnect_worker, plugin.worker)
+            self.assertIsNot(publisher.disconnect_worker, publisher.worker)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"], (self.config,))
+            post.side_effect = [plugin.error.HTTPError("", 409, "Report not accepted", None, None), OSError]
+            pending["target"](*pending["args"])
+            self.assertEqual([call.args[1]["at"] for call in post.call_args_list], [attempted_at, confirmed_at])
+            self.assertTrue(all(call.args[1]["events"] == [event] and call.kwargs["expected_credential"] == scope[-1]
+                                for call in post.call_args_list))
+
+            clock.return_value = 10.5
+            thread.return_value.is_alive.return_value = False
+            plugin.event_loop()
+            thread.assert_called_once()
+            clock.return_value = 11
+            plugin.event_loop()
+            thread.return_value.is_alive.return_value = True
+            clock.return_value = 12
+            plugin.event_loop()
+            self.assertEqual(thread.call_count, 2)
+            pending = thread.call_args.kwargs
+            post.side_effect = [plugin.error.HTTPError("", 409, "Report not accepted", None, None), None]
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1], {"server": "Legion", "name": "Blade", "at": confirmed_at, "events": [event]})
+            self.assertFalse(plugin.event_buffer)
+            thread.return_value.is_alive.return_value = False
+            plugin.event_loop()
+            self.assertEqual(thread.call_count, 2)
 
     def test_disconnect_retries_offline_and_recovery_requires_the_same_selected_identity(self):
         plugin = self.plugin
@@ -8002,10 +10497,13 @@ class PublisherTests(unittest.TestCase):
             plugin.joined_game()
             plugin.publish_events(self.config)
             post.assert_called_once()
+            report = dict(report, at=report["at"] + 1, game_session=plugin.game_session_id(plugin.game_epoch))
             plugin.observe_game_frame(self.config, report)
             plugin.observe_game_frame(self.config, report)
             plugin.publish_events(self.config, report)
-            self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["back_in_game"])
+            events = post.call_args.args[1]["events"]
+            self.assertEqual([e["kind"] for e in events], ["back_in_game"])
+            self.assertEqual(events[0]["reconnect_session"], report["game_session"])
             plugin.disconnected()
             plugin.connected()
             plugin.joined_game()
@@ -8015,3 +10513,37 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["game_disconnect"])
             self.assertEqual(post.call_count,3)
         self.assertFalse(plugin.event_buffer)
+
+    def test_a_buffered_recovery_can_retry_only_with_the_login_that_produced_it(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        initial = plugin.collect(me)
+        plugin.observe_game_frame(self.config, initial)
+
+        def rejoin(at):
+            plugin.disconnected()
+            plugin.connected()
+            plugin.joined_game()
+            report = dict(plugin.collect(me), at=at)
+            plugin.observe_game_frame(self.config, report)
+            return report
+
+        first = rejoin(initial["at"] + 1)
+        with patch.object(plugin, "post", side_effect=OSError) as post:
+            plugin.publish_events(self.config, first)
+            first_event = next(e for e in post.call_args.args[1]["events"] if e["kind"] == "back_in_game")
+            self.assertEqual(first_event["reconnect_session"], first["game_session"])
+        second = rejoin(first["at"] + 1)
+        current = plugin.active_game_frame
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(self.config, second)
+            recovered = [e for e in post.call_args.args[1]["events"] if e["kind"] == "back_in_game"]
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0]["reconnect_session"], second["game_session"])
+            self.assertNotEqual(recovered[0]["id"], first_event["id"])
+        self.assertFalse(plugin.live_game_events.allows_live_event(
+            self.config, first_event, current, second["game_session"], {},
+        ))
+        self.assertTrue(plugin.live_game_events.allows_live_event(
+            self.config, recovered[0], current, second["game_session"], {},
+        ))

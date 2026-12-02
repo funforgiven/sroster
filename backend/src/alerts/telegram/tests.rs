@@ -313,7 +313,7 @@ async fn queue_requires_the_telegram_opt_in_current_grant_and_quiet_hours() {
         let event = |db: &Connection, key: &str, kind: &str| -> Result<()> {
             db.execute("INSERT INTO character_events(character,event_key,at,kind,label) VALUES(1,?1,?2,?3,'private-source')",
                 params![key,now,kind])?;
-            crate::alerts::event(db,db.last_insert_rowid(),kind)
+            crate::alerts::event(db,db.last_insert_rowid(),kind).map(|_| ())
         };
         event(db,"ignored","level_up")?;
         assert!(!db.prepare("SELECT 1 FROM telegram_alert_deliveries")?.exists([])?);

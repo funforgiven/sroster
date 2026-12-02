@@ -122,22 +122,24 @@ pub async fn save(
     headers: HeaderMap,
     Json(mut org): Json<Organization>,
 ) -> Result<Json<Organization>> {
-    let user = auth::writer(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
+    let viewer = auth::writer(&app, &headers).await?.id;
+    let saved = app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let revision: i64=tx.query_row("SELECT revision FROM roster_organization WHERE player=?1",[user.id],|r|r.get(0)).optional()?.unwrap_or(0);
+        let revision: i64=tx.query_row("SELECT revision FROM roster_organization WHERE player=?1",[viewer],|r|r.get(0)).optional()?.unwrap_or(0);
         if org.revision!=revision {
             return Err(ApiError(StatusCode::CONFLICT,"Roster changed in another session. Reload your roster settings."));
         }
-        org.validate(&accessible(&tx,user.id)?)?;
+        org.validate(&accessible(&tx,viewer)?)?;
         org.revision=revision+1;
         tx.execute("INSERT INTO roster_organization(player,revision,organization) VALUES(?1,?2,?3)
                     ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,organization=excluded.organization",
-                   params![user.id,org.revision,serde_json::to_string(&org).expect("serializable roster organization")])?;
-        crate::alerts::groups::roster_changed(&tx, user.id)?;
+                   params![viewer,org.revision,serde_json::to_string(&org).expect("serializable roster organization")])?;
+        crate::alerts::groups::roster_changed(&tx, viewer)?;
         tx.commit()?;
         Ok(org)
-    }).await?))
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::GoldHistorySettings(viewer));
+    Ok(Json(saved))
 }
 
 #[cfg(test)]

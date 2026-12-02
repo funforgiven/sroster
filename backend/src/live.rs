@@ -19,13 +19,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    future::pending,
     time::Duration,
 };
 use tokio::{
     sync::broadcast::error::RecvError,
-    time::{Instant, MissedTickBehavior, timeout},
+    time::{Instant, MissedTickBehavior, sleep, sleep_until, timeout},
 };
 use views::{MAX_VIEWS, View};
+
+// Leave room for the largest subscription, including twelve sets of 100 receipt IDs.
+const MAX_DASHBOARD_MESSAGE: usize = 64 * 1024;
 
 pub(crate) use views::Change;
 
@@ -56,15 +60,15 @@ pub async fn upgrade(
             "WebSocket origin rejected.",
         ));
     }
-    auth::user(&app, &headers).await?;
+    let viewer = auth::user(&app, &headers).await?.id;
     Ok(ws
-        .max_message_size(2048)
-        .max_frame_size(2048)
-        .on_upgrade(move |socket| stream(socket, app, headers))
+        .max_message_size(MAX_DASHBOARD_MESSAGE)
+        .max_frame_size(MAX_DASHBOARD_MESSAGE)
+        .on_upgrade(move |socket| stream(socket, app, headers, viewer))
         .into_response())
 }
 
-async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
+async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64) {
     let mut changed = app.changes.subscribe();
     let mut view_changes = app.view_changes.subscribe();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
@@ -114,18 +118,18 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             }
         };
         if let Wake::Subscribe(next) = &wake {
-            views = next.iter().copied().collect();
+            views = next.iter().cloned().collect();
             sent.retain(|view, _| views.contains(view));
         }
         let selected = views
             .iter()
-            .copied()
-            .filter(|view| match &wake {
+            .filter(|&view| match &wake {
                 Wake::Roster { .. } | Wake::AllViews => true,
-                Wake::Expiry => view.expires_between_reports(),
-                Wake::Changed(change) => view.affected(*change),
+                Wake::Expiry => view.expires_between_reports(sent.get(view)),
+                Wake::Changed(change) => view.affected(*change, viewer, sent.get(view)),
                 Wake::Subscribe(_) => !sent.contains_key(view),
             })
+            .cloned()
             .collect::<Vec<_>>();
         if selected.is_empty() && !matches!(&wake, Wake::Roster { .. }) {
             continue;
@@ -143,13 +147,14 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             }
             let prior_scope = last_scope.take();
             let viewer = player.id;
+            let measurements = app.live_measurements.clone();
             let Ok((data, scope, access_changed, chat_versions)) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
                     let scope = roster::access_scope(&tx, viewer)?;
                     let access_changed = prior_scope.as_ref() != Some(&scope);
                     let data = (visible || access_changed)
-                        .then(|| roster::snapshot(&tx, viewer, Utc::now().timestamp()))
+                        .then(|| roster::snapshot(&tx, &measurements, viewer, Utc::now().timestamp()))
                         .transpose()?;
                     Ok((data, scope, access_changed, chat::versions(&tx, viewer)?))
                 })
@@ -189,17 +194,15 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             }
         }
         if !selected.is_empty() {
-            let live = app.live_measurements.clone();
+            let state = app.clone();
             let Ok(snapshots) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
                     selected
                         .into_iter()
                         .map(|view| {
-                            Ok((
-                                view,
-                                view.snapshot(&tx, &live, player.id)?.unwrap_or(Value::Null),
-                            ))
+                            let data = view.snapshot(&tx, &state, &player)?.unwrap_or(Value::Null);
+                            Ok((view, data))
                         })
                         .collect::<Result<Vec<_>>>()
                 })
@@ -224,9 +227,36 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
     }
 }
 
-async fn send(socket: &mut WebSocket, message: Message) -> bool {
+pub(crate) async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         timeout(Duration::from_secs(5), socket.send(message)).await,
         Ok(Ok(()))
     )
+}
+
+pub(crate) async fn initial_public_token(socket: &mut WebSocket) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Authorization { token: String }
+
+    let Ok(Some(Ok(Message::Text(text)))) = timeout(Duration::from_secs(5), socket.recv()).await else {
+        return None;
+    };
+    serde_json::from_str::<Authorization>(text.as_str()).ok().map(|request| request.token)
+}
+
+pub(crate) async fn until_unix(at: Option<i64>) {
+    if let Some(at) = at {
+        let remaining = at.saturating_mul(1000).saturating_sub(Utc::now().timestamp_millis());
+        sleep(Duration::from_millis(remaining.max(0) as u64)).await;
+    } else {
+        pending::<()>().await;
+    }
+}
+
+pub(crate) async fn until_instant(at: Option<std::time::Instant>) {
+    match at {
+        Some(at) => sleep_until(at.into()).await,
+        None => pending().await,
+    }
 }

@@ -1,73 +1,35 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, type ItemFacts } from "./lib/api";
-import { equipmentStatKeys, sameEquipmentStats } from "./lib/equipment-stats";
+import { ApiError } from "./lib/api";
+import type { CardDetails } from "./lib/item-card";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, useLocale } from "./lib/locale";
-import type { CardItem, CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import { SharePicture } from "./picture-links";
 import { RequestErrorText } from "./request-error-text";
 
-type Details = {
-  item: CardItem;
-  character: string;
-  can_share: boolean;
-  fingerprint: string;
-};
-
-function sameItem(expected: CardItem, current: CardItem) {
-  return (Object.keys(expected) as (keyof CardItem)[]).every((key) => {
-    if (key === "facts") {
-      return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) =>
-        fact === "base_stats" ? sameEquipmentStats(expected.facts?.base_stats, current.facts?.base_stats)
-          : expected.facts?.[fact] === current.facts?.[fact]);
-    }
-    if (key === "blue_options") return expected.blue_options === current.blue_options;
-    if (key === "stat_values") return !expected.stat_values || sameEquipmentStats(expected.stat_values, current.stat_values);
-    if (key === "stat_rolls") {
-      return !expected.stat_rolls || equipmentStatKeys.every((stat) => expected.stat_rolls?.[stat] === current.stat_rolls?.[stat]);
-    }
-    if (key === "blue_attributes") {
-      const previous = expected.blue_attributes ?? [];
-      const latest = current.blue_attributes ?? [];
-      return previous.length === latest.length && previous.every((attribute, index) =>
-        attribute.id === latest[index]?.id && attribute.label === latest[index]?.label);
-    }
-    return !(key in current) || expected[key] == null || expected[key] === current[key];
-  });
-}
-
 export default function ItemPicture({
-  target,
-  item,
+  path,
+  details,
 }: {
-  target: CardTarget;
-  item: CardItem;
+  path: string;
+  details: CardDetails;
 }) {
+  const { item, fingerprint } = details;
   const locale = useLocale();
   const t = copyFor(itemPictureCopy, locale);
   const [theme, setTheme] = useState("dark");
   const [showName, setShowName] = useState(false);
-  const [status, setStatus] = useState<"pictureCopied" | "copyPictureUnavailable">();
-  const path = `/api/characters/${target.character}/cards/${target.source}/${target.index}`;
-  const details = useQuery({
-    queryKey: ["item-card", path],
-    queryFn: () => api<Details>(path),
-    meta: { characterAccess: true },
-    staleTime: 0,
-  });
-  const matches = !!details.data && sameItem(item, details.data.item);
+  const [copyResult, setCopyResult] = useState<{ blob: Blob; status: "pictureCopied" | "copyPictureUnavailable" }>();
   const query = new URLSearchParams({
     theme,
     locale,
     show_name: String(showName),
-    expected: details.data?.fingerprint ?? "",
+    expected: fingerprint,
   });
   const image = useQuery({
     queryKey: ["item-picture", path, query.toString()],
     meta: { characterAccess: true },
-    enabled: matches,
     queryFn: async ({ signal }) => {
       const response = await fetch(path + "/picture?" + query, {
         credentials: "same-origin",
@@ -92,10 +54,10 @@ export default function ItemPicture({
     setPreview({ blob, url });
     return () => URL.revokeObjectURL(url);
   }, [image.data]);
-  const error = details.error || image.error;
-  const changed = (details.data && !matches) || (image.error instanceof ApiError && image.error.status === 409);
+  const error = image.error;
+  const changed = error instanceof ApiError && error.status === 409;
   const available =
-    matches && !error && preview && preview.blob === image.data
+    !error && preview && preview.blob === image.data
       ? preview
       : null;
   return (
@@ -106,7 +68,7 @@ export default function ItemPicture({
           value={theme}
           onChange={(e) => {
             setTheme(e.target.value);
-            setStatus(undefined);
+            setCopyResult(undefined);
           }}
         >
           <option value="dark">{t("dark")}</option>
@@ -119,7 +81,7 @@ export default function ItemPicture({
           checked={showName}
           onChange={(e) => {
             setShowName(e.target.checked);
-            setStatus(undefined);
+            setCopyResult(undefined);
           }}
         />{" "}
         {t("includeName")}
@@ -134,8 +96,8 @@ export default function ItemPicture({
         <>
           <img
             src={available.url}
-            alt={showName && details.data
-              ? t("namedPreviewAlt", { item: pictureItemName(item, locale), character: details.data.character })
+            alt={showName
+              ? t("namedPreviewAlt", { item: pictureItemName(item, locale), character: details.character })
               : t("previewAlt", { item: pictureItemName(item, locale) })}
           />
           <div className="actions">
@@ -154,9 +116,9 @@ export default function ItemPicture({
                   await navigator.clipboard.write([
                     new ClipboardItem({ "image/png": available.blob }),
                   ]);
-                  setStatus("pictureCopied");
+                  setCopyResult({ blob: available.blob, status: "pictureCopied" });
                 } catch {
-                  setStatus("copyPictureUnavailable");
+                  setCopyResult({ blob: available.blob, status: "copyPictureUnavailable" });
                 }
               }}
             >
@@ -167,12 +129,12 @@ export default function ItemPicture({
       ) : (
         <p role="status">{t("preparing")}</p>
       )}
-      {status && <p role="status">{t(status)}</p>}
-      {details.data?.can_share && matches && !details.error && (
+      {copyResult && copyResult.blob === available?.blob && <p role="status">{t(copyResult.status)}</p>}
+      {details.can_share && (
         <SharePicture
-          key={details.data.fingerprint}
+          key={fingerprint}
           path={path}
-          fingerprint={details.data.fingerprint}
+          fingerprint={fingerprint}
           theme={theme}
           showName={showName}
           locale={locale}

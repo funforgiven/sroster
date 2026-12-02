@@ -1,8 +1,15 @@
-use super::{characters_for_day, limits, record, totals};
+use super::{IntervalChange, ProvisionalInterval, characters_for_day, limits, record, totals};
 use crate::{router, telemetry::Previous, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
 use chrono::{DateTime, NaiveDate, Utc};
-use serde_json::json;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Error as SocketError, Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
 
 #[test]
@@ -27,7 +34,7 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
         record(db,1,None,140,Some(&next),&json!({"level":21,"xp":20,"max_xp":200,"sp":12,"gold":25,"kill_count":1}),None)?;
         record(db,1,None,400,Some(&next),&json!({"level":22,"xp":999,"kill_count":50}),None)?;
         db.execute_batch("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'a',125,'rare_drop'),(1,'b',135,'death')")?;
-        let rows=characters_for_day(db,2,110,141)?;
+        let rows=characters_for_day(db,2,110,141,&[])?;
         assert_eq!(rows.len(),1);
         let row=&rows[0];
         assert_eq!(row["kills"],2);assert_eq!(row["xp_change"],40.0);assert_eq!(row["bot_seconds"],10);
@@ -36,11 +43,11 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
         assert!((row["levels_change"].as_f64().unwrap()-0.30).abs()<1e-8);
         assert_eq!(row["from_level"],20);assert_eq!(row["to_level"],21);
         assert_eq!(totals(&rows)["kills"],2);
-        assert_eq!(characters_for_day(db,2,400,401)?[0]["kills"],serde_json::Value::Null);
-        assert!(characters_for_day(db,2,141,400)?.is_empty());
+        assert_eq!(characters_for_day(db,2,400,401,&[])?[0]["kills"],Value::Null);
+        assert!(characters_for_day(db,2,141,400,&[])?.is_empty());
         db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(7,'Legion',4,1); UPDATE sroster_character SET account_id=7 WHERE id=1")?;
-        assert!(characters_for_day(db,2,110,141)?.is_empty());
-        assert_eq!(characters_for_day(db,1,110,141)?.len(),1);
+        assert!(characters_for_day(db,2,110,141,&[])?.is_empty());
+        assert_eq!(characters_for_day(db,1,110,141,&[])?.len(),1);
         db.execute("DELETE FROM sroster_friendgrant",[])?;
         Ok(())
     }).await.unwrap();
@@ -66,6 +73,146 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
             .status(),
         401
     );
+}
+
+#[tokio::test]
+async fn provisional_interval_can_open_a_day_and_clips_botting_at_midnight() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let prior = Previous::measured(90, &json!({"level":10,"xp":80,"max_xp":100,"sp":20,"kill_count":5}));
+        let next = json!({"level":11,"xp":5,"max_xp":200,"sp":21,"kill_count":6});
+        let interval = ProvisionalInterval {
+            character: 1, at: 103, since: 90, from_level: Some(10), level: 11,
+            change: IntervalChange::measure(Some(&prior), &next, None), bot_seconds: Some(13),
+        };
+        let rows = characters_for_day(db, 2, 100, 200, &[interval])?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["samples"], 1);
+        assert_eq!(rows[0]["observed_at"], 103);
+        assert_eq!(rows[0]["from_level"], 10);
+        assert_eq!(rows[0]["to_level"], 11);
+        assert_eq!(rows[0]["xp_change"], 25.0);
+        assert_eq!(rows[0]["sp_change"], 1.0);
+        assert_eq!(rows[0]["bot_seconds"], 3);
+        Ok(())
+    }).await.unwrap();
+}
+
+async fn summary_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, seconds: u64) -> Value {
+    let message = tokio::time::timeout(Duration::from_secs(seconds), socket.next())
+        .await.unwrap().unwrap().unwrap();
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn open_daily_summary_delivers_native_gains_falls_back_and_preserves_visibility() {
+    let (_temp, app, friend) = fixture().await;
+    let now = Utc::now();
+    let at = now.timestamp() - 12;
+    let observed = at + 5;
+    let utc_seconds = now.timestamp().rem_euclid(86_400);
+    let zone: chrono_tz::Tz = if (30..86_370).contains(&utc_seconds) { "UTC" } else { "America/Los_Angeles" }
+        .parse().unwrap();
+    let day = now.with_timezone(&zone).date_naive();
+    let credential = format!("sroster_{}", crate::auth::random());
+    let digest = crate::auth::digest(&credential);
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| {
+        let resp = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(resp.status(), 204);
+    };
+    let report = |name: &str, at, values: &Value| {
+        let mut payload = json!({"version":1,"name":name,"server":"Legion","at":at,
+            "game_session":session,"game_account_id":17});
+        payload.as_object_mut().unwrap().extend(values.as_object().unwrap().clone());
+        payload
+    };
+    let baseline = json!({"level":5,"xp":80,"max_xp":100,"sp":50,"kill_count":10,"gold":100,"botting":true});
+    let latest = json!({"level":6,"xp":10,"max_xp":200,"sp":53,"kill_count":12,"gold":125,"botting":true});
+    publish("/v1/report", report("Blade", at, &baseline)).await;
+    publish("/v1/report", report("Hidden", at, &baseline)).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let query = format!("date={day}&timezone={}", zone.name());
+    let connect = async |origin: &str, session: Option<&str>| {
+        let mut req = format!("ws://{address}/api/history/summary/live?{query}&live=true").into_client_request().unwrap();
+        req.headers_mut().insert("origin", origin.parse().unwrap());
+        if let Some(session) = session {
+            req.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        }
+        connect_async(req).await
+    };
+    assert!(matches!(connect("https://outside.invalid", Some(&friend)).await,
+        Err(SocketError::Http(response)) if response.status() == 403));
+    assert!(matches!(connect(&app.origin, None).await,
+        Err(SocketError::Http(response)) if response.status() == 401));
+    let (mut socket, _) = connect(&app.origin, Some(&friend)).await.unwrap();
+    let read = async |live| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history/summary?{query}&live={live}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let committed = summary_frame(&mut socket, 2).await;
+    assert_eq!(committed, read(false).await);
+    assert_eq!(committed["characters"].as_array().unwrap().len(), 1);
+    let sample = |name, sequence| json!({"server":"Legion","name":name,"at":at,"game_session":session,
+        "sequence":sequence,"teleport":0,"observed_at":observed,"values":latest});
+    publish("/v1/telemetry/live", sample("Hidden", 1)).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    publish("/v1/telemetry/live", sample("Blade", 1)).await;
+    let provisional = summary_frame(&mut socket, 2).await;
+    assert_eq!(provisional, read(true).await);
+    assert_eq!(read(false).await, committed);
+    assert_eq!(provisional["characters"][0]["observed_at"], observed);
+    assert_eq!(provisional["totals"]["xp_change"], 30.0);
+    assert_eq!(provisional["totals"]["sp_change"], 3.0);
+    assert_eq!(provisional["totals"]["bot_seconds"], 5);
+    assert_eq!(provisional["totals"]["kills"], 2);
+    assert_eq!(provisional["totals"]["carried_gold_change"], 25);
+    assert_eq!(provisional["gold"], committed["gold"]);
+    assert_eq!(summary_frame(&mut socket, 10).await, committed);
+
+    publish("/v1/telemetry/live", sample("Blade", 2)).await;
+    assert_eq!(summary_frame(&mut socket, 2).await, provisional);
+    publish("/v1/report", report("Blade", observed, &latest)).await;
+    let settled = summary_frame(&mut socket, 2).await;
+    assert_eq!(settled, read(false).await);
+    assert_eq!(settled["totals"], provisional["totals"]);
+    assert!(settled["characters"][0].get("observed_at").is_none());
+
+    let drop = json!({"server":"Legion","name":"Blade","at":observed,"events":[{
+        "id":uuid::Uuid::new_v4(),"at":observed,"kind":"rare_drop","label":"Native rare","amount":731
+    }]});
+    publish("/v1/events", drop.clone()).await;
+    let with_drop = summary_frame(&mut socket, 2).await;
+    assert_eq!(with_drop["totals"]["rare_drops"], 1);
+    assert_eq!(with_drop, read(false).await);
+    publish("/v1/events", drop).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert_eq!(summary_frame(&mut socket, 2).await["characters"], json!([]));
+    let digest = crate::auth::digest(&friend);
+    app.db(move |db| { db.execute("DELETE FROM web_sessions WHERE digest=?1", [digest])?; Ok(()) }).await.unwrap();
+    app.notify();
+    let last = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+    assert!(matches!(last, Message::Close(Some(frame))
+        if frame.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy));
+    server.abort();
 }
 
 #[tokio::test]

@@ -110,6 +110,9 @@ test("the manifest and launcher icons open the same-origin app root", async () =
   assert.equal(manifest.scope, "/");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
+  assert.deepEqual(Object.keys(manifest.description_localized), ["en", "tr", "de", "es", "pt-BR"]);
+  assert.equal(manifest.description_localized.en, manifest.description);
+  assert.ok(Object.values(manifest.description_localized).every((label) => typeof label === "string" && label.trim()));
   assert.match(html, /rel="manifest" href="\/app\.webmanifest"/);
   assert.match(html, /rel="apple-touch-icon" href="\/app-icons\/sroster-180\.png"/);
   for (const size of [180, 192, 512]) {

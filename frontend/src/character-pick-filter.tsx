@@ -1,8 +1,9 @@
-import { useState, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 import { Button } from "./components/ui/button";
 import { EzPickFilter } from "./ez-pick-filter";
 import { useCopy } from "./lib/locale";
 import { pickFilterCopy } from "./lib/pick-filter-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { PickRuleTable } from "./pick-rule-table";
 import { SavedProfileSettings } from "./profile-settings";
 
@@ -15,6 +16,7 @@ const sections = {
 } as const;
 type View = keyof typeof sections;
 type Section = (typeof sections)[View][number];
+const views = Object.keys(sections) as View[];
 type Settings = Pick<ComponentProps<typeof SavedProfileSettings>, "id" | "character" | "csrf" | "canWrite">;
 
 export default function CharacterPickFilter({ canEditRules, canEditGold, ...settings }: Settings & {
@@ -22,31 +24,32 @@ export default function CharacterPickFilter({ canEditRules, canEditGold, ...sett
   canEditGold: boolean;
 }) {
   const t = useCopy(pickFilterCopy);
-  const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Pick Filter", section: "Items" });
-  const showsItems = active.view === "Pick Filter";
-  const showsEz = active.view === "EZ Filter";
-  const storesGold = active.view === "Store Gold";
-  const choices = sections[active.view];
+  const [section, setSection] = useCharacterTab(settings.id, "pick-filter");
+  const active = views.find((view) => (sections[view] as readonly Section[]).includes(section)) ?? "Pick Filter";
+  const showsItems = active === "Pick Filter";
+  const showsEz = active === "EZ Filter";
+  const storesGold = active === "Store Gold";
+  const choices = sections[active];
 
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
-      {(Object.keys(sections) as View[]).map((view) => (
-        <Button key={view} type="button" variant={active.view === view ? "default" : "outline"}
-          aria-pressed={active.view === view} onClick={() => setActive({ view, section: sections[view][0] })}>{t(view)}</Button>
+      {views.map((view) => (
+        <Button key={view} type="button" variant={active === view ? "default" : "outline"}
+          aria-pressed={active === view} onClick={() => setSection(sections[view][0])}>{t(view)}</Button>
       ))}
     </div>
-    {choices.length > 1 && <div className="segmented" role="group" aria-label={t("sections", { panel: t(active.view) })}>
-      {choices.map((section) => (
-        <Button key={section} type="button" variant={active.section === section ? "default" : "outline"}
-          aria-pressed={active.section === section} onClick={() => setActive({ view: active.view, section })}>
-          {t(section === active.view ? "general" : section)}
+    {choices.length > 1 && <div className="segmented" role="group" aria-label={t("sections", { panel: t(active) })}>
+      {choices.map((choice) => (
+        <Button key={choice} type="button" variant={section === choice ? "default" : "outline"}
+          aria-pressed={section === choice} onClick={() => setSection(choice)}>
+          {t(choice === active ? "general" : choice)}
         </Button>
       ))}
     </div>}
     {showsItems && <PickRuleTable key={`items:${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
     {showsEz && <EzPickFilter key={`ez:${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
     <SavedProfileSettings key={`settings:${settings.id}:${settings.canWrite}`} {...settings}
-      panel="pick_filter" section={storesGold || showsItems || showsEz ? "Options" : active.section}
+      panel="pick_filter" section={storesGold || showsItems || showsEz ? "Options" : section}
       visible={!storesGold && !showsItems && !showsEz} />
     <SavedProfileSettings key={`gold:${settings.id}:${canEditGold}`} {...settings} canWrite={canEditGold}
       panel="town" section="Gold storage" visible={storesGold} />

@@ -3,13 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
-import { ChatTimeline, type TimelineRow } from "./chat-timeline";
+import { ChatTimeline } from "./chat-timeline";
 import { api } from "./lib/api";
 import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
-import { openReceivedChat, type ChatKey, type ReceivedChat } from "./lib/chat-crypto";
+import type { ChatKey } from "./lib/chat-crypto";
+import { useDecodedChat } from "./lib/chat-decryption";
 import { readChatKey, watchChatKeys } from "./lib/chat-keys";
-import { updateConsoleInbox, type ChatSource, type ConsoleInbox, type ConsolePacket, type LoadedChat } from "./lib/console-inbox";
+import { appendConsolePage, consoleSourceIdentity, updateConsoleInbox,
+  type ChatSource, type ConsoleInbox, type LoadedChat } from "./lib/console-inbox";
 import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { LiveRosterContext } from "./lib/party";
@@ -90,60 +92,6 @@ function useRememberedKeys(sources: ChatSource[]) {
   }), [sources, loaded, identity]);
 }
 
-type Work = { packet: ConsolePacket; key: CryptoKey; source: ChatSource };
-type Decoded = Pick<Work, "packet" | "key"> & { message: ReceivedChat | null };
-
-function samePacket(decoded: Decoded | undefined, { key, packet }: Work): decoded is Decoded {
-  return decoded !== undefined && decoded.key === key && decoded.packet.binding === packet.binding &&
-    decoded.packet.id === packet.id && decoded.packet.at === packet.at &&
-    decoded.packet.nonce === packet.nonce && decoded.packet.ciphertext === packet.ciphertext;
-}
-
-function useDecodedChat(packets: ConsolePacket[], keys: ReturnType<typeof useRememberedKeys>) {
-  const work = useMemo(() => {
-    const sources = new Map(keys.map((entry) => [entry.source.binding, entry]));
-    return packets.flatMap((packet) => {
-      const entry = sources.get(packet.binding);
-      return entry?.key ? [{ packet, key: entry.key, source: entry.source }] : [];
-    });
-  }, [keys, packets]);
-  const cache = useRef(new Map<number, Decoded>());
-  const [decoded, setDecoded] = useState(() => new Map<number, Decoded>());
-  useEffect(() => {
-    let active = true;
-    const known = cache.current;
-    void Promise.all(work.map(async (item) => {
-      const { key, packet } = item;
-      const before = known.get(packet.sequence);
-      if (samePacket(before, item)) return [packet.sequence, before] as const;
-      const message = await openReceivedChat(key, packet.binding, packet).catch(() => null);
-      return [packet.sequence, { key, packet, message }] as const;
-    })).then((entries) => {
-      if (!active) return;
-      cache.current = new Map(entries);
-      setDecoded(cache.current);
-    });
-    return () => { active = false; };
-  }, [work]);
-
-  const rows: TimelineRow[] = [];
-  let invalid = 0;
-  let opening = 0;
-  for (const item of work) {
-    const { packet, source } = item;
-    const result = decoded.get(packet.sequence);
-    if (!samePacket(result, item)) {
-      opening++;
-    } else if (result.message) {
-      rows.push({ ...result.message, id: String(packet.sequence), at: packet.at,
-        reporter: `${source.server} · ${source.name}` });
-    } else {
-      invalid++;
-    }
-  }
-  return { rows, opening, invalid };
-}
-
 function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
   latest: ConsoleInbox; refresh: () => Promise<unknown>;
 }) {
@@ -153,31 +101,48 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Error>();
   const request = useRef<AbortController | null>(null);
+  const sourceIdentity = consoleSourceIdentity(latest.sources);
   const history = useMemo(() => updateConsoleInbox(latest, loaded), [latest, loaded]);
   const keys = useRememberedKeys(latest.sources);
-  const { rows, opening, invalid } = useDecodedChat(history.messages, keys);
+  const work = useMemo(() => {
+    const sources = new Map(keys.map((entry) => [entry.source.binding, entry]));
+    return history.messages.flatMap((packet) => {
+      const entry = sources.get(packet.binding);
+      return entry?.key ? [{ packet, binding: packet.binding, key: entry.key,
+        reporter: `${entry.source.server} · ${entry.source.name}` }] : [];
+    });
+  }, [keys, history.messages]);
+  const { rows, opening, invalid } = useDecodedChat(work);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    setPending(false);
+    setFailure(undefined);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [sourceIdentity]);
   useEffect(() => {
     setLoaded((before) => before && updateConsoleInbox(latest, before));
   }, [latest]);
 
   async function loadEarlier() {
-    if (history.before === null || request.current) return;
+    const before = history.before;
+    if (before === null || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    // Hold the current page so intervening live snapshots can extend it while the read is pending.
+    setLoaded(history);
     setPending(true);
     setFailure(undefined);
     try {
-      const page = await api<ConsoleInbox>(`${path}?before=${history.before}`, { signal: controller.signal });
+      const page = await api<ConsoleInbox>(`${path}?before=${before}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      const sameSources = page.sources.length === latest.sources.length && page.sources.every((source, index) =>
-        source.binding === latest.sources[index].binding);
-      if (!sameSources) {
+      if (consoleSourceIdentity(page.sources) !== sourceIdentity) {
         await refresh();
         return;
       }
-      setLoaded({ ...history, messages: [...history.messages, ...page.messages], before: page.next_before });
+      setLoaded((loaded) => appendConsolePage(loaded, before, page));
     } catch (error) {
       if (!controller.signal.aborted) {
         setFailure(error instanceof Error ? error : new Error());

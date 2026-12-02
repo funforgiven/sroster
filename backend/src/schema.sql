@@ -176,6 +176,27 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
 );
 CREATE INDEX IF NOT EXISTS commands_by_target ON gameplay_commands(target, created);
 
+CREATE TABLE IF NOT EXISTS command_dispatch (
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
+    game_session TEXT NOT NULL,
+    authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS command_browser_sessions (
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
+    browser_session TEXT REFERENCES web_sessions(digest) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS commands_by_browser_session ON command_browser_sessions(browser_session);
+
+CREATE TRIGGER IF NOT EXISTS cancel_commands_on_browser_withdrawal
+AFTER UPDATE OF browser_session ON command_browser_sessions
+WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL
+BEGIN
+    UPDATE gameplay_commands SET status='cancelled',completed=unixepoch()
+    WHERE id=NEW.command AND expires>unixepoch() AND (status='queued' OR (status='dispatched' AND EXISTS (
+        SELECT 1 FROM command_dispatch WHERE command=NEW.command AND authorized=0)));
+END;
+
 CREATE TABLE IF NOT EXISTS inventory_containers (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
@@ -251,10 +272,12 @@ CREATE TABLE IF NOT EXISTS character_events (
     amount INTEGER,
     previous INTEGER,
     private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE,
+    wallet_since INTEGER,
     UNIQUE(character,event_key)
 );
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS events_by_character_id ON character_events(character,id DESC);
 
 CREATE TABLE IF NOT EXISTS premium_periods (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
@@ -282,6 +305,9 @@ CREATE TABLE IF NOT EXISTS stall_sales (
     name TEXT CHECK(length(name) BETWEEN 1 AND 120),
     quantity INTEGER CHECK(quantity BETWEEN 1 AND 65535),
     total_gold INTEGER CHECK(total_gold >= 0),
+    sale_installation INTEGER REFERENCES sroster_installation(id),
+    sale_session TEXT,
+    balance_from_at INTEGER CHECK(balance_from_at>0),
     CHECK((model IS NULL AND name IS NULL AND quantity IS NULL AND total_gold IS NULL)
        OR (model IS NOT NULL AND quantity IS NOT NULL AND total_gold IS NOT NULL))
 );
@@ -301,7 +327,8 @@ CREATE TABLE IF NOT EXISTS map_event_positions (
     region INTEGER NOT NULL CHECK(region BETWEEN 0 AND 65535),
     x REAL NOT NULL CHECK(x BETWEEN -1000000 AND 1000000),
     y REAL NOT NULL CHECK(y BETWEEN -1000000 AND 1000000),
-    zone TEXT CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120)
+    zone TEXT CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120),
+    z REAL CHECK(z IS NULL OR z BETWEEN -1000000 AND 1000000)
 );
 CREATE INDEX IF NOT EXISTS map_event_positions_by_region ON map_event_positions(region,event);
 
@@ -388,9 +415,23 @@ CREATE TABLE IF NOT EXISTS chat_outbox (
 CREATE INDEX IF NOT EXISTS chat_outbox_by_character ON chat_outbox(character,created DESC,id DESC);
 CREATE INDEX IF NOT EXISTS chat_outbox_by_created ON chat_outbox(created);
 
+CREATE TABLE IF NOT EXISTS chat_dispatch (
+    message TEXT PRIMARY KEY REFERENCES chat_outbox(id) ON DELETE CASCADE,
+    channels TEXT NOT NULL CHECK(json_valid(channels)),
+    authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1))
+);
+
 CREATE TRIGGER IF NOT EXISTS cancel_outbox_on_browser_revocation
 AFTER UPDATE OF browser_session ON chat_outbox
 WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL AND NEW.status='queued'
+BEGIN
+    UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch() WHERE id=NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS cancel_claimed_chat_on_browser_revocation
+AFTER UPDATE OF browser_session ON chat_outbox
+WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL AND NEW.status='dispatched'
+    AND EXISTS (SELECT 1 FROM chat_dispatch WHERE message=NEW.id AND authorized=0)
 BEGIN
     UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch() WHERE id=NEW.id;
 END;
@@ -450,7 +491,9 @@ CREATE TABLE IF NOT EXISTS map_radar_frames (
     report_at INTEGER NOT NULL,
     claim INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    layers TEXT NOT NULL CHECK(json_valid(layers))
+    layers TEXT NOT NULL CHECK(json_valid(layers)),
+    observer_region INTEGER CHECK(observer_region BETWEEN 1 AND 65535),
+    observer_z REAL CHECK(observer_z BETWEEN -1000000 AND 1000000)
 );
 
 CREATE TABLE IF NOT EXISTS monster_area_sightings (
@@ -499,6 +542,11 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS due_schedules ON schedules(next_at) WHERE enabled=1;
 CREATE INDEX IF NOT EXISTS schedules_by_actor ON schedules(actor);
+CREATE INDEX IF NOT EXISTS schedules_by_character ON schedules(character) WHERE character IS NOT NULL;
+CREATE TABLE IF NOT EXISTS schedule_accounts (
+    schedule TEXT PRIMARY KEY REFERENCES schedules(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id)
+);
 CREATE TABLE IF NOT EXISTS schedule_commands (
     schedule TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE
@@ -538,6 +586,13 @@ CREATE TABLE IF NOT EXISTS stream_overlays (
     session_event INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS overlay_session_reports (
+    owner INTEGER NOT NULL REFERENCES stream_overlays(owner) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    PRIMARY KEY(owner, character)
+);
+
 CREATE TABLE IF NOT EXISTS installation_rotations (
     installation INTEGER PRIMARY KEY REFERENCES sroster_installation(id) ON DELETE CASCADE,
     pending_digest TEXT UNIQUE,
@@ -548,6 +603,23 @@ CREATE TABLE IF NOT EXISTS installation_rotations (
 CREATE TABLE IF NOT EXISTS character_level_times (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     elapsed INTEGER NOT NULL CHECK(elapsed>0)
+);
+
+CREATE TABLE IF NOT EXISTS pending_character_levels (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS pending_job_progress (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    report_at INTEGER NOT NULL,
+    at INTEGER NOT NULL CHECK(at>report_at),
+    sequence INTEGER NOT NULL CHECK(sequence>0),
+    job_type TEXT,
+    level INTEGER CHECK(level BETWEEN 1 AND 255)
 );
 
 CREATE TABLE IF NOT EXISTS progress_intervals (
@@ -624,7 +696,8 @@ CREATE TABLE IF NOT EXISTS social_frames (
     guild TEXT,
     at INTEGER,
     received INTEGER,
-    observations TEXT CHECK(observations IS NULL OR json_valid(observations))
+    observations TEXT CHECK(observations IS NULL OR json_valid(observations)),
+    game_disconnected_at INTEGER CHECK(game_disconnected_at>0)
 );
 
 CREATE TABLE IF NOT EXISTS activity_frames (
@@ -961,6 +1034,7 @@ CREATE TABLE IF NOT EXISTS training_frames (
     area_revision TEXT,
     conditions TEXT CHECK(conditions IS NULL OR json_type(conditions)='array'),
     condition_revision TEXT,
+    standalone TEXT CHECK(standalone IS NULL OR json_type(standalone)='object'),
     flowers TEXT CHECK(flowers IS NULL OR json_type(flowers)='object'),
     flower_revision TEXT
 );
@@ -1205,6 +1279,30 @@ CREATE TABLE IF NOT EXISTS gold_stall_credits (
 );
 CREATE INDEX IF NOT EXISTS gold_stall_credits_by_time ON gold_stall_credits(at);
 
+CREATE TABLE IF NOT EXISTS gold_stall_windows (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    from_at INTEGER NOT NULL,
+    opening INTEGER NOT NULL CHECK(opening >= 0),
+    at INTEGER NOT NULL CHECK(at-from_at BETWEEN 1 AND 90),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    attached_valid INTEGER NOT NULL CHECK(attached_valid IN (0,1)),
+    town_residual TEXT,
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_stall_windows_by_time ON gold_stall_windows(at);
+
+CREATE TABLE IF NOT EXISTS gold_wallet_observations (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_wallet_observations_by_time ON gold_wallet_observations(at);
+
 CREATE TABLE IF NOT EXISTS gold_merchant_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     at INTEGER NOT NULL,
@@ -1223,11 +1321,16 @@ CREATE INDEX IF NOT EXISTS gold_town_estimates_by_time ON gold_town_estimates(at
 
 CREATE TABLE IF NOT EXISTS command_accounts (
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
-    account INTEGER REFERENCES sroster_gameaccount(id)
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    game_session TEXT
 );
 CREATE TRIGGER IF NOT EXISTS capture_command_account AFTER INSERT ON gameplay_commands
 BEGIN
-    INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
+    INSERT INTO command_accounts(command,account,game_session)
+    SELECT NEW.id,c.account_id,f.session FROM sroster_character c
+    LEFT JOIN social_frames f ON f.character=c.id AND f.installation=NEW.installation
+        AND f.account IS c.account_id AND f.game_disconnected_at IS NULL
+    WHERE c.id=NEW.target;
 END;
 
 CREATE TABLE IF NOT EXISTS dashboard_layouts (
@@ -1318,6 +1421,18 @@ CREATE TABLE IF NOT EXISTS stall_publication (
     revision INTEGER NOT NULL,
     enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS stall_native_revisions (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id),
+    session TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision>0)
+);
+CREATE TRIGGER IF NOT EXISTS reset_stall_native_revision AFTER UPDATE OF account_id,installation_id,owner_id ON sroster_character
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id OR OLD.owner_id != NEW.owner_id
+BEGIN
+    DELETE FROM stall_native_revisions WHERE character=NEW.id;
+END;
 CREATE TRIGGER IF NOT EXISTS reset_stall_scope AFTER UPDATE OF account_id,installation_id,owner_id ON sroster_character
 WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id OR OLD.owner_id != NEW.owner_id
 BEGIN
@@ -1338,7 +1453,9 @@ CREATE TABLE IF NOT EXISTS consignment_frames (
     session TEXT NOT NULL,
     observed_at INTEGER NOT NULL CHECK(observed_at > 0),
     report_at INTEGER NOT NULL CHECK(report_at >= observed_at),
-    items TEXT NOT NULL CHECK(json_type(items)='array')
+    items TEXT NOT NULL CHECK(json_type(items)='array'),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+    has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1))
 );
 
 -- Retain the last confirmed guild storage even when phBot cannot currently read it.
@@ -1417,15 +1534,18 @@ CREATE INDEX IF NOT EXISTS picture_links_by_owner ON item_picture_links(owner,ch
 CREATE INDEX IF NOT EXISTS picture_links_by_expiry ON item_picture_links(expires_at);
 CREATE TABLE IF NOT EXISTS live_inventory_frames (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK(kind IN ('carried','equipment','job_equipment')),
+    kind TEXT NOT NULL CHECK(kind IN ('carried','equipment','job_equipment','pickup_pet','job_pouch','transport')),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
     game_session TEXT NOT NULL,
     report_at INTEGER NOT NULL,
+    observed_at INTEGER,
     sequence INTEGER NOT NULL,
     at INTEGER NOT NULL,
     changed_at INTEGER NOT NULL,
     contents TEXT CHECK(contents IS NULL OR json_valid(contents)),
+    job_units TEXT CHECK(job_units IS NULL OR job_units='null' OR
+        (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991)),
     PRIMARY KEY(character,kind)
 );
 

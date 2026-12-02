@@ -24,6 +24,10 @@ From `frontend/`, run `npm ci` and `npm run dev`. Vite serves `http://localhost:
 
 From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and creates or opens the local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
 
+### Advertise empty public markets
+
+Set `SROSTER_PUBLIC_MARKET_SERVERS` to an optional JSON array of exact phBot server names that should appear publicly even without a current listing. Leave it unset to discover servers through fresh, opted-in stalls alone. Add only names approved for public display. [Market API](docs/api.md#stalls-and-the-public-market)
+
 ## Install the dashboard
 
 Choose **Install Sroster** in the header when your browser offers it. On iPhone or iPad, open the home page in Safari, use **Share → Add to Home Screen**, enable **Open as Web App** if shown, and tap **Add**. Browsers can also offer installation in their own menu. The launcher opens the Sroster home page. To receive push alerts on that device, enroll it from **Alerts**. [Browser installation guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app) · [Apple’s Safari guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)
@@ -241,7 +245,7 @@ SROSTER_TEST_API=backend/target/debug/sroster-api python3 -m unittest discover -
 
 ## Plugin reports
 
-An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). The plugin sends a full report every 10 seconds by default. Set `report_interval_seconds` in `Sroster.json` to an integer between 5 and 60 to tune that interval. Each phBot instance waits for the previous report worker before starting another. A successful or duplicate report returns HTTP 204. An older report returns 409.
+An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). The plugin sends a full report every 20 seconds by default, matching PartyStats. Set `report_interval_seconds` in `Sroster.json` to an integer between 5 and 60 to tune that interval. Each phBot instance waits for the previous report worker before starting another. A successful or duplicate report returns HTTP 204. An older report returns 409.
 
 Install the dependency in [plugin/requirements.txt](plugin/requirements.txt) into `Config/SrosterPublisher` alongside `Sroster.json` to enable one persistent WSS connection per phBot instance for live measurements, inventory, and native Console lines. The plugin uses the configured CA and selected network adapter. Its log confirms the first successful upload on the socket. The publisher uses the corresponding HTTPS routes when the dependency is missing or the socket is unavailable. With the dependency installed, it retries the socket periodically. Set `"publisher_websocket": false` in `Sroster.json` to use HTTPS uploads for these feeds. The regular report still establishes the current report and supplies the baseline for history. [Publisher and browser live protocol](docs/api.md#publisher-websocket) · [websocket-client connection API](https://websocket-client.readthedocs.io/en/latest/core.html)
 
@@ -274,6 +278,8 @@ Enrolling a character enables supported private gameplay reporting and reviewed 
 ### Choose the publisher network
 
 On the phBot PC, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the latest report status.
+
+Set `"interface_language": "tr"` in `Config/Sroster.json` to change the language of the Sroster tab and its phBot log messages, then reload the plugin. The available values are `en`, `tr`, `de`, `es`, and `pt-BR`. English is the default. This PC-local setting applies to each phBot instance using that configuration folder. The web dashboard uses the signed-in player’s Appearance language. Adapter names, addresses and diagnostic codes come from the original source. [phBot GUI API](https://plugins.phbot.org/gui-api)
 
 An explicit selection binds the Sroster HTTPS connection to the adapter and address. If the address or adapter becomes unavailable, reporting pauses and resumes on the next attempt that can use the same selection. After a network address change, refresh and select the new address or choose **Automatic**. The game keeps its own connection. [Publisher transport](docs/api.md#publisher-network)
 
@@ -333,13 +339,13 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 For native rarity and base equipment ranges in vSRO item cards and pictures, the publisher discovers the server’s phBot Data file and joins each record by exact model ID and game code. Use `item_catalogs` to specify a verified alternate file. For observed gear pickups, the same catalog supplies native blue-attribute lines in History, item pictures and Stream Overlay. [Item card API](docs/api.md#private-inventory-containers) · [Drop metadata](docs/api.md#equipment-drop-journal)
 
-To include native seal labels and blue-option quality percentages, use the installed vSRO client’s `Media.pk2` and the matching phBot Data file. Run the importer with Python 3.11 or later and the pinned `pk2api` dependency from `plugin/asset-worker-requirements.txt`.
+To include native seal labels, equipment degrees and requirements, and blue-option quality percentages, use the installed vSRO client’s `Media.pk2` and the matching phBot Data file. Run the importer with Python 3.11 or later and the pinned `pk2api` dependency from `plugin/asset-worker-requirements.txt`.
 
 ```sh
 python backend/tools/import_item_quality.py --media /path/to/Media.pk2 --catalog /path/to/Legion.db3
 ```
 
-Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update or to add seal labels and enhanced weapon hit-rate increments to an existing companion file. The publisher keeps available option magnitudes and generic rarity if the companion file is missing or built for a different catalog. [Native seal labels](docs/api.md#native-equipment-seal-labels) · [Native range and version checks](docs/api.md#native-blue-attribute-quality) · [Equipment instance values](docs/api.md#native-equipment-instance-values)
+Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update. Regenerating older files adds equipment requirements, the corrected seal lookup, and enhanced weapon hit-rate increments. The publisher keeps available option magnitudes and generic rarity if the companion file is missing or built for a different catalog. [Equipment requirements](docs/api.md#native-item-degree-and-equipment-requirements) · [Native seal labels](docs/api.md#native-equipment-seal-labels) · [Native range and version checks](docs/api.md#native-blue-attribute-quality) · [Equipment instance values](docs/api.md#native-equipment-instance-values)
 
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 
@@ -365,7 +371,9 @@ For pickup sounds, add a map such as `"pick_rule_sound_files": {"Rare pickup": "
 
 **Bot → Auto configure** shows the active profile and its four saved switches. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching, `"auto_configure"` enables edits to the switches, and `"profile_restore"` enables reviewed restoration from phBot’s dated backups for that character. The review names the backup and the active destination profile. [Auto configure API](docs/api.md#saved-auto-configure-settings)
 
-**Bot → Training area → Conditions** shows saved level-to-area rules. Enable `"training_conditions"` for reviewed add, replace, remove and clear operations. **Bot → Conditions** shows **Execute conditions during scripts**, editable with the `"training"` opt-in. [Training conditions API](docs/api.md#saved-training-conditions)
+**Bot → Training area → Conditions** shows saved level-to-area rules. Enable `"training_conditions"` for reviewed add, replace, remove and clear operations. [Training conditions API](docs/api.md#saved-training-conditions)
+
+**Bot → Conditions** shows the active profile’s separate standalone rules. Enable `"standalone_conditions"` for reviewed writes. **Builder** supports the qualified weekday, time and activity predicates and ordered script, local Python function and Disable all actions. Configure approved local script paths with `condition_script_files` or `condition_script_directories` in that character’s command entry. Use `condition_python_functions` to map display labels to exact function names from plugins you have installed and approved in phBot. **Options** contains **Execute conditions during scripts**, editable with `"training"`. [Standalone conditions API](docs/api.md#saved-standalone-phbot-conditions)
 
 **Bot → Training area → Flowers** shows the summon switch and five saved flower slots. Enable `"training_flowers"` for reviewed edits. Set a spot with coordinates, the current character position or the map, or clear it with **No spot**. [Training flowers API](docs/api.md#saved-training-flowers)
 
@@ -409,13 +417,13 @@ Under a saved area’s actions, use **Enable** to review a switch to that area, 
 
 Saved Enabled, Return and Script status come from the character's native database. Use `quest_rule_characters` to limit the source. Open **Actions** on a row to view its details or review an edit. With a current publisher, use **Select all results** for the whole filtered list, or Shift-select a range across pages. [Per-quest rules API](docs/api.md#per-quest-rules)
 
-Add `quest_script_files` to the same command entry to give gameplay users labeled PC-local walk files to assign in the quest catalog. Users can also clear a saved assignment. Script paths and contents remain on the PC. [Quest walk scripts API](docs/api.md#quest-walk-scripts)
+With `"quest_rules"` in that character’s `settings`, use `"quest_script_directories": {"Quest returns": "../Scripts/Quests"}` to discover compatible files or use `quest_script_files` to name individual files. Players with the Quest permission can assign or clear files in the quest catalog. Paths and contents stay on the PC. [Quest walk scripts API](docs/api.md#quest-walk-scripts)
 
 **Economy → Quest → Options** shows the active profile’s quest retrieval, turn-in, event, danger, and training-area behavior. Add `"quest_options"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Quest Options API](docs/api.md#saved-quest-options)
 
 **Training area → Script** and **Change script** in a saved area’s actions assign a compatible walk script from your library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Choose an active or inactive area, or choose **No script** to clear an existing assignment. Review the area, character and profile before saving. Keep `Config/SrosterTrainingScripts` when migrating an installation made with the older active-area assignment. [Script assignment API](docs/api.md#assign-a-saved-walk-script)
 
-To offer files already on the phBot PC, add `"training_script_files": {"North passage": "C:/Walk Scripts/north.txt"}` to the same `command_characters` entry in `Config/Sroster.json`. A relative path starts in phBot’s `Config` directory. Compatible entries appear under **On the phBot PC** in the walk script picker. Sroster sends only the label and opaque ID to the receiver. [PC-local script contract](docs/api.md#assign-a-saved-walk-script)
+To offer files already on the phBot PC, add `"training_script_directories": {"Walk scripts": "../Scripts"}` to the same `command_characters` entry in `Config/Sroster.json`. Add a separate directory entry for any subfolder you want to offer. Use `"training_script_files": {"North passage": "C:/Walk Scripts/north.txt"}` to name individual files. A relative path starts in phBot’s `Config` directory. Compatible entries appear under **On the phBot PC**, with their label and opaque ID sent to Sroster. [PC-local script contract](docs/api.md#discover-pc-local-walk-scripts)
 
 On the **Characters** roster, drag a column heading’s handle to resize it. Focus a handle and use the left and right arrows for keyboard adjustments. Double-click or press Enter on a handle to reset that column. **Columns → Reset column widths** resets all widths. Widths follow the signed-in player across groups and devices. [Roster API](docs/api.md#roster-columns-and-progress-estimates)
 
@@ -531,4 +539,12 @@ python3 backend/tools/snapshot.py backup sroster.sqlite3 /private/backup/sroster
 python3 backend/tools/snapshot.py restore /private/backup/sroster.sqlite3 /private/recovery/sroster.sqlite3
 ```
 
-Start a separate API with `SROSTER_DB` pointing at the restored file, a free loopback `SROSTER_BIND`, and the LAN publisher listener unset. Check health, character and inventory counts, history, private notes and access boundaries there. Review the restored recurring schedules before enabling them. Issue new OBS addresses and seven-day item-picture links after recovery. Restoration invalidates stream addresses, pauses enabled schedules, cancels queued commands and leaves previously dispatched commands unconfirmed until reconciled. Verify grants, public links and installation revocations made since the snapshot before reconnecting real publishers or admitting visitors. Production backup encryption, retention and off-site retrieval belong to infra.
+Start a separate API with `SROSTER_DB` pointing at the restored file, a free loopback `SROSTER_BIND`, and the LAN publisher listener unset. Check health, character and inventory counts, history, private notes and access boundaries there. Review the restored recurring schedules before enabling them. Issue new OBS addresses and seven-day item-picture links after recovery. Restoration invalidates stream addresses, pauses enabled schedules, and cancels queued gameplay and claims awaiting native authorization. Authorized commands and legacy dispatches with no recorded outcome become unconfirmed and need reconciliation against the newer state or phBot history. Verify grants, public links, installation revocations and character admission decisions made since the snapshot before reconnecting real publishers or admitting visitors. Production backup encryption, retention and off-site retrieval belong to infra.
+
+When a separate, newer copy of the same deployment is available, compare its access state with the isolated restore before switching traffic.
+
+```sh
+python3 backend/tools/snapshot.py check-access /private/recovery/sroster.sqlite3 /private/current/sroster.sqlite3
+```
+
+The check opens both databases read-only. It compares restored sign-in profiles, friend codes and PINs, owned game accounts and character bindings, active installation credentials, current friend grants and expiration, anonymous character links, published layout visibility, and approved character admissions. It also detects weakened character admission review, ignored-character lists, and deletion boundaries for owners in the restored database. A difference exits with status 1 and prints category counts. Use the newest authoritative copy you have and review any differences on the isolated restore. If no authoritative copy survives, use the deployment’s access records to review changes made after the snapshot. This check covers stored access state. Keep the existing sign-in and rollout verification for the deployed services.

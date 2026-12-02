@@ -102,23 +102,24 @@ pub(super) fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| {
-        let tx = db.transaction()?;
-        let mut prefs = load(&tx, viewer)?;
-        let mut query = tx.prepare(&format!(
-            "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
-        ))?;
-        let characters = query.query_map([viewer], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let visible: BTreeSet<_> = characters.iter().map(|row| row.0).collect();
-        prefs.excluded.retain(|id| visible.contains(id));
-        let mut view = json!(prefs);
-        view["characters"] = json!(characters.into_iter().map(|(id, name, server)| {
-            json!({"id":id,"name":name,"server":server})
-        }).collect::<Vec<_>>());
-        Ok(view)
-    }).await?))
+    app.db(move |db| snapshot(&db.transaction()?, viewer).map(Json)).await
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut prefs = load(db, viewer)?;
+    let mut query = db.prepare(&format!(
+        "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
+    ))?;
+    let characters = query.query_map([viewer], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let visible: BTreeSet<_> = characters.iter().map(|row| row.0).collect();
+    prefs.excluded.retain(|id| visible.contains(id));
+    let mut view = json!(prefs);
+    view["characters"] = json!(characters.into_iter().map(|(id, name, server)| {
+        json!({"id":id,"name":name,"server":server})
+    }).collect::<Vec<_>>());
+    Ok(view)
 }
 
 pub async fn save(
@@ -131,7 +132,7 @@ pub async fn save(
     if excluded.len() != input.excluded.len() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Repeated character."));
     }
-    Ok(Json(app.db(move |db| {
+    let saved = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous = load(&tx, viewer)?;
         if previous.revision != input.revision {
@@ -158,5 +159,7 @@ pub async fn save(
         )?;
         tx.commit()?;
         Ok(saved)
-    }).await?))
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::GoldHistorySettings(viewer));
+    Ok(Json(saved))
 }

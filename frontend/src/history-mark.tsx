@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { post } from "./lib/api";
+import { api, post } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
+import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { RequestErrorText } from "./request-error-text";
 
@@ -13,18 +15,38 @@ export type Mark = {
   at: number;
   characters: { id: number; name: string; server: string }[];
 };
+
+export function useHistoryMarks(active: boolean) {
+  const scope = useSession().data?.cache_scope ?? null;
+  const queryKey = ["history-marks", scope];
+  const enabled = active && scope !== null;
+  const live = useLiveView({ topic: "history_marks" }, queryKey, enabled);
+  return useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api<{ marks: Mark[] }>("/api/history/marks", { signal }),
+    meta: { characterAccess: true },
+    enabled,
+    refetchInterval: enabled && !live ? 10000 : false,
+    refetchOnWindowFocus: !live,
+  });
+}
+
 export default function MarkButton({
   characters,
   csrf,
   onView,
+  initialOpen = false,
+  onCancel,
 }: {
   characters: number[];
   csrf: string;
   onView?: (id: string) => void;
+  initialOpen?: boolean;
+  onCancel?: () => void;
 }) {
   const t = useCopy(historyCopy);
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const cache = useQueryClient();
   const [id, setId] = useState(() => crypto.randomUUID());
   const create = useMutation({
@@ -63,7 +85,7 @@ export default function MarkButton({
           type="button"
           variant="outline"
           disabled={create.isPending}
-          onClick={() => setOpen(false)}
+          onClick={onCancel ?? (() => setOpen(false))}
         >
           {t("cancel")}
         </Button>

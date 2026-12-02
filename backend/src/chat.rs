@@ -248,7 +248,7 @@ pub async fn publisher_binding(
             params![character, installation, account, probe.key_id], |r| r.get(0),
         ).optional()?)
     }).await?;
-    Ok(Json(json!({"binding":binding})))
+    Ok(Json(json!({"binding":binding,"authorize_dispatch":true})))
 }
 
 #[derive(Deserialize)]

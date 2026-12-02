@@ -1,7 +1,27 @@
 use super::*;
 use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
+use std::time::Duration;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
+
+async fn inventory_view(socket: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let message = socket.next().await.unwrap().unwrap();
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" && frame["view"]["topic"] == "stall_inventory" {
+                    return frame;
+                }
+            }
+        }
+    }).await.unwrap()
+}
 
 #[tokio::test]
 async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_boundaries() {
@@ -29,10 +49,18 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
         let body = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap();
         (status, body)
     };
+    let queue_edit = async |revision: &str| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"edit_stall_rules","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "expected_revision":revision,"item_ids":[16],"changes":{"stall_price":"9007199254740994"}
+        }}).to_string())).unwrap()).await.unwrap().status();
     let unobserved = read("").await.1;
     assert!(unobserved["rows"].is_null());
     assert!(unobserved["total"].is_null());
+    assert_eq!(unobserved["rules_editable"], false);
     let revision = "a".repeat(64);
+    let session = "b".repeat(32);
     let bag = json!([
         {"slot":12,"name":"Fixture equipped","model":16,"code":"ITEM_A_16"},
         {"slot":13,"name":"Fixture tonic","model":16,"code":"ITEM_A_16","quantity":0},
@@ -45,12 +73,31 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     ]);
     let report = |at, revision: &str, inventory: Value| json!({"version":1,"server":"Legion","name":"Blade",
         "level":114,"at":at,"profile":"Hunt","inventory":inventory,"stall_rules_revision":revision,
+        "game_session":session,"bot_controls":true,"stall_rules_edit":true,
         "stall_empty_item_maps":["items","unknown-private-value","items"]});
     assert_eq!(publish("/v1/report", report(at, &revision, bag.clone())).await, 204);
     let waiting = read("").await.1;
     assert_eq!(waiting["rules_status"], "waiting");
+    assert_eq!(waiting["rules_revision"], revision.as_str());
+    assert_eq!(waiting["rules_editable"], false);
     assert_eq!(waiting["rows"].as_array().unwrap().len(), 7);
     assert!(waiting["rows"][0]["filter_rule"].is_null());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    let view = json!({"topic":"stall_inventory","character":1,"filter":{"q":"tonic","sort":"quantity","descending":true}});
+    let query = "?q=tonic&sort=quantity&descending=true";
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let initial = inventory_view(&mut socket).await;
+    assert_eq!(initial["view"], view);
+    assert_eq!(initial["data"], read(query).await.1);
+
     let rules = json!([
         {"id":16,"code":"ITEM_A_16","name":"Fixture tonic","stall":true,"stall_price":"9007199254740993",
          "consignment":false,"consignment_price":"0","quantity":1},
@@ -59,10 +106,14 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     ]);
     assert_eq!(publish("/v1/stall-rules", json!({"server":"Legion","name":"Blade","at":at,"revision":revision,
         "rows":rules})).await, 204);
+    let ready = inventory_view(&mut socket).await;
+    assert_eq!(ready["data"]["rules_status"], "ready");
+    assert_eq!(ready["data"], read(query).await.1);
     let snapshot = read("").await.1;
     assert_eq!(snapshot["status"], "ready");
     assert_eq!(snapshot["rules_status"], "ready");
     assert_eq!(snapshot["rules_at"], at);
+    assert_eq!(snapshot["rules_editable"], false);
     assert_eq!(snapshot["profile"], "Hunt");
     assert_eq!(snapshot["item_settings"], json!({"stall":"empty","consignment":"unavailable"}));
     assert_eq!(snapshot["rows"][0]["item"]["quantity"], 0);
@@ -98,6 +149,44 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     assert_eq!(selected["total"], 1);
     assert_eq!(selected["rows"][0]["id"], 16);
 
+    let live_bag = json!({"size":25,"items":[
+        {"slot":14,"name":"Fixture tonic","model":16,"code":"ITEM_A_16","quantity":1},
+        {"slot":24,"name":"Fixture tonic","model":16,"code":"ITEM_A_16","quantity":33}
+    ]});
+    assert_eq!(publish("/v1/telemetry/inventory", json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":1,"carried":live_bag,"equipment":{"size":13,"items":[]}})).await, 204);
+    let live = inventory_view(&mut socket).await;
+    assert_eq!(live["data"]["live"], true);
+    assert_eq!(live["data"]["report_at"], at);
+    assert_eq!(live["data"]["rows"][0]["filter_rule"]["stall_price"], "9007199254740993");
+    assert_eq!(slots(live["data"].clone()), [24, 14]);
+    assert_eq!(live["data"], read(query).await.1);
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
+        Ok(())
+    }).await.unwrap();
+    let fallback = inventory_view(&mut socket).await;
+    assert_eq!(fallback["data"], ready["data"]);
+    assert_eq!(fallback["data"], read(query).await.1);
+
+    assert_eq!(queue_edit(&revision).await, 404);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["economy_settings"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let writable = inventory_view(&mut socket).await;
+    assert_eq!(writable["data"]["rules_editable"], true);
+    assert_eq!(writable["data"], read(query).await.1);
+    assert_eq!(queue_edit(&revision).await, 202);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["attack"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(inventory_view(&mut socket).await["data"], ready["data"]);
+    assert_eq!(queue_edit(&revision).await, 404);
+
     let anonymous = api.clone().oneshot(Request::get("/api/public/profile")
         .header("authorization", format!("Bearer {public}")).body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(anonymous.status(), 200);
@@ -109,18 +198,26 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     let empty = read("?q=tonic&sort=quantity").await.1;
     assert_eq!(empty["status"], "ready");
     assert_eq!(empty["rules_status"], "waiting");
+    assert_eq!(empty["rules_revision"], "b".repeat(64));
+    assert_eq!(empty["rules_editable"], false);
     assert_eq!(empty["total"], 0);
     assert_eq!(empty["rows"], json!([]));
+    assert_eq!(inventory_view(&mut socket).await["data"], read(query).await.1);
     app.db(|db| {
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(read("").await.1["status"], "unavailable");
+    app.notify();
+    assert_eq!(inventory_view(&mut socket).await["data"]["status"], "unavailable");
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
     assert_eq!(read("?q=tonic&sort=quantity").await.0, 404);
+    assert!(inventory_view(&mut socket).await["data"].is_null());
+    server.abort();
 }
 
 #[tokio::test]

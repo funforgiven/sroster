@@ -11,11 +11,13 @@ const columns = ["slot", "item", "quantity", "plus", "durability"] as const;
 export default function ItemTable({
   items,
   target,
+  slotName,
   showEquipmentDetails = true,
   onPickRules,
 }: {
   items: Item[];
   target?: Omit<CardTarget, "index">;
+  slotName?: (slot: number) => string;
   showEquipmentDetails?: boolean;
   onPickRules?: (item: Item & { model: number }, origin: HTMLButtonElement) => void;
 }) {
@@ -45,7 +47,7 @@ export default function ItemTable({
                 open(origin);
               }
             })}>
-              <td>{i.slot}</td>
+              <td>{slotName?.(i.slot) ?? i.slot}</td>
               <td>
                 <ItemCard
                   item={i}

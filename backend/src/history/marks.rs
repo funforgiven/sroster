@@ -81,6 +81,9 @@ pub async fn create(
         tx.commit()?;
         Ok((StatusCode::CREATED,Json(json!({"id":id,"name":name,"at":at}))))
     }).await?;
+    if result.0 == StatusCode::CREATED {
+        let _ = app.view_changes.send(crate::live::Change::HistoryMarks(viewer));
+    }
     Ok(result)
 }
 
@@ -108,24 +111,25 @@ struct Mark {
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let marks = app.db(move |db| {
-        let mut query=db.prepare(&format!("SELECT m.id,m.name,m.at,c.id,c.name,c.server
-            FROM history_marks m JOIN history_mark_targets t ON t.mark=m.id
-            JOIN sroster_character c ON c.id=t.character AND c.account_id IS t.account
-            WHERE m.author=?1 AND {VISIBLE} ORDER BY m.at DESC,m.id,c.server,c.name,c.id"))?;
-        let mut rows=query.query([viewer])?;
-        let mut marks:Vec<Mark> = Vec::new();
-        while let Some(row)=rows.next()? {
-            let id:String = row.get(0)?;
-            let target = json!({"id":row.get::<_,i64>(3)?,"name":row.get::<_,String>(4)?,"server":row.get::<_,String>(5)?});
-            match marks.last_mut() {
-                Some(mark) if mark.id == id => mark.characters.push(target),
-                _ => marks.push(Mark { id, name:row.get(1)?, at:row.get(2)?, characters:vec![target] }),
-            }
+    Ok(Json(app.db(move |db| snapshot(db, viewer)).await?))
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut query = db.prepare(&format!("SELECT m.id,m.name,m.at,c.id,c.name,c.server
+        FROM history_marks m JOIN history_mark_targets t ON t.mark=m.id
+        JOIN sroster_character c ON c.id=t.character AND c.account_id IS t.account
+        WHERE m.author=?1 AND {VISIBLE} ORDER BY m.at DESC,m.id,c.server,c.name,c.id"))?;
+    let mut rows = query.query([viewer])?;
+    let mut marks: Vec<Mark> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let target = json!({"id":row.get::<_,i64>(3)?,"name":row.get::<_,String>(4)?,"server":row.get::<_,String>(5)?});
+        match marks.last_mut() {
+            Some(mark) if mark.id == id => mark.characters.push(target),
+            _ => marks.push(Mark { id, name:row.get(1)?, at:row.get(2)?, characters:vec![target] }),
         }
-        Ok(marks)
-    }).await?;
-    Ok(Json(json!({"marks":marks})))
+    }
+    Ok(json!({"marks":marks}))
 }
 
 pub async fn remove(
@@ -145,6 +149,7 @@ pub async fn remove(
         Ok(())
     })
     .await?;
+    let _ = app.view_changes.send(crate::live::Change::HistoryMarks(viewer));
     Ok(StatusCode::NO_CONTENT)
 }
 

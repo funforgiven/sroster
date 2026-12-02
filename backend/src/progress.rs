@@ -1,6 +1,8 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
+    live_measurements::Measurements,
     roster::{ONLINE_SECONDS, VISIBLE},
     telemetry::Previous,
 };
@@ -14,6 +16,8 @@ use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+pub(crate) mod live;
 
 pub(crate) fn record(
     db: &Connection,
@@ -72,6 +76,12 @@ impl IntervalChange {
             job_levels_gain: job_progress.and_then(|p| p.levels),
         }
     }
+}
+
+pub(crate) fn live_combat_gains(report_at: i64, baseline: &Value, values: &Value) -> (Option<f64>, Option<i64>) {
+    let prior = Previous::measured(report_at, baseline);
+    let measured = IntervalChange::measure(Some(&prior), values, None);
+    (measured.xp_gain, measured.kills)
 }
 
 pub(crate) struct JobProgress {
@@ -176,7 +186,7 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
             }
             _ => (at, None),
         };
-        let values = tx.query_row("WITH intervals AS (
+        let values = tx.query_row(&format!("WITH intervals AS (
             SELECT at,since,xp_gain,sp_change,kills,job_xp_gain,job_levels_gain,gold_change,
                    CASE WHEN levels_gain BETWEEN -255 AND 255 THEN levels_gain END AS levels_gain
             FROM progress_intervals
@@ -190,8 +200,9 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
             SELECT max(?3,?5-330,coalesce(max(at) FILTER(WHERE job_xp_gain IS NULL),?3)) AS raw_at,
                    max(?3,?5-330,coalesce(max(at) FILTER(WHERE job_levels_gain IS NULL),?3)) AS levels_at FROM intervals
         ), counts AS (
-            SELECT count(*) AS drops,count(*) FILTER(WHERE kind='rare_drop') AS rare FROM character_events
-            WHERE character=?1 AND account IS ?2 AND at BETWEEN ?3 AND ?5 AND kind IN ('drop','rare_drop')
+            SELECT count(*) AS drops,count(*) FILTER(WHERE {DROP_EVENT_KIND}='rare_drop') AS rare
+            FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
+            WHERE e.character=?1 AND e.account IS ?2 AND e.at BETWEEN ?3 AND ?5 AND e.kind IN ('drop','rare_drop')
         )
         SELECT sum(max(xp_gain,0)) AS xp, sum(max(sp_change,0)) AS sp, sum(kills) AS kills,
                sum(job_xp_gain) AS job_xp, 100.0*sum(max(levels_gain,0)) AS xp_percent,
@@ -201,7 +212,7 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
                sum(job_levels_gain) FILTER(WHERE since>=boundary.levels_at) AS job_levels_recent,
                sum(intervals.at-since) FILTER(WHERE since>=boundary.levels_at AND job_levels_gain IS NOT NULL) AS job_levels_seconds,
                (SELECT drops FROM counts) AS drops, (SELECT rare FROM counts) AS rare
-        FROM intervals CROSS JOIN boundary WHERE since>=?3", params![character,account,start,at,end,projected], |row| {
+        FROM intervals CROSS JOIN boundary WHERE since>=?3"), params![character,account,start,at,end,projected], |row| {
             let hourly = |sample: &str, duration: &str| -> rusqlite::Result<Option<f64>> {
                 let value = row.get::<_, Option<f64>>(sample)?;
                 let seconds = row.get::<_, Option<i64>>(duration)?;
@@ -230,6 +241,25 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
 pub struct Day {
     date: NaiveDate,
     timezone: String,
+    #[serde(default)]
+    live: bool,
+}
+
+#[derive(Clone, Copy)]
+struct CalendarDay {
+    date: NaiveDate,
+    zone: Tz,
+    start: i64,
+    end: i64,
+    live: bool,
+}
+
+impl CalendarDay {
+    fn new(input: Day, now: DateTime<Utc>) -> Result<Self> {
+        let zone = input.timezone.parse().map_err(|_| day_error())?;
+        let (start, end) = limits(input.date, zone, now)?;
+        Ok(Self { date: input.date, zone, start, end, live: input.live })
+    }
 }
 
 fn day_error() -> ApiError {
@@ -267,36 +297,105 @@ fn limits(date: NaiveDate, tz: Tz, now: DateTime<Utc>) -> Result<(i64, i64)> {
     ))
 }
 
-fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64) -> Result<Vec<Value>> {
+#[derive(Serialize)]
+pub(crate) struct ProvisionalInterval {
+    character: i64,
+    at: i64,
+    since: i64,
+    from_level: Option<i64>,
+    level: i64,
+    #[serde(flatten)]
+    change: IntervalChange,
+    bot_seconds: Option<i64>,
+}
+
+// Callers establish character access and read the accepted baseline in the
+// same database snapshot used to check the live frame.
+pub(crate) fn provisional_interval(
+    db: &Connection,
+    measurements: &Measurements,
+    character: i64,
+    since: i64,
+    baseline: &str,
+    bounds: std::ops::Range<i64>,
+) -> Result<Option<ProvisionalInterval>> {
+    let Some((at, values)) = measurements.current_observation(db, character)? else {
+        return Ok(None);
+    };
+    let Some(level) = values["level"].as_i64().filter(|_| at > since && bounds.contains(&at)) else {
+        return Ok(None);
+    };
+    let baseline: Value = serde_json::from_str(baseline)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid progress baseline."))?;
+    let prior = Previous::measured(since, &baseline);
+    let change = IntervalChange::measure(Some(&prior), &values, None);
+    let bot_seconds = values["botting"].as_bool().and(baseline["botting"].as_bool())
+        .map(|running| if running { at - since } else { 0 });
+    Ok(Some(ProvisionalInterval {
+        character, at, since, from_level: prior.level, level, change, bot_seconds,
+    }))
+}
+
+fn provisional_intervals(db: &Connection, measurements: &Measurements, viewer: i64, day: CalendarDay)
+    -> Result<Vec<ProvisionalInterval>> {
+    let mut query = db.prepare(&format!("SELECT c.id,c.reported_at,c.latest FROM sroster_character c
+        WHERE {VISIBLE} AND c.reported_at>=?2 AND c.reported_at<?3
+          AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"))?;
+    let mut rows = query.query(params![viewer, day.start - ONLINE_SECONDS, day.end])?;
+    let mut intervals = Vec::new();
+    while let Some(row) = rows.next()? {
+        let latest: String = row.get(2)?;
+        if let Some(interval) = provisional_interval(db, measurements, row.get(0)?, row.get(1)?, &latest, day.start..day.end)? {
+            intervals.push(interval);
+        }
+    }
+    Ok(intervals)
+}
+
+fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64, provisional: &[ProvisionalInterval]) -> Result<Vec<Value>> {
     let sql = format!("
         WITH visible AS (
             SELECT c.id,c.name,c.server,c.account_id,c.owner_id=?1 AS owned
             FROM sroster_character c WHERE {VISIBLE}
+        ), current_interval AS (
+            SELECT value->>'character' AS character,value->>'at' AS at,value->>'since' AS since,
+                   value->>'from_level' AS from_level,value->>'level' AS level,
+                   value->>'xp_gain' AS xp_gain,value->>'levels_gain' AS levels_gain,value->>'sp_change' AS sp_change,
+                   value->>'kills' AS kills,value->>'gold_change' AS gold_change,value->>'bot_seconds' AS bot_seconds
+            FROM json_each(?4)
+        ), intervals AS (
+            SELECT p.character,p.at,p.since,p.xp_gain,p.levels_gain,p.sp_change,p.kills,p.gold_change,p.bot_seconds
+            FROM visible c JOIN progress_intervals p ON p.character=c.id AND (c.owned OR p.account IS c.account_id)
+            WHERE p.at>=?2 AND p.at<?3
+            UNION ALL
+            SELECT character,at,since,xp_gain,levels_gain,sp_change,kills,gold_change,bot_seconds FROM current_interval
         ), samples AS (
             SELECT p.character, count(*) AS samples, min(p.at) AS first_at, max(p.at) AS last_at,
                    sum(p.xp_gain) AS xp, sum(p.levels_gain) AS levels, sum(p.sp_change) AS sp,
                    sum(p.kills) AS kills, sum(p.gold_change) AS gold,
                    sum(CASE WHEN p.since<?2 AND p.bot_seconds>0 THEN p.at-?2 ELSE p.bot_seconds END) AS bot
-            FROM visible c JOIN progress_intervals p ON p.character=c.id AND (c.owned OR p.account IS c.account_id)
-            WHERE p.at>=?2 AND p.at<?3 GROUP BY p.character
+            FROM intervals p GROUP BY p.character
         ), events AS (
             SELECT e.character, count(*) AS events, count(*) FILTER(WHERE kind='death') AS deaths,
-                   count(*) FILTER(WHERE kind='rare_drop') AS rare,
+                   count(*) FILTER(WHERE {DROP_EVENT_KIND}='rare_drop') AS rare,
                    sum(amount-previous) FILTER(WHERE kind='gold') AS gold
             FROM visible c JOIN character_events e ON e.character=c.id AND (c.owned OR e.account IS c.account_id)
+            LEFT JOIN drop_items d ON d.event=e.id
             WHERE e.at>=?2 AND e.at<?3 AND e.kind!='no_progress' GROUP BY e.character
         )
         SELECT c.id,c.name,c.server,coalesce(s.samples,0) AS samples,s.first_at,s.last_at,
-               coalesce(first.from_level,first.level) AS from_level,last.level AS to_level,
+               coalesce(first.from_level,first.level,p.from_level,p.level) AS from_level,
+               coalesce(last.level,p.level) AS to_level,p.at AS observed_at,
                s.xp,s.levels,s.sp,s.kills,s.bot,coalesce(e.deaths,0) AS deaths,coalesce(e.rare,0) AS rare,
                coalesce(e.gold,s.gold) AS gold
         FROM visible c LEFT JOIN samples s ON s.character=c.id LEFT JOIN events e ON e.character=c.id
         LEFT JOIN progress_intervals first ON first.character=c.id AND first.at=s.first_at
         LEFT JOIN progress_intervals last ON last.character=c.id AND last.at=s.last_at
-        WHERE s.samples IS NOT NULL OR e.events IS NOT NULL ORDER BY c.server,c.name");
+        LEFT JOIN current_interval p ON p.character=c.id
+        WHERE s.samples IS NOT NULL OR e.events IS NOT NULL ORDER BY c.server,c.name,c.id");
     let mut query = db.prepare(&sql)?;
-    let records = query.query_map(params![viewer,start,end], |r| {
-        Ok(json!({
+    let records = query.query_map(params![viewer,start,end,json!(provisional).to_string()], |r| {
+        let mut row = json!({
             "id":r.get::<_,i64>("id")?, "name":r.get::<_,String>("name")?, "server":r.get::<_,String>("server")?,
             "samples":r.get::<_,i64>("samples")?, "first_at":r.get::<_,Option<i64>>("first_at")?,
             "last_at":r.get::<_,Option<i64>>("last_at")?, "from_level":r.get::<_,Option<i64>>("from_level")?,
@@ -305,7 +404,11 @@ fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64) -> Res
             "kills":r.get::<_,Option<i64>>("kills")?, "deaths":r.get::<_,i64>("deaths")?,
             "rare_drops":r.get::<_,i64>("rare")?, "bot_seconds":r.get::<_,Option<i64>>("bot")?,
             "carried_gold_change":r.get::<_,Option<i64>>("gold")?
-        }))
+        });
+        if let Some(at) = r.get::<_, Option<i64>>("observed_at")? {
+            row["observed_at"] = json!(at);
+        }
+        Ok(row)
     })?;
     Ok(records.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -337,21 +440,21 @@ pub async fn daily(
     Query(day): Query<Day>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let tz: Tz = day.timezone.parse().map_err(|_| day_error())?;
     let now = Utc::now();
-    let (start, end) = limits(day.date, tz, now)?;
-    let (characters, gold) = app
-        .db(move |db| {
-            let tx = db.transaction()?;
-            let characters = characters_for_day(&tx, viewer, start, end)?;
-            let gold = crate::gold::for_day(&tx, viewer, day.date, tz, (start, end), now.timestamp(), None)?;
-            Ok((characters, gold))
-        })
-        .await?;
-    Ok(Json(
-        json!({"date":day.date,"timezone":tz.name(),"start":start,"end":end,
-        "totals":totals(&characters),"characters":characters,"gold":gold}),
-    ))
+    let day = CalendarDay::new(day, now)?;
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| daily_snapshot(&db.transaction()?, &measurements, viewer, day, now).map(Json)).await
+}
+
+fn daily_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, day: CalendarDay, now: DateTime<Utc>)
+    -> Result<Value> {
+    let provisional = if day.live && day.date == now.with_timezone(&day.zone).date_naive() {
+        provisional_intervals(db, measurements, viewer, day)?
+    } else { Vec::new() };
+    let characters = characters_for_day(db, viewer, day.start, day.end, &provisional)?;
+    let gold = crate::gold::for_day(db, viewer, day.date, day.zone, (day.start, day.end), now.timestamp(), None)?;
+    Ok(json!({"date":day.date,"timezone":day.zone.name(),"start":day.start,"end":day.end,
+        "totals":totals(&characters),"characters":characters,"gold":gold}))
 }
 
 #[cfg(test)]

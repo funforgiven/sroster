@@ -4,16 +4,21 @@ use crate::{
     db::{ApiError, App, Result},
     roster::VISIBLE,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     Json,
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+
+// For queries joining character_events e to drop_items d. The native
+// callback remains stored on the event, with model rarity in its facts.
+pub(crate) const DROP_EVENT_KIND: &str = "CASE WHEN e.kind='drop' AND d.source='equipment'
+    AND json_type(d.facts,'$.rare')='true' THEN 'rare_drop' ELSE e.kind END";
 
 #[derive(Deserialize)]
 pub struct Search {
@@ -23,6 +28,8 @@ pub struct Search {
     #[serde(default)]
     offset: usize,
 }
+
+pub(crate) mod live;
 
 pub(crate) const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
 pub(crate) fn equipment_category(tid1: Option<u8>, tid2: Option<u8>) -> Option<&'static str> {
@@ -171,6 +178,65 @@ impl<'de> Deserialize<'de> for EquipmentInstance {
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ItemRace {
+    Chinese,
+    European,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ItemGender {
+    Female,
+    Male,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct RequiredMastery {
+    pub id: u16,
+    pub name: String,
+    pub level: u8,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct EquipmentRequirements {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub race: Option<ItemRace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gender: Option<ItemGender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub masteries: Vec<RequiredMastery>,
+}
+
+impl EquipmentRequirements {
+    fn read(value: &Value) -> Option<Self> {
+        let race = serde_json::from_value::<ItemRace>(value["race"].clone()).ok();
+        let gender = serde_json::from_value::<ItemGender>(value["gender"].clone()).ok();
+        let level = requirement_level(&value["level"]);
+        let mut masteries = value["masteries"].as_array().filter(|rows| rows.len() <= 4).into_iter().flatten()
+            .filter_map(|row| {
+                let id = u16::try_from(row["id"].as_u64()?).ok().filter(|id| *id > 1)?;
+                let name = row["name"].as_str()?.trim();
+                let level = requirement_level(&row["level"])?;
+                crate::telemetry::label(name, 120).then(|| RequiredMastery { id, name: name.to_owned(), level })
+            })
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        if !masteries.iter().all(|row| seen.insert(row.id)) {
+            masteries.clear();
+        }
+        (race.is_some() || gender.is_some() || level.is_some() || !masteries.is_empty())
+            .then_some(Self { race, gender, level, masteries })
+    }
+}
+
+fn requirement_level(value: &Value) -> Option<u8> {
+    value.as_u64().and_then(|level| u8::try_from(level).ok()).filter(|level| *level > 0)
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,6 +249,10 @@ pub(crate) struct Facts {
     pub rare: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seal_grade: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degree: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<EquipmentRequirements>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub base_stats: EquipmentRanges,
 }
@@ -196,9 +266,12 @@ impl Facts {
         let rare = value["rare"].as_bool();
         let seal_grade = value["seal_grade"].as_str().filter(|grade| rare == Some(true)
             && crate::telemetry::label(grade, 48)).map(|grade| grade.trim().to_owned());
+        let degree = requirement_level(&value["degree"]).filter(|degree| *degree <= 30);
+        let requirements = EquipmentRequirements::read(&value["requirements"]);
         let base_stats = equipment_ranges(&value["base_stats"]);
-        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty())
-            .then_some(Self { level, max_stack, cash_item, rare, seal_grade, base_stats })
+        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty()
+            || degree.is_some() || requirements.is_some())
+            .then_some(Self { level, max_stack, cash_item, rare, seal_grade, degree, requirements, base_stats })
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {
@@ -212,24 +285,39 @@ pub async fn search(
     Query(input): Query<Search>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let source = input.source.unwrap_or_else(|| "all".to_owned());
-    if input.q.chars().count() > 120
-        || input.q.chars().any(char::is_control)
-        || !(matches!(
-            source.as_str(),
-            "all" | "carried" | "on_character" | "stall"
-        ) || containers::is_kind(&source))
-        || input.offset > 1_000_000
-    {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
+    let filter = SearchFilter::new(input)?;
+    app.db(move |db| search_snapshot(db, user.id, &filter).map(Json)).await
+}
+
+#[derive(Clone)]
+struct SearchFilter {
+    words: Vec<String>,
+    source: String,
+    offset: usize,
+}
+
+impl SearchFilter {
+    fn new(input: Search) -> Result<Self> {
+        let source = input.source.unwrap_or_else(|| "all".to_owned());
+        if input.q.chars().count() > 120
+            || input.q.chars().any(char::is_control)
+            || !(matches!(source.as_str(), "all" | "carried" | "on_character" | "stall")
+                || containers::is_kind(&source))
+            || input.offset > 1_000_000
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
+        }
+        let words = input.q.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        Ok(Self { words, source, offset: input.offset })
     }
-    let query = input.q.to_lowercase();
+}
+
+fn search_snapshot(db: &Connection, viewer: i64, filter: &SearchFilter) -> Result<Value> {
     let sql = format!("WITH visible AS (
-        SELECT c.id,c.server,c.name,c.installation_id,c.account_id,c.latest,c.reported_at FROM sroster_character c WHERE {VISIBLE}
+        SELECT c.id,c.server,c.name,c.installation_id,c.account_id FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
-        SELECT c.id,c.server,c.name,'carried' AS source,coalesce(f.at,c.reported_at) AS at,
-            coalesce(json_extract(f.contents,'$.items'),json_extract(c.latest,'$.inventory')) AS items
-        FROM visible c LEFT JOIN current_live_inventory f ON f.character=c.id AND f.kind='carried'
+        SELECT c.id,c.server,c.name,'carried' AS source,bag.at,bag.items
+        FROM visible c JOIN current_carried_inventory bag ON bag.character=c.id
         WHERE ?2 IN ('all','carried','on_character')
         UNION ALL
         SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
@@ -244,36 +332,40 @@ pub async fn search(
         JOIN stall_items i ON i.character=s.character WHERE ?2 IN ('all','stall') AND s.open=1
     ) SELECT id,server,name,source,at,item FROM slots
       ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)", crate::market::private_item());
-    let results = app.db(move |db| {
-        let words: Vec<_> = query.split_whitespace().collect();
-        let mut stmt = db.prepare(&sql)?;
-        let mut rows = stmt.query(params![user.id,source])?;
-        let mut items = Vec::new();
-        let mut places = 0;
-        let mut quantity_total: u128 = 0;
-        let mut unknown_quantity_places = 0;
-        while let Some(row) = rows.next()? {
-            let raw: String = row.get(5)?;
-            let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
-            let Some(name) = item["name"].as_str() else { continue };
-            let name = name.to_lowercase();
-            if !words.iter().all(|word| name.contains(word)) {
-                continue;
-            }
-            if places >= input.offset && items.len() < PAGE_SIZE {
-                items.push(json!({
-                    "character_id":row.get::<_,i64>(0)?,"server":row.get::<_,String>(1)?,
-                    "character":row.get::<_,String>(2)?,"source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item,
-                }));
-            }
-            places += 1;
-            match item["quantity"].as_u64() {
-                Some(quantity) => quantity_total += u128::from(quantity),
-                None => unknown_quantity_places += 1,
-            }
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params![viewer, filter.source])?;
+    let mut items = Vec::new();
+    let mut places = 0;
+    let mut quantity_total: u128 = 0;
+    let mut unknown_quantity_places = 0;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(5)?;
+        let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
+        let Some(name) = item["name"].as_str() else { continue };
+        let name = name.to_lowercase();
+        if !filter.words.iter().all(|word| name.contains(word.as_str())) {
+            continue;
         }
-        let next = (places > input.offset + PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
-        Ok(json!({"items":items,"next_offset":next,"places":places,"quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
-    }).await?;
-    Ok(Json(results))
+        if places >= filter.offset && items.len() < PAGE_SIZE {
+            items.push(json!({
+                "character_id":row.get::<_,i64>(0)?,"server":row.get::<_,String>(1)?,
+                "character":row.get::<_,String>(2)?,"source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item,
+            }));
+        }
+        places += 1;
+        match item["quantity"].as_u64() {
+            Some(quantity) => quantity_total += u128::from(quantity),
+            None => unknown_quantity_places += 1,
+        }
+    }
+    let next = (places > filter.offset + PAGE_SIZE).then_some(filter.offset + PAGE_SIZE);
+    let previous = (filter.offset > 0).then(|| {
+        if filter.offset < places {
+            filter.offset.saturating_sub(PAGE_SIZE)
+        } else {
+            places.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE
+        }
+    });
+    Ok(json!({"items":items,"next_offset":next,"previous_offset":previous,"places":places,
+        "quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
 }

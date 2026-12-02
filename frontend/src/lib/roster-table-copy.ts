@@ -3,6 +3,7 @@ import { premiumCopy } from "./expiry-warning-copy.ts";
 import { layoutEditorCopy, overviewBlockCopy, overviewTileCopy } from "./layout-copy.ts";
 import type { Translation } from "./locale";
 import { rosterCopy } from "./roster-copy.ts";
+import { shellCopy } from "./shell-copy.ts";
 
 export const rosterColumnCopy = {
   character: ["Character", "Karakter", "Charakter", "Personaje", "Personagem"],
@@ -44,6 +45,7 @@ export const rosterTableCopy = {
   resizeHelp: ["Drag to resize. Double-click or press Enter to reset.", "Boyutlandırmak için sürükle. Sıfırlamak için çift tıkla veya Enter’a bas.", "Zum Skalieren ziehen. Zum Zurücksetzen doppelklicken oder die Eingabetaste drücken.", "Arrastra para cambiar el tamaño. Haz doble clic o pulsa Intro para restablecerlo.", "Arraste para redimensionar. Clique duas vezes ou pressione Enter para redefinir."],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "Online"],
   stale: characterCopy.stale,
+  gameDisconnected: shellCopy.gameDisconnected,
   tracing: ["Tracing", "Takipte", "Folgt", "Siguiendo", "Seguindo"],
   observedSince: layoutEditorCopy.observedSince,
   oneFree: ["{count} free slot", "{count} boş yuva", "{count} freier Platz", "{count} espacio libre", "{count} espaço livre"],
@@ -72,6 +74,15 @@ export const rosterTableCopy = {
   defaultOrder: ["Use default order", "Varsayılan sırayı kullan", "Standardreihenfolge verwenden", "Usar el orden predeterminado", "Usar a ordem padrão"],
   reloadSettings: ["Reload settings", "Ayarları yeniden yükle", "Einstellungen neu laden", "Volver a cargar los ajustes", "Recarregar configurações"],
   pickGroup: ["Select group {name}", "{name} grubunu seç", "Gruppe {name} auswählen", "Seleccionar el grupo {name}", "Selecionar o grupo {name}"],
+  groupActions: ["Group actions", "Grup işlemleri", "Gruppenaktionen", "Acciones del grupo", "Ações do grupo"],
+  groupActionsFor: ["Actions for {name}", "{name} grubu işlemleri", "Aktionen für {name}", "Acciones de {name}", "Ações de {name}"],
+  groupActionTitle: ["{action} · {name}", "{action} · {name}", "{action} · {name}", "{action} · {name}", "{action} · {name}"],
+  closeGroupReview: ["Close", "Kapat", "Schließen", "Cerrar", "Fechar"],
+  returnGroup: ["Return all to town", "Tümünü şehre döndür", "Alle in die Stadt zurückschicken", "Devolver a todos a la ciudad", "Voltar com todos à cidade"],
+  disconnectGroup: ["Disconnect all", "Tümünün bağlantısını kes", "Alle Verbindungen trennen", "Desconectar a todos", "Desconectar todos"],
+  markGroup: ["Mark all now", "Tümünü şimdi işaretle", "Alle jetzt markieren", "Marcar a todos ahora", "Marcar todos agora"],
+  shareGroup: ["Share group", "Grubu paylaş", "Gruppe teilen", "Compartir el grupo", "Compartilhar grupo"],
+  pickGroupActions: ["Select for more actions", "Diğer işlemler için seç", "Für weitere Aktionen auswählen", "Seleccionar para más acciones", "Selecionar para mais ações"],
   onlineCount: rosterCopy.onlineCount,
   alertsFor: ["Alerts for {name}", "{name} uyarıları", "Warnungen für {name}", "Alertas de {name}", "Alertas de {name}"],
   alerts: ["Alerts", "Uyarılar", "Warnungen", "Alertas", "Alertas"],

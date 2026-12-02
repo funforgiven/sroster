@@ -21,6 +21,162 @@ fn shifted_days_follow_dst_gaps_and_the_first_repeated_hour() {
 }
 
 #[tokio::test]
+async fn open_gold_views_track_reports_and_private_scope_changes() {
+    use crate::auth;
+    use chrono::Timelike;
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn frames(socket: &mut Socket, count: usize) -> Vec<Value> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut found = Vec::new();
+            while found.len() < count {
+                let message = socket.next().await.expect("Gold views socket closed").unwrap();
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert!(matches!(frame["view"]["topic"].as_str(), Some("gold_history" | "gold_today" | "gold_preferences")));
+                        found.push(frame);
+                    }
+                }
+            }
+            found
+        }).await.unwrap()
+    }
+
+    fn projection<'a>(frames: &'a [Value], view: &Value) -> &'a Value {
+        &frames.iter().find(|frame| &frame["view"] == view).expect("scoped gold frame")["data"]
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let now = Utc::now();
+    let at = now.timestamp() - 10;
+    let start = (now - chrono::Duration::hours(4)).format("%H:%M").to_string();
+    let timezone = if matches!(now.hour(), 0 | 23) { "America/Los_Angeles" } else { "UTC" };
+    let group = Uuid::new_v4();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                    VALUES(2,'Private','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({
+            "revision": 1, "order": [], "groups": [{"id": group, "name": "Party", "members": [1], "collapsed": false}]
+        }).to_string()])?;
+        sample(db, 1, None, at - 86400, 1000)?;
+        sample(db, 2, None, at - 86400, 8000)?;
+        sample(db, 2, None, at, 9000)?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let publish = async |at: i64, balance: i64| {
+        let report = json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,"gold":balance});
+        let reply = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(report.to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 204);
+    };
+    let read = async |path: String| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap()
+    };
+    let history = |scope: &str| format!("/api/history/gold?timezone=UTC&days=7&basis=selected&start={start}{scope}");
+    let today = |scope: &str| format!("/api/history/gold/today?timezone={timezone}{scope}");
+    let save = async |path: &str, settings: Value| {
+        let response = api.clone().oneshot(Request::put(path)
+            .header("origin", &*app.origin)
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(settings.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+    };
+    publish(at, 1000).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let roster: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_history")));
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_today")));
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_preferences")));
+
+    let scope = |character: Option<i64>, group: Option<Uuid>| json!({"topic":"gold_history","filter":{
+        "timezone":"UTC","days":7,"start":start,"basis":"selected","character":character,"group":group,
+    }});
+    let fleet = scope(None, None);
+    let blade = scope(Some(1), None);
+    let party = scope(None, Some(group));
+    let private = scope(Some(2), None);
+    let today_view = |character: Option<i64>| json!({"topic":"gold_today","character":character,"timezone":timezone});
+    let fleet_today = today_view(None);
+    let blade_today = today_view(Some(1));
+    let private_today = today_view(Some(2));
+    let settings = json!({"topic":"gold_preferences"});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        fleet,blade,party,private,fleet_today,blade_today,private_today,settings
+    ]}).to_string().into())).await.unwrap();
+    let initial = frames(&mut socket, 8).await;
+    assert_eq!(projection(&initial, &fleet), &read(history("")).await);
+    assert_eq!(projection(&initial, &fleet)["summary"]["today"], 0);
+    assert_eq!(projection(&initial, &fleet)["characters"].as_array().unwrap().len(), 1);
+    assert!(projection(&initial, &private).is_null());
+    assert_eq!(projection(&initial, &fleet_today), &read(today("")).await);
+    assert_eq!(projection(&initial, &blade_today)["change"], 0);
+    assert!(projection(&initial, &private_today).is_null());
+    assert_eq!(projection(&initial, &settings), &read("/api/preferences/gold".into()).await);
+
+    publish(at + 1, 1075).await;
+    let changed = frames(&mut socket, 5).await;
+    assert_eq!(projection(&changed, &fleet)["summary"]["today"], 75);
+    assert_eq!(projection(&changed, &blade), &read(history("&character=1")).await);
+    assert_eq!(projection(&changed, &party), &read(history(&format!("&group={group}"))).await);
+    assert_eq!(projection(&changed, &blade_today), &read(today("&character=1")).await);
+    assert_eq!(projection(&changed, &fleet_today)["change"], 75);
+
+    save("/api/preferences/gold", json!({"revision":0,"aggregation":"summed","excluded":[1]})).await;
+    let excluded = frames(&mut socket, 4).await;
+    assert_eq!(projection(&excluded, &fleet)["characters"], json!([]));
+    assert_eq!(projection(&excluded, &party)["characters"], json!([]));
+    assert!(projection(&excluded, &fleet_today)["change"].is_null());
+    assert_eq!(projection(&excluded, &settings)["excluded"], json!([1]));
+    assert_eq!(read(history("&character=1")).await["summary"]["today"], 75);
+    assert_eq!(read(today("&character=1")).await["change"], 75);
+    save("/api/roster/organization", json!({"revision":1,"order":[],"groups":[]})).await;
+    assert!(projection(&frames(&mut socket, 1).await, &party).is_null());
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let revoked = frames(&mut socket, 8).await;
+    assert!(projection(&revoked, &blade).is_null());
+    assert_eq!(projection(&revoked, &fleet)["characters"], json!([]));
+    assert!(projection(&revoked, &blade_today).is_null());
+    assert_eq!(projection(&revoked, &settings)["characters"], json!([]));
+    assert_eq!(projection(&revoked, &settings)["excluded"], json!([]));
+    server.abort();
+}
+
+#[tokio::test]
 async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days() {
     let (_tmp, app, friend) = fixture().await;
     let group = Uuid::new_v4();
@@ -349,6 +505,101 @@ async fn selected_gold_reconciles_exact_pickups_with_untagged_changes_and_storag
         }
         db.execute("UPDATE sroster_character SET account_id=NULL WHERE id=1",[])?;
         assert_eq!(read(Basis::Selected)?["summary"]["today"],Value::Null);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn late_stall_receipts_reconcile_the_closed_wallet_and_merchant_estimate() {
+    use crate::{auth, live::Change};
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let now = Utc::now();
+    let at = now.timestamp() - 30;
+    let start = (now - chrono::Duration::hours(4)).format("%H:%M").to_string();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, data: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async || {
+        let uri = format!("/api/history/gold?timezone=UTC&basis=selected&days=7&character=1&start={start}");
+        let response = api.clone().oneshot(Request::get(uri)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap();
+        data["days"][6]["components"].clone()
+    };
+    let session = "a".repeat(32);
+    let merchant = "b".repeat(32);
+    let report = |time, wallet| json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":time,
+        "game_account_id":17,"game_session":session,"gold":wallet,"gold_merchant":merchant,"stall_sale_observation":true});
+    let sale = |event_at, anchor, price: Option<i64>| json!({
+        "id":Uuid::new_v4(),"at":event_at,"kind":"stall_sale",
+        "sale_session":session,"balance_from_at":anchor,
+        "stall_sale":{"slot":2,"buyer":"Fixture buyer","listing":price.map(|gold| {
+            json!({"model":731,"name":"Fixture item","quantity":3,"total_gold":gold})
+        })}
+    });
+    let batch = |report_at, event| json!({"server":"Legion","name":"Blade","at":report_at,"events":[event]});
+    for (time, wallet) in [(at, 1000), (at + 10, 1120), (at + 20, 1100)] {
+        post("/v1/report", report(time, wallet)).await;
+    }
+    let expected = |stall_sales, town_sales, town_spend, other| json!({
+        "picked_up":0,"stall_sales":stall_sales,"town_sales":town_sales,"town_spend":town_spend,"other":other
+    });
+    assert_eq!(read().await, expected(0, 120, -20, 0));
+
+    let mut changes = app.view_changes.subscribe();
+    let late = sale(at + 5, at, Some(100));
+    post("/v1/events", batch(at + 20, late.clone())).await;
+    let mut gold_wakes = 0;
+    while let Ok(change) = changes.try_recv() {
+        if matches!(change, Change::GoldWallet(1)) { gold_wakes += 1; }
+    }
+    assert_eq!(gold_wakes, 1);
+    assert_eq!(read().await, expected(100, 20, -20, 0));
+
+    let mut attached = sale(at + 6, at, Some(20));
+    attached.as_object_mut().unwrap().remove("kind");
+    let mut next = report(at + 21, 1100);
+    next["stall_sale_events"] = json!([attached]);
+    post("/v1/report", next).await;
+    assert_eq!(read().await, expected(120, 0, -20, 0));
+
+    let mut replay = late;
+    replay["stall_sale"]["listing"]["total_gold"] = json!(600);
+    post("/v1/events", batch(at + 21, replay)).await;
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    let mut other_login = sale(at + 15, at + 10, Some(700));
+    other_login["sale_session"] = json!("c".repeat(32));
+    post("/v1/events", batch(at + 21, other_login)).await;
+    assert_eq!(read().await, expected(120, 0, -20, 0));
+
+    post("/v1/events", batch(at + 21, sale(at + 15, at + 10, None))).await;
+    assert_eq!(read().await, expected(120, 0, 0, -20));
+    app.db(move |db| {
+        let credits = db.prepare("SELECT from_at,at,amount FROM gold_stall_credits")?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(credits, vec![(at, at + 10, String::from("120"))]);
+        assert!(db.prepare("SELECT 1 FROM gold_wallet_observations WHERE character=1 AND at=?1 AND balance=1100")?
+            .exists([at + 20])?);
+        prune(db, at + 22 + 86400 + crate::telemetry::REPORT_CLOCK_SKEW)?;
+        assert!(!db.prepare("SELECT 1 FROM gold_stall_windows")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM gold_stall_credits")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM gold_wallet_observations")?.exists([])?);
         Ok(())
     }).await.unwrap();
 }

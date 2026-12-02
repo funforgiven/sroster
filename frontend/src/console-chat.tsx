@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
 import { matchesChatSearch } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
+import { useLiveView } from "./lib/live-views";
 import { copyFor, useLocale } from "./lib/locale";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { ConsoleReporters } from "./console-reporters";
@@ -19,15 +20,18 @@ type Announcement = {
   reporters: { id: number; name: string }[];
 };
 
-function UniqueAnnouncements({ character, search }: { character?: number; search: string }) {
+function UniqueAnnouncements({ character, search, scope }: { character?: number; search: string; scope: string | null }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
+  const queryKey = ["console-uniques", scope, character ?? null] as const;
+  const live = useLiveView({ topic: "console_uniques", character: character ?? null }, queryKey, scope !== null);
   const path = character === undefined ? "/api/console/uniques" : `/api/console/uniques?character=${character}`;
   const query = useQuery({
-    queryKey: ["console-uniques", character ?? "all"],
+    queryKey,
     queryFn: ({ signal }) => api<{ announcements: Announcement[] }>(path, { signal }),
+    enabled: scope !== null && !live,
     meta: { characterAccess: true },
-    refetchInterval: 5000,
+    refetchInterval: scope !== null && !live ? 5000 : false,
   });
   const shown = query.data?.announcements.filter((row) => matchesChatSearch(
     search, row.name, row.server, ...row.reporters.map((reporter) => reporter.name),
@@ -50,8 +54,9 @@ function UniqueAnnouncements({ character, search }: { character?: number; search
   </section>;
 }
 
-export default function ConsoleChat({ members, character, reporter, onReporter }: {
+export default function ConsoleChat({ members, character, reporter, onReporter, scope }: {
   members: Character[]; character?: number; reporter: string; onReporter: (reporter: string) => void;
+  scope: string | null;
 }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
@@ -61,7 +66,7 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
   const contents = <div className="stack" lang={locale}>
     <ChatFilterControls display={display} />
     {display.filter.categories.includes("unique") &&
-      <UniqueAnnouncements character={character ?? selected?.id} search={display.filter.search} />}
+      <UniqueAnnouncements character={character ?? selected?.id} search={display.filter.search} scope={scope} />}
     {selected?.access === "owner" ? (
       <Suspense fallback={<p role="status">{t("openingGameChat")}</p>}>
         <GameChat key={selected.id} character={String(selected.id)} compact filter={display.filter} />

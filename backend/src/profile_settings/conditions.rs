@@ -12,6 +12,11 @@ use super::training::SavedArea;
 
 pub(crate) const EDIT_ACTION: &str = "edit_training_condition";
 const MAX_RULES: usize = 128;
+const FIRST_LEVEL: u8 = 1;
+
+pub(super) fn editable_types() -> Value {
+    json!([{"kind":"level","min":FIRST_LEVEL,"max":u8::MAX,"default":FIRST_LEVEL}])
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -28,7 +33,7 @@ impl Rule {
 
 pub(super) fn valid(rules: &[Rule], areas: &[SavedArea]) -> bool {
     rules.len() <= MAX_RULES && rules.iter().all(|rule| match rule {
-        Rule::Level { area, level } => *level > 0 && has_area(areas, area),
+        Rule::Level { area, level } => *level >= FIRST_LEVEL && has_area(areas, area),
         Rule::Unsupported {} => true,
     })
 }
@@ -58,7 +63,7 @@ impl Edit {
     pub(crate) fn parse(value: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid training condition edit.");
         let edit: Self = serde_json::from_value(value).map_err(|_| invalid())?;
-        let valid_target = |area: &str, level: u8| level > 0 && label(area, 120);
+        let valid_target = |area: &str, level: u8| level >= FIRST_LEVEL && label(area, 120);
         let valid_change = match &edit.changes {
             Change::Add { area, level } => valid_target(area, *level),
             Change::Replace { index, area, level } => *index < MAX_RULES && valid_target(area, *level),

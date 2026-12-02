@@ -7,21 +7,22 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    map::{Layers, MonsterMarker, terrain::{CaveFloor, FloorRelation}},
-    roster::{ONLINE_SECONDS, VISIBLE},
+    live_measurements::Point,
+    map::{MonsterMarker, decode_layers, terrain::{CaveFloor, FloorRelation}},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::{label, profile_name},
 };
 
 use super::training::SavedArea;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) struct Selection {
     profile: String,
     area: String,
 }
 
 impl Selection {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !profile_name(&self.profile) || !label(&self.area, 120) {
             return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training area selection."));
         }
@@ -49,6 +50,12 @@ pub(crate) struct Position {
 impl Position {
     fn center(saved: &SavedArea) -> Option<Self> {
         Some(Self { region: saved.region.filter(|region| *region != 0)?, x: saved.x?, y: saved.y?, z: saved.z })
+    }
+}
+
+impl From<Point> for Position {
+    fn from(point: Point) -> Self {
+        Self { region: point.region, x: point.x, y: point.y, z: Some(point.z) }
     }
 }
 
@@ -121,6 +128,7 @@ pub(crate) struct AreaMap {
     area: String,
     center: Option<Position>,
     live: Option<Position>,
+    live_fast: bool,
     live_on_map: bool,
     radius: Option<f64>,
     pick_radius: Option<f64>,
@@ -183,56 +191,78 @@ pub(crate) async fn get(
     headers: HeaderMap,
 ) -> Result<Json<AreaMap>> {
     let viewer = auth::user(&app, &headers).await?;
-    query.selection.validate()?;
-    let AreaMapQuery { selection: Selection { profile, area }, include_spawns } = query;
-    let terrain = app.terrain.clone();
-    let spawn_data = app.monster_spawns.clone();
+    let state = app.clone();
     app.db(move |db| {
-        let (server, areas, latest, map_at, map, locale):
-            (String, String, Option<String>, Option<i64>, Option<String>, Option<u8>) = db.query_row(
-            &format!("SELECT c.server,f.areas,
-                CASE WHEN unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} THEN c.latest END,
-                m.at,m.layers,json_extract(c.latest,'$.game_locale') {TRAINING_FRAME}
-                LEFT JOIN map_frames m ON m.character=c.id AND m.at=c.reported_at
-                    AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-                WHERE {VISIBLE} AND c.id=?2"),
-            params![viewer.id, id, profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,
-                row.get(3)?, row.get(4)?, row.get(5)?)),
-        )?;
-        let saved = selected_area(&areas, &area)?;
-        let center = Position::center(&saved);
-        let live: Option<Position> = latest.and_then(|raw| serde_json::from_str::<Position>(&raw).ok())
-            .filter(|point| point.region != 0);
-        let floor = center.zip(terrain.as_deref())
-            .map(|(center, terrain)| terrain.cave_floor(&server, center.region, center.z))
-            .unwrap_or_default();
-        let live_on_map = center.zip(live).is_some_and(|(center, live)| {
-            live.region == center.region && floor.compare(live.z) == FloorRelation::Same
-        });
-        let radius = saved.radius.filter(|radius| *radius > 0.0 && saved.radius_based == Some(true));
-        let monsters = if let Some(((center, at), raw)) = center.zip(map_at).zip(map) && live_on_map {
-            let layers: Layers = serde_json::from_str(&raw).map_err(|_| {
-                ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Map observations unavailable.")
-            })?;
-            layers.monsters.map(|markers| live_monsters(at, markers, center, radius, &floor))
-        } else {
-            None
-        };
-        let catalog = spawn_data.as_deref().filter(|catalog| catalog.matches(&server, locale));
-        let spawns = if let Some((center, catalog)) = center.zip(catalog)
-            && include_spawns && floor.compare(center.z) == FloorRelation::Same
-        {
-            catalog.nearby(&server, center.region, [center.x, center.y],
-                radius.unwrap_or(0.).max(saved.pick_radius.unwrap_or(0.)), &floor).map(|nearby| {
-                let mut overlay = summarize(nearby.points.into_iter().map(|(id, marker)| (Some(id), marker)), center, radius);
-                overlay.total = Some(nearby.total);
-                overlay.unknown_floor = nearby.unknown_floor;
-                overlay
-            })
-        } else {
-            None
-        };
-        Ok(Json(AreaMap { profile, area, center, live, live_on_map, radius, pick_radius: saved.pick_radius,
-            monsters, spawn_catalog: catalog.is_some(), spawns }))
+        let tx = db.transaction()?;
+        snapshot(&tx, &state, viewer.id, id, &query.selection, query.include_spawns).map(Json)
     }).await
+}
+
+pub(crate) fn snapshot(
+    db: &Connection, app: &App, viewer: i64, id: i64, selection: &Selection, include_spawns: bool,
+) -> Result<AreaMap> {
+    selection.validate()?;
+    let active = format!("i.id IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+        AND {GAME_DISCONNECTED_AT} IS NULL");
+    let (server, areas, latest, map_at, map, locale):
+        (String, String, Option<String>, Option<i64>, Option<String>, Option<u8>) = db.query_row(
+        &format!("SELECT c.server,f.areas,
+            CASE WHEN {active} THEN c.latest END,
+            m.at,m.layers,json_extract(c.latest,'$.game_locale') {TRAINING_FRAME}
+            LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+            LEFT JOIN map_frames m ON m.character=c.id AND m.at=c.reported_at AND {active}
+            WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, id, selection.profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,
+            row.get(3)?, row.get(4)?, row.get(5)?)),
+    )?;
+    let saved = selected_area(&areas, &selection.area)?;
+    let center = Position::center(&saved);
+    let reported = latest.and_then(|raw| serde_json::from_str::<Position>(&raw).ok())
+        .filter(|point| point.region != 0);
+    let fast = app.live_measurements.current_map_observation(db, id)?;
+    let live_fast = fast.is_some();
+    let live = fast.as_ref().map(|observation| Position::from(observation.position)).or(reported);
+    let floor = center.zip(app.terrain.as_deref())
+        .map(|(center, terrain)| terrain.cave_floor(&server, center.region, center.z))
+        .unwrap_or_default();
+    let on_map = |position: Position| center.is_some_and(|center| {
+        position.region == center.region && floor.compare(position.z) == FloorRelation::Same
+    });
+    let live_on_map = live.is_some_and(on_map);
+    let radius = saved.radius.filter(|radius| *radius > 0.0 && saved.radius_based == Some(true));
+    let monsters = if let Some(center) = center.filter(|_| live_on_map) {
+        let observation = fast.and_then(|observation| {
+            let observer_matches = observation.observer
+                .map_or_else(|| floor.compare(None) == FloorRelation::Same, |observer| on_map(observer.into()));
+            observer_matches.then_some(observation.monsters).flatten()
+        });
+        let observation = match observation {
+            Some(observation) => Some(observation),
+            None if reported.is_some_and(on_map) => map_at.zip(map.as_deref()).map(|(at, raw)| {
+                decode_layers(raw).map(|layers| layers.monsters.map(|markers| (at, markers)))
+            }).transpose()?.flatten(),
+            None => None,
+        };
+        observation.map(|(at, markers)| live_monsters(at, markers, center, radius, &floor))
+    } else {
+        None
+    };
+    let catalog = app.monster_spawns.as_deref().filter(|catalog| catalog.matches(&server, locale));
+    let spawns = if let Some((center, catalog)) = center.zip(catalog)
+        && include_spawns && floor.compare(center.z) == FloorRelation::Same
+    {
+        catalog.nearby(&server, center.region, [center.x, center.y],
+            radius.unwrap_or(0.).max(saved.pick_radius.unwrap_or(0.)), &floor).map(|nearby| {
+            let mut overlay = summarize(nearby.points.into_iter().map(|(id, marker)| (Some(id), marker)), center, radius);
+            overlay.total = Some(nearby.total);
+            overlay.unknown_floor = nearby.unknown_floor;
+            overlay
+        })
+    } else {
+        None
+    };
+    Ok(AreaMap {
+        profile: selection.profile.clone(), area: selection.area.clone(), center, live, live_fast, live_on_map,
+        radius, pick_radius: saved.pick_radius, monsters, spawn_catalog: catalog.is_some(), spawns,
+    })
 }

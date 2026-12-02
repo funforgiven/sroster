@@ -9,7 +9,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     map::coordinates::{coordinate, native_region, outdoor_region},
-    roster::ONLINE_SECONDS,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
     sharing::permissions,
     telemetry::{hex_revision, label, profile_name},
 };
@@ -24,23 +24,42 @@ pub(crate) struct LocalScript {
 }
 
 pub(crate) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
-    scripts.len() <= 64 && valid_choices(scripts) && scripts.iter().all(|choice| choice.label.trim() == choice.label)
-}
-
-fn valid_choices(scripts: &[LocalScript]) -> bool {
     let mut ids = BTreeSet::new();
-    scripts.iter().all(|script| {
-        hex_revision(&script.id) && ids.insert(script.id.as_str()) && label(&script.label, 120)
+    scripts.len() <= 64 && scripts.iter().all(|choice| {
+        hex_revision(&choice.id) && ids.insert(choice.id.as_str()) && label(&choice.label, 120)
+            && choice.label.trim() == choice.label
     })
 }
 
-pub(super) fn valid_saved_area_scripts(scripts: &[LocalScript], areas: &[SavedArea], configured: &[LocalScript]) -> bool {
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ScriptAssignment {
+    Inline,
+    Local { id: String },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SavedAreaScript {
+    id: String,
+    label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignment: Option<ScriptAssignment>,
+}
+
+pub(super) fn valid_saved_area_scripts(scripts: &[SavedAreaScript], areas: &[SavedArea], configured: &[LocalScript]) -> bool {
     let eligible: BTreeSet<_> = areas.iter().filter(|area| area.has_script == Some(true)).map(|area| area.name.as_str()).collect();
     let configured_ids: BTreeSet<_> = configured.iter().map(|choice| choice.id.as_str()).collect();
-    let mut seen = BTreeSet::new();
-    scripts.len() <= eligible.len() && valid_choices(scripts) && scripts.iter().all(|choice| {
-        eligible.contains(choice.label.as_str()) && seen.insert(choice.label.as_str())
+    let mut names = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    scripts.len() <= eligible.len() && scripts.iter().all(|choice| {
+        eligible.contains(choice.label.as_str()) && names.insert(choice.label.as_str())
+            && hex_revision(&choice.id) && ids.insert(choice.id.as_str())
             && !configured_ids.contains(choice.id.as_str())
+            && match &choice.assignment {
+                Some(ScriptAssignment::Local { id }) => configured_ids.contains(id.as_str()),
+                _ => true,
+            }
     })
 }
 
@@ -52,7 +71,7 @@ pub(super) fn script_choices(db: &Connection, viewer: i64, character: i64) -> Re
          JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
          WHERE c.id=?2 AND {edit_scope} AND f.profile=json_extract(c.latest,'$.profile')
            AND f.area_revision=json_extract(c.latest,'$.saved_training_script_revision')
-           AND unixepoch(c.received_at)>=unixepoch()-90",
+           AND {GAME_DISCONNECTED_AT} IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}",
         edit_scope=permissions::write_scope(&[permissions::TRAINING])),
         params![viewer, character], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?.unwrap_or_default();
@@ -122,9 +141,11 @@ pub(crate) struct Position {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CoordinatePreview {
     profile: String,
-    area: String,
+    area: Option<String>,
     expected_revision: String,
-    text: String,
+    text: Option<String>,
+    #[serde(default)]
+    current: bool,
 }
 
 fn position_from_text(input: &str, area: &SavedArea) -> Result<Position> {
@@ -156,25 +177,45 @@ pub(crate) async fn coordinate_preview(
     State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Json(input): Json<CoordinatePreview>,
 ) -> Result<Json<Position>> {
     let player = auth::writer(&app, &headers).await?;
-    if !profile_name(&input.profile) || !label(&input.area, 120) || !hex_revision(&input.expected_revision)
-        || input.text.len() > 160 || input.text.contains(['\r', '\n'])
+    let valid_source = match (&input.text, input.current) {
+        (Some(text), false) => input.area.is_some() && text.len() <= 160 && !text.contains(['\r', '\n']),
+        (None, true) => true,
+        _ => false,
+    };
+    if !profile_name(&input.profile) || input.area.as_deref().is_some_and(|name| !label(name, 120))
+        || !hex_revision(&input.expected_revision) || !valid_source
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training coordinate draft."));
     }
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
-        let available: bool = db.query_row(&format!("SELECT coalesce(
-             i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-                AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4,0)
+        let tx = db.transaction()?;
+        let latest: Option<String> = tx.query_row(&format!("SELECT CASE WHEN i.revoked_at IS NULL
+                AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4
+                THEN c.latest END
              FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
              WHERE c.id=?2 AND {edit_scope}", edit_scope=permissions::write_scope(&[permissions::TRAINING])),
              params![player.id, id, input.profile, input.expected_revision], |row| row.get(0))?;
-        let area = if available {
-            saved_areas(db, id, &input.profile, &input.expected_revision)?.and_then(|areas| areas.into_iter()
-                .find(|area| area.name == input.area && area.radius_based == Some(true)))
-        } else {
-            None
-        }.ok_or(ApiError(StatusCode::CONFLICT, "A fresh matching circular training area is required."))?;
-        Ok(Json(position_from_text(&input.text, &area)?))
+        let unavailable = ApiError(StatusCode::CONFLICT, "A fresh matching circular training area is required.");
+        let Some(latest) = latest else { return Err(unavailable) };
+        let Some(areas) = saved_areas(&tx, id, &input.profile, &input.expected_revision)? else {
+            return Err(unavailable);
+        };
+        let area = match input.area {
+            Some(name) => Some(areas.into_iter().find(|area| area.name == name && area.radius_based == Some(true))
+                .ok_or(unavailable)?),
+            None if areas.len() < 128 => None,
+            None => return Err(ApiError(StatusCode::CONFLICT, "The saved training area list is full.")),
+        };
+        if let Some((text, area)) = input.text.as_deref().zip(area.as_ref()) {
+            return position_from_text(text, area).map(Json);
+        }
+        let position = measurements.current_position(&tx, id)?
+            .or_else(|| serde_json::from_str(&latest).ok())
+            .filter(|point| point.valid())
+            .ok_or(ApiError(StatusCode::CONFLICT, "Current character position unavailable."))?;
+        Ok(Json(Position { region: position.region, x: position.x, y: position.y, z: position.z }))
     }).await
 }
 

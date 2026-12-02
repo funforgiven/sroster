@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "./lib/api";
 import { grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { sharingCopy } from "./lib/sharing-copy";
 import { RequestErrorText } from "./request-error-text";
@@ -16,14 +17,18 @@ type Grant = {
   expires_at: number | null;
   characters: { id: number; name: string; server?: string }[];
 };
+const receivedKey = ["received-grants"];
+
 export default function ReceivedGrants() {
   const t = useCopy(sharingCopy);
   const locale = useLocale();
+  const live = useLiveView({ topic: "grants_received" }, receivedKey, true);
   const query = useQuery({
-    queryKey: ["received-grants"],
+    queryKey: receivedKey,
     meta: { characterAccess: true },
-    queryFn: () => api<{ grants: Grant[] }>("/api/grants/received"),
+    queryFn: ({ signal }) => api<{ grants: Grant[] }>("/api/grants/received", { signal }),
     refetchInterval: (q) => {
+      if (live) return false;
       const now = Date.now();
       const delay = q.state.data?.grants.reduce(
         (ms, g) =>

@@ -7,6 +7,61 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn a_late_native_death_completes_the_same_window_for_every_channel() {
+    let (_temp, app, _) = fixture().await;
+    app.db(|db| {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(10,'Legion',10,1),(11,'Legion',11,1);
+             UPDATE sroster_character SET account_id=10 WHERE id=1;
+             INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+                VALUES(2,1,1,1,'[\"repeated_deaths\"]');
+             INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+             INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                VALUES('phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());
+             INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                VALUES(2,1,123456,X'11',X'22','[\"repeated_deaths\"]');",
+        )?;
+        let newest = chrono::Utc::now().timestamp() - 10;
+        let record = |key: &str, at: i64, account: i64, kind: &str| -> Result<i64> {
+            let id = tx.query_row(
+                "INSERT INTO character_events(character,account,event_key,at,kind)
+                 VALUES(1,?1,?2,?3,?4) RETURNING id",
+                params![account, key, at, kind],
+                |row| row.get(0),
+            )?;
+            event(&tx, id, kind)?;
+            Ok(id)
+        };
+        record("first", newest - 1800, 10, "death")?;
+        record("other account", newest - 40, 11, "death")?;
+        record("transport", newest - 20, 10, "transport_death")?;
+        let third = record("newest", newest, 10, "death")?;
+        assert_eq!(inbox_snapshot(&tx, 2)?["unread"], 0);
+
+        let late = record("late middle", newest - 900, 10, "death")?;
+        event(&tx, late, "death")?;
+        record("another", newest + 1, 10, "death")?;
+        let inbox = inbox_snapshot(&tx, 2)?;
+        assert_eq!(inbox["unread"], 1);
+        assert_eq!(inbox["alerts"][0]["at"], newest);
+        for (table, recipient) in [
+            ("gameplay_alerts", "recipient=2"),
+            ("discord_alert_deliveries", "recipient=2"),
+            ("push_alert_deliveries", "device='phone'"),
+            ("telegram_alert_deliveries", "recipient=2"),
+        ] {
+            let events = tx.prepare(&format!("SELECT event FROM {table} WHERE {recipient} AND kind='repeated_deaths'"))?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(events, [third], "{table}");
+        }
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn vip_delivery_requires_the_same_active_period_and_read_grant() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
@@ -311,12 +366,84 @@ async fn event_alerts_require_enabled_rules_and_current_access() {
 }
 
 #[tokio::test]
+async fn a_reconnecting_report_settles_an_overdue_interval_before_rearming() {
+    use crate::telemetry::{Report, save};
+
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let start: i64 = db.query_row("SELECT reported_at+1 FROM sroster_character WHERE id=1", [], |row| row.get(0))?;
+        let report = |received: i64| Report {
+            version: 1, at: received + 20, name: "Blade".into(), server: "Legion".into(),
+            level: 114, game_account_id: Some(17), measurements: serde_json::Map::new(),
+        };
+        let count_timeouts = |db: &Connection| -> Result<i64> {
+            Ok(db.query_row("SELECT count(*) FROM character_events WHERE kind='offline' AND character=1",
+                [], |row| row.get(0))?)
+        };
+        assert!(save(db, "test".into(), report(start), start)?);
+        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+             VALUES(2,1,1,1,'["offline"]');
+            INSERT INTO notes(id,owner,title,body,done,todos,revision,updated) VALUES
+                ('owner',1,'Owner reminder','',0,'[]',1,unixepoch()),
+                ('friend',2,'Shared reminder','',0,'[]',1,unixepoch());
+            INSERT INTO note_characters(note,character) VALUES('owner',1),('friend',1);")?;
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after) VALUES
+            ('owner','offline','offline',1,NULL,1,?1),('friend','offline','offline',1,NULL,1,?1),
+            ('owner','clock','time',NULL,?1,0,NULL)", [start + 20])?;
+
+        let reconnected = start + 91;
+        assert!(!save(db, "test".into(), report(start), reconnected)?);
+        assert_eq!(save(db, "test".into(), report(start - 1), reconnected).unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(count_timeouts(db)?, 0);
+        assert!(save(db, "test".into(), report(reconnected), reconnected)?);
+        let (at, account): (i64, i64) = db.query_row(
+            "SELECT e.at,a.number FROM character_events e JOIN sroster_gameaccount a ON a.id=e.account
+             WHERE e.character=1 AND e.kind='offline'", [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        assert_eq!((at, account), (reconnected, 17));
+        for player in [1, 2] {
+            let inbox = inbox_snapshot(db, player)?;
+            assert_eq!(inbox["alerts"][0]["kind"], "offline");
+            assert_eq!(inbox["alerts"][0]["at"], reconnected);
+            let reminders = crate::reminders::inbox_snapshot(db, player)?;
+            assert_eq!(reminders["notifications"].as_array().unwrap().len(), 1);
+            assert_eq!(reminders["notifications"][0]["cause"], "report_timeout");
+        }
+        assert!(!presence::tick(db, reconnected + 1)?);
+        assert_eq!(crate::reminders::tick(db, reconnected + 1)?, 1); // The separate clock reminder.
+        assert_eq!(count_timeouts(db)?, 1);
+
+        let on_time = reconnected + 90;
+        assert!(save(db, "test".into(), report(on_time), on_time)?);
+        assert_eq!(count_timeouts(db)?, 1);
+        let next_timeout = on_time + 91;
+        assert!(presence::tick(db, next_timeout)?);
+        assert!(save(db, "test".into(), report(next_timeout), next_timeout)?);
+        assert_eq!(count_timeouts(db)?, 2);
+
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,armed,armed_after)
+            VALUES('owner','replacement','offline',1,1,?1)", [next_timeout + 20])?;
+        db.execute_batch("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1;
+            INSERT INTO sroster_installation(id,name,credential_digest,owner_id,created_at)
+                VALUES(2,'Replacement','other-digest',1,CURRENT_TIMESTAMP);")?;
+        let replacement = next_timeout + 91;
+        assert!(save(db, "other-digest".into(), report(replacement), replacement)?);
+        assert_eq!(count_timeouts(db)?, 2);
+        assert!(db.query_row("SELECT fired IS NULL FROM note_reminders WHERE note='owner' AND id='replacement'",
+            [], |row| row.get::<_, bool>(0))?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn presence_alerts_rearm_on_reports_and_exclude_sroster_stops_and_revoked_installations() {
-    use crate::telemetry::Previous;
     let (_tmp, app, _) = fixture().await;
     app.db(|db|{
-        let previous = |at:i64|Previous{installation:Some(1),at,received:at,botting:Some(true),..Default::default()};
-        presence::report(db,1,1,None,120,120,Some(&previous(100)),Some(false))?;
+        let stop = |prior_received, observed_at| presence::Stop {
+            character: 1, installation: 1, account: None, session: None,
+            observed_at, prior_received, received_at: observed_at,
+        };
+        presence::report(db, 1, 120)?;
+        assert!(stop(100, 120).full_report(db)?);
         presence::tick(db,210)?;
         let count=|db:&Connection,kind:&str|db.query_row("SELECT count(*) FROM gameplay_alerts WHERE kind=?1",[kind],|r|r.get::<_,i64>(0));
         assert_eq!(count(db,"observed_bot_stop")?,1); assert_eq!(count(db,"offline")?,0);
@@ -324,10 +451,11 @@ async fn presence_alerts_rearm_on_reports_and_exclude_sroster_stops_and_revoked_
         assert_eq!(count(db,"offline")?,1);
         db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,completed,expires)
             VALUES ('x','y',1,1,1,'stop_bot','done',290,300,350)",[])?;
-        presence::report(db,1,1,None,310,310,Some(&previous(290)),Some(false))?;
+        presence::report(db, 1, 310)?;
+        assert!(!stop(290, 310).full_report(db)?);
         assert_eq!(count(db,"observed_bot_stop")?,1);
         presence::tick(db,401)?;assert_eq!(count(db,"offline")?,2);
-        presence::report(db,1,1,None,445,445,Some(&previous(310)),Some(false))?;
+        presence::report(db, 1, 445)?;
         assert_eq!(count(db,"observed_bot_stop")?,1);
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP",[])?;
         presence::tick(db,536)?;assert_eq!(count(db,"offline")?,2);

@@ -11,6 +11,10 @@ export function eventKindLabel(kind: string, locale: Locale) {
   return Object.hasOwn(eventKindCopy, kind) ? copyFor(eventKindCopy, locale)(kind as EventKind) : kind;
 }
 
+export function describeQueueWait(seconds: number, locale: Locale) {
+  return copyFor(eventDetailCopy, locale)("queueWait", { seconds: seconds.toLocaleString(locale) });
+}
+
 export type StallSale = {
   slot: number;
   buyer: string;
@@ -88,6 +92,7 @@ export function describe(e: HistoryEvent, locale: Locale = "en"): string {
     });
     return e.label ? `${e.label} · ${threshold}` : threshold;
   }
+  if (e.kind === "login_queue" && e.amount != null) return describeQueueWait(e.amount, locale);
   if (e.alchemy_attempt) {
     const attempt = e.alchemy_attempt;
     const item = e.label ?? (attempt.model == null

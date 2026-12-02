@@ -1,12 +1,13 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
     roster::ONLINE_SECONDS,
-    telemetry::label,
+    telemetry::{hex_revision, label},
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -15,34 +16,49 @@ use serde_json::{Value, json};
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| {
-        let now = chrono::Utc::now().timestamp();
-        let mut statement = db.prepare(
-            "SELECT i.id,i.name,unixepoch(i.created_at),unixepoch(i.revoked_at),reports.last_report_at,
-                CASE WHEN r.pending_digest IS NOT NULL AND r.expires>?2 AND i.revoked_at IS NULL
-                    THEN r.expires END,r.completed
-             FROM sroster_installation i
-             LEFT JOIN installation_rotations r ON r.installation=i.id
-             LEFT JOIN installation_reports reports ON reports.installation=i.id
-             WHERE i.owner_id=?1 ORDER BY i.id",
-        )?;
-        let rows = statement.query_map(params![owner, now], |row| {
-            let revoked_at: Option<i64> = row.get(3)?;
-            let last_report_at: Option<i64> = row.get(4)?;
-            let status = match (revoked_at, last_report_at) {
-                (Some(_), _) => "revoked",
-                (None, None) => "awaiting_report",
-                (None, Some(at)) if at >= now - ONLINE_SECONDS => "reporting",
-                (None, Some(_)) => "stale",
-            };
-            Ok(json!({
-                "id": row.get::<_, i64>(0)?, "name": row.get::<_, String>(1)?,
-                "created_at": row.get::<_, i64>(2)?, "revoked_at": revoked_at, "last_report_at": last_report_at,
-                "status": status, "rotation_expires": row.get::<_, Option<i64>>(5)?, "rotated_at": row.get::<_, Option<i64>>(6)?,
-            }))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"installations": rows, "now": now}))
-    }).await?))
+    app.db(move |db| snapshot(db, owner, chrono::Utc::now().timestamp()).map(Json)).await
+}
+
+fn rotation_reference(digest: &str) -> String {
+    auth::digest(&format!("installation-rotation-reference:{digest}"))
+}
+
+pub(crate) fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
+    let mut statement = db.prepare(
+        "SELECT i.id,i.name,unixepoch(i.created_at),unixepoch(i.revoked_at),reports.last_report_at,
+            CASE WHEN r.expires>?2 AND i.revoked_at IS NULL THEN r.pending_digest END,r.expires,r.completed
+         FROM sroster_installation i
+         LEFT JOIN installation_rotations r ON r.installation=i.id
+         LEFT JOIN installation_reports reports ON reports.installation=i.id
+         WHERE i.owner_id=?1 ORDER BY i.id",
+    )?;
+    let rows = statement.query_map(params![owner, now], |row| {
+        let revoked_at: Option<i64> = row.get(3)?;
+        let last_report_at: Option<i64> = row.get(4)?;
+        let pending: Option<String> = row.get(5)?;
+        let rotation_expires: Option<i64> = row.get(6)?;
+        let status = match (revoked_at, last_report_at) {
+            (Some(_), _) => "revoked",
+            (None, None) => "awaiting_report",
+            (None, Some(at)) if at >= now - ONLINE_SECONDS => "reporting",
+            (None, Some(_)) => "stale",
+        };
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?, "name": row.get::<_, String>(1)?,
+            "created_at": row.get::<_, i64>(2)?, "revoked_at": revoked_at, "last_report_at": last_report_at,
+            "status": status, "rotation_expires": pending.as_ref().and(rotation_expires),
+            "rotation_id": pending.as_deref().map(rotation_reference), "rotated_at": row.get::<_, Option<i64>>(7)?,
+        }))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"installations": rows, "now": now}))
+}
+
+pub(crate) fn snapshot_due(previous: &Value, now: i64) -> bool {
+    previous["installations"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+        row["rotation_expires"].as_i64().is_some_and(|end| end <= now)
+            || (row["status"] == "reporting"
+                && row["last_report_at"].as_i64().is_some_and(|at| at < now - ONLINE_SECONDS))
+    }))
 }
 
 #[derive(Deserialize)]
@@ -55,7 +71,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(body): Json<NewInstallation>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let u = auth::writer(&app, &headers).await?;
+    let owner = auth::writer(&app, &headers).await?.id;
     if !label(&body.name, 100) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -66,9 +82,10 @@ pub async fn create(
     let hash = auth::digest(&token);
     let name = body.name.trim().to_string();
     let id=app.db(move|db|{
-        db.execute("INSERT INTO sroster_installation (name,credential_digest,created_at,owner_id) VALUES (?1,?2,CURRENT_TIMESTAMP,?3)",params![name,hash,u.id])?;
+        db.execute("INSERT INTO sroster_installation (name,credential_digest,created_at,owner_id) VALUES (?1,?2,CURRENT_TIMESTAMP,?3)",params![name,hash,owner])?;
         Ok(db.last_insert_rowid())
     }).await?;
+    let _ = app.view_changes.send(Change::Installations(owner));
     Ok((
         StatusCode::CREATED,
         Json(json!({"id":id,"name":body.name.trim(),"token":token})),
@@ -90,6 +107,7 @@ pub async fn revoke(
         tx.commit()?;
         Ok(())
     }).await?;
+    app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -101,6 +119,7 @@ pub async fn rotate(
     let owner = auth::writer(&app, &headers).await?.id;
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
+    let rotation_id = rotation_reference(&digest);
     let expires = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.query_row("SELECT id FROM sroster_installation WHERE id=?1 AND owner_id=?2 AND revoked_at IS NULL",
@@ -115,25 +134,46 @@ pub async fn rotate(
         tx.commit()?;
         Ok(expires)
     }).await?;
+    let _ = app.view_changes.send(Change::Installations(owner));
     Ok((
         StatusCode::CREATED,
-        Json(json!({"id":id,"token":token,"expires":expires})),
+        Json(json!({"id":id,"token":token,"expires":expires,"rotation_id":rotation_id})),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct CancelRotation {
+    rotation_id: Option<String>,
 }
 
 pub async fn cancel_rotation(
     State(app): State<App>,
     Path(id): Path<i64>,
     headers: HeaderMap,
+    Query(confirmation): Query<CancelRotation>,
 ) -> Result<StatusCode> {
     let owner = auth::writer(&app, &headers).await?.id;
+    if confirmation.rotation_id.as_deref().is_some_and(|reference| !hex_revision(reference)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Installation rotation changed."));
+    }
     app.db(move |db| {
-        if db.execute("UPDATE installation_rotations SET pending_digest=NULL WHERE installation=?1 AND pending_digest IS NOT NULL
-            AND installation IN (SELECT id FROM sroster_installation WHERE owner_id=?2 AND revoked_at IS NULL)",params![id,owner])?==0 {
-            return Err(ApiError(StatusCode::NOT_FOUND,"No pending rotation."));
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let pending: Option<String> = tx.query_row(
+            "SELECT r.pending_digest FROM installation_rotations r JOIN sroster_installation i ON i.id=r.installation
+             WHERE i.id=?1 AND i.owner_id=?2 AND i.revoked_at IS NULL AND r.pending_digest IS NOT NULL",
+            params![id, owner], |row| row.get(0),
+        ).optional()?;
+        let Some(pending) = pending else {
+            return Err(ApiError(StatusCode::NOT_FOUND, "No pending rotation."));
+        };
+        if confirmation.rotation_id.is_some_and(|reference| reference != rotation_reference(&pending)) {
+            return Err(ApiError(StatusCode::CONFLICT, "Installation rotation changed."));
         }
+        tx.execute("UPDATE installation_rotations SET pending_digest=NULL WHERE installation=?1", [id])?;
+        tx.commit()?;
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(Change::Installations(owner));
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,6 +1,11 @@
 use crate::{auth, db::App, router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::{net::{TcpListener, TcpStream}, task::JoinHandle};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -27,9 +32,130 @@ async fn owner_session(app: &App) -> String {
     session
 }
 
+type LayoutSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn watch_layout(app: &App, session: &str, surface: &str) -> (LayoutSocket, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = router(app.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let subscription = json!({"type":"subscribe","views":[{"topic":"layout_settings","surface":surface}]});
+    socket.send(Message::Text(subscription.to_string().into())).await.unwrap();
+    (socket, server)
+}
+
+async fn layout_frame(socket: &mut LayoutSocket, surface: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["type"] == "view" {
+                assert_eq!(frame["view"], json!({"topic":"layout_settings","surface":surface}));
+                return frame["data"].clone();
+            }
+        }
+        panic!("layout view closed before sending its settings");
+    }).await.unwrap()
+}
+
 const GALLERY: &str = "/api/layout-gallery";
 const OVERVIEW: &str = "/api/preferences/overview-layouts";
 const ROSTER: &str = "/api/roster/layouts";
+
+#[tokio::test]
+async fn live_gallery_follows_publication_changes_without_leaking_link_only_cards() {
+    async fn frame(socket: &mut LayoutSocket) -> Value {
+        let message = tokio::time::timeout(Duration::from_secs(3), socket.next())
+            .await.unwrap().unwrap().unwrap();
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = owner_session(&app).await;
+    let preset = call(&app, "GET", OVERVIEW, Some(&owner), Value::Null).await.1["preset"].clone();
+    let source = Uuid::new_v4();
+    let (status, saved) = call(&app, "PUT", OVERVIEW, Some(&owner), json!({
+        "revision":0,"defaults":{"computer":source,"phone":null},"overrides":[],
+        "layouts":[{"id":source,"name":"Personal arrangement","devices":preset["devices"]}],
+    })).await;
+    assert_eq!(status, 200);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = router(app.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let connect = |path: &str, session: Option<&str>| {
+        let mut request = format!("ws://{address}{path}").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        if let Some(token) = session {
+            request.headers_mut().insert("cookie", format!("sroster_session={token}").parse().unwrap());
+        }
+        connect_async(request)
+    };
+    let (mut browse, _) = connect(&format!("{GALLERY}/live?surface=overview&device=computer&offset=0"), None).await.unwrap();
+    assert_eq!(frame(&mut browse).await, json!({"entries":[],"next_offset":null}));
+    let (status, published) = call(&app, "POST", GALLERY, Some(&owner), json!({
+        "source":source,"surface":"overview","device":"computer","title":"Shared board",
+        "author":"Player","visibility":"public",
+    })).await;
+    assert_eq!(status, 201);
+    let first_page = frame(&mut browse).await;
+    assert_eq!(first_page, call(&app, "GET", GALLERY, None, Value::Null).await.1);
+    let id = published["id"].as_str().unwrap();
+    let path = format!("{GALLERY}/{id}");
+    let stream = format!("{GALLERY}/publication/live?id={id}");
+    let (mut guest_preview, _) = connect(&stream, None).await.unwrap();
+    let (mut friend_preview, _) = connect(&stream, Some(&friend)).await.unwrap();
+    assert_eq!(frame(&mut guest_preview).await, first_page["entries"][0]);
+    assert_eq!(frame(&mut friend_preview).await, first_page["entries"][0]);
+
+    assert_eq!(call(&app, "PUT", &format!("{path}/like"), Some(&friend), json!({"liked":true})).await.0, 200);
+    assert_eq!(frame(&mut browse).await["entries"][0]["likes"], 1);
+    assert_eq!(frame(&mut guest_preview).await["liked"], false);
+    assert_eq!(frame(&mut friend_preview).await["liked"], true);
+    assert_eq!(call(&app, "PUT", &format!("{path}/use"), Some(&friend), Value::Null).await.0, 200);
+    assert_eq!(frame(&mut browse).await["entries"][0]["uses"], 1);
+    assert_eq!(frame(&mut guest_preview).await["in_use"], false);
+    assert_eq!(frame(&mut friend_preview).await["in_use"], true);
+
+    let mut source_edit = saved["settings"].clone();
+    source_edit["layouts"][0]["devices"]["computer"][0]["visible"] = json!(false);
+    assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), source_edit).await.0, 200);
+    let updated = frame(&mut guest_preview).await;
+    assert_eq!(updated["board"]["blocks"][0]["visible"], false);
+    assert_eq!(frame(&mut browse).await["entries"][0], updated);
+    assert_eq!(frame(&mut friend_preview).await["board"], updated["board"]);
+
+    let friend_hash = auth::digest(&friend);
+    app.db(move |db| {
+        db.execute("UPDATE web_sessions SET expires=unixepoch() WHERE digest=?1", [friend_hash])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(call(&app, "PUT", &path, Some(&owner), json!({
+        "revision":updated["revision"],"title":"Shared board","author":"Player","visibility":"link",
+    })).await.0, 200);
+    assert_eq!(frame(&mut browse).await["entries"], json!([]));
+    let link = frame(&mut guest_preview).await;
+    assert_eq!(link["visibility"], "link");
+    assert_eq!(link, call(&app, "GET", &path, None, Value::Null).await.1);
+    let mut signed_out = frame(&mut friend_preview).await;
+    if signed_out["visibility"] == "public" {
+        assert_eq!(signed_out["liked"], false);
+        assert_eq!(signed_out["in_use"], false);
+        signed_out = frame(&mut friend_preview).await;
+    }
+    assert_eq!(signed_out, link);
+
+    assert_eq!(call(&app, "DELETE", &path, Some(&owner), Value::Null).await.0, 204);
+    assert_eq!(frame(&mut guest_preview).await, Value::Null);
+    assert_eq!(frame(&mut friend_preview).await, Value::Null);
+    assert_eq!(call(&app, "GET", &path, None, Value::Null).await.0, 404);
+    let (mut reconnect, _) = connect(&stream, None).await.unwrap();
+    assert_eq!(frame(&mut reconnect).await, Value::Null);
+    server.abort();
+}
 
 #[tokio::test]
 async fn publication_preview_is_owned_device_specific_and_rejects_a_changed_board() {
@@ -131,6 +257,9 @@ async fn overview_publication_follows_the_author_without_exposing_other_settings
     let missing_csrf = Request::put(like_path.as_str()).header("cookie",format!("sroster_session={friend}"))
         .header("content-type","application/json").body(Body::from(r#"{"liked":true}"#)).unwrap();
     assert_eq!(router(app.clone()).oneshot(missing_csrf).await.unwrap().status(),403);
+    let (mut socket, server) = watch_layout(&app, &friend, "overview").await;
+    assert_eq!(layout_frame(&mut socket, "overview").await,
+        call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1);
     for _ in 0..2 {
         let state = call(&app,"PUT",&use_path,Some(&friend),Value::Null).await.1;
         assert_eq!((state["uses"].as_i64(),state["in_use"].as_bool()),(Some(1),Some(true)));
@@ -138,6 +267,7 @@ async fn overview_publication_follows_the_author_without_exposing_other_settings
         assert_eq!((state["likes"].as_i64(),state["liked"].as_bool()),(Some(1),Some(true)));
     }
     let friend_layout = call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1;
+    assert_eq!(layout_frame(&mut socket, "overview").await, friend_layout);
     assert_eq!(friend_layout["settings"]["defaults"],json!({"computer":null,"phone":personal}));
     assert_eq!(friend_layout["settings"]["overrides"],json!([{"character_id":1,"device":"phone","layout":personal}]));
     assert_eq!(friend_layout["adoptions"]["computer"]["id"],shared["id"]);
@@ -151,32 +281,45 @@ async fn overview_publication_follows_the_author_without_exposing_other_settings
     author["layouts"][0]["devices"]["computer"][0]["tiles"][0]["visible"] = json!(false);
     assert_eq!(call(&app,"PUT",OVERVIEW,Some(&owner),author.clone()).await.0,200);
     let incoming = call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1;
+    assert_eq!(layout_frame(&mut socket, "overview").await, incoming);
     assert_eq!(incoming["adoptions"]["computer"]["board"]["blocks"][0]["tiles"][0]["visible"],false);
     assert_eq!(incoming["adoptions"]["computer"]["revision"],3);
     assert_eq!(incoming["settings"]["revision"],friend_layout["settings"]["revision"]);
     assert_eq!(call(&app,"PUT",&detail,Some(&owner),json!({
         "revision":3,"title":"Field layout","author":"Blade fan","visibility":"link",
     })).await.0,200);
+    assert_eq!(layout_frame(&mut socket, "overview").await["adoptions"]["computer"]["revision"], 4);
     assert_eq!(call(&app,"GET",GALLERY,None,Value::Null).await.1["entries"],json!([]));
     assert_eq!(call(&app,"GET",&detail,None,Value::Null).await.1["id"],shared["id"]);
     assert_eq!(call(&app,"PUT",&like_path,Some(&friend),json!({"liked":false})).await.1["likes"],0);
     assert_eq!(call(&app,"DELETE",&use_path,Some(&friend),Value::Null).await.0,204);
     let stopped = call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1;
+    assert_eq!(layout_frame(&mut socket, "overview").await, stopped);
     assert!(stopped["adoptions"]["computer"].is_null());
     assert!(stopped["settings"]["defaults"]["computer"].is_null());
     assert_eq!(call(&app,"PUT",&use_path,Some(&friend),Value::Null).await.0,200);
+    assert_eq!(layout_frame(&mut socket, "overview").await["adoptions"]["computer"]["id"], shared["id"]);
     assert_eq!(call(&app,"PUT",&like_path,Some(&friend),json!({"liked":true})).await.0,200);
     author["revision"] = json!(2);
     author["layouts"] = json!([]);
     author["defaults"]["computer"] = Value::Null;
     assert_eq!(call(&app,"PUT",OVERVIEW,Some(&owner),author).await.0,200);
     assert_eq!(call(&app,"GET",&detail,None,Value::Null).await.0,404);
-    assert!(call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1["adoptions"]["computer"].is_null());
+    let withdrawn = layout_frame(&mut socket, "overview").await;
+    assert!(withdrawn["adoptions"]["computer"].is_null());
+    assert_eq!(withdrawn["settings"]["defaults"]["phone"], personal.to_string());
+    assert_eq!(withdrawn, call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1);
     app.db(|db| {
         let count: i64 = db.query_row("SELECT count(*) FROM layout_gallery_likes", [], |row| row.get(0))?;
         assert_eq!(count,0);
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    let revoked = layout_frame(&mut socket, "overview").await;
+    assert_eq!(revoked["settings"]["overrides"], json!([]));
+    assert_eq!(revoked, call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1);
+    server.abort();
 }
 
 #[tokio::test]
@@ -338,20 +481,37 @@ async fn publishing_and_selecting_a_roster_phone_board_has_independent_scope() {
     assert_eq!(entry["board"],json!({"blocks":owned["layouts"][0]["devices"]["phone"],"grid":owned["layouts"][0]["grid"]["phone"]}));
     assert!(entry["board"]["live_hidden"].is_null());
     let detail = format!("{GALLERY}/{}",entry["id"].as_str().unwrap());
-    assert_eq!(call(&app,"PUT",&format!("{detail}/use"),Some(&friend),Value::Null).await.0,200);
+    let use_path = format!("{detail}/use");
+    let (mut socket, server) = watch_layout(&app, &friend, "roster").await;
+    assert!(layout_frame(&mut socket, "roster").await["adoptions"]["phone"].is_null());
+    assert_eq!(call(&app,"PUT",&use_path,Some(&friend),Value::Null).await.0,200);
     assert_eq!(call(&app,"GET","/api/layout-gallery?surface=roster&device=phone&sort=used",None,Value::Null)
         .await.1["entries"][0]["uses"],1);
     let receiving = call(&app,"GET",ROSTER,Some(&friend),Value::Null).await.1;
+    assert_eq!(layout_frame(&mut socket, "roster").await, receiving);
     assert_eq!(receiving["adoptions"]["phone"]["id"],entry["id"]);
     assert!(receiving["adoptions"]["computer"].is_null());
     assert!(call(&app,"GET",OVERVIEW,Some(&friend),Value::Null).await.1["adoptions"]["phone"].is_null());
+    assert_eq!(call(&app,"PUT",&detail,Some(&owner),json!({"revision":entry["revision"],
+        "title":"Updated phone title","author":"Peer","visibility":"link"})).await.0,200);
+    let renamed = layout_frame(&mut socket, "roster").await;
+    assert_eq!(renamed["adoptions"]["phone"]["title"], "Updated phone title");
+    assert_eq!(renamed["adoptions"]["phone"]["board"], receiving["adoptions"]["phone"]["board"]);
     let mut replace = receiving["settings"].clone();
     replace["layouts"] = json!([{"id":id,"name":"Peer's own board","devices":preset["devices"],"grid":preset["grid"]}]);
     replace["defaults"]["phone"] = json!(id);
     let replaced = call(&app,"PUT",ROSTER,Some(&friend),replace).await;
     assert_eq!(replaced.0,200);
     assert!(replaced.1["adoptions"]["phone"].is_null());
+    assert_eq!(layout_frame(&mut socket, "roster").await, replaced.1);
     assert_eq!(call(&app,"GET",&detail,None,Value::Null).await.1["uses"],0);
+    assert_eq!(call(&app,"PUT",&use_path,Some(&friend),Value::Null).await.0,200);
+    assert_eq!(layout_frame(&mut socket, "roster").await["adoptions"]["phone"]["id"], entry["id"]);
     assert_eq!(call(&app,"DELETE",&detail,Some(&owner),Value::Null).await.0,204);
     assert_eq!(call(&app,"GET",&detail,None,Value::Null).await.0,404);
+    let fallback = layout_frame(&mut socket, "roster").await;
+    assert_eq!(fallback["adoptions"]["phone"], Value::Null);
+    assert_eq!(fallback["settings"]["defaults"]["phone"], Value::Null);
+    assert_eq!(fallback, call(&app,"GET",ROSTER,Some(&friend),Value::Null).await.1);
+    server.abort();
 }

@@ -58,6 +58,53 @@ async fn news_changelog_and_guide_endpoints_are_retired() {
 }
 
 #[tokio::test]
+async fn trade_transport_choices_are_native_and_require_current_character_access() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |offset: i64, locale: i64, choices: Value| {
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({"version":1,"at":at+offset,"server":"Legion","name":"Blade",
+                "level":114,"game_locale":locale,"trade_transport_choices":choices}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        (response.status(), serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap())
+    };
+    let choices = serde_json::json!([{"model":400,"name":"Binek"},{"model":401,"name":"Binek"}]);
+    let mut reported = choices.clone();
+    reported[0]["path"] = serde_json::json!("Local source");
+    publish(0, 22, reported).await;
+    assert_eq!(read("/api/characters/1").await.1["character"]["trade_transport_choices"], choices);
+    assert_eq!(read("/api/party").await.1["members"][0]["trade_transport_choices"], choices);
+    publish(1, 56, choices.clone()).await;
+    assert!(read("/api/characters/1").await.1["character"].get("trade_transport_choices").is_none());
+    publish(2, 22, serde_json::json!([choices[0], choices[0]])).await;
+    assert!(read("/api/characters/1").await.1["character"].get("trade_transport_choices").is_none());
+    publish(3, 22, serde_json::json!([])).await;
+    assert_eq!(read("/api/characters/1").await.1["character"]["trade_transport_choices"], serde_json::json!([]));
+    publish(4, 22, choices).await;
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/characters/1").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read("/api/party").await.1["members"], serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn private_session_events_preserve_zero_and_clear_missing_or_invalid_observations() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
@@ -315,26 +362,49 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
     let (mut socket, _) = connect_async(request).await.unwrap();
     let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(initial["view_subscriptions"], true);
-    let view = json!({"topic":"containers","character":1,"carried_and_worn":true});
+    let view = json!({"topic":"containers","character":1,"carried_and_worn":true,"include_counts":true});
     let subscribe = |views| Message::Text(json!({"type":"subscribe","views":views}).to_string().into());
     socket.send(subscribe(json!([view]))).await.unwrap();
     let frame: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-    assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{}}}));
+    assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{},"counts":{}}}));
 
     let response = api.clone().oneshot(Request::post("/v1/containers")
         .header("authorization", format!("Bearer {credential}"))
         .header("content-type", "application/json")
         .body(Body::from(json!({"at":at,"server":"Legion","name":"Blade","containers":{
-            "equipment":{"size":13,"items":[{"slot":1,"name":"Fixture item","model":25}]}
+            "equipment":{"size":13,"items":[
+                {"slot":0,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0,"quantity":9007199254740993_u64},
+                {"slot":1,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0,"quantity":1},
+                {"slot":2,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0},
+                {"slot":3,"name":"Fixture item","model":26,"code":"ITEM_OTHER","plus":0,"quantity":7},
+                {"slot":4,"name":"Fixture item","model":25,"code":"ITEM_Fixture","plus":0,"quantity":6},
+                {"slot":5,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","quantity":5},
+                {"slot":6,"name":"Fixture item","quantity":2},
+                {"slot":7,"name":"Fixture item","quantity":0}
+            ]}
         }}).to_string())).unwrap()).await.unwrap();
     assert_eq!(response.status(), 204);
     let update = tokio::time::timeout(Duration::from_secs(1), socket.next()).await.unwrap().unwrap().unwrap();
     let update: Value = serde_json::from_str(update.to_text().unwrap()).unwrap();
-    let response = api.oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
+    let ordinary = api.clone().oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let ordinary: Value = serde_json::from_slice(&to_bytes(ordinary.into_body(), 32768).await.unwrap()).unwrap();
+    assert!(ordinary.get("counts").is_none());
+    let response = api.oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true&include_counts=true")
         .header("cookie", format!("sroster_session={viewer}"))
         .body(Body::empty()).unwrap()).await.unwrap();
     let http: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
     assert_eq!(update["data"], http);
+    assert_eq!(http["containers"], ordinary["containers"]);
+    assert_eq!(http["counts"]["equipment"]["groups"], json!([
+        {"slots":[0,1,2],"quantity_total":"9007199254740994","unknown_quantity_places":1},
+        {"slots":[3],"quantity_total":"7","unknown_quantity_places":0},
+        {"slots":[4],"quantity_total":"6","unknown_quantity_places":0},
+        {"slots":[5],"quantity_total":"5","unknown_quantity_places":0},
+        {"slots":[6],"quantity_total":"2","unknown_quantity_places":0},
+        {"slots":[7],"quantity_total":"0","unknown_quantity_places":0}
+    ]));
     socket.send(subscribe(json!([]))).await.unwrap();
     socket.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap().to_text().unwrap(), r#"{"type":"heartbeat"}"#);
@@ -350,6 +420,297 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
     assert_eq!(roster["access_changed"], true);
     let revoked: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(revoked, json!({"type":"view","view":view,"data":null}));
+    server.abort();
+}
+
+#[tokio::test]
+async fn character_detail_socket_uses_the_same_report_and_access_as_http() {
+    use serde_json::json;
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let api = router(app.clone());
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{addr}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    async fn next_frame<S>(socket: &mut S, kind: &str) -> Value
+    where S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let data: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if data["type"] == kind {
+                        return data;
+                    }
+                }
+            }
+            panic!("waiting for {kind}");
+        }).await.unwrap()
+    }
+    let http = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let roster = next_frame(&mut socket, "roster").await;
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("character")));
+    assert_eq!(roster["data"]["members"][0]["reported_at"], at - 1);
+    let view = json!({"topic":"character","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let first = next_frame(&mut socket, "view").await;
+    assert_eq!(first["view"], view);
+    assert_eq!(first["data"], http().await.1);
+    assert_eq!(first["data"]["access"], "read");
+
+    let new_report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":115,"xp":0,"max_xp":200});
+    let response = api.clone().oneshot(Request::post("/v1/report")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(new_report.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 204);
+    let update = next_frame(&mut socket, "view").await;
+    assert_eq!(update["data"], http().await.1);
+    assert_eq!(update["data"]["character"]["reported_at"], at);
+    assert_eq!(update["data"]["character"]["level"], 115);
+    assert_eq!(update["data"]["character"]["xp_percent"], 0.0);
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert_eq!(next_frame(&mut socket, "view").await, json!({"type":"view","view":view,"data":null}));
+    assert_eq!(http().await.0, StatusCode::NOT_FOUND);
+    server.abort();
+}
+
+#[tokio::test]
+async fn console_unique_socket_updates_visible_reporters_and_matches_http() {
+    use serde_json::json;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+    async fn next_view(socket: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        return frame;
+                    }
+                }
+            }
+            panic!("Console subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+                  (3,'Pilot','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(initial["view_topics"].as_array().unwrap().contains(&json!("console_uniques")));
+    let fleet = json!({"topic":"console_uniques","character":null});
+    let bard = json!({"topic":"console_uniques","character":2});
+    let frame = |view: &Value, data: Value| json!({"type":"view","view":view,"data":data});
+    let empty = || json!({"announcements":[]});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[fleet,bard]}).to_string().into())).await.unwrap();
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, empty()));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, empty()));
+
+    let publish = async |name: &str, event: &Value| {
+        let batch = json!({"at":at,"server":"Legion","name":name,"events":[event]});
+        let response = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(batch.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let http = async |suffix: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/console/uniques{suffix}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let event = |seconds| json!({"id":uuid::Uuid::new_v4(),"at":at+seconds,"kind":"unique","label":"Tiger Girl"});
+    publish("Blade", &event(0_i64)).await;
+    let blade_only = http("").await;
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, blade_only.clone()));
+    assert_eq!(blade_only["announcements"][0]["reporters"], json!([{"id":1,"name":"Blade"}]));
+
+    let bard_sighting = event(1);
+    publish("Bard", &bard_sighting).await;
+    let combined = http("").await;
+    assert_eq!(combined["announcements"].as_array().unwrap().len(), 1);
+    assert_eq!(combined["announcements"][0]["reporters"], json!([{"id":1,"name":"Blade"},{"id":2,"name":"Bard"}]));
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, combined));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, http("?character=2").await));
+
+    publish("Bard", &bard_sighting).await;
+    publish("Pilot", &event(1)).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, blade_only));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, empty()));
+    assert_eq!(http("?character=2").await, empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn live_inboxes_match_http_and_follow_reads_and_character_revocation() {
+    use serde_json::json;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+    use uuid::Uuid;
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next_view(socket: &mut Socket, topic: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(frame["view"], serde_json::json!({"topic":topic}));
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("dashboard socket closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp();
+    let note = Uuid::new_v4().to_string();
+    let reminder = Uuid::new_v4().to_string();
+    let fixture_ids = (note.clone(), reminder.clone());
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'owner-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+            VALUES(2,1,1,1,'[\"death\"]')", [])?;
+        db.execute("INSERT INTO notes VALUES(?1,2,'Private reminder','',0,'[]',1,?2)", params![fixture_ids.0, at])?;
+        db.execute("INSERT INTO note_characters(note,character) VALUES(?1,1)", [&fixture_ids.0])?;
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,armed,armed_after)
+            VALUES(?1,?2,'death',1,1,?3)", params![fixture_ids.0, fixture_ids.1, at])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |path: &str, viewer: &str| {
+        let reply = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let post = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async || {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = socket.next().await.unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        for topic in ["alert_inbox", "reminder_inbox"] {
+            assert!(roster["view_topics"].as_array().unwrap().contains(&json!(topic)));
+        }
+        let request = json!({"type":"subscribe","views":[{"topic":"alert_inbox"},{"topic":"reminder_inbox"}]});
+        socket.send(Message::Text(request.to_string().into())).await.unwrap();
+        assert_eq!(next_view(&mut socket,"alert_inbox").await, json!({"unread":0,"alerts":[]}));
+        assert_eq!(next_view(&mut socket,"reminder_inbox").await, json!({"unread":0,"notifications":[]}));
+        socket
+    };
+    let mut first = open().await;
+    let mut second = open().await;
+    assert_eq!(post("/api/alerts/test", json!({})).await, StatusCode::CREATED);
+    let sample = read("/api/alerts", &friend).await;
+    assert_eq!(sample["alerts"][0]["kind"], "test");
+    assert_eq!(next_view(&mut first,"alert_inbox").await, sample);
+    assert_eq!(next_view(&mut second,"alert_inbox").await, sample);
+    assert_eq!(read("/api/alerts", &owner).await["alerts"], json!([]));
+
+    let event = json!({"at":at,"server":"Legion","name":"Blade",
+        "events":[{"id":Uuid::new_v4(),"at":at,"kind":"death"}]});
+    let upload = api.clone().oneshot(Request::post("/v1/events")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(event.to_string())).unwrap()).await.unwrap();
+    assert_eq!(upload.status(), StatusCode::NO_CONTENT);
+    let alerts = read("/api/alerts", &friend).await;
+    let reminders = read("/api/notifications", &friend).await;
+    assert_eq!((alerts["unread"].as_i64(), reminders["unread"].as_i64()), (Some(2), Some(1)));
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await, alerts);
+        assert_eq!(next_view(socket,"reminder_inbox").await, reminders);
+    }
+    assert_eq!(read("/api/notifications", &owner).await["notifications"], json!([]));
+    assert_eq!(post("/api/alerts/read-all", json!({})).await, StatusCode::NO_CONTENT);
+    assert_eq!(post("/api/notifications/read", json!({"note":note,"id":reminder})).await, StatusCode::NO_CONTENT);
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await["unread"], 0);
+        assert_eq!(next_view(socket,"reminder_inbox").await["unread"], 0);
+    }
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let after = read("/api/alerts", &friend).await;
+    assert_eq!(after["alerts"].as_array().unwrap().len(), 1);
+    assert_eq!(after["alerts"][0]["kind"], "test");
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await, after);
+        assert_eq!(next_view(socket,"reminder_inbox").await, json!({"unread":0,"notifications":[]}));
+    }
     server.abort();
 }
 
@@ -415,7 +776,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         204
     );
     let snapshot = app
-        .db(move |db| super::roster::snapshot(db, 2, at + 60))
+        .db(move |db| super::roster::snapshot(db, &Default::default(), 2, at + 60))
         .await
         .unwrap();
     let pilot = snapshot["members"]
@@ -431,7 +792,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
     assert_eq!(pilot["botting_seconds"], 60);
     assert_eq!(pilot["inventory"][0]["facts"], json!({"level":0,"max_stack":1000,"cash_item":false,"rare":false}));
     let stale = app
-        .db(move |db| super::roster::snapshot(db, 2, at + 170))
+        .db(move |db| super::roster::snapshot(db, &Default::default(), 2, at + 170))
         .await
         .unwrap();
     assert!(
@@ -643,6 +1004,28 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
             ))
             .unwrap()
     };
+    let poll_login = |game_session: &str| {
+        Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":"Blade","game_session":game_session}).to_string()))
+            .unwrap()
+    };
+    let dispatch = |path: &str, name: &str, game_session: &str| {
+        Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":name,"game_session":game_session,
+                                  "authorize_dispatch":true}).to_string()))
+            .unwrap()
+    };
+    let bind = |character: i64, session: &str| {
+        let session = session.to_owned();
+        app.db(move |db| {
+            let account = db.query_row("SELECT account_id FROM sroster_character WHERE id=?1", [character], |row| row.get(0))?;
+            crate::social::bind_report(db, character, 1, account, None, Some(&session))
+        })
+    };
     async fn json_response(response: axum::response::Response) -> Value {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
     }
@@ -686,14 +1069,18 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
         .await["command"]
             .is_null()
     );
-    let claim = json_response(
-        service
-            .clone()
-            .oneshot(plugin("/v1/commands/next", "Blade"))
-            .await
-            .unwrap(),
-    )
-    .await;
+    let old_login = "a".repeat(32);
+    let new_login = "b".repeat(32);
+    assert_eq!(service.clone().oneshot(poll_login(&new_login)).await.unwrap().status(), 409);
+    bind(1, &old_login).await.unwrap();
+    let queued_key = uuid::Uuid::new_v4();
+    let queued_for_old_login = json_response(service.clone().oneshot(queue(queued_key)).await.unwrap()).await["id"]
+        .as_str().unwrap().to_owned();
+    assert_eq!(service.clone().oneshot(poll_login(&new_login)).await.unwrap().status(), 409);
+    bind(1, &new_login).await.unwrap();
+    assert_eq!(service.clone().oneshot(poll_login("invalid")).await.unwrap().status(), 400);
+    assert_eq!(service.clone().oneshot(poll_login(&old_login)).await.unwrap().status(), 409);
+    let claim = json_response(service.clone().oneshot(poll_login(&new_login)).await.unwrap()).await;
     assert_eq!(claim["command"]["id"], id);
     assert_eq!(claim["command"]["name"], "Blade");
     assert!(
@@ -707,6 +1094,13 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
         .await["command"]
             .is_null()
     );
+    let retired = queued_for_old_login.clone();
+    let (status, login) = app.db(move |db| Ok(db.query_row(
+        "SELECT g.status,a.game_session FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id WHERE g.id=?1",
+        [retired], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?)).await.unwrap();
+    assert_eq!((status.as_str(), login.as_str()), ("cancelled", old_login.as_str()));
+    assert_eq!(json_response(service.clone().oneshot(queue(queued_key)).await.unwrap()).await["id"], queued_for_old_login);
     let ack = format!("/v1/commands/{}/ack", id.as_str().unwrap());
     assert_eq!(
         service
@@ -728,6 +1122,51 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
             204
         );
     }
+
+    let stop = uuid::Uuid::new_v4();
+    let queued = json_response(service.clone().oneshot(queue(stop)).await.unwrap()).await;
+    let command = queued["id"].as_str().unwrap();
+    let authorize = format!("/v1/commands/{command}/authorize");
+    let ack = format!("/v1/commands/{command}/ack");
+    let claim_path = "/v1/commands/next";
+    let claim = json_response(service.clone().oneshot(dispatch(claim_path, "Blade", &new_login)).await.unwrap()).await;
+    assert_eq!(claim["command"]["id"], command);
+    assert_eq!(claim["command"]["authorize_dispatch"], true);
+    assert_eq!(service.clone().oneshot(plugin(&ack, "Blade")).await.unwrap().status(), 404);
+    bind(2, &old_login).await.unwrap();
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Bard", &old_login)).await.unwrap().status(), 404);
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &old_login)).await.unwrap().status(), 409);
+
+    change("read").await.unwrap();
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &new_login)).await.unwrap().status(), 403);
+    let status = app.db({
+        let command = command.to_owned();
+        move |db| Ok(db.query_row("SELECT status FROM gameplay_commands WHERE id=?1", [&command], |row| row.get::<_, String>(0))?)
+    }).await.unwrap();
+    assert_eq!(status, "cancelled");
+    change("play").await.unwrap();
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &new_login)).await.unwrap().status(), 404);
+    assert_eq!(service.clone().oneshot(plugin(&ack, "Blade")).await.unwrap().status(), 404);
+
+    let queued = json_response(service.clone().oneshot(queue(uuid::Uuid::new_v4())).await.unwrap()).await;
+    let command = queued["id"].as_str().unwrap();
+    let authorize = format!("/v1/commands/{command}/authorize");
+    let ack = format!("/v1/commands/{command}/ack");
+    let claim = json_response(service.clone().oneshot(dispatch(claim_path, "Blade", &new_login)).await.unwrap()).await;
+    assert_eq!(claim["command"]["id"], command);
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &new_login)).await.unwrap().status(), 204);
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &new_login)).await.unwrap().status(), 404);
+    assert_eq!(service.clone().oneshot(plugin(&ack, "Blade")).await.unwrap().status(), 204);
+
+    let queued = json_response(service.clone().oneshot(queue(uuid::Uuid::new_v4())).await.unwrap()).await;
+    let command = queued["id"].as_str().unwrap();
+    let authorize = format!("/v1/commands/{command}/authorize");
+    let claim = json_response(service.clone().oneshot(dispatch(claim_path, "Blade", &new_login)).await.unwrap()).await;
+    assert_eq!(claim["command"]["id"], command);
+    let relog = "c".repeat(32);
+    bind(1, &relog).await.unwrap();
+    assert_eq!(service.clone().oneshot(dispatch(&authorize, "Blade", &new_login)).await.unwrap().status(), 409);
+    assert_eq!(service.oneshot(dispatch(&authorize, "Blade", &relog)).await.unwrap().status(), 404);
 }
 
 #[tokio::test]
@@ -1658,6 +2097,103 @@ async fn native_disconnect_delivers_armed_notes_once_for_the_matching_report() {
     assert_eq!(notifications().await["unread"], 0);
     app.db(move |db| {
         let fired: Option<i64> = db.query_row("SELECT fired FROM note_reminders WHERE note=?1", [third.to_string()], |r| r.get(0))?;
+        assert_eq!(fired, None);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn death_reminders_deliver_between_reports_and_keep_the_report_fallback() {
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let anchor = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch'),
+            latest=json_set(latest,'$.dead',json('false')) WHERE id=1", [anchor])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let create = async |note: Uuid| {
+        let body = json!({"revision":0,"title":"Death reminder","characters":[1],"reminders":[
+            {"id":Uuid::new_v4(),"kind":"death","character":1,"threshold":null}
+        ]});
+        let response = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+    };
+    let publish = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let notifications = async || {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let event = |report_at, at, kind: &str, id: Uuid| {
+        json!({"at":report_at,"server":"Legion","name":"Blade","events":[{"id":id,"at":at,"kind":kind}]})
+    };
+    let report = |at, dead| json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,"dead":dead});
+
+    let first = Uuid::new_v4();
+    create(first).await;
+    let armed: i64 = app.db(move |db| {
+        Ok(db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1", [first.to_string()], |row| row.get(0))?)
+    }).await.unwrap();
+    assert!(armed > anchor);
+    assert_eq!(publish("/v1/events", event(anchor - 1, armed, "death", Uuid::new_v4())).await, StatusCode::CONFLICT);
+    assert_eq!(publish("/v1/events", event(anchor, armed - 1, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(publish("/v1/events", event(anchor, armed, "transport_death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await["unread"], 0);
+
+    let death = event(anchor, armed, "death", Uuid::new_v4());
+    assert_eq!(publish("/v1/events", death.clone()).await, StatusCode::NO_CONTENT);
+    let delivered = notifications().await;
+    assert_eq!(delivered["unread"], 1);
+    assert_eq!(delivered["notifications"][0]["note"], first.to_string());
+    assert_eq!(publish("/v1/events", death).await, StatusCode::NO_CONTENT);
+    assert_eq!(publish("/v1/report", report(armed + 1, false)).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await, delivered);
+
+    let legacy = Uuid::new_v4();
+    create(legacy).await;
+    app.db(move |db| {
+        db.execute("UPDATE note_reminders SET armed_after=NULL WHERE note=?1", [legacy.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(publish("/v1/events", event(armed + 1, armed + 2, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await, delivered);
+    assert_eq!(publish("/v1/report", report(armed + 3, true)).await, StatusCode::NO_CONTENT);
+    let with_fallback = notifications().await;
+    assert_eq!(with_fallback["unread"], 2);
+    assert!(with_fallback["notifications"].as_array().unwrap().iter()
+        .any(|entry| entry["note"] == legacy.to_string()));
+
+    let revoked = Uuid::new_v4();
+    create(revoked).await;
+    let revoked_cutoff: i64 = app.db(move |db| {
+        let cutoff = db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1",
+            [revoked.to_string()], |row| row.get(0))?;
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(cutoff)
+    }).await.unwrap();
+    assert_eq!(publish("/v1/events", event(armed + 3, revoked_cutoff, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await["unread"], 0);
+    app.db(move |db| {
+        let fired: Option<i64> = db.query_row("SELECT fired FROM note_reminders WHERE note=?1",
+            [revoked.to_string()], |row| row.get(0))?;
         assert_eq!(fired, None);
         Ok(())
     }).await.unwrap();

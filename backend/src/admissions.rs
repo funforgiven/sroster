@@ -30,13 +30,24 @@ struct PriorAdmission {
     deleted_game_session: Option<String>,
 }
 
+pub(crate) struct Rejection {
+    pub reason: &'static str,
+    pub changed: bool,
+}
+
+impl Rejection {
+    fn unchanged(reason: &'static str) -> Self {
+        Self { reason, changed: false }
+    }
+}
+
 // Called before storing any character measurements or linking a Silkroad account.
-pub fn check_new(
+pub(crate) fn check_new(
     db: &Connection,
     publisher: &Publisher,
     report: &Report,
     now: i64,
-) -> Result<Option<&'static str>> {
+) -> Result<Option<Rejection>> {
     let owner = publisher.owner;
     let prior = db
         .query_row(
@@ -60,16 +71,16 @@ pub fn check_new(
         .optional()?;
     if let Some(previous) = &prior {
         if previous.state == "ignored" {
-            return Ok(Some("The owner has ignored this character."));
+            return Ok(Some(Rejection::unchanged("The owner has ignored this character.")));
         }
         if previous.report_after.is_some_and(|cutoff| report.at <= cutoff) {
-            return Ok(Some("Publish a new report after the character was deleted."));
+            return Ok(Some(Rejection::unchanged("Publish a new report after the character was deleted.")));
         }
         // Publishers without a session identifier still use the timestamp cutoff.
         if let Some(session) = previous.deleted_game_session.as_deref()
             && report.measurements.get("game_session").and_then(Value::as_str) == Some(session)
         {
-            return Ok(Some("The character can report again in a new game session."));
+            return Ok(Some(Rejection::unchanged("The character can report again in a new game session.")));
         }
     }
     if prior
@@ -85,7 +96,8 @@ pub fn check_new(
         }
         return Ok(None);
     }
-    if !prior.is_some_and(|entry| entry.state == "pending" && entry.same_source) {
+    let changed = !prior.is_some_and(|entry| entry.state == "pending" && entry.same_source);
+    if changed {
         // A different source needs its own decision. Old open forms cannot approve it.
         db.execute("INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen)
             VALUES(?1,?2,?3,?4,?5,?6,'pending',?7) ON CONFLICT(owner,server,name) DO UPDATE SET
@@ -93,7 +105,7 @@ pub fn check_new(
             state='pending',first_seen=excluded.first_seen,admitted_at=NULL",
             params![Uuid::new_v4().to_string(),owner,report.server,report.name,publisher.id,report.game_account_id,now])?;
     }
-    Ok(Some("The character is waiting for the owner's approval."))
+    Ok(Some(Rejection { reason: "The character is waiting for the owner's approval.", changed }))
 }
 
 pub(crate) fn record_deletion(db: &Connection, owner: i64, character: i64, ignore: bool) -> Result<()> {
@@ -115,18 +127,44 @@ pub(crate) fn record_deletion(db: &Connection, owner: i64, character: i64, ignor
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
+    let data = app.db(move |db| {
         let tx = db.transaction()?;
-        let mut query = tx.prepare("SELECT a.id,a.server,a.name,a.state,a.first_seen,i.name,i.revoked_at IS NULL
-            FROM character_admissions a JOIN sroster_installation i ON i.id=a.installation
-            WHERE a.owner=?1 AND a.state IN ('pending','approved','ignored') ORDER BY a.first_seen DESC,a.server,a.name")?;
-        let characters = query.query_map([owner],|row| Ok(json!({
-            "id": row.get::<_,String>(0)?, "server": row.get::<_,String>(1)?, "name": row.get::<_,String>(2)?,
-            "state": row.get::<_,String>(3)?, "first_seen": row.get::<_,i64>(4)?,
-            "installation": row.get::<_,String>(5)?, "installation_active": row.get::<_,bool>(6)?
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Json(json!({"ask_first":ask_first(&tx,owner)?,"characters":characters})))
-    }).await
+        list_snapshot(&tx, owner)
+    }).await?;
+    Ok(Json(data))
+}
+
+pub(crate) fn list_snapshot(db: &Connection, owner: i64) -> Result<Value> {
+    let mut query = db.prepare("SELECT a.id,a.server,a.name,a.state,a.first_seen,i.name,i.revoked_at IS NULL
+        FROM character_admissions a JOIN sroster_installation i ON i.id=a.installation
+        WHERE a.owner=?1 AND a.state IN ('pending','approved','ignored') ORDER BY a.first_seen DESC,a.server,a.name")?;
+    let characters = query.query_map([owner], |row| Ok(json!({
+        "id": row.get::<_,String>(0)?, "server": row.get::<_,String>(1)?, "name": row.get::<_,String>(2)?,
+        "state": row.get::<_,String>(3)?, "first_seen": row.get::<_,i64>(4)?,
+        "installation": row.get::<_,String>(5)?, "installation_active": row.get::<_,bool>(6)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"ask_first":ask_first(db,owner)?,"characters":characters}))
+}
+
+pub async fn review_count(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let owner = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| review_count_snapshot(db, owner)).await?))
+}
+
+pub(crate) fn review_count_snapshot(db: &Connection, owner: i64) -> Result<Value> {
+    let count: i64 = db.query_row(
+        "SELECT count(*) FROM character_admissions a
+         JOIN sroster_installation i ON i.id=a.installation AND i.owner_id=a.owner
+         JOIN admission_preferences p ON p.owner=a.owner AND p.ask_first=1
+         WHERE a.owner=?1 AND a.state='pending' AND i.revoked_at IS NULL",
+        [owner],
+        |row| row.get(0),
+    )?;
+    Ok(json!({"pending": count}))
+}
+
+pub(crate) fn notify(app: &App, owner: i64) {
+    let _ = app.view_changes.send(crate::live::Change::Admissions(owner));
 }
 
 #[derive(Deserialize)]
@@ -149,6 +187,7 @@ pub async fn policy(
         Ok(())
     })
     .await?;
+    notify(&app, owner);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -216,6 +255,7 @@ pub async fn decide(
         Ok(())
     })
     .await?;
+    notify(&app, owner);
     Ok(StatusCode::NO_CONTENT)
 }
 

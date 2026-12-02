@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
 import { api } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -15,17 +16,22 @@ interface BrowserSession {
   current: boolean;
 }
 const path = "/api/account/sessions";
-const key = ["browser-sessions"];
 export function BrowserSessions() {
   const t = useCopy(accountCopy);
   const locale = useLocale();
   const time = (seconds: number) => new Date(seconds * 1000).toLocaleString(locale);
   const session = useSession();
   const client = useQueryClient();
+  const scope = session.data?.cache_scope ?? null;
+  const signedIn = !!session.data?.user;
+  const key = ["browser-sessions", scope];
+  const live = useLiveView({ topic: "browser_sessions" }, key, signedIn && !!scope);
   const list = useQuery({
     queryKey: key,
-    queryFn: () => api<{ sessions: BrowserSession[] }>(path),
-    refetchInterval: 15000,
+    queryFn: ({ signal }) => api<{ sessions: BrowserSession[] }>(path, { signal }),
+    enabled: signedIn,
+    refetchInterval: signedIn && !live ? 15000 : false,
+    refetchOnWindowFocus: !live,
   });
   const end = useMutation({
     mutationFn: (target: string) =>
@@ -33,11 +39,13 @@ export function BrowserSessions() {
         method: "DELETE",
         headers: { "X-CSRF-Token": session.data?.csrf_token ?? "" },
       }),
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      if (!live) return client.invalidateQueries({ queryKey: key, exact: true });
+    },
   });
   const disabled =
     end.isPending || !session.data?.csrf_token || !!session.data.user?.locked;
-  const sessions = list.data?.sessions ?? [];
+  const sessions = signedIn ? list.data?.sessions ?? [] : [];
   return (
     <section className="panel" aria-label={t("sessions")}>
       <h2>{t("sessions")}</h2>

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { post } from "./lib/api";
+import { useCommandReceipt } from "./lib/command-receipt";
 import { inventorySortCopy } from "./lib/inventory-sort-copy";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -25,27 +26,8 @@ export function InventorySort({ character }: { character: string }) {
       void cache.invalidateQueries({ queryKey: ["dashboard-console"] });
     },
   });
-  const id = send.data?.id;
-  const receipt = useQuery({
-    queryKey: ["command-receipts", id],
-    meta: { characterAccess: true },
-    enabled: !!id,
-    queryFn: () =>
-      api<{ commands: { status: string }[] }>(
-        `/api/commands/receipts?ids=${encodeURIComponent(id!)}`,
-      ),
-    refetchInterval: (q) => {
-      const state = q.state.data?.commands[0]?.status;
-      return state === "queued" || state === "dispatched" ? 1500 : false;
-    },
-  });
-  const status = receipt.data?.commands[0]?.status;
-  const waiting =
-    !!id &&
-    (receipt.isPending ||
-      status === "queued" ||
-      status === "dispatched" ||
-      receipt.isError);
+  const id = send.data?.id ?? null;
+  const { status, waiting, error: receiptError, refetch } = useCommandReceipt(character, id);
   return (
     <div>
       <Button
@@ -55,7 +37,8 @@ export function InventorySort({ character }: { character: string }) {
           !session.data?.csrf_token ||
           session.data.user?.locked ||
           send.isPending ||
-          waiting
+          waiting ||
+          !!receiptError
         }
         onClick={() => {
           const request = attempt ?? crypto.randomUUID();
@@ -66,19 +49,19 @@ export function InventorySort({ character }: { character: string }) {
         {t("sort")}
       </Button>
       {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
-      {receipt.isError && (
+      {id && receiptError && (
         <p role="alert">
-          <RequestErrorText error={receipt.error} />{" "}
-          <button type="button" onClick={() => void receipt.refetch()}>
+          <RequestErrorText error={receiptError} />{" "}
+          <button type="button" onClick={() => void refetch()}>
             {t("retry")}
           </button>
         </p>
       )}
-      {id && !receipt.isError && (
+      {id && !receiptError && (
         <p role="status">
           {t(status && Object.hasOwn(inventorySortCopy, status)
             ? status as keyof typeof inventorySortCopy
-            : receipt.isPending ? "checking" : "unavailable")}
+            : status === undefined ? "checking" : "unavailable")}
         </p>
       )}
     </div>

@@ -24,6 +24,7 @@ import {
   type NativeTransitionAction, type TransitionParameters,
 } from "./native-transition";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterHeaderMore } from "./character-header-more";
 
 interface Command {
   id: string;
@@ -83,7 +84,7 @@ function trainingArea(m: Character) {
   };
 }
 
-type TradeParameters = { expected_profile: string };
+type TradeParameters = { expected_profile: string; expected_loop_revision?: string };
 
 function TradeControls({ character, disabled, send }: {
   character: Character;
@@ -96,7 +97,8 @@ function TradeControls({ character, disabled, send }: {
   const profile = typeof character.profile === "string" ? character.profile : null;
   const start = character.start_trade_controls === true;
   const stop = character.stop_trade_controls === true;
-  const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true;
+  const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true
+    && character.trade_loop?.runs !== 0;
   const confirming = profile !== null && startAllowed && startProfile === profile;
   if (!start && !stop) return <p>{t("tradeUnavailable")}</p>;
   return <div className="actions" aria-label={t("tradeCommands")}>
@@ -108,7 +110,7 @@ function TradeControls({ character, disabled, send }: {
       <p role="status">{t("tradeStart", { profile: profileLabel(profile, locale), name: character.name })}</p>
       <Button type="button" onClick={() => {
         setStartProfile(null);
-        send("start_trade", { expected_profile: profile });
+        send("start_trade", { expected_profile: profile, expected_loop_revision: character.trade_loop?.revision });
       }}>{t("confirmStart")}</Button>
       <Button type="button" variant="outline" onClick={() => setStartProfile(null)}>{t("cancel")}</Button>
     </>}
@@ -177,6 +179,7 @@ export function Gameplay({
   canUseItems = canWrite,
   character,
   variant,
+  ownerActions,
 }: {
   id: string;
   csrf: string;
@@ -184,7 +187,8 @@ export function Gameplay({
   canOperate?: boolean;
   canUseItems?: boolean;
   character: Character;
-  variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
+  variant: "compact" | "overview" | "training" | "players" | "party" | "trade";
+  ownerActions?: { unlocked: boolean };
 }) {
   const t = useCopy(gameplayCopy);
   const locale = useLocale();
@@ -194,10 +198,7 @@ export function Gameplay({
   const players = variant === "players";
   const party = variant === "party";
   const trade = variant === "trade";
-  const profile = variant === "profile";
-  const recentOnly = compact || overview || party || trade || profile;
-  const profileChoices = Array.isArray(character.available_profiles)
-    && character.available_profiles.some((name) => typeof name === "string" && name !== character.profile);
+  const recentOnly = compact || overview || party || trade;
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<"return_to_town" | "disconnect" | null>(null);
@@ -265,12 +266,12 @@ export function Gameplay({
   return (
     <section
       className={compact ? "map-bot-controls" : overview || party || trade ? "stack" : "panel"}
-      aria-label={t(profile ? "activeProfile" : trade ? "autoTrade" : players ? "tracking" : "controls")}
+      aria-label={t(trade ? "autoTrade" : players ? "tracking" : "controls")}
     >
       {!recentOnly && <h2>{t(players ? "players" : "controls")}</h2>}
-      {!players && !party && !trade && !profile && canOperate && (
+      {!players && !party && !trade && (canOperate || ownerActions) && (
         <div className={overview ? "overview-controls-grid" : "actions"}>
-          {actions.map((action) => (
+          {canOperate && actions.map((action) => (
             <Button
               key={action}
               variant={action === "start_bot" ? "default" : action === "stop_bot" ? "destructive" : "outline"}
@@ -284,11 +285,16 @@ export function Gameplay({
               {commandActionLabel(action, locale)}
             </Button>
           ))}
+          {compact && ownerActions && <CharacterHeaderMore character={character}
+            canDisconnect={canOperate && character.online && available("disconnect", character) && !submit.isPending}
+            canRemove={ownerActions.unlocked && !submit.isPending} onReview={setConfirm} />}
         </div>
       )}
       {canOperate && confirm && available(confirm, character) && (
         <div className="actions">
-          <span>{travelDescription(confirm, 1, locale)}</span>
+          <span>{confirm === "disconnect" && compact
+            ? t("disconnectNamed", { name: character.name, server: character.server })
+            : travelDescription(confirm, 1, locale)}</span>
           <Button
             disabled={!character.online || submit.isPending}
             onClick={() => {
@@ -332,15 +338,6 @@ export function Gameplay({
             }}
           />
         ))}
-      {profile && <>
-        <h2>{t("activeProfile")}</h2>
-        <p>{typeof character.profile === "string" ? profileLabel(character.profile, locale) : t("profileUnavailable")}</p>
-        {canWrite && (profileChoices ? (
-          <NativeSelectionCommand action="set_profile" members={[character]}
-            disabled={!csrf || submit.isPending || !character.online}
-            send={([change]) => { if (change) select("set_profile", change.parameters); }} />
-        ) : <p>{t("noProfiles")}</p>)}
-      </>}
       {overview && canUseItems && <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
@@ -359,10 +356,10 @@ export function Gameplay({
       {party && canWrite && <NativeTransitionControls members={[character]} actions={["leave_party"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
-      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading])} character={character}
+      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading, character.dead, character.trade_loop?.revision])} character={character}
         disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
-        Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
+        character.trace_targets_live === true || Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label={t("players")}>
           {character.online && typeof character.tracing === "boolean" && (
             <p>{t(character.tracing ? "tracing" : "traceInactive")}</p>

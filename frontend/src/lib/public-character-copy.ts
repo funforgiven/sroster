@@ -1,8 +1,11 @@
-import { inventoryCopy } from "./inventory-copy.ts";
+import { characterCopy } from "./character-copy.ts";
+import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
+import { containerCopy, inventoryCopy } from "./inventory-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const publicSectionCopy = {
   equipment: ["Equipment", "Ekipman", "Ausrüstung", "Equipo", "Equipamento"],
+  worn: containerCopy.equipment,
   location: ["Location", "Konum", "Position", "Ubicación", "Localização"],
   inventory: inventoryCopy.inventory,
   activity: ["Activity", "Etkinlik", "Aktivität", "Actividad", "Atividade"],
@@ -16,21 +19,28 @@ export function isPublicSection(value: string): value is PublicSection {
 
 export const publicSectionHelp = {
   equipment: [
-    "Weapon, shield and lowest durability.", "Silah, kalkan ve en düşük dayanıklılık.", "Waffe, Schild und niedrigste Haltbarkeit.",
-    "Arma, escudo y durabilidad más baja.", "Arma, escudo e menor durabilidade.",
+    "Weapon, off hand and lowest durability.", "Silah, sol el ve en düşük dayanıklılık.", "Waffe, Nebenhand und niedrigste Haltbarkeit.",
+    "Arma, mano secundaria y durabilidad mínima.", "Arma, mão secundária e menor durabilidade.",
+  ],
+  worn: [
+    "Worn items by slot, with enhancement and durability when reported.",
+    "Yuvaya göre takılı eşyalar, varsa güçlendirme ve dayanıklılık bilgileri.",
+    "Angelegte Gegenstände nach Platz, mit Verstärkung und Haltbarkeit, sofern gemeldet.",
+    "Objetos equipados por espacio, con mejora y durabilidad si se han registrado.",
+    "Itens equipados por espaço, com reforço e durabilidade quando informados.",
   ],
   location: [
-    "Last reported zone and coordinates.", "Son bildirilen bölge ve koordinatlar.", "Zuletzt gemeldetes Gebiet und Koordinaten.",
-    "Última zona y coordenadas registradas.", "Última região e coordenadas registradas.",
+    "Live zone and coordinates when available.", "Varsa anlık bölge ve koordinatlar.", "Aktuelles Gebiet und Koordinaten, sofern verfügbar.",
+    "Zona y coordenadas en directo cuando estén disponibles.", "Região e coordenadas em tempo real, quando disponíveis.",
   ],
   inventory: [
     "Items in the carried bag.", "Çantada taşınan eşyalar.", "Gegenstände im mitgeführten Inventar.",
     "Objetos de la bolsa del personaje.", "Itens carregados na bolsa.",
   ],
   activity: [
-    "Report status, EXP per minute and nearby monsters.", "Rapor durumu, dakika başına EXP ve yakındaki canavarlar.",
-    "Meldestatus, EXP pro Minute und Monster in der Nähe.", "Estado de los informes, EXP por minuto y monstruos cercanos.",
-    "Estado dos relatórios, EXP por minuto e monstros próximos.",
+    "Game status, EXP per minute and nearby monsters.", "Oyun durumu, dakika başına EXP ve yakındaki canavarlar.",
+    "Spielstatus, EXP pro Minute und Monster in der Nähe.", "Estado en el juego, EXP por minuto y monstruos cercanos.",
+    "Estado no jogo, EXP por minuto e monstros próximos.",
   ],
 } satisfies Record<PublicSection, Translation>;
 
@@ -76,19 +86,25 @@ export const publicLinkCopy = {
     "Für diesen Bereich wurden noch keine Daten gemeldet.", "Todavía no hay datos registrados para esta sección.",
     "Ainda não há dados registrados para esta seção.",
   ],
+  wornEmpty: [
+    "No items are equipped.", "Takılı eşya yok.", "Es sind keine Gegenstände angelegt.",
+    "No hay objetos equipados.", "Não há itens equipados.",
+  ],
+  emptyHand: equipmentSlotCopy.empty,
   online: ["Online", "Çevrimiçi", "Online", "En línea", "On-line"],
-  stale: ["Stale report", "Güncel olmayan rapor", "Veraltete Meldung", "Informe desactualizado", "Relatório desatualizado"],
+  offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Off-line"],
   noMonsters: ["None reported", "Bildirilmedi", "Keine gemeldet", "Ninguno registrado", "Nenhum registrado"],
+  monstersUnavailable: ["Monster data unavailable", "Canavar verisi kullanılamıyor", "Monsterdaten nicht verfügbar", "Datos de monstruos no disponibles", "Dados de monstros indisponíveis"],
 } satisfies Record<string, Translation>;
 
 export const publicFactCopy = {
-  weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
-  shield: ["Shield", "Kalkan", "Schild", "Escudo", "Escudo"],
-  durability: inventoryCopy.durability,
+  weapon: equipmentSlotCopy.weapon,
+  shield: equipmentSlotCopy.offHand,
+  durability: characterCopy.lowestDurability,
   zone: ["Zone", "Bölge", "Gebiet", "Zona", "Região"],
   x: ["X", "X", "X", "X", "X"],
   y: ["Y", "Y", "Y", "Y", "Y"],
-  online: ["Report status", "Rapor durumu", "Meldestatus", "Estado del informe", "Estado do relatório"],
+  online: ["Game status", "Oyun durumu", "Spielstatus", "Estado en el juego", "Estado no jogo"],
   xp_rate: ["EXP/min", "EXP/dk", "EXP/Min.", "EXP/min", "EXP/min"],
   mobs: ["Nearby monsters", "Yakındaki canavarlar", "Monster in der Nähe", "Monstruos cercanos", "Monstros próximos"],
 } satisfies Record<string, Translation>;
@@ -97,14 +113,16 @@ export const publicFacts = {
   equipment: ["weapon", "shield", "durability"],
   location: ["zone", "x", "y"],
   activity: ["online", "xp_rate", "mobs"],
-} as const satisfies Record<Exclude<PublicSection, "inventory">, readonly (keyof typeof publicFactCopy)[]>;
+} as const satisfies Record<Exclude<PublicSection, "inventory" | "worn">, readonly (keyof typeof publicFactCopy)[]>;
 
 export function publicFactValue(key: keyof typeof publicFactCopy, value: unknown, locale: Locale): string | null {
   const t = copyFor(publicLinkCopy, locale);
+  if (value === null && (key === "weapon" || key === "shield")) return t("emptyHand");
   switch (key) {
     case "online":
-      return typeof value === "boolean" ? t(value ? "online" : "stale") : null;
+      return typeof value === "boolean" ? t(value ? "online" : "offline") : null;
     case "mobs":
+      if (value === null) return t("monstersUnavailable");
       if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) return null;
       return value.length ? new Intl.ListFormat(locale).format(value) : t("noMonsters");
     case "weapon":

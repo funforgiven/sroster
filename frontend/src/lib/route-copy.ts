@@ -18,6 +18,8 @@ export const routeCopy = {
   walkOnPreview: ["Walk-on route preview. Script export is unavailable.", "Yürüyerek girilen geçit rotası. Betik dışa aktarma kullanılamıyor.", "Vorschau mit begehbarem Portal. Skriptexport ist nicht verfügbar.", "Vista previa de ruta con portal a pie. La exportación del script no está disponible.", "Prévia de rota com portal a pé. A exportação do script está indisponível."],
   walkOnPortal: mapCopy.walkOnPortal,
   portalArrival: ["Arrival · {area} · {point}", "Varış · {area} · {point}", "Ankunft · {area} · {point}", "Llegada · {area} · {point}", "Chegada · {area} · {point}"],
+  viewPortalArrival: ["View arrival on map", "Varışı haritada göster", "Ankunft auf der Karte anzeigen",
+    "Ver llegada en el mapa", "Ver chegada no mapa"],
   clearScript: ["Clear script", "Betiği temizle", "Skript leeren", "Borrar script", "Limpar script"],
   distance: ["{number} units", "{number} birim", "{number} Einheiten", "{number} unidades", "{number} unidades"],
   duration: ["{number} s estimated", "Tahmini {number} sn.", "Geschätzt {number} Sek.", "{number} s estimados", "{number} s estimados"],
@@ -107,6 +109,8 @@ export const routeCopy = {
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {
+  waiting_for_slot: ["Waiting for the calculation slot.", "Hesaplama sırasının açılması bekleniyor.",
+    "Warte auf einen freien Berechnungsplatz.", "Esperando un turno para calcular la ruta.", "Aguardando a liberação da vaga de cálculo."],
   outdoor_queued: ["Waiting to calculate the route.", "Rota hesaplanmak için bekliyor.", "Die Route wartet auf die Berechnung.", "La ruta está en espera.", "A rota está na fila."],
   outdoor_running: ["Calculating the route.", "Rota hesaplanıyor.", "Die Route wird berechnet.", "Calculando la ruta.", "Calculando a rota."],
   outdoor_no_path: ["No route found.", "Rota bulunamadı.", "Keine Route gefunden.", "No se encontró una ruta.", "Nenhuma rota encontrada."],

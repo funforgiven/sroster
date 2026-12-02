@@ -65,7 +65,7 @@ pub fn confirm_deposit(
     if balance_change(prior.bank_gold, &values["bank_gold"]) == Some(amount)
         && balance_change(prior.gold, &values["gold"]).is_some_and(|change| change < 0)
     {
-        storage_event(db, character, prior.account, at, "storage_deposit", amount)?;
+        storage_event(db, character, at, prior, "storage_deposit", amount)?;
     }
     Ok(())
 }
@@ -75,11 +75,11 @@ fn balance_change(before: Option<i64>, after: &Value) -> Option<i64> {
     Some(after.as_i64().filter(|n| *n >= 0)? - before)
 }
 
-fn storage_event(db: &Connection, character: i64, account: Option<i64>, at: i64, kind: &str, amount: i64) -> Result<()> {
+fn storage_event(db: &Connection, character: i64, at: i64, prior: &Previous, kind: &str, amount: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO character_events(character,account,event_key,at,kind,amount)
-        VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(character,event_key) DO NOTHING",
-        params![character, account, format!("report:{at}:{kind}"), at, kind, amount],
+        "INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
+        VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
+        params![character, prior.account, format!("report:{at}:{kind}"), at, kind, amount, prior.at],
     )?;
     Ok(())
 }
@@ -124,7 +124,7 @@ pub(crate) fn confirm_storage_movement(
     };
     let Some(amount) = change.and_then(|n| n.checked_mul(direction)).filter(|n| (1..=MAX_TRANSFER).contains(n))
     else { return Ok(false); };
-    storage_event(db, character, prior.account, at, name, amount)?;
+    storage_event(db, character, at, prior, name, amount)?;
     Ok(true)
 }
 
@@ -158,7 +158,7 @@ pub fn record_pickup(
     Ok(())
 }
 
-#[derive(Copy, Clone, Default, Deserialize, Serialize)]
+#[derive(Copy, Clone, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Basis {
     #[default]
@@ -183,6 +183,12 @@ pub fn prune(db: &Connection, now: i64) -> Result<()> {
     db.execute("DELETE FROM gold_samples WHERE at<?1", [now - RETENTION])?;
     db.execute("DELETE FROM gold_pickups WHERE at<?1", [now - RETENTION])?;
     db.execute("DELETE FROM gold_stall_credits WHERE at<?1", [now - RETENTION])?;
+    db.execute("DELETE FROM gold_wallet_observations WHERE at<?1", [now - RETENTION])?;
+    // An attached receipt can be one day older than a slightly delayed report.
+    db.execute(
+        "DELETE FROM gold_stall_windows WHERE at<?1",
+        [now - 86400 - crate::telemetry::REPORT_CLOCK_SKEW],
+    )?;
     db.execute("DELETE FROM gold_town_estimates WHERE at<?1", [now - RETENTION])?;
     Ok(())
 }
@@ -210,7 +216,7 @@ pub fn backfill(db: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Filter {
     timezone: String,
     days: Option<usize>,
@@ -219,6 +225,30 @@ pub struct Filter {
     character: Option<i64>,
     #[serde(default)]
     basis: Basis,
+}
+
+impl Filter {
+    fn period(&self) -> Result<(Tz, NaiveTime, usize)> {
+        if self.character.is_some() && self.group.is_some() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a character or a group."));
+        }
+        let zone = self.timezone.parse().map_err(|_| bad_filter())?;
+        let start = self.start.as_deref().unwrap_or("00:00");
+        let time = NaiveTime::parse_from_str(start, "%H:%M").map_err(|_| bad_filter())?;
+        let days = self.days.unwrap_or(30);
+        if time.format("%H:%M").to_string() != start || !matches!(days, 7 | 14 | 30) {
+            return Err(bad_filter());
+        }
+        Ok((zone, time, days))
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.character.is_none_or(|id| id > 0) && self.period().is_ok()
+    }
+
+    pub(crate) fn includes_reporter(&self, id: i64) -> bool {
+        self.character.is_none_or(|target| target == id)
+    }
 }
 
 #[derive(Default)]
@@ -488,6 +518,9 @@ fn series(
             SELECT s.character,s.from_at,s.opening,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_stall_credits s ON s.character=c.id
             AND s.account IS c.account_id AND s.from_at>=?2 AND s.at<?3 WHERE ?7
             UNION ALL
+            SELECT w.character,w.at,w.balance,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_wallet_observations w ON w.character=c.id
+            AND w.account IS c.account_id AND w.at>=?2 AND w.at<?3 WHERE ?7
+            UNION ALL
             SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL,NULL,NULL FROM visible c
             WHERE ?7 AND c.reported_at>=?2 AND c.reported_at<?3
             AND json_type(c.latest,'$.gold')='integer' AND json_extract(c.latest,'$.gold')>=0
@@ -703,42 +736,39 @@ pub async fn today(
     Query(query): Query<Today>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let zone: Tz = query.timezone.parse().map_err(|_| bad_filter())?;
+    app.db(move |db| today_snapshot(&db.transaction()?, viewer, &query.timezone, query.character).map(Json))
+        .await
+}
+
+pub(crate) fn today_snapshot(db: &Connection, viewer: i64, timezone: &str, character: Option<i64>) -> Result<Value> {
+    let zone: Tz = timezone.parse().map_err(|_| bad_filter())?;
     let now = Utc::now();
     let date = now.with_timezone(&zone).date_naive();
     let start = day_start(date, NaiveTime::MIN, zone)?;
-    let gold = app.db(move |db| {
-        let tx = db.transaction()?;
-        for_day(&tx, viewer, date, zone, (start, now.timestamp() + 1), now.timestamp(), query.character)
-    }).await?;
-    Ok(Json(gold))
+    for_day(db, viewer, date, zone, (start, now.timestamp() + 1), now.timestamp(), character)
 }
 
 pub async fn history(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(f): Query<Filter>,
+    Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    if f.character.is_some() && f.group.is_some() {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a character or a group."));
-    }
-    let zone: Tz = f.timezone.parse().map_err(|_| bad_filter())?;
-    let start = f.start.as_deref().unwrap_or("00:00");
-    let time = NaiveTime::parse_from_str(start, "%H:%M").map_err(|_| bad_filter())?;
-    if time.format("%H:%M").to_string() != start {
-        return Err(bad_filter());
-    }
-    let now = Utc::now();
-    let calendar = Calendar::new(now, zone, time, f.days.unwrap_or(30))?;
     let data = app
         .db(move |db| {
             let tx = db.transaction()?;
-            let scope = Scope { group: f.group, character: f.character };
-            summarize(&tx, viewer, scope, &calendar, now.timestamp(), f.basis)
+            history_snapshot(&tx, viewer, &filter)
         })
         .await?;
     Ok(Json(data))
+}
+
+pub(crate) fn history_snapshot(db: &Connection, viewer: i64, filter: &Filter) -> Result<Value> {
+    let (zone, time, days) = filter.period()?;
+    let now = Utc::now();
+    let calendar = Calendar::new(now, zone, time, days)?;
+    let scope = Scope { group: filter.group, character: filter.character };
+    summarize(db, viewer, scope, &calendar, now.timestamp(), filter.basis)
 }
 
 #[cfg(test)]

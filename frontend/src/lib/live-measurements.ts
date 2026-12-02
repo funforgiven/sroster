@@ -1,6 +1,6 @@
-import { replaceEqualDeep } from "@tanstack/react-query";
-import { createContext, useEffect, useState } from "react";
-import type { Character, Measurement } from "./api";
+import { queryOptions, replaceEqualDeep, useQuery } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { api, type Character, type Measurement } from "./api.ts";
 
 export type LivePosition = {
   region: number;
@@ -18,6 +18,7 @@ export type PartyMember = {
   leader: boolean | null;
   nearby: boolean | null;
   position: { region: number | null; x: number; y: number } | null;
+  remote_region?: number;
   zone?: string;
   distance?: number;
 };
@@ -35,12 +36,16 @@ type LiveNearbyObjects = {
 };
 export type LiveFrame = {
   id: number;
+  reported_at?: number;
   position: LivePosition | null;
+  map_observer?: Omit<LivePosition, "motion">;
   party?: { name: string; region: number; x: number; y: number }[];
   party_members?: PartyMember[];
   nearby?: LiveNearby;
   nearby_objects?: LiveNearbyObjects;
-  values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
+  values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp"
+    | "potions" | "scrolls" | "free_slots" | "weapon" | "shield" | "durability" | "buffs" | "session_events">>
+    & { trace_targets?: string[] | null; trace_targets_source?: Character["trace_targets_source"] }
     & Record<string, Measurement | undefined>;
 };
 type Frames = ReadonlyMap<number, LiveFrame>;
@@ -60,82 +65,144 @@ export function shareLiveFrames(previous: Frames, received: Frames): Frames {
   return unchanged ? previous : shared;
 }
 
-function readFrames(data: string): Frames | undefined {
-  try {
-    const rows: unknown = JSON.parse(data);
-    if (!Array.isArray(rows)) return;
-    return new Map(rows.map((row: LiveFrame) => [row.id, row]));
-  } catch {
-    return;
+function framesById(rows: unknown): Frames {
+  if (!Array.isArray(rows) || !rows.every((row: LiveFrame) => row && Number.isSafeInteger(row.id) && row.id > 0
+      && row.values && typeof row.values === "object" && !Array.isArray(row.values))) {
+    throw new Error("Invalid live telemetry response.");
   }
+  return new Map(rows.map((row: LiveFrame) => [row.id, row]));
 }
+
+function focusSearch(focus: number | undefined) {
+  return focus === undefined ? "" : `?focus=${focus}`;
+}
+
+export function telemetryFallbackOptions(scope: string | null, focus?: number) {
+  return queryOptions({
+    queryKey: ["telemetry-fallback", scope, scope ? focus ?? null : null],
+    queryFn: ({ signal }) => api<unknown>(`/api/telemetry${focusSearch(focus)}`, { signal }),
+    enabled: !!scope,
+    select: framesById,
+    refetchInterval: scope ? 2000 : false,
+    refetchIntervalInBackground: false,
+    retry: false,
+    staleTime: 6000,
+    gcTime: 0,
+    meta: { characterAccess: true },
+  });
+}
+
+function subscribeVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
+
+const pageIsVisible = () => !document.hidden;
 
 export function useLiveMeasurements(scope: string | null, focus?: number) {
   const [received, setReceived] = useState<{ scope: string; frames: Frames }>();
-  const key = scope && focus !== undefined ? JSON.stringify([scope, focus]) : scope;
+  const visible = useSyncExternalStore(subscribeVisibility, pageIsVisible, () => false);
+  const key = scope ? JSON.stringify([scope, focus ?? null]) : null;
+  const live = visible && received && received.scope === key ? received.frames : undefined;
+  // Leaving the active query key removes its observer and aborts an unneeded read.
+  const pollingScope = visible && live === undefined ? scope : null;
+  const fallback = useQuery(telemetryFallbackOptions(pollingScope, focus));
+
   useEffect(() => {
-    if (!key) return;
+    if (!key || !visible) return;
     const activeKey = key;
-    const url = new URL("/api/telemetry/live", location.href);
+    const url = new URL(`/api/telemetry/live${focusSearch(focus)}`, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    if (focus !== undefined) url.searchParams.set("focus", String(focus));
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let delay = 500;
-    function disconnect() {
-      clearTimeout(retry);
-      const previous = socket;
-      socket = undefined;
-      previous?.close();
+    function scheduleRetry() {
+      retry = setTimeout(connect, delay);
+      delay = Math.min(delay * 2, 10_000);
     }
     function connect() {
       if (socket || document.hidden) return;
-      const current = new WebSocket(url);
+      let current: WebSocket;
+      try { current = new WebSocket(url); } catch { scheduleRetry(); return; }
       socket = current;
       current.onmessage = ({ data }: MessageEvent<string>) => {
         if (socket !== current) return;
-        const frames = readFrames(data);
-        if (frames) {
-          delay = 500;
-          setReceived((current) => {
-            const previous = current?.scope === activeKey ? current.frames : empty;
-            const shared = shareLiveFrames(previous, frames);
-            return current?.scope === activeKey && shared === previous ? current : { scope: activeKey, frames: shared };
-          });
-        }
+        let frames: Frames;
+        try { frames = framesById(JSON.parse(data)); } catch { return; }
+        delay = 500;
+        setReceived((current) => {
+          const previous = current?.scope === activeKey ? current.frames : empty;
+          const shared = shareLiveFrames(previous, frames);
+          return current?.scope === activeKey && shared === previous ? current : { scope: activeKey, frames: shared };
+        });
       };
       current.onclose = () => {
         if (socket !== current) return;
         socket = undefined;
         setReceived(undefined);
-        retry = setTimeout(connect, delay);
-        delay = Math.min(delay * 2, 10_000);
+        scheduleRetry();
       };
     }
-    function visibility() {
-      if (document.hidden) {
-        disconnect();
-        setReceived(undefined);
-      } else {
-        clearTimeout(retry);
-        connect();
-      }
-    }
-    document.addEventListener("visibilitychange", visibility);
     connect();
     return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      disconnect();
+      clearTimeout(retry);
+      const previous = socket;
+      socket = undefined;
+      previous?.close();
       setReceived(undefined);
     };
-  }, [key, focus]);
-  return received?.scope === key ? received.frames : empty;
+  }, [key, focus, visible]);
+
+  return live ?? (pollingScope && fallback.isSuccess && !fallback.isStale ? fallback.data : empty);
 }
 
-export function withLiveMeasurements(character: Character, frame: LiveFrame | undefined): Character {
-  if (!character.online || !frame || frame.id !== character.id) return character;
-  const values = { ...character, ...frame.values };
-  if (values.level !== character.level) {
+export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "reported_at">, frame: LiveFrame | undefined) {
+  if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
+}
+
+export function currentCharacterPosition(character: Character, frame: LiveFrame | undefined) {
+  if (!character.online) return;
+  const { region, x, y, z } = matchingLiveFrame(character, frame)?.position ?? character;
+  const coordinate = (value: unknown): value is number => typeof value === "number" && Math.abs(value) <= 1_000_000;
+  if (typeof region !== "number" || !Number.isInteger(region) || region < 1 || region > 65_535
+    || !coordinate(x) || !coordinate(y)) return;
+  return { region, x, y, z: coordinate(z) ? z : undefined };
+}
+
+export function useCharacterPosition(character: Character) {
+  const frames = useContext(LiveMeasurementsContext);
+  return currentCharacterPosition(character, frames.get(character.id));
+}
+
+export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {
+  const frame = matchingLiveFrame(character, candidate);
+  if (!frame && character.trace_targets_live !== true && character.job_suit_live !== true) return character;
+  const snapshot: LiveFrame["values"] = frame?.values ?? {};
+  const { trace_targets, trace_targets_source,
+    job_suit_worn, job_suit_name, job_suit_on_revision, job_suit_off_revision, ...live } = snapshot;
+  const values: Character = { ...character, ...live };
+  if (character.trace_targets_live === true) {
+    values.trace_targets = trace_targets ?? undefined;
+    values.trace_targets_source = values.trace_targets ? trace_targets_source : undefined;
+  }
+  if (character.job_suit_live === true) {
+    values.job_suit_worn = job_suit_worn;
+    values.job_suit_name = job_suit_name;
+    values.job_suit_on_revision = job_suit_on_revision;
+    values.job_suit_off_revision = job_suit_off_revision;
+  }
+  const levelChanged = values.level !== character.level;
+  if (levelChanged || live.xp !== undefined || live.max_xp !== undefined || live.xp_percent !== undefined) {
+    values.xp = live.xp;
+    values.max_xp = live.max_xp;
+    values.xp_percent = live.xp_percent;
+  }
+  if (values.job_type !== character.job_type || values.job_level !== character.job_level
+    || live.job_xp !== undefined || live.job_max_xp !== undefined) {
+    values.job_xp = live.job_xp;
+    values.job_max_xp = live.job_max_xp;
+  }
+  if (levelChanged) {
     delete values.xp_rate;
     delete values.xp_per_hour;
     delete values.xp_percent_per_hour;

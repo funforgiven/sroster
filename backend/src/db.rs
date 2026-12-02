@@ -14,14 +14,13 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 117;
+const SCHEMA_VERSION: i64 = 139;
 
 #[derive(Clone)]
 pub struct App {
     pub path: Arc<PathBuf>,
     pub origin: Arc<str>,
     pub changes: watch::Sender<u64>,
-    pub(crate) console_changes: watch::Sender<u64>,
     pub(crate) view_changes: broadcast::Sender<crate::live::Change>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
@@ -32,6 +31,9 @@ pub struct App {
     pub(crate) job_routes: Option<Arc<crate::map::native::job::Planner>>,
     pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
     pub(crate) native_assets: Option<Arc<crate::native_assets::Assets>>,
+    pub(crate) public_market_servers: Arc<[String]>,
+    pub(crate) market_listing_signer: Arc<ring::hmac::Key>,
+    pub(crate) schedule_target_signer: Arc<ring::hmac::Key>,
     pub(crate) live_measurements: Arc<crate::live_measurements::Measurements>,
     pub(crate) matching_passwords: Arc<crate::commands::matching_password::Secrets>,
     pub(crate) world3d: Arc<crate::world3d::World3d>,
@@ -100,7 +102,37 @@ fn initialize(db: &mut Connection) -> Result<()> {
             DROP TRIGGER IF EXISTS reset_monster_area_scope;
             DROP TABLE monster_area_sightings;")?;
     }
+    let expand_live_inventory = version < 122 && tx.prepare("SELECT 1 FROM sqlite_schema
+        WHERE type='table' AND name='live_inventory_frames' AND sql NOT LIKE '%job_pouch%'")?.exists([])?;
+    if expand_live_inventory {
+        tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
+            DROP VIEW IF EXISTS inventory_display_containers;
+            DROP VIEW IF EXISTS current_live_inventory;
+            ALTER TABLE live_inventory_frames RENAME TO prior_live_inventory_frames;")?;
+    }
+    if tx.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='command_accounts'")?.exists([])?
+        && !tx.prepare("SELECT 1 FROM pragma_table_info('command_accounts') WHERE name='game_session'")?.exists([])?
+    {
+        tx.execute_batch("DROP TRIGGER IF EXISTS capture_command_account;
+            ALTER TABLE command_accounts ADD COLUMN game_session TEXT;")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='standalone'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE training_frames ADD COLUMN standalone TEXT
+            CHECK(standalone IS NULL OR json_type(standalone)='object');")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('social_frames') WHERE name='game_disconnected_at'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE social_frames ADD COLUMN game_disconnected_at INTEGER CHECK(game_disconnected_at>0)")?;
+    }
+    if expand_live_inventory {
+        let observed_at = if tx.prepare("SELECT 1 FROM pragma_table_info('prior_live_inventory_frames')
+            WHERE name='observed_at'")?.exists([])? { "observed_at" } else { "NULL" };
+        tx.execute_batch(&format!("INSERT INTO live_inventory_frames
+            (character,kind,installation,account,game_session,report_at,observed_at,sequence,at,changed_at,contents)
+            SELECT character,kind,installation,account,game_session,report_at,{observed_at},sequence,at,changed_at,contents
+            FROM prior_live_inventory_frames;
+            DROP TABLE prior_live_inventory_frames;"))?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('gameplay_commands') WHERE name='arrival_observed'")?.exists([])? {
         tx.execute_batch("ALTER TABLE gameplay_commands ADD COLUMN arrival_observed INTEGER NOT NULL DEFAULT 0
             CHECK(arrival_observed IN (0,1));")?;
@@ -135,6 +167,15 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_stalls') WHERE name='native'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_stalls ADD COLUMN native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('stall_sales') WHERE name='sale_session'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE stall_sales ADD COLUMN sale_installation INTEGER REFERENCES sroster_installation(id);
+            ALTER TABLE stall_sales ADD COLUMN sale_session TEXT;
+            ALTER TABLE stall_sales ADD COLUMN balance_from_at INTEGER CHECK(balance_from_at>0);")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('consignment_frames') WHERE name='revision'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE consignment_frames ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0);
+            ALTER TABLE consignment_frames ADD COLUMN has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1));")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('sroster_friendgrant') WHERE name='permissions'")?
         .exists([])?
@@ -161,6 +202,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='private_owner'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_events ADD COLUMN private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='wallet_since'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_events ADD COLUMN wallet_since INTEGER")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('drop_items') WHERE name='facts'")?.exists([])? {
         tx.execute_batch("ALTER TABLE drop_items ADD COLUMN facts TEXT CHECK(facts IS NULL OR json_valid(facts))")?;
@@ -257,13 +301,26 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE inventory_containers ADD COLUMN changed_at INTEGER")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('live_inventory_frames') WHERE name='observed_at'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE live_inventory_frames ADD COLUMN observed_at INTEGER")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('live_inventory_frames') WHERE name='job_units'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE live_inventory_frames ADD COLUMN job_units TEXT
+            CHECK(job_units IS NULL OR job_units='null' OR
+                (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991))")?;
+    }
+    if version < 132 {
+        tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
+            DROP VIEW IF EXISTS inventory_display_containers;
+            DROP VIEW IF EXISTS current_live_inventory;")?;
+    }
     tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
-        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents
+        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at,f.job_units
         FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
           AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
         JOIN social_frames s ON s.character=f.character AND s.installation=f.installation
-          AND s.account IS f.account AND s.session=f.game_session
+          AND s.account IS f.account AND s.session=f.game_session AND s.game_disconnected_at IS NULL
         WHERE f.at>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
         CREATE VIEW IF NOT EXISTS inventory_display_containers AS
         SELECT character,kind,installation,account,at,changed_at,contents,1 AS live FROM current_live_inventory
@@ -271,7 +328,19 @@ fn initialize(db: &mut Connection) -> Result<()> {
         SELECT d.character,d.kind,d.installation,d.account,d.at,d.changed_at,d.contents,0 AS live
         FROM inventory_containers d WHERE NOT EXISTS(
             SELECT 1 FROM current_live_inventory f WHERE f.character=d.character AND f.kind=d.kind
-        );"))?;
+        );
+        CREATE VIEW IF NOT EXISTS current_carried_inventory AS
+        SELECT c.id AS character,c.reported_at AS report_at,coalesce(l.at,d.at,c.reported_at) AS at,
+            coalesce(l.observed_at,c.reported_at) AS observed_at,
+            coalesce(l.changed_at,d.changed_at,d.at,c.reported_at) AS changed_at,l.character IS NOT NULL AS live,
+            (l.character IS NOT NULL OR d.character IS NOT NULL) AS has_container,
+            CASE WHEN l.character IS NOT NULL THEN l.contents ELSE d.contents END AS contents,
+            CASE WHEN l.character IS NOT NULL THEN json_extract(l.contents,'$.items')
+                 WHEN d.character IS NOT NULL THEN json_extract(d.contents,'$.items')
+                 ELSE json_extract(c.latest,'$.inventory') END AS items
+        FROM sroster_character c LEFT JOIN current_live_inventory l ON l.character=c.id AND l.kind='carried'
+        LEFT JOIN inventory_containers d ON d.character=c.id AND d.kind='carried' AND d.at=c.reported_at
+            AND d.installation=c.installation_id AND d.account IS c.account_id;"))?;
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='no_progress_minutes'")?
         .exists([])?
@@ -334,6 +403,14 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE map_event_positions ADD COLUMN zone TEXT
             CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120)")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('map_event_positions') WHERE name='z'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE map_event_positions ADD COLUMN z REAL
+            CHECK(z IS NULL OR z BETWEEN -1000000 AND 1000000)")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('map_radar_frames') WHERE name='observer_region'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE map_radar_frames ADD COLUMN observer_region INTEGER CHECK(observer_region BETWEEN 1 AND 65535);
+            ALTER TABLE map_radar_frames ADD COLUMN observer_z REAL CHECK(observer_z BETWEEN -1000000 AND 1000000);")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
@@ -356,6 +433,19 @@ fn initialize(db: &mut Connection) -> Result<()> {
             WHERE unixepoch(c.received_at)>=0 GROUP BY i.id
             ON CONFLICT(installation) DO NOTHING;")?;
     }
+    if version < 131 {
+        crate::market::reconcile_disconnected_stalls(&tx)?;
+    }
+    if version < 137 {
+        tx.execute_batch("UPDATE chat_publishers SET channels='[]';
+            UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch()
+            WHERE status='queued';")?;
+    }
+    if version < 139 {
+        tx.execute_batch("INSERT INTO schedule_accounts(schedule,account)
+            SELECT s.id,c.account_id FROM schedules s JOIN sroster_character c ON c.id=s.character
+            WHERE c.account_id IS NOT NULL ON CONFLICT(schedule) DO NOTHING;")?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -373,13 +463,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
 impl App {
     pub async fn new(path: PathBuf, origin: String) -> Result<Self> {
         let (changes, _) = watch::channel(0);
-        let (console_changes, _) = watch::channel(0);
         let (view_changes, _) = broadcast::channel(64);
         let app = Self {
             path: Arc::new(path),
             origin: origin.into(),
             changes,
-            console_changes,
             view_changes,
             discord: None,
             push: None,
@@ -390,6 +478,13 @@ impl App {
             job_routes: None,
             item_art: None,
             native_assets: None,
+            public_market_servers: Arc::default(),
+            market_listing_signer: Arc::new(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256, crate::auth::random().as_bytes(),
+            )),
+            schedule_target_signer: Arc::new(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256, crate::auth::random().as_bytes(),
+            )),
             live_measurements: Arc::new(crate::live_measurements::Measurements::default()),
             matching_passwords: Arc::new(crate::commands::matching_password::Secrets::new()),
             world3d: Arc::new(crate::world3d::World3d::empty()),
@@ -425,6 +520,468 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_138_preserves_older_commands_and_schedule_provenance_without_inventing_a_browser() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE command_browser_sessions;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('schedule',1,1,'stop_bot',60,127,'UTC',1,1,20);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('browser','first',1,1,1,'stop_bot','dispatched',10,70),
+                      ('scheduled','second',1,1,1,'stop_bot','queued',20,80);
+            INSERT INTO command_dispatch(command,game_session,authorized) VALUES('browser','accepted-login',1);
+            INSERT INTO schedule_commands(schedule,command) VALUES('schedule','scheduled');
+            PRAGMA user_version=137;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert!(db.prepare("SELECT 1 FROM command_dispatch WHERE command='browser' AND authorized=1").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM schedule_commands WHERE command='scheduled' AND schedule='schedule'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM command_browser_sessions").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_139_binds_existing_individual_schedules_to_their_current_accounts_once() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE schedule_accounts;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(17,'Legion',17,1),(18,'Legion',18,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,17,1,CURRENT_TIMESTAMP,1,'{}','[]'),
+                      (2,'Legacy','Legion',1,NULL,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('selected',1,1,'stop_bot',60,127,'UTC',1,5,20),
+                      ('unlinked',1,2,'stop_bot',60,127,'UTC',1,6,20),
+                      ('fleet',1,NULL,'stop_bot',60,127,'UTC',1,7,20);
+            PRAGMA user_version=138;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let binding = |db: &Connection| db.query_row("SELECT account FROM schedule_accounts WHERE schedule='selected'",
+            [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(binding(&db), 17);
+        assert_eq!(db.query_row("SELECT count(*) FROM schedule_accounts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert!(db.prepare("SELECT 1 FROM schedules WHERE id='selected' AND revision=5 AND enabled=1").unwrap().exists([]).unwrap());
+        db.execute("UPDATE sroster_character SET account_id=18 WHERE id=1", []).unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(binding(&db), 17);
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_137_disables_legacy_sending_and_preserves_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER cancel_claimed_chat_on_browser_revocation;
+            DROP TABLE chat_dispatch;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO chat_pairings VALUES(1,1,NULL,1,'key','binding');
+            INSERT INTO chat_publishers VALUES(1,1,'game','binding','[\"private\"]');
+            INSERT INTO chat_outbox(id,character,binding,game_session,nonce,digest,ciphertext,status,created,expires)
+                VALUES('queued',1,'binding','game',zeroblob(12),'digest',zeroblob(17),'queued',1,2),
+                    ('dispatched',1,'binding','game',randomblob(12),'digest',NULL,'dispatched',1,2);
+            PRAGMA user_version=136;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT channels FROM chat_publishers", [], |r| r.get::<_, String>(0)).unwrap(), "[]");
+        assert_eq!(db.query_row("SELECT status FROM chat_outbox WHERE id='dispatched'", [], |r| r.get::<_, String>(0)).unwrap(), "dispatched");
+        assert!(db.prepare("SELECT 1 FROM chat_outbox WHERE id='queued' AND status='cancelled'
+            AND ciphertext IS NULL AND finished IS NOT NULL").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM chat_dispatch").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_136_keeps_saved_training_frames_without_inventing_standalone_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE training_frames DROP COLUMN standalone;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO training_frames(character,installation,profile,at,conditions,condition_revision)
+                VALUES(1,1,'Hunt',10,'[{\"kind\":\"unsupported\"}]','earlier');
+            PRAGMA user_version=135;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let reading = db.query_row("SELECT conditions,condition_revision,standalone FROM training_frames WHERE character=1", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
+        }).unwrap();
+        assert_eq!(reading, (r#"[{"kind":"unsupported"}]"#.into(), "earlier".into(), None));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_135_preserves_wallet_events_without_inventing_interval_starts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE character_events DROP COLUMN wallet_since;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,1);
+            INSERT INTO character_events(id,character,account,event_key,at,kind,amount,previous)
+                VALUES(50,1,1,'report:10:gold',10,'gold',330,350);
+            PRAGMA user_version=134;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT id,amount,previous,wallet_since FROM character_events WHERE account=1", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?))
+        }).unwrap(), (50, 330, 350, None));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_134_captures_new_queue_logins_without_rebinding_old_commands() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER capture_command_account;
+            ALTER TABLE command_accounts DROP COLUMN game_session;
+            CREATE TRIGGER capture_command_account AFTER INSERT ON gameplay_commands BEGIN
+                INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
+            END;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,1);
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(50,'old','original',1,1,1,'stop_bot','queued',1,61);
+            PRAGMA user_version=133;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let saved = |id: &str| db.query_row("SELECT g.rowid,g.status,a.account,a.game_session FROM gameplay_commands g
+            JOIN command_accounts a ON a.command=g.id WHERE g.id=?1", [id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<String>>(3)?))
+        }).unwrap();
+        assert_eq!(saved("old"), (50, "queued".into(), 1, None));
+        db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('new','current',1,1,1,'start_bot','queued',2,62);
+            UPDATE social_frames SET session='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE character=1;").unwrap();
+        assert_eq!(saved("new").3, Some("a".repeat(32)));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_133_adds_pending_job_progress_without_rewriting_history() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE pending_job_progress;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO character_events(id,character,event_key,at,kind,amount,previous)
+            VALUES(1,1,'report:10:job_level_up',10,'job_level_up',8,7);
+            INSERT INTO character_level_times VALUES(1,2);
+            PRAGMA user_version=132;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT e.amount,t.elapsed FROM character_events e
+            JOIN character_level_times t ON t.event=e.id WHERE e.id=1", [],
+            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?))).unwrap(), (8,2));
+        assert!(!db.prepare("SELECT 1 FROM pending_job_progress").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_132_rebuilds_the_inventory_views_and_preserves_saved_and_live_rows() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,game_disconnected_at)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',unixepoch());
+            INSERT INTO inventory_containers(character,kind,installation,at,contents)
+            VALUES(1,'carried',1,(SELECT reported_at FROM sroster_character WHERE id=1),
+                '{"size":16,"items":[{"slot":13,"name":"Saved blade"}]}');
+            INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+            VALUES(1,'carried',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                (SELECT reported_at FROM sroster_character WHERE id=1),1,unixepoch(),unixepoch(),'{"size":16,"items":[]}');
+            CREATE VIEW current_live_inventory AS SELECT * FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            PRAGMA user_version=131;"#).unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM live_inventory_frames WHERE character=1").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM current_live_inventory WHERE character=1").unwrap().exists([]).unwrap());
+        let (live, name) = db.query_row("SELECT live,json_extract(items,'$[0].name') FROM current_carried_inventory WHERE character=1",
+            [], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?))).unwrap();
+        assert!(!live);
+        assert_eq!(name, "Saved blade");
+    }
+
+    #[test]
+    fn version_131_reconciles_only_stalls_whose_current_login_disconnected() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES
+                (1,'Legion','Blade',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL),
+                (2,'Legion','Bard',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,game_disconnected_at)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',unixepoch());
+            INSERT INTO character_stalls(character,installation,at,received,open)
+            VALUES(1,1,unixepoch(),unixepoch(),1),(2,1,unixepoch(),unixepoch(),1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
+            VALUES(1,1,'Blade stock','blade stock','other',1,20),(2,1,'Bard stock','bard stock','other',1,30);
+            INSERT INTO stall_publication VALUES(1,1,1),(2,1,1);
+            PRAGMA user_version=130;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT open FROM character_stalls WHERE character=1", [], |row| row.get::<_, bool>(0)).unwrap(), false);
+        assert!(!db.prepare("SELECT 1 FROM stall_items WHERE character=1").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM stall_publication WHERE character=1 AND enabled=1").unwrap().exists([]).unwrap());
+        assert_eq!(db.query_row("SELECT character FROM public_stalls", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+    }
+
+    #[test]
+    fn version_130_preserves_bound_logins_and_adds_unknown_disconnect_state() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE social_frames DROP COLUMN game_disconnected_at;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',40,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,guild,at,received,observations)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Guild',40,43,'{}');
+            PRAGMA user_version=129;").unwrap();
+        initialize(&mut db).unwrap();
+        let state = db.query_row("SELECT session,guild,at,received,observations,game_disconnected_at FROM social_frames WHERE character=1",
+            [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?, row.get::<_, String>(4)?, row.get::<_, Option<i64>>(5)?))).unwrap();
+        assert_eq!(state, ("a".repeat(32), "Guild".to_owned(), 40, 43, "{}".to_owned(), None));
+    }
+
+    #[test]
+    fn version_129_keeps_older_level_events_and_durations() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE pending_character_levels;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',40,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO character_events(id,character,event_key,at,kind,amount,previous)
+            VALUES(1,1,'report:40:level_up',40,'level_up',52,51);
+            INSERT INTO character_level_times VALUES(1,20);
+            PRAGMA user_version=128;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT e.amount,t.elapsed FROM character_events e JOIN character_level_times t ON t.event=e.id",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))).unwrap(), (52,20));
+        assert!(!db.prepare("SELECT 1 FROM pending_character_levels").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_128_preserves_existing_overlay_sessions_without_inventing_report_anchors() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE overlay_session_reports;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO stream_overlays(owner,revision,settings,session_at,session_event)
+            VALUES(1,3,'{}',120,42);
+            PRAGMA user_version=127;").unwrap();
+        initialize(&mut db).unwrap();
+        let session = db.query_row("SELECT revision,session_at,session_event FROM stream_overlays WHERE owner=1",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))).unwrap();
+        assert_eq!(session, (3, 120, 42));
+        assert_eq!(db.query_row("SELECT count(*) FROM overlay_session_reports", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn version_123_keeps_existing_command_receipts_and_claims() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE command_dispatch;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed)
+                VALUES('past','request-1',1,1,1,'start_bot','done',5,65,6),
+                      ('waiting','request-2',1,1,1,'stop_bot','dispatched',10,70,NULL);
+            PRAGMA user_version=123;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='past' AND status='done' AND completed=6")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='waiting' AND status='dispatched'
+            AND NOT EXISTS(SELECT 1 FROM command_dispatch WHERE command='waiting')").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_122_keeps_live_cargo_slots_without_inventing_counts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE live_inventory_frames DROP COLUMN job_units;
+            CREATE VIEW current_live_inventory AS SELECT character,kind,installation,account,at,changed_at,contents,observed_at
+                FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                 VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,NULL,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+                 VALUES(1,'job_pouch',1,'session',10,2,unixepoch(),unixepoch(),'{\"size\":4,\"items\":[]}');
+            PRAGMA user_version=122;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM current_live_inventory WHERE character=1 AND kind='job_pouch'
+            AND json_extract(contents,'$.size')=4 AND job_units IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_121_preserves_live_inventory_when_adding_cargo() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace("'job_equipment','pickup_pet','job_pouch','transport'", "'job_equipment'");
+        db.execute_batch(&old).unwrap();
+        db.execute_batch("CREATE VIEW current_live_inventory AS SELECT * FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                 VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,NULL,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,observed_at,sequence,at,changed_at,contents)
+                 VALUES(1,'carried',1,NULL,'session',10,11,2,unixepoch(),unixepoch(),'{\"size\":16,\"items\":[]}');
+            PRAGMA user_version=121;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM current_carried_inventory WHERE character=1 AND observed_at=11 AND items='[]'")
+            .unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+            VALUES(1,'pickup_pet',1,'session',10,3,unixepoch(),unixepoch(),NULL)", []).unwrap();
+        assert!(db.prepare("SELECT 1 FROM inventory_display_containers WHERE kind='pickup_pet' AND live AND contents IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_124_keeps_prior_gold_without_inventing_scoped_wallet_windows() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_stall_windows; DROP TABLE gold_wallet_observations;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO gold_stall_credits VALUES(1,1,unixepoch()-10,1000,unixepoch(),1100,'100');
+            INSERT INTO gold_town_estimates VALUES(1,1,unixepoch(),-25,1100);
+            PRAGMA user_version=124;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gold_stall_credits WHERE character=1 AND amount='100'").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gold_town_estimates WHERE character=1 AND change=-25").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM gold_stall_windows").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM gold_wallet_observations").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_120_keeps_older_stall_receipts_without_inventing_wallet_anchors() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE stall_sales DROP COLUMN sale_installation;
+            ALTER TABLE stall_sales DROP COLUMN sale_session;
+            ALTER TABLE stall_sales DROP COLUMN balance_from_at;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(1,1,'sale',unixepoch(),'stall_sale');
+            INSERT INTO stall_sales VALUES(1,2,'Buyer',731,'Native blade',3,101);
+            PRAGMA user_version=120;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM stall_sales WHERE event=1 AND total_gold=101
+            AND sale_installation IS NULL AND sale_session IS NULL AND balance_from_at IS NULL").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_119_preserves_native_stock_and_publication_when_adding_revisions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER reset_stall_native_revision;
+            DROP TABLE stall_native_revisions;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO character_stalls(character,installation,account,at,received,open,native)
+                VALUES(1,1,1,unixepoch(),unixepoch(),1,1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,total_gold,model)
+                VALUES(1,2,'Native blade','native blade','weapons',3,101,731);
+            INSERT INTO stall_publication VALUES(1,4,1);
+            PRAGMA user_version=119;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM public_stalls s JOIN stall_items i ON s.character=i.character
+            WHERE s.character=1 AND i.slot=2 AND i.total_gold=101").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM stall_native_revisions").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_118_preserves_the_confirmed_consignment_list() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE consignment_frames DROP COLUMN revision;
+            ALTER TABLE consignment_frames DROP COLUMN has_list;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO consignment_frames VALUES(1,1,1,'session',11,12,'[{\"id\":2,\"price\":\"25\"}]');
+            PRAGMA user_version=118;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM consignment_frames WHERE character=1 AND report_at=12 AND observed_at=11
+            AND revision=0 AND has_list=1 AND items->> '$[0].price'='25'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_117_preserves_inventory_without_a_sample_time() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE live_inventory_frames DROP COLUMN observed_at;
+            CREATE VIEW current_live_inventory AS SELECT character,kind,installation,account,at,changed_at,contents
+                FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT character,at,contents FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,1,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,contents)
+                VALUES(1,'carried',1,1,'session',12,2,unixepoch(),unixepoch(),'{\"size\":16,\"items\":[]}');
+            PRAGMA user_version=117;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM live_inventory_frames WHERE sequence=2 AND observed_at IS NULL")
+            .unwrap().exists([]).unwrap());
+        let bag = || db.query_row("SELECT observed_at,items FROM current_carried_inventory WHERE character=1", [],
+            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))).unwrap();
+        assert_eq!(bag(), (12, "[]".into()));
+        db.execute("UPDATE live_inventory_frames SET observed_at=13,at=unixepoch()", []).unwrap();
+        assert_eq!(bag(), (13, "[]".into()));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_114_preserves_native_stall_quotes_and_publication() {
@@ -636,6 +1193,46 @@ mod tests {
         initialize(&mut db).unwrap();
         assert!(db.prepare("SELECT 1 FROM map_event_positions WHERE event=5 AND installation=1
             AND region=32775 AND x=-542.5 AND y=14 AND zone IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_125_keeps_the_original_event_location_with_unknown_height() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE map_event_positions DROP COLUMN z;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(5,1,'legacy-death',12,'death');
+            INSERT INTO map_event_positions(event,installation,region,x,y,zone) VALUES(5,1,32775,-542.5,14,'Cave');
+            PRAGMA user_version=125;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM map_event_positions WHERE event=5 AND installation=1
+            AND region=32775 AND x=-542.5 AND y=14 AND zone='Cave' AND z IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_126_keeps_radar_frames_with_unknown_observer_positions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE map_radar_frames DROP COLUMN observer_region;
+            ALTER TABLE map_radar_frames DROP COLUMN observer_z;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO map_radar_frames VALUES(1,1,NULL,12,13,14,'{\"monsters\":[]}');
+            PRAGMA user_version=126;").unwrap();
+        initialize(&mut db).unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM map_radar_frames
+            WHERE character=1 AND report_at=12 AND claim=13 AND at=14 AND json_array_length(layers,'$.monsters')=0
+              AND observer_region IS NULL AND observer_z IS NULL")
             .unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }

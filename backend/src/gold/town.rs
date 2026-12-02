@@ -75,14 +75,33 @@ fn estimate(
     {
         return Ok(());
     }
-    let unexplained = i128::from(balance) - i128::from(before)
-        + i128::from(storage) - i128::from(pickup.unwrap_or(0)) - stall_sales;
-    if let Some(change) = i64::try_from(unexplained).ok().filter(|delta| *delta != 0) {
+    let residual = i128::from(balance) - i128::from(before)
+        + i128::from(storage) - i128::from(pickup.unwrap_or(0));
+    db.execute(
+        "UPDATE gold_stall_windows SET town_residual=?3 WHERE character=?1 AND at=?2",
+        params![character, at, residual.to_string()],
+    )?;
+    save_estimate(db, character, prior.account, at, balance, Some(residual - stall_sales))
+}
+
+pub(super) fn save_estimate(
+    db: &Connection, character: i64, account: Option<i64>, at: i64, balance: i64, change: Option<i128>,
+) -> Result<()> {
+    if let Some(change) = change.and_then(|delta| i64::try_from(delta).ok()).filter(|delta| *delta != 0) {
         db.execute(
             "INSERT INTO gold_town_estimates(character,account,at,change,balance) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT DO NOTHING",
-            params![character, prior.account, at, change, balance],
+             ON CONFLICT(character,at) DO UPDATE SET change=excluded.change",
+            params![character, account, at, change, balance],
         )?;
+    } else {
+        // Keep the verified closing balance when the inference that used it is withdrawn.
+        db.execute(
+            "INSERT INTO gold_wallet_observations(character,account,at,balance)
+             SELECT character,account,at,balance FROM gold_town_estimates
+             WHERE character=?1 AND at=?2 AND account IS NOT NULL ON CONFLICT DO NOTHING",
+            params![character, at],
+        )?;
+        db.execute("DELETE FROM gold_town_estimates WHERE character=?1 AND at=?2", params![character, at])?;
     }
     Ok(())
 }

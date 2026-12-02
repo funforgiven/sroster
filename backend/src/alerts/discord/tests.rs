@@ -102,7 +102,7 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
                 "INSERT INTO character_events(character,event_key,at,kind,label) VALUES(1,?1,?2,'death','private-source')",
                 params![key,now],
             )?;
-            crate::alerts::event(db,db.last_insert_rowid(),"death")
+            crate::alerts::event(db,db.last_insert_rowid(),"death").map(|_| ())
         };
         create_death(db,"one")?;
         assert!(queue::claim(db,now+1)?.is_none());

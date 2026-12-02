@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
+import { useCharacterChoices, type CharacterChoice } from "./lib/character-choices";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
 import { shellCopy } from "./lib/shell-copy";
@@ -12,7 +14,6 @@ import { ReminderFields, type Reminder } from "./reminders";
 import { RequestErrorText } from "./request-error-text";
 
 type Todo = { id: string; text: string; done: boolean };
-type CharacterLink = { id: number; name: string; server: string };
 type Note = {
   id: string;
   revision: number;
@@ -20,7 +21,7 @@ type Note = {
   body: string;
   done: boolean;
   todos: Todo[];
-  characters: CharacterLink[];
+  characters: CharacterChoice[];
   updated: number;
   reminders: Reminder[];
 };
@@ -47,6 +48,15 @@ function writeNote(id: string, csrf: string, method: "PUT" | "PATCH", payload: o
   });
 }
 
+async function readNote(id: string, signal: AbortSignal) {
+  try {
+    return { note: await api<Note>("/api/notes/" + id, { signal }) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { note: null };
+    throw error;
+  }
+}
+
 export function Notes({ csrf }: { csrf: string }) {
   const t = useCopy(notesCopy);
   const shell = useCopy(shellCopy);
@@ -63,12 +73,7 @@ export function Notes({ csrf }: { csrf: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const targets = useQuery({
-    queryKey: ["note-characters"],
-    meta: { characterAccess: true },
-    queryFn: ({ signal }) =>
-      api<{ characters: CharacterLink[] }>("/api/notes/characters", { signal }),
-  });
+  const targets = useCharacterChoices();
   const characterRevoked = !!targets.data && character !== "" && character !== "none"
     && !targets.data.characters.some((c) => String(c.id) === character);
   const activeCharacter = characterRevoked ? "" : character;
@@ -82,11 +87,17 @@ export function Notes({ csrf }: { csrf: string }) {
   const params = new URLSearchParams({ q: search, offset: String(activeOffset) });
   if (status) params.set("done", status);
   if (activeCharacter) params.set("character", activeCharacter);
+  const listKey = ["notes", search, status, activeCharacter, activeOffset];
+  const live = useLiveView({ topic: "note_list", filter: {
+    q: search, done: status === "" ? null : status === "true", character: activeCharacter || null, offset: activeOffset,
+  } }, listKey, true);
   const list = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["notes", search, status, activeCharacter, activeOffset],
+    queryKey: listKey,
     queryFn: ({ signal }) =>
       api<{ notes: Note[]; next_offset: number | null }>("/api/notes?" + params, { signal }),
+    refetchInterval: live ? false : 15000,
+    refetchOnWindowFocus: !live,
   });
 
   function openNote(note: Note, trigger: HTMLElement | null) {
@@ -330,7 +341,7 @@ function Editor({
   initial: Draft;
   open: boolean;
   csrf: string;
-  roster: CharacterLink[];
+  roster: CharacterChoice[];
   accessReady: boolean;
   accessError?: string;
   returnFocus: () => HTMLElement | null;
@@ -341,15 +352,33 @@ function Editor({
   const t = useCopy(notesCopy);
   const [draft, setDraft] = useState(initial);
   const [task, setTask] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteTitle, setDeleteTitle] = useState<string | null>(null);
+  const confirmDelete = deleteTitle !== null;
   const titleField = useRef<HTMLInputElement>(null);
   const keepNote = useRef<HTMLButtonElement>(null);
   const url = "/api/notes/" + initial.id;
+  const queries = useQueryClient();
+  const noteKey = ["notes", "detail", initial.id];
+  const live = useLiveView({ topic: "note_detail", note: initial.id }, noteKey, open);
+  const latest = useQuery({
+    queryKey: noteKey,
+    meta: { characterAccess: true },
+    enabled: open,
+    queryFn: ({ signal }) => readNote(initial.id, signal),
+    refetchOnMount: "always",
+    refetchInterval: live ? false : 15000,
+    refetchOnWindowFocus: !live,
+  });
+  const stored = live || latest.isFetchedAfterMount ? latest.data?.note : undefined;
+  const newer = stored != null && stored.revision !== draft.revision ? stored : null;
+  const writable = !!csrf && stored?.revision === draft.revision && !latest.isError;
   const visibleIds = new Set(roster.map((c) => c.id));
   const characters = draft.characters.filter((id) => visibleIds.has(id));
+  const storedReminders = stored && stored.revision === draft.revision
+    ? new Map(stored.reminders.map((reminder) => [reminder.id, reminder])) : null;
   const reminders = draft.reminders.filter(
     (r) => r.character === null || characters.includes(r.character),
-  );
+  ).map((reminder) => storedReminders?.get(reminder.id) ?? reminder);
   const mutate = useMutation({
     mutationFn: async (remove: boolean) => {
       if (remove) {
@@ -362,8 +391,13 @@ function Editor({
       return writeNote(draft.id, csrf, "PUT", { ...draft, characters, reminders });
     },
     onSuccess: (note) => {
-      setConfirmDelete(false);
+      setDeleteTitle(null);
       return onFinish(note);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+        void queries.invalidateQueries({ queryKey: noteKey });
+      }
     },
   });
   function addTask() {
@@ -394,7 +428,7 @@ function Editor({
             className="stack note-editor"
             onSubmit={(e) => {
               e.preventDefault();
-              if (accessReady && !mutate.isPending && draft.title.trim()) mutate.mutate(false);
+              if (writable && accessReady && !mutate.isPending && draft.title.trim()) mutate.mutate(false);
             }}
           >
             <label>
@@ -508,6 +542,7 @@ function Editor({
               ))}
             </fieldset>
             <ReminderFields
+              key={draft.revision}
               value={reminders}
               onChange={(reminders) => setDraft({ ...draft, reminders })}
               characters={roster.filter((c) => draft.characters.includes(c.id))}
@@ -522,6 +557,17 @@ function Editor({
               {t("doneStatus")}
             </label>
             {accessError && <p role="alert"><RequestErrorText error={accessError} /></p>}
+            {latest.error && <p role="alert"><RequestErrorText error={latest.error} /></p>}
+            {stored === null && <p role="status">{t("noteUnavailableDraft")}</p>}
+            {newer && <div className="stack">
+              <p role="status">{t("noteChangedDraft")}</p>
+              <div className="actions"><Button type="button" variant="outline" disabled={mutate.isPending} onClick={() => {
+                setDraft(editable(newer));
+                setTask("");
+                mutate.reset();
+                titleField.current?.focus();
+              }}>{t("discardAndLoad")}</Button></div>
+            </div>}
             {mutate.error && !confirmDelete && <p role="alert"><RequestErrorText error={mutate.error} /></p>}
             <div className="actions">
               <AlertDialog.Root
@@ -529,23 +575,25 @@ function Editor({
                 onOpenChange={(next) => {
                   if (mutate.isPending) return;
                   if (!next) mutate.reset();
-                  setConfirmDelete(next);
+                  setDeleteTitle(next && writable ? stored?.title ?? null : null);
                 }}
               >
-                <AlertDialog.Trigger render={<Button type="button" variant="outline" disabled={mutate.isPending} />}>
+                <AlertDialog.Trigger render={<Button type="button" variant="outline" disabled={!writable || mutate.isPending} />}>
                   {t("delete")}
                 </AlertDialog.Trigger>
                 <AlertDialog.Portal>
                   <AlertDialog.Backdrop className="pin-backdrop note-delete-backdrop" />
                   <AlertDialog.Popup className="panel pin-dialog note-delete-dialog" initialFocus={keepNote}>
-                    <AlertDialog.Title>{t("deleteNamed").replace("{name}", () => initial.title)}</AlertDialog.Title>
+                    <AlertDialog.Title>{t("deleteNamed").replace("{name}", () => deleteTitle ?? initial.title)}</AlertDialog.Title>
                     <AlertDialog.Description>{t("deleteHelp")}</AlertDialog.Description>
+                    {!writable && <p role="status">{t(stored === null ? "noteUnavailableDraft" : "deleteReviewExpired")}</p>}
                     {mutate.error && <p role="alert"><RequestErrorText error={mutate.error} /></p>}
                     <div className="actions">
                       <AlertDialog.Close render={<Button ref={keepNote} type="button" variant="outline" disabled={mutate.isPending} />}>
                         {t("cancel")}
                       </AlertDialog.Close>
-                      <Button type="button" variant="destructive" disabled={mutate.isPending} onClick={() => mutate.mutate(true)}>
+                      <Button type="button" variant="destructive" disabled={!writable || mutate.isPending}
+                        onClick={() => { if (writable && !mutate.isPending) mutate.mutate(true); }}>
                         {t("delete")}
                       </Button>
                     </div>
@@ -556,7 +604,7 @@ function Editor({
                 {t("cancel")}
               </Dialog.Close>
               <Button
-                disabled={!accessReady || mutate.isPending || !draft.title.trim()}
+                disabled={!writable || !accessReady || mutate.isPending || !draft.title.trim()}
                 type="submit"
               >
                 {t("save")}

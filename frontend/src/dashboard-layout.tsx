@@ -9,10 +9,11 @@ import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { layoutCopy, layoutEditorCopy, layoutLabels, rosterBlockCopy } from "./lib/layout-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useLayoutDevice } from "./lib/layout-device";
+import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { applyLiveVisibility } from "./lib/dashboard-visibility";
 import { galleryPath, useGalleryChange, type Adoptions, type RosterBoard } from "./lib/layout-gallery";
-import { ShareLayout, StopUsingLayout } from "./layout-sharing";
+import { BrowseLayouts, ShareLayout, StopUsingLayout } from "./layout-sharing";
 
 import {
   DashboardGrid,
@@ -64,7 +65,11 @@ export default function DashboardLayout({
   const { data: session } = useSession();
   const queries = useQueryClient();
   const adoptedChoice = useGalleryChange();
-  const query = useQuery({ queryKey: key, queryFn: () => api<Response>(path), refetchInterval: 30000 });
+  const live = useLiveView({ topic: "layout_settings", surface: "roster" }, key, !!session?.user);
+  const query = useQuery({
+    queryKey: key, queryFn: ({ signal }) => api<Response>(path, { signal }),
+    refetchInterval: live ? false : 30000, refetchOnWindowFocus: !live,
+  });
   const viewport = useLayoutDevice();
   const [editingId, setEditingId] = useState<string>();
   const [device, setDevice] = useState<Device>(viewport);
@@ -83,7 +88,7 @@ export default function DashboardLayout({
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(settings),
       }),
-    onSuccess: (data) => queries.setQueryData(key, data),
+    onSuccess: () => queries.invalidateQueries({ queryKey: key, exact: true }),
   });
   if (!query.data) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
     : <p role="status">{t("loadingRoster")}</p>;
@@ -197,7 +202,7 @@ export default function DashboardLayout({
           <Button variant="outline" disabled={saving} onClick={() => create()}>
             {t("newLayout")}
           </Button>
-          <Link to="/layouts" search={{ surface: "roster" }}>{sharedText("gallery")}</Link>
+          <BrowseLayouts source={{ page: "preferences", surface: "roster" }} />
           {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
             source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
         </div>
@@ -214,7 +219,7 @@ export default function DashboardLayout({
             >
               {t(hideLive ? "showLive" : "hideLive")}
             </Button>
-          ) : <span className="badge">Live panel hidden</span>)}
+          ) : <span className="badge">{t("liveHidden")}</span>)}
           <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
               <LayoutTemplate aria-hidden="true" />
@@ -249,7 +254,8 @@ export default function DashboardLayout({
                   </label>
                   {shared && (
                     <div className="actions">
-                      <StopUsingLayout id={shared.id} disabled={saving} onStop={() => setMenuOpen(false)} />
+                      <StopUsingLayout id={shared.id} source={{ page: "roster" }}
+                        disabled={saving} onStop={() => setMenuOpen(false)} />
                     </div>
                   )}
                   <div className="actions">
@@ -294,9 +300,7 @@ export default function DashboardLayout({
                     <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts" onClick={() => setMenuOpen(false)}>
                       {t("manage")}
                     </Link>
-                    <Link to="/layouts" search={{ surface: "roster" }} onClick={() => setMenuOpen(false)}>
-                      {sharedText("gallery")}
-                    </Link>
+                    <BrowseLayouts source={{ page: "roster" }} onClick={() => setMenuOpen(false)} />
                   </div>
                 </Popover.Popup>
               </Popover.Positioner>

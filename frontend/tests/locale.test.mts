@@ -24,10 +24,10 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inventory-copy.ts";
-import { equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
+import { equipmentHandValue, equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
 import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
-import { installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
+import { admissionCopy, installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy, rosterBlockCopy } from "../src/lib/layout-copy.ts";
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
@@ -86,6 +86,7 @@ test("profile workflow copy preserves native targets, script names and filename 
     for (const key of ["assignPrompt", "copyPrompt"] as const) {
       for (const value of Object.values(native)) assert.ok(script(key, native).includes(value));
     }
+    assert.ok(script("currentScript", native).includes(native.script));
     assert.ok(training("replacePrompt", { oldLevel: "89", oldArea: "Before", level: "90", area: native.area }).includes(native.area));
     assert.notEqual(training("empty"), training("unavailable"));
     assert.equal(formatProfileBackupDate("2024-02-29", locale), new Intl.DateTimeFormat(locale, {
@@ -255,6 +256,18 @@ test("3D settings translate tab labels, graphics support, help and duration plac
   assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
 });
 
+test("admission controls and vitals captions preserve local installation and character identity", () => {
+  for (const [key, entries] of Object.entries(admissionCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(copyFor(admissionCopy, "pt-BR")("revoked", { name: "Gorgonzola" }), "Gorgonzola (revogada)");
+  assert.equal(copyFor(mapCopy, "es")("liveVitals", { name: "Rooftrollen" }), "Datos vitales en directo de Rooftrollen");
+});
+
 test("character command copy localizes confirmations and receipts while keeping native destinations", () => {
   for (const dictionary of [gameplayCopy, reverseCopy, reverseDestinationCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
@@ -365,8 +378,11 @@ test("request error text resolves against the current language and preserves dia
     { text: "La solicitud falló (503).", locale: "es" });
   assert.deepEqual(requestErrorText("Could not connect to Sroster.", "pt-BR"),
     { text: "Não foi possível conectar ao Sroster.", locale: "pt-BR" });
-  assert.deepEqual(requestErrorText("Unknown server diagnostic.", "tr"),
-    { text: "Unknown server diagnostic.", locale: "en" });
+  const unknown = Object.assign(new Error("Unknown server diagnostic."), { status: 503 });
+  assert.deepEqual(requestErrorText(unknown, "tr"), { text: "İstek başarısız oldu (503).", locale: "tr" });
+  assert.equal(unknown.message, "Unknown server diagnostic.");
+  assert.deepEqual(requestErrorText(new Error("Internal client diagnostic."), "de"),
+    { text: "Anfrage fehlgeschlagen.", locale: "de" });
 });
 
 test("every literal API error and publisher admission reason has dashboard translations", () => {
@@ -560,12 +576,22 @@ test("public character copy describes just the public fields and preserves nativ
   assert.deepEqual(Object.keys(publicSectionCopy), [...ids.matchAll(/"([a-z]+)"/g)].map((match) => match[1]));
   assert.deepEqual(Object.values(publicFacts).flat().sort(), Object.keys(publicFactCopy).sort());
   assert.ok(!isPublicSection("chat") && !isPublicSection("constructor"));
+  assert.equal(copyFor(publicFactCopy, "en")("shield"), "Off hand");
+  assert.equal(copyFor(characterCopy, "en")("shield"), "Off hand");
+  assert.equal(copyFor(publicFactCopy, "en")("durability"), "Lowest durability");
+  assert.equal(publicFactValue("weapon", "Native blade +7", "es"), "Native blade +7");
+  assert.equal(publicFactValue("shield", null, "es"), "Espacio vacío");
+  assert.equal(equipmentHandValue(null, "es"), "Espacio vacío");
+  assert.equal(equipmentHandValue(undefined, "es"), "—");
+  assert.equal(publicFactValue("weapon", undefined, "es"), null);
+  assert.equal(publicFactValue("durability", 0, "es"), "0");
   assert.equal(publicFactValue("zone", "洞窟 $& {zone}", "tr"), "洞窟 $& {zone}");
   assert.equal(publicFactValue("x", 1234.25, "de"), "1.234,3");
   assert.equal(publicFactValue("xp_rate", 0, "es"), "0");
   assert.equal(publicFactValue("xp_rate", null, "es"), null);
-  assert.equal(publicFactValue("online", false, "pt-BR"), "Relatório desatualizado");
+  assert.equal(publicFactValue("online", false, "pt-BR"), "Off-line");
   assert.equal(publicFactValue("mobs", [], "de"), "Keine gemeldet");
+  assert.equal(publicFactValue("mobs", null, "de"), "Monsterdaten nicht verfügbar");
   assert.equal(publicFactValue("mobs", ["Mangyang"], "de"), "Mangyang");
   assert.equal(publicFactValue("mobs", [{ name: "Mangyang" }], "de"), null);
 });
@@ -667,6 +693,7 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertTitle("level_up", 0, "de"), "Stufenaufstieg · 0");
   assert.equal(alertTitle("level_up", null, "de"), "Stufenaufstieg");
   assert.equal(alertTitle("no_progress", 15, "pt-BR"), "Sem progresso há pelo menos 15 min");
+  assert.equal(alertTitle("login_queue", 60, "pt-BR"), "Fila de login concluída · Esperou 60 segundos");
   assert.equal(alertKindLabel("future_kind", "es"), "Alerta del juego");
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
@@ -699,6 +726,7 @@ test("History descriptions localize measured values and preserve names, model ID
   assert.equal(describe(event, "de"), "0 → 12.345 Gold");
   assert.equal(describe({ ...event, kind: "storage_deposit" }, "es"), "Se depositaron 12.345 de oro");
   assert.equal(describe({ ...event, kind: "drop", amount: 12345 }, "de"), "Modell 12345");
+  assert.equal(describe({ ...event, kind: "login_queue", amount: 1234 }, "de"), "1.234 Sekunden gewartet");
   assert.equal(describe({ ...event, kind: "alchemy_attempt", label: "芙蓉 $&", amount: 0,
     alchemy_attempt: { slot: 14, success: false, model: 12345 } }, "de"), "芙蓉 $& · Fehlgeschlagen · +0");
   assert.equal(describe({ ...event, kind: "job_level_up", previous: 4, amount: 5,
@@ -783,7 +811,7 @@ test("Console copy covers the command and receipt IDs used by the server", () =>
   assert.deepEqual(Object.keys(commandActionCopy).sort(), ids(actions).sort());
 
   const commands = readFileSync(new URL("../../backend/src/commands.rs", import.meta.url), "utf8");
-  const statusCase = commands.split("pub(crate) const RECEIPT_STATUS")[1]?.split(";")[0];
+  const statusCase = commands.split("pub(crate) fn receipt_status_sql()")[1]?.split("\n}")[0];
   assert.ok(statusCase);
   const calculatedStatuses = [...statusCase.matchAll(/THEN '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(commandStatusCopy).sort(),
@@ -810,6 +838,9 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
   };
   assert.equal(consoleMessage(command, "en"), "Reverse return · Requested in phBot");
   assert.equal(consoleMessage({ ...command, arrival_observed: true }, "en"), "Reverse return · Arrival observed");
+  assert.equal(consoleMessage({ ...command, kind: "return_to_town" }, "en"), "Return to town · Requested in phBot");
+  assert.equal(consoleMessage({ ...command, kind: "return_to_town", arrival_observed: true }, "en"),
+    "Return to town · Arrival observed");
   assert.equal(consoleMessage({ ...command, arrival_observed: true }, "tr"), "Ters dönüş · Varış gözlemlendi");
   assert.equal(consoleMessage({ ...command, kind: "sort_inventory" }, "en"), "Sort carried inventory · Confirmed by publisher");
   assert.equal(consoleMessage({ ...command, kind: "set_bot_notifications", status: "unconfirmed" }, "de"),

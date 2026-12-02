@@ -16,11 +16,14 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups | Premium | Ping | Vip | GuildDonationFrame | GuildInviteFrame;
+  | ProfileBackups | Premium | Ping | PingAverage | Vip | GuildDonationFrame | GuildInviteFrame | TradeLoop | TradeTransportChoice[];
+export type TradeLoop = { runs: number; revision: string };
+export type TradeTransportChoice = { model: number; name: string };
 export type GuildDonationFrame = { guild: string; revision: string; available_sp: number };
 export type GuildInviteChoice = { player: string; expected_revision: string };
 export type GuildInviteFrame = { guild: string; choices: GuildInviteChoice[] };
 export type Ping = { ms: number; source: "game_host_icmp" };
+export type PingAverage = Ping & { samples: number; observed_at: number };
 export type Premium = {
   model: number;
   name: string | null;
@@ -59,7 +62,17 @@ export interface Item {
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
 }
-export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; seal_grade?: string; base_stats?: BaseEquipmentStats };
+export type InventoryCount = { slots: number[]; quantity_total: string; unknown_quantity_places: number };
+export type EquipmentRequirements = {
+  race?: "chinese" | "european";
+  gender?: "female" | "male";
+  level?: number;
+  masteries?: { id: number; name: string; level: number }[];
+};
+export type ItemFacts = {
+  level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; seal_grade?: string;
+  degree?: number; requirements?: EquipmentRequirements; base_stats?: BaseEquipmentStats;
+};
 export type BlueAttribute = { id: number; label: string };
 export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {
@@ -74,7 +87,10 @@ export interface Character {
   server: string;
   level: number;
   received_at: number;
+  reported_at?: number;
   online: boolean;
+  publisher_fresh?: boolean;
+  game_disconnected_at?: number | null;
   access?: CharacterDetails["access"];
   permissions?: GrantPermission[];
   profile_backups?: ProfileBackups;
@@ -83,15 +99,30 @@ export interface Character {
   camp?: string;
   role?: string;
   xp_rate?: number;
-  gold_per_loop?: number;
-  native_sp?: { per_minute?: number; per_hour?: number; gained?: number };
+  gold_per_loop?: number | null;
+  native_sp?: { per_minute?: number; per_hour?: number; gained?: number } | null;
+  free_slots?: number | null;
+  weapon?: string | null;
+  shield?: string | null;
+  durability?: number | null;
+  buffs?: string[] | null;
+  bank_gold?: number | null;
+  potions?: Record<string, number> | null;
+  scrolls?: number | null;
   inventory?: Item[];
   trace_targets?: string[];
+  trace_targets_source?: "nearby" | "spawns" | "party";
+  trace_targets_live?: boolean;
+  job_suit_live?: boolean;
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
+  trade_loop?: TradeLoop;
+  trade_loop_edit?: boolean;
+  trade_transport_choices?: TradeTransportChoice[];
   premium?: Premium;
   vip?: Vip;
   ping?: Ping;
+  ping_average?: PingAverage;
   guild_donation?: GuildDonationFrame;
   guild_can_invite?: boolean;
   guild_invite?: GuildInviteFrame;
@@ -104,6 +135,7 @@ export interface Party {
   online: number;
   mean_rate: number | null;
   members: Character[];
+  training?: { areas: string[]; nearby_monsters: string[] };
 }
 export interface CharacterDetails {
   character: Character;
@@ -148,10 +180,11 @@ export async function api<T>(
     throw new Error("The server response could not be read.", { cause: error });
   }
 }
-export function post<T>(url: string, csrf: string, data: unknown = {}) {
+export function post<T>(url: string, csrf: string, data: unknown = {}, signal?: AbortSignal) {
   return api<T>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
     body: JSON.stringify(data),
+    signal,
   });
 }

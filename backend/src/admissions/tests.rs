@@ -56,6 +56,109 @@ async fn publish(api: &Router, token: &str, path: &str, data: Value) -> u16 {
 }
 
 #[tokio::test]
+async fn pending_report_reaches_only_the_owners_open_review_and_roster_notice() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn connect(address: SocketAddr, cookie: &str) -> Socket {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={cookie}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let initial = socket.next().await.unwrap().unwrap();
+        let roster: Value = serde_json::from_str(initial.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
+        socket.send(Message::Text(json!({"type":"subscribe","views":[
+            {"topic":"admissions"},{"topic":"admission_review_count"}
+        ]}).to_string().into())).await.unwrap();
+        socket
+    }
+    async fn snapshots(socket: &mut Socket, count: usize) -> BTreeMap<String, Value> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut views = BTreeMap::new();
+            while views.len() < count {
+                let message = socket.next().await.expect("admission socket closed").unwrap();
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        let topic = frame["view"]["topic"].as_str().unwrap();
+                        assert!(views.insert(topic.to_owned(), frame["data"].clone()).is_none());
+                    }
+                }
+            }
+            views
+        }).await.unwrap()
+    }
+
+    let (_dir, app, friend) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_hash = auth::digest(&owner);
+    let publisher_hash = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_hash])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let path = "/api/admissions";
+    let review_path = "/api/admissions/review-count";
+    let read = async |who: &str, path: &str| {
+        let (status, body) = player(&api, who, "GET", path, Value::Null).await;
+        assert_eq!(status, 200);
+        body
+    };
+    assert_eq!(player(&api, &owner, "PUT", path, json!({"ask_first":true})).await.0, 204);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut owner_socket = connect(address, &owner).await;
+    assert_eq!(snapshots(&mut owner_socket, 2).await["admission_review_count"], json!({"pending":0}));
+
+    let report = json!({"version":1,"name":"Storage","server":"Legion","level":21,
+        "at":chrono::Utc::now().timestamp(),"game_account_id":123,"gold":25000});
+    let mut changes = app.view_changes.subscribe();
+    assert_eq!(publish(&api, &credential, "/v1/report", report.clone()).await, 403);
+    assert!(matches!(changes.try_recv(), Ok(crate::live::Change::Admissions(1))));
+    assert_eq!(publish(&api, &credential, "/v1/report", report.clone()).await, 403);
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    let pending = snapshots(&mut owner_socket, 2).await;
+    assert_eq!(pending["admission_review_count"], json!({"pending":1}));
+    assert_eq!(pending["admission_review_count"], read(&owner, review_path).await);
+    assert_eq!(pending["admissions"], read(&owner, path).await);
+    let row = &pending["admissions"]["characters"][0];
+    assert_eq!(row["name"], "Storage");
+    assert!(row.get("gold").is_none() && row.get("game_account").is_none());
+    let mut friend_socket = connect(address, &friend).await;
+    let isolated = snapshots(&mut friend_socket, 2).await;
+    assert_eq!(isolated["admission_review_count"], json!({"pending":0}));
+    assert_eq!(isolated["admissions"], json!({"ask_first":false,"characters":[]}));
+
+    let decision = format!("{path}/{}", row["id"].as_str().unwrap());
+    assert_eq!(player(&api, &owner, "PUT", &decision, json!({"expected":"pending","action":"approve"})).await.0, 204);
+    let approved = snapshots(&mut owner_socket, 2).await;
+    assert_eq!(approved["admission_review_count"], json!({"pending":0}));
+    assert_eq!(approved["admissions"]["characters"][0]["state"], "approved");
+    assert_eq!(publish(&api, &credential, "/v1/report", report).await, 204);
+    let admitted = snapshots(&mut owner_socket, 2).await;
+    assert_eq!(admitted["admissions"]["characters"], json!([]));
+    assert_eq!(admitted["admission_review_count"], json!({"pending":0}));
+
+    let mut waiting = connect(address, &owner).await;
+    let restored = snapshots(&mut waiting, 2).await;
+    assert_eq!(restored["admissions"], json!({"ask_first":true,"characters":[]}));
+    assert_eq!(restored["admission_review_count"], json!({"pending":0}));
+    server.abort();
+}
+
+#[tokio::test]
 async fn only_reviewed_new_characters_reach_the_roster_and_shared_accounts() {
     let (_dir, app, friend) = fixture().await;
     let api = router(app.clone());

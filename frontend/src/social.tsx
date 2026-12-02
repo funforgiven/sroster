@@ -1,12 +1,12 @@
-import { useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api, ApiError } from "./lib/api";
-import { LiveMeasurementsContext, type PartyMember } from "./lib/live-measurements";
+import { api, type Character } from "./lib/api";
+import type { PartyMember } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "./lib/social-copy";
@@ -35,19 +35,37 @@ type AcademyMember = Member & { online: boolean | null; member_type: number | nu
 type AcademyNotice = { title: string; body: string };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
+type NearbyPlayers = { source: "nearby" | "party" | "spawns"; rows: NearbyPlayer[] };
 type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
-type SocialFrame = {
+type SocialObservationTime = {
   at: number | null;
   received_at: number | null;
   now: number;
   fresh: boolean;
+};
+type PartyFrame = SocialObservationTime & { party_live?: true; observations: { party: PartyMember[] | null } | null };
+type TaxiFrame = SocialObservationTime & { taxi_live?: true; observations: { taxi: TaxiPassenger[] | null } | null };
+type GuildFrame = SocialObservationTime & {
+  guild_name?: string | null;
+  guild_live?: true;
+  observations: { guild: GuildMember[] | null; guild_union: UnionGuild[] | null } | null;
+};
+type AcademyFrame = SocialObservationTime & {
+  academy_live?: true;
+  observations: { academy: AcademyMember[] | null; academy_notice?: AcademyNotice } | null;
+};
+type PlayersFrame = SocialObservationTime & {
+  players_live?: true;
+  observations: { players: NearbyPlayers | null } | null;
+};
+type SocialFrame = SocialObservationTime & {
   observations: {
     party: PartyMember[] | null;
     guild: GuildMember[] | null;
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
     academy_notice?: AcademyNotice;
-    players?: { source: "nearby" | "party" | "spawns"; rows: NearbyPlayer[] } | null;
+    players?: NearbyPlayers | null;
     taxi?: TaxiPassenger[] | null;
   } | null;
 };
@@ -65,7 +83,25 @@ export function useSocial(id: string, enabled = true) {
   });
 }
 
-function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
+const socialFilters = {
+  party_roster: "party_only", taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only", nearby_players: "players_only",
+} as const;
+
+function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
+  const queryKey = ["social", id, topic];
+  const live = useLiveView({ topic, character: Number(id) }, queryKey, true);
+  return useQuery({
+    queryKey,
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<T>(`/api/characters/${encodeURIComponent(id)}/social?${socialFilters[topic]}=true`, { signal }),
+    refetchInterval: live ? false : 3000,
+    refetchOnWindowFocus: !live,
+  });
+}
+
+function SocialStatus({ result }: { result: Pick<ReturnType<typeof useSocial>, "error" | "isPending"> & {
+  data: SocialObservationTime | undefined;
+} }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
   if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
@@ -79,7 +115,7 @@ function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
 
 function RosterTable<Row extends Member>({ rows, columns, nameLabel = "name", nameCell, onRowContextMenu }: {
   rows: Row[];
-  columns: { label: SocialLabel | "HP" | "MP"; value: (row: Row) => ReactNode }[];
+  columns: { label: SocialLabel; value: (row: Row) => ReactNode }[];
   nameLabel?: SocialLabel;
   nameCell?: (row: Row) => ReactNode;
   onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
@@ -88,7 +124,7 @@ function RosterTable<Row extends Member>({ rows, columns, nameLabel = "name", na
   return <div className="table-scroll">
     <table>
       <thead><tr><th scope="col">{t(nameLabel)}</th>{columns.map(({ label }) =>
-        <th key={label} scope="col">{label === "HP" || label === "MP" ? label : t(label)}</th>)}</tr></thead>
+        <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.name}
         onContextMenu={onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined}>
         <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
@@ -152,11 +188,15 @@ function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
 export function PlayersRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useFocusedSocial<PlayersFrame>(id, "nearby_players");
   const frame = result.data;
   const players = frame?.observations?.players;
-  const [clearedAt, setClearedAt] = useState<number | null>(null);
-  const cleared = clearedAt !== null && clearedAt === frame?.at;
+  const observation = useMemo(() => players ? JSON.stringify(players) : null, [players]);
+  const [clearedObservation, setClearedObservation] = useState<string | null>(null);
+  const cleared = clearedObservation !== null && clearedObservation === observation;
+  useEffect(() => {
+    setClearedObservation((previous) => previous === observation ? previous : null);
+  }, [observation]);
   const rows = !result.error && !cleared ? players?.rows : undefined;
 
   return <section className="panel">
@@ -164,15 +204,15 @@ export function PlayersRoster({ id }: { id: string }) {
       <h2>{t(players?.source === "party" ? "nearbyParty" : "nearbyPlayers")}</h2>
       <div className="actions">
         <Button variant="outline" disabled={result.isFetching} onClick={() => {
-          setClearedAt(null);
+          setClearedObservation(null);
           void result.refetch();
         }}>{t("refresh")}</Button>
         <Button variant="outline" disabled={!rows?.length} onClick={() => {
-          setClearedAt(frame?.at ?? null);
+          setClearedObservation(observation);
         }}>{t("clear")}</Button>
       </div>
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.players_live ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
     {players?.source === "spawns" && <p className="muted">{t("spawnCoverage")}</p>}
     {!result.error && frame?.at != null && (
       !players ? <p>{t("nearbyUnavailable")}</p>
@@ -208,6 +248,7 @@ function PartyVital({ kind, decile }: { kind: "hp" | "mp"; decile: number | null
 }
 
 function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
+  if (row.remote_region != null) return row.zone ?? t("region", { id: String(row.remote_region) });
   const position = row.position;
   if (position == null) return row.nearby === false ? t("noNearbySpawn") : "—";
   const location = row.zone ?? socialPosition(position, t, locale);
@@ -216,41 +257,49 @@ function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
   });
 }
 
-export function PartyRoster({ id, compact = false, reportedCount, memberActions }: {
-  id: string;
+export function PartyRoster({ character, compact = false, reportedCount, memberActions }: {
+  character: Pick<Character, "id" | "online">;
   compact?: boolean;
   reportedCount?: number;
-  memberActions?: (name: string) => ReactNode;
+  memberActions?: (name: string, open: boolean, setOpen: (open: boolean) => void) => ReactNode;
 }) {
-  const result = useSocial(id);
+  const id = String(character.id);
+  const result = useFocusedSocial<PartyFrame>(id, "party_roster");
   const t = useCopy(socialCopy);
   const locale = useLocale();
   const frame = result.data;
-  const liveFrame = useContext(LiveMeasurementsContext).get(Number(id));
-  const denied = result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
-  const liveRows = denied ? undefined : liveFrame?.party_members;
-  const rows = liveRows ?? frame?.observations?.party;
-  const showingLive = liveRows !== undefined;
+  const rows = frame?.observations?.party;
+  const [openMember, setOpenMember] = useState<string | null>(null);
+  const actions = !compact && character.online && frame?.fresh && !result.error ? memberActions : undefined;
+  useEffect(() => {
+    if (openMember !== null && (!actions || !rows?.some((row) => row.name === openMember))) setOpenMember(null);
+  }, [actions, rows, openMember]);
+  const showingLive = !result.error && frame?.party_live === true;
   return <section className="panel">
     <h2>{t("party")}</h2>
     {showingLive ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
     {!result.error && rows == null && reportedCount != null && <p>{t("partySize", { count: socialNumber(reportedCount, locale) })}</p>}
-    {(showingLive || (!result.error && frame?.at != null)) && (
+    {!result.error && frame?.at != null && (
       rows == null ? <p>{t("partyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
-        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · HP ${partyVitalPercent(row.hp, locale)}`}
-        {(row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
+        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
+        {(row.remote_region != null || row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
-      : <RosterTable rows={rows} columns={[
+      : <RosterTable rows={rows} onRowContextMenu={actions ? (event, row) => {
+        event.preventDefault();
+        setOpenMember(row.name);
+      } : undefined} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "guild", value: (row) => row.guild ?? "—" },
-        { label: "HP", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
-        { label: "MP", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
+        { label: "hp", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
+        { label: "mp", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
         { label: "partyRole", value: (row) => row.leader == null ? "—" : t(row.leader ? "leader" : "member") },
         { label: "location", value: (row) => partyLocation(row, t, locale) },
-        ...((showingLive || frame?.fresh) && memberActions ? [{
-          label: "actions" as const, value: (row: PartyMember) => memberActions(row.name),
+        ...(actions ? [{
+          label: "actions" as const, value: (row: PartyMember) => actions(row.name, openMember === row.name, (open) => {
+            setOpenMember((current) => open ? row.name : current === row.name ? null : current);
+          }),
         }] : []),
       ]} />
     )}
@@ -279,25 +328,31 @@ function GuildMemberMenu({ player, open, onOpenChange, onView }: {
   </Menu.Root>;
 }
 
-export function GuildRoster({ id, name, canInvite }: { id: string; name?: string; canInvite?: boolean }) {
+export function GuildRoster({ id, reporter, name, canInvite }: { id: string; reporter: string; name?: string; canInvite?: boolean }) {
   const t = useCopy(socialCopy);
   const authority = useCopy(guildAuthorityCopy);
   const locale = useLocale();
   const [tab, setTab] = useState<"guild" | "guild_union">("guild");
   const [menu, setMenu] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ guild: string | undefined | null; name: string } | null>(null);
   const authorityTrigger = useRef<HTMLButtonElement>(null);
-  const result = useSocial(id);
+  const result = useFocusedSocial<GuildFrame>(id, "guild_roster");
   const frame = result.data;
+  const guildName = frame?.guild_name === undefined ? name : frame.guild_name;
   const guild = frame?.observations?.guild;
   const union = frame?.observations?.guild_union;
-  const member = tab === "guild" && !result.error ? guild?.find((row) => row.name === selected) : undefined;
+  const reportedInviteAuthority = guildName === name ? canInvite : undefined;
+  const inviteAuthority = frame?.guild_live
+    ? guild?.find((row) => row.name === reporter)?.authorities?.join
+    : reportedInviteAuthority;
+  const member = tab === "guild" && !result.error && selected && selected.guild === guildName
+    ? guild?.find((row) => row.name === selected.name) : undefined;
   return <section className="panel">
     <div className="row">
       <div className="actions">
-        <h2>{name ? t("guildNamed", { name }) : t("guild")}</h2>
-        {name && <span className="badge" data-tone={canInvite === true ? "ok" : undefined}>
-          {t(canInvite == null ? "inviteUnavailable" : canInvite ? "inviteAllowed" : "inviteRestricted")}
+        <h2>{guildName ? t("guildNamed", { name: guildName }) : t("guild")}</h2>
+        {guildName && <span className="badge" data-tone={inviteAuthority === true ? "ok" : undefined}>
+          {t(inviteAuthority == null ? "inviteUnavailable" : inviteAuthority ? "inviteAllowed" : "inviteRestricted")}
         </span>}
       </div>
       <div className="actions">
@@ -308,7 +363,9 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>{t("guildStorage")}</Link>
       </div>
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.guild_live && frame.fresh
+      ? <p className="muted">{t("live")}</p>
+      : <SocialStatus result={result} />}
     {!result.error && frame?.at != null && (tab === "guild" ? (
       guild == null ? <p>{t("guildUnavailable")}</p>
       : guild.length === 0 ? <p>{t("noGuildMembers")}</p>
@@ -320,7 +377,7 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         onView={(source) => {
           authorityTrigger.current = source;
           setMenu(null);
-          setSelected(row.name);
+          setSelected({ guild: guildName, name: row.name });
         }} />} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "type", value: (row) => row.role ? t(guildRoles[row.role]) : "—" },
@@ -366,15 +423,15 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
 export function TaxiRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useFocusedSocial<TaxiFrame>(id, "taxi");
   const frame = result.data;
   const rows = frame?.observations?.taxi;
   const [tick, setTick] = useState(Date.now);
   const age = frame
     ? taxiObservationAge(frame.received_at, frame.now, (tick - result.dataUpdatedAt) / 1000)
     : null;
-  const live = frame?.fresh === true && age !== null && age <= 90;
-  const counting = live && rows?.some((row) => row.party === true && row.exchanging === false
+  const estimate = frame?.fresh === true && !frame.taxi_live && age !== null && age <= 90;
+  const counting = estimate && rows?.some((row) => row.party === true && row.exchanging === false
     && (row.remaining ?? 0) > 0) === true;
   useEffect(() => {
     if (!counting) return;
@@ -391,7 +448,7 @@ export function TaxiRoster({ id }: { id: string }) {
       : <RosterTable rows={rows} nameLabel="passenger" columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "remaining", value: (row) => {
-          const elapsed = live && row.party === true && row.exchanging === false
+          const elapsed = estimate && row.party === true && row.exchanging === false
             && row.remaining !== null && row.remaining > 0 ? age : null;
           const time = taxiTimeLabel(row.remaining, elapsed, locale);
           return <span title={t(elapsed === null ? "taxiTimeObserved" : "taxiTimeEstimated")}>
@@ -410,7 +467,7 @@ export function AcademyRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const role = useCopy(academyRoleCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useFocusedSocial<AcademyFrame>(id, "academy");
   const frame = result.data;
   const rows = frame?.observations?.academy;
   const notice = frame?.observations?.academy_notice;
@@ -433,7 +490,9 @@ export function AcademyRoster({ id }: { id: string }) {
         </Dialog.Portal>
       </Dialog.Root>}
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.academy_live && frame.fresh
+      ? <p className="muted">{t("live")}</p>
+      : <SocialStatus result={result} />}
     {!result.error && frame?.at != null && (
       rows == null ? <p>{t("academyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noAcademyMembers")}</p>

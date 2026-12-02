@@ -13,8 +13,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
-use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
-use crate::{db::{App, Result}, roster::ONLINE_SECONDS, telemetry::label};
+use super::super::terrain::Terrain;
+use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, publish_calculation, routes, scope};
+use crate::{db::{App, Result}, live_measurements::Measurements, telemetry::label};
 
 mod inspection;
 mod replay;
@@ -424,9 +425,8 @@ impl Planner {
         Ok(Self { python, script, datasets, slots: Arc::new(Semaphore::new(2)) })
     }
 
-    pub(super) fn capabilities(&self, scope: &Scope) -> Capabilities {
-        let Some(start) = live_start(scope) else { return Capabilities::default() };
-        let Some(dataset) = self.datasets.get(&scope.server) else { return Capabilities::default() };
+    pub(super) fn capabilities(&self, server: &str, start: &Destination) -> Capabilities {
+        let Some(dataset) = self.datasets.get(server) else { return Capabilities::default() };
         let outdoor = start.cave_region().is_none() && dataset.has_section(start.region);
         let regional = dataset.regional_catalog().filter(|_| dataset.supports_region(start.region));
         let mut connected: BTreeSet<_> = regional.into_iter().flat_map(|catalog| dataset.regional_links(catalog))
@@ -447,9 +447,8 @@ impl Planner {
         }
     }
 
-    pub(super) fn supports(&self, scope: &Scope, mode: &str, destination: &Destination, itinerary: Option<&Itinerary>) -> bool {
-        let Some(start) = live_start(scope) else { return false };
-        let Some(dataset) = self.datasets.get(&scope.server) else { return false };
+    pub(super) fn supports(&self, server: &str, start: &Destination, mode: &str, destination: &Destination, itinerary: Option<&Itinerary>) -> bool {
+        let Some(dataset) = self.datasets.get(server) else { return false };
         let mut points = std::iter::once(destination).chain(itinerary.into_iter().flat_map(Itinerary::points));
         if mode == ANY && itinerary.is_some() && dataset.regional_catalog().is_some() {
             return dataset.supports_region(start.region) && points.all(|point| {
@@ -611,9 +610,13 @@ fn checked_fares(dataset: &Dataset, job: &Pending, script: &str, lines: Vec<rout
     Some((fares, walk_on))
 }
 
-fn travel_state(db: &Connection, actor: &Scope, character: i64) -> Result<TravelState> {
-    let level = actor.report["level"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0);
-    let transport = if actor.report["job_goods"]["transport_units"].as_u64().is_some_and(|n| n > 0) {
+fn travel_state(db: &Connection, measurements: &Measurements, actor: &Scope, character: i64) -> Result<TravelState> {
+    let live = measurements.current_values(db, character)?;
+    let level = live.as_ref().and_then(|sample| sample.values.get("level")).and_then(serde_json::Value::as_u64)
+        .or_else(|| actor.report["level"].as_u64()).and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0);
+    let transport = if let Some((_, pets)) = measurements.current_pets(db, character)? {
+        pets.job_transport_present()
+    } else if actor.report["job_goods"]["transport_units"].as_u64().is_some_and(|n| n > 0) {
         Some(true)
     } else {
         crate::activity::job_transport_present(db, character)?
@@ -621,13 +624,28 @@ fn travel_state(db: &Connection, actor: &Scope, character: i64) -> Result<Travel
     Ok(TravelState { level, transport })
 }
 
-fn live_start(scope: &Scope) -> Option<Destination> {
-    let start = Destination {
-        x: scope.report["x"].as_f64()?, y: scope.report["y"].as_f64()?, z: Some(scope.report["z"].as_f64()?),
-        region: u16::try_from(scope.report["region"].as_u64()?).ok()?,
-    };
-    (scope.age <= ONLINE_SECONDS && start.valid_coordinates()
-        && (start.cave_region().is_some() || outdoor_region(start.x, start.y) == Some(start.region))).then_some(start)
+pub(super) fn reporter_position(db: &Connection, measurements: &Measurements, scope: &Scope, character: i64)
+    -> Result<Option<Destination>>
+{
+    if !scope.online() {
+        return Ok(None);
+    }
+    let position = measurements.current_position(db, character)?.map(Destination::from)
+        .or_else(|| scope.reported_position());
+    Ok(position.filter(Destination::valid_reporter_position))
+}
+
+#[derive(PartialEq)]
+pub(super) struct CaveStanding {
+    region: u16,
+    floor: Option<[f64; 2]>,
+}
+
+pub(super) fn cave_standing(terrain: Option<&Terrain>, server: &str, position: &Destination) -> Option<CaveStanding> {
+    let region = position.cave_region()?;
+    let floor = terrain.and_then(|terrain| terrain.standing_floor(server, region, position.z))
+        .and_then(|floor| floor.bounds);
+    Some(CaveStanding { region, floor })
 }
 
 struct Pending {
@@ -640,7 +658,7 @@ struct Pending {
     session: Option<String>,
     mode: String,
     regional: bool,
-    live_cave: Option<u16>,
+    cave: Option<CaveStanding>,
     travel: TravelState,
     start: Destination,
     stops: Vec<Destination>,
@@ -673,7 +691,9 @@ impl Stored {
 }
 
 async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
-    app.db(move |db| {
+    let measurements = app.live_measurements.clone();
+    let terrain = app.terrain.clone();
+    let (job, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().timestamp();
         let queued: Option<(String, i64, i64, i64, Option<i64>, String, i64, String, Option<String>)> = tx.query_row(
@@ -683,28 +703,33 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
             [now],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)),
         ).optional()?;
-        let Some((id, actor, character, installation, account, raw, expires, mode, raw_itinerary)) = queued else { return Ok(None) };
+        let Some((id, actor, character, installation, account, raw, expires, mode, raw_itinerary)) = queued else {
+            return Ok((None, None));
+        };
         let visible = scope(&tx, actor, character)?;
+        let position = match visible.as_ref() {
+            Some(current) => reporter_position(&tx, &measurements, current, character)?,
+            None => None,
+        };
         let travel = match visible.as_ref().filter(|_| mode == ANY) {
-            Some(current) => travel_state(&tx, current, character)?,
+            Some(current) => travel_state(&tx, &measurements, current, character)?,
             None => TravelState::default(),
         };
         let destination = serde_json::from_str::<Destination>(&raw).ok();
-        let job = visible.zip(destination).and_then(|(current, destination)| {
+        let job = visible.zip(position).zip(destination).and_then(|((current, observed), destination)| {
             let itinerary = raw_itinerary.as_deref().map(serde_json::from_str::<Itinerary>).transpose().ok()?;
             if current.installation != installation || current.account != account
                 || !matches!(mode.as_str(), MODE | ANY | "walking")
-                || !planner.supports(&current, &mode, &destination, itinerary.as_ref()) {
+                || !planner.supports(&current.server, &observed, &mode, &destination, itinerary.as_ref()) {
                 return None;
             }
-            let observed = live_start(&current)?;
-            let live_cave = observed.cave_region();
+            let cave = cave_standing(terrain.as_deref(), &current.server, &observed);
             let regional = mode == ANY && itinerary.is_some() && planner.datasets[&current.server].regional_catalog().is_some();
             let plan = itinerary.unwrap_or_default();
             let start = plan.start.unwrap_or(observed);
             Some(Pending {
-                id: id.clone(), actor, character, installation, account, server: current.server, mode, regional, live_cave, start, travel,
-                stops: plan.stops, destination, session: current.report["game_session"].as_str().map(str::to_owned),
+                id: id.clone(), actor, character, installation, account, server: current.server, mode, regional, cave, start, travel,
+                stops: plan.stops, destination, session: current.session,
                 dispatched: now, expires,
             })
         });
@@ -714,27 +739,40 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
             tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1", [id])?;
         }
         tx.commit()?;
-        Ok(job)
-    }).await
+        Ok((job, Some((actor, character))))
+    }).await?;
+    if let Some((actor, character)) = changed {
+        publish_calculation(app, actor, character);
+    }
+    Ok(job)
 }
 
 async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
-    app.db(move |db| {
+    let (actor, character) = (job.actor, job.character);
+    let measurements = app.live_measurements.clone();
+    let terrain = app.terrain.clone();
+    let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let valid = if let Some(current) = scope(&tx, job.actor, job.character)? {
             current.installation == job.installation && current.account == job.account && current.server == job.server
-                && current.report["game_session"].as_str() == job.session.as_deref()
-                && live_start(&current).is_some_and(|start| start.cave_region() == job.live_cave)
-                && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
+                && current.session == job.session
+                && reporter_position(&tx, &measurements, &current, job.character)?.is_some_and(|position| {
+                    cave_standing(terrain.as_deref(), &current.server, &position) == job.cave
+                })
+                && (job.mode != ANY || travel_state(&tx, &measurements, &current, job.character)? == job.travel)
         } else { false };
         let output = if valid { output } else { Stored::with_status("cancelled") };
-        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
+        let changed = tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
             WHERE id=?1 AND (mode='job_ferries' OR itinerary IS NOT NULL) AND status='running'
                 AND dispatched=?2 AND expires>unixepoch()",
             params![job.id, job.dispatched, output.state, output.script, output.fares, output.preview, output.walk_on])?;
         tx.commit()?;
-        Ok(())
-    }).await
+        Ok(changed)
+    }).await?;
+    if changed != 0 {
+        publish_calculation(app, actor, character);
+    }
+    Ok(())
 }
 
 pub(crate) async fn run(app: App) {

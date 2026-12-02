@@ -8,6 +8,7 @@ mod tests;
 use crate::{
     auth, containers,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     locale::Locale,
     roster::VISIBLE,
 };
@@ -82,30 +83,43 @@ pub struct Picture {
 
 type Target = (i64, String, i64);
 
+pub(crate) fn valid_slot(source: &str, index: i64) -> bool {
+    if source == "drop" {
+        index > 0
+    } else if source == "consignment" {
+        u32::try_from(index).is_ok()
+    } else {
+        index >= 0 && (matches!(source, "carried" | "stall") || containers::is_kind(source))
+    }
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64, character: i64, source: &str, index: i64) -> Result<serde_json::Value> {
+    Ok(json!(current(db, viewer, &(character, source.to_owned(), index))?))
+}
+
 fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     let (id, source, index) = target;
     let (character,owner,installation,account,server):(String,i64,i64,Option<i64>,String) = db.query_row(
         &format!("SELECT c.name,c.owner_id,c.installation_id,c.account_id,c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
         params![viewer,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     )?;
+    let mut source_session = None;
     let raw:String=match source.as_str() {
         "carried" => db.query_row(
-            "SELECT item.value FROM sroster_character c,json_each(coalesce(
-                (SELECT json_extract(contents,'$.items') FROM current_live_inventory WHERE character=c.id AND kind='carried'),
-                json_extract(c.latest,'$.inventory'))) item
-             WHERE c.id=?1 AND item.value->>'slot'=?2",
+            "SELECT item.value FROM current_carried_inventory bag,json_each(bag.items) item
+             WHERE bag.character=?1 AND item.value->>'slot'=?2",
             params![id,index],|r|r.get(0),
         )?,
         "drop" => db.query_row(
-            "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
+            &format!("SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
                     'blue_options',json_extract(d.facts,'$.blue_options'),
                     'blue_attributes',json(coalesce(json_extract(d.facts,'$.blue_attributes'),'[]')),
-                    'stat_rolls',json(coalesce(json_extract(d.facts,'$.stat_rolls'),'{}')),
-                    'stat_values',json(coalesce(json_extract(d.facts,'$.stat_values'),'{}')),
+                    'stat_rolls',json(coalesce(json_extract(d.facts,'$.stat_rolls'),'{{}}')),
+                    'stat_values',json(coalesce(json_extract(d.facts,'$.stat_values'),'{{}}')),
                     'name_known',json(CASE WHEN e.label IS NULL THEN 'false' ELSE 'null' END),
-                    'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
+                    'rare',json(CASE {DROP_EVENT_KIND} WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
-             WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)",
+             WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)"),
             params![id,index,viewer==owner,account],|r|r.get(0),
         )?,
         "stall" => db.query_row(
@@ -114,6 +128,11 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
                 crate::market::private_item()),
             params![id,index,installation,account],|r|r.get(0),
         )?,
+        "consignment" => {
+            let (item, session) = crate::consignment::item_for_card(db, viewer, *id, *index)?;
+            source_session = Some(session);
+            item
+        },
         kind if containers::is_kind(kind) => db.query_row(
             "SELECT item.value FROM inventory_display_containers c,json_each(c.contents,'$.items') item
              WHERE c.character=?1 AND item.value->>'slot'=?2 AND c.installation=?3 AND c.account IS ?4 AND c.kind=?5",
@@ -123,8 +142,11 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     };
     let item: Item = serde_json::from_str(&raw)
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Item details unavailable."))?;
-    let fingerprint =
-        auth::digest(&json!([id, source, index, owner, installation, account, item]).to_string());
+    let mut identity = json!([id, source, index, owner, installation, account, item]);
+    if let (Some(fields), Some(session)) = (identity.as_array_mut(), source_session) {
+        fields.push(json!(session));
+    }
+    let fingerprint = auth::digest(&identity.to_string());
     Ok(Card {
         item,
         character,

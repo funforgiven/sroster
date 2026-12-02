@@ -57,29 +57,65 @@ fn settings_unavailable() -> ApiError {
 }
 
 impl Settings {
-    fn permits(&self, kind: &str, timestamp: i64) -> Result<bool> {
+    fn permits(&self, kind: &str, times: impl IntoIterator<Item = i64>) -> Result<bool> {
         if !self.enabled || self.exceptions.iter().any(|exception| exception == kind) {
             return Ok(true);
         }
         let timezone = self.timezone.parse::<Tz>().map_err(|_| settings_unavailable())?;
-        let local = DateTime::<Utc>::from_timestamp(timestamp, 0)
-            .ok_or_else(settings_unavailable)?.with_timezone(&timezone);
-        let minute = (local.hour() * 60 + local.minute()) as u16;
-        let quiet = if self.starts < self.ends {
-            (self.starts..self.ends).contains(&minute)
-        } else {
-            minute >= self.starts || minute < self.ends
-        };
-        Ok(!quiet)
+        for timestamp in times {
+            let local = DateTime::<Utc>::from_timestamp(timestamp, 0)
+                .ok_or_else(settings_unavailable)?.with_timezone(&timezone);
+            let minute = (local.hour() * 60 + local.minute()) as u16;
+            let quiet = if self.starts < self.ends {
+                (self.starts..self.ends).contains(&minute)
+            } else {
+                minute >= self.starts || minute < self.ends
+            };
+            if quiet {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
-pub(super) fn permits(db: &Connection, player: i64, kind: &str, timestamp: i64) -> Result<bool> {
-    read(db, player)?.permits(kind, timestamp)
+pub(super) fn permits(db: &Connection, player: i64, kind: &str, times: [i64; 3]) -> Result<bool> {
+    read(db, player)?.permits(kind, times)
+}
+
+fn preserve_muted(db: &Connection, player: i64, previous: &Settings) -> Result<()> {
+    if !previous.enabled {
+        return Ok(());
+    }
+    for (table, recipient) in [
+        ("discord_alert_deliveries", "recipient=?1"),
+        ("push_alert_deliveries", "device IN (SELECT id FROM push_devices WHERE player=?1)"),
+        ("telegram_alert_deliveries", "recipient=?1"),
+    ] {
+        let mut query = db.prepare(&format!(
+            "SELECT id,kind,occurred_at,created FROM {table}
+             WHERE {recipient} AND state='queued' AND kind!='test'",
+        ))?;
+        let candidates = query.query_map([player], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?,
+        )))?;
+        let mut muted = Vec::new();
+        for row in candidates {
+            let (id, kind, occurred, created) = row?;
+            if !previous.permits(&kind, [occurred, created])? {
+                muted.push(id);
+            }
+        }
+        let mut update = db.prepare(&format!("UPDATE {table} SET state='muted' WHERE id=?1"))?;
+        for id in muted {
+            update.execute([id])?;
+        }
+    }
+    Ok(())
 }
 
 fn response(settings: Settings) -> Result<Json<Value>> {
-    let quiet_now = !settings.permits("", Utc::now().timestamp())?;
+    let quiet_now = !settings.permits("", [Utc::now().timestamp()])?;
     Ok(Json(json!({"settings":settings,"available_exceptions":EXCEPTIONS,"quiet_now":quiet_now})))
 }
 
@@ -104,9 +140,11 @@ pub async fn save(
     }
     let edit = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if read(&tx, player)?.revision != edit.revision {
+        let previous = read(&tx, player)?;
+        if previous.revision != edit.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Quiet hours changed in another browser."));
         }
+        preserve_muted(&tx, player, &previous)?;
         edit.revision += 1;
         tx.execute(
             "INSERT INTO alert_quiet_hours(player,revision,enabled,timezone,starts,ends,exceptions)

@@ -1,6 +1,7 @@
 import { historyCopy } from "./history-copy.ts";
 import { inventoryCopy } from "./inventory-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
+import { notesCopy } from "./notes-copy.ts";
 import { shellCopy } from "./shell-copy.ts";
 
 export const itemPictureCopy = {
@@ -9,7 +10,7 @@ export const itemPictureCopy = {
   light: shellCopy.light,
   pictureTheme: ["Picture theme", "Görsel teması", "Bilddesign", "Tema de la imagen", "Tema da imagem"],
   includeName: ["Include character name", "Karakter adını ekle", "Charakternamen einfügen", "Incluir nombre del personaje", "Incluir nome do personagem"],
-  changed: ["The item changed. Reopen its card.", "Eşya değişti. Kartını yeniden aç.", "Der Gegenstand hat sich geändert. Öffne seine Karte erneut.", "El objeto cambió. Vuelve a abrir su ficha.", "O item mudou. Abra a ficha novamente."],
+  changed: ["The item changed. Waiting for its current details.", "Eşya değişti. Güncel bilgiler bekleniyor.", "Der Gegenstand hat sich geändert. Die aktuellen Details werden abgerufen.", "El objeto cambió. Esperando sus datos actuales.", "O item mudou. Aguardando os dados atuais."],
   unavailable: ["Picture unavailable.", "Görsel kullanılamıyor.", "Bild nicht verfügbar.", "Imagen no disponible.", "Imagem indisponível."],
   preparing: ["Preparing picture…", "Görsel hazırlanıyor…", "Bild wird vorbereitet…", "Preparando imagen…", "Preparando imagem…"],
   previewAlt: ["Item picture of {item}", "{item} eşyasının görseli", "Gegenstandsbild von {item}", "Imagen del objeto {item}", "Imagem do item {item}"],
@@ -30,6 +31,14 @@ export const itemPictureCopy = {
   pictureLanguage: ["Shared picture language", "Paylaşılan görselin dili", "Sprache des geteilten Bildes", "Idioma de la imagen compartida", "Idioma da imagem compartilhada"],
   showName: ["Show character name", "Karakter adını göster", "Charakternamen anzeigen", "Mostrar nombre del personaje", "Mostrar nome do personagem"],
   update: ["Update picture", "Görseli güncelle", "Bild aktualisieren", "Actualizar imagen", "Atualizar imagem"],
+  settingsChanged: [
+    "The saved picture settings changed. Load the latest revision to continue.",
+    "Kayıtlı görsel ayarları değişti. Devam etmek için son sürümü yükle.",
+    "Die gespeicherten Bildeinstellungen wurden geändert. Lade die neueste Version, um fortzufahren.",
+    "La configuración guardada de la imagen cambió. Carga la última versión para continuar.",
+    "As configurações salvas da imagem mudaram. Carregue a versão mais recente para continuar.",
+  ],
+  discardAndLoad: notesCopy.discardAndLoad,
   revoke: ["Revoke picture link", "Görsel bağlantısını iptal et", "Bildlink widerrufen", "Revocar enlace de imagen", "Revogar link da imagem"],
   sharedPictures: ["Shared item pictures", "Paylaşılan eşya görselleri", "Geteilte Gegenstandsbilder", "Imágenes de objetos compartidas", "Imagens de itens compartilhadas"],
   empty: ["No active picture links.", "Etkin görsel bağlantısı yok.", "Keine aktiven Bildlinks.", "No hay enlaces de imagen activos.", "Nenhum link de imagem ativo."],

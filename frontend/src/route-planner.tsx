@@ -5,14 +5,15 @@ import {
   FolderOpen, Maximize2, Pencil, RotateCcw, Save, Trash2, Undo2, X,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { api, ApiError, post } from "./lib/api";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
-import { itineraryArea } from "./lib/map-coordinates";
+import { itineraryArea, routeArrivalLeg, routePointArea } from "./lib/map-coordinates";
+import { nextRouteDispatch, type NativeRouteAttempt } from "./lib/route-calculation";
 import { routeCopy, routeStatusCopy } from "./lib/route-copy";
 import {
   draftRequest, maxStops, orderedPoints, routedDraft,
-  type CaveChoice, type Coordinates, type DraftRequest, type Placement,
+  type CaveChoice, type Coordinates, type DraftRequest, type MapScriptDraft, type Placement,
   type WaypointDraft, type WaypointEditor, type WaypointPlan, type WaypointStyle,
 } from "./lib/route-draft";
 import { useSession } from "./lib/session";
@@ -60,11 +61,12 @@ export function RoutePlanner({
   jobFerries,
   clickTarget,
   setClickTarget,
-  script,
-  setScript,
+  draft,
+  onDraft,
   route,
   fromWaypoints,
   onPreview,
+  onViewArrival,
   onFit,
   onFitWaypoints,
   onClear,
@@ -83,11 +85,12 @@ export function RoutePlanner({
   jobFerries: boolean;
   clickTarget: Placement;
   setClickTarget: (target: Placement) => void;
-  script: string;
-  setScript: (value: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
   route: RoutePreview | null;
   fromWaypoints: boolean;
   onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
+  onViewArrival: (leg: number) => void;
   onFit: () => void;
   onFitWaypoints: () => void;
   onClear: () => void;
@@ -98,6 +101,7 @@ export function RoutePlanner({
   const t = useCopy(routeCopy);
   const mapText = useCopy(mapCopy);
   const statusText = useCopy(routeStatusCopy);
+  const portalCoordinates = mapPointFormatter(locale, true);
   const url = `/api/characters/${character}/routes`;
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -106,7 +110,12 @@ export function RoutePlanner({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"copied" | "copyUnavailable" | null>(null);
   const [beforeReverse, setBeforeReverse] = useState<ScriptPreview | null>(null);
-  const [queuedReverse, setQueuedReverse] = useState<{ id: string; original: ScriptPreview } | null>(null);
+  const [queuedReverse, setQueuedReverse] = useState<{ id: string; original: ScriptPreview; key: string | null } | null>(null);
+  const activeImport = useRef<AbortController | null>(null);
+  useEffect(() => () => activeImport.current?.abort(), []);
+
+  const script = draft.applied;
+  const pasteText = draft.pasted ?? script;
 
   const calculation = useRouteCalculation(character);
   const { csrf } = calculation;
@@ -119,23 +128,22 @@ export function RoutePlanner({
   const routedBody = style !== "manual" ? routedDraft(current, region, areas) : null;
 
   const compile = useMutation({
-    mutationFn: ({ snapshot, body }: { snapshot: WaypointPlan; body: DraftRequest }) =>
-      post<{ script: string; preview: RoutePreview }>(`${url}/draft`, csrf, body)
-        .then((result) => ({ ...result, snapshot })),
+    mutationFn: ({ body }: { key: string; body: DraftRequest }) =>
+      post<ScriptPreview>(`${url}/draft`, csrf, body),
   });
 
-  const previewScript = useMutation({
-    mutationFn: async (source: string | number) => {
-      let text: string;
+  const importScript = useMutation({
+    mutationFn: async ({ source, signal }: { source: string | number; signal: AbortSignal }): Promise<ScriptPreview> => {
+      let script: string;
       if (typeof source === "number") {
-        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`);
-        if (saved.preview) return { text: saved.script, route: saved.preview };
-        text = saved.script;
+        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`, { signal });
+        if (saved.preview) return { script: saved.script, preview: saved.preview };
+        script = saved.script;
       } else {
-        text = source;
+        script = source;
       }
-      const nextRoute = await post<RoutePreview>(`${url}/preview`, csrf, { script: text });
-      return { text, route: nextRoute };
+      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, signal);
+      return { script, preview };
     },
   });
 
@@ -148,65 +156,67 @@ export function RoutePlanner({
   const waitingForReturn = !!queuedReverse && !returnRoute.isError
     && (returnRoute.isPending || returnStatus === "queued" || returnStatus === "running");
 
-  const activeAttempt = useRef<{ id: string; snapshot: WaypointPlan; style: WaypointStyle } | null>(null);
-  const appliedCalcId = useRef<string | null>(null);
+  const activeAttempt = useRef<NativeRouteAttempt | null>(null);
+  const appliedCalculation = useRef<{ result: object; plan: WaypointPlan } | null>(null);
   const lastDispatched = useRef<string | null>(null);
-  const latestPlan = useRef(current);
-  latestPlan.current = current;
 
   const payload = style === "manual" ? manualBody : routedBody;
-  const planKey = current.destination && payload ? JSON.stringify({ style, payload }) : null;
+  const planKey = current.destination && payload
+    ? JSON.stringify([session.data?.cache_scope, character, style, payload]) : null;
+  const displayedRoute = useRef({ script, route, key: planKey });
+  displayedRoute.current = { script, route, key: planKey };
+  const native = style !== "manual";
+  const canCalculate = Boolean(csrf && session.data?.user && !session.data.user.locked);
+  const blocked = importScript.isPending || reverse.isPending || waitingForReturn
+    || (native ? calculation.pending : compile.isPending);
+  const dispatchableKey = useRef<string | null>(null);
+  dispatchableKey.current = canCalculate && !blocked ? planKey : null;
+  const sameAttempt = planKey !== null && activeAttempt.current?.key === planKey;
+  const sameCompile = planKey !== null && compile.variables?.key === planKey;
+  const rateLimited = calculation.create.error instanceof ApiError && calculation.create.error.status === 429;
+  const now = performance.now();
+  const dispatch = nextRouteDispatch({
+    key: canCalculate ? planKey : null, lastDispatched: lastDispatched.current, native, blocked,
+    rateLimited, attempt: activeAttempt.current, slotAvailableAt: calculation.slotAvailableAt, now,
+  });
+  const delay = dispatch?.delay;
+  const retry = dispatch?.retry;
 
-  function runCalculation(force = false) {
-    if (!csrf || !current.destination || !payload || !planKey) return;
-    if (!force && lastDispatched.current === planKey) return;
+  function runCalculation(retryAttempt?: NativeRouteAttempt) {
+    if (!planKey || planKey !== dispatchableKey.current) return;
+    dispatchableKey.current = null;
     lastDispatched.current = planKey;
     setCopyStatus(null);
     setBeforeReverse(null);
     setQueuedReverse(null);
     if (style === "manual" && manualBody) {
-      const snapshot = current;
-      compile.mutate({ snapshot, body: manualBody }, {
-        onSuccess: (result) => {
-          if (result.snapshot === latestPlan.current) {
-            setScript(result.script);
-            onPreview(result.preview, result.snapshot);
-          }
-        },
-      });
+      compile.mutate({ key: planKey, body: manualBody });
     } else if (style !== "manual" && routedBody) {
-      const id = crypto.randomUUID();
-      activeAttempt.current = { id, snapshot: current, style };
-      appliedCalcId.current = null;
-      calculation.create.mutate({ request_id: id, mode: style, ...routedBody });
+      const attempt = retryAttempt ?? { id: crypto.randomUUID(), key: planKey, startedAt: performance.now() };
+      activeAttempt.current = attempt;
+      calculation.create.mutate({ request_id: attempt.id, mode: style, ...routedBody });
     }
   }
 
   // Auto-calculate smoothly whenever waypoints, mode, or training options change.
   useEffect(() => {
-    if (!planKey) {
-      lastDispatched.current = null;
-      return;
-    }
-    if (!csrf || lastDispatched.current === planKey) return;
-    const delay = style === "manual" ? 160 : 320;
-    const timer = window.setTimeout(() => runCalculation(false), delay);
+    if (delay === undefined) return;
+    const timer = window.setTimeout(() => runCalculation(retry), delay);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planKey, style, csrf]);
+  }, [planKey, delay, retry, csrf, calculation.create.submittedAt]);
 
-  // Auto-apply native route calculation results as soon as phBot finishes.
+  const nativeResult = calculation.result.data;
+  const ownNativeResult = sameAttempt && calculation.create.data?.id === activeAttempt.current?.id
+    && nativeResult?.status === "ready" ? nativeResult : undefined;
+  const calculated = native ? ownNativeResult : sameCompile ? compile.data : undefined;
   useEffect(() => {
-    const attempt = activeAttempt.current;
-    const result = calculation.result.data;
-    if (!attempt || !result || result.status !== "ready" || !result.preview) return;
-    if (calculation.create.data?.request.request_id !== attempt.id) return;
-    if (appliedCalcId.current === attempt.id) return;
-    if (attempt.snapshot !== latestPlan.current || attempt.style !== style) return;
-    appliedCalcId.current = attempt.id;
-    if (result.script !== null) setScript(result.script);
-    onPreview(result.preview, attempt.snapshot);
-  }, [calculation.create.data, calculation.result.data, style, setScript, onPreview]);
+    if (!calculated?.preview) return;
+    if (appliedCalculation.current?.result === calculated && appliedCalculation.current.plan === current) return;
+    appliedCalculation.current = { result: calculated, plan: current };
+    if (calculated.script !== null) onDraft({ applied: calculated.script });
+    onPreview(calculated.preview, current);
+  }, [calculated, current, onDraft, onPreview]);
 
   // Apply async reverse route result.
   useEffect(() => {
@@ -214,27 +224,51 @@ export function RoutePlanner({
     if (!queuedReverse || result?.status !== "ready" || !result.preview) return;
     setQueuedReverse(null);
     const { original } = queuedReverse;
-    if (original.script !== script || original.preview !== route) return;
+    if (queuedReverse.key !== planKey || original.script !== script || original.preview !== route) return;
     setBeforeReverse(original);
-    if (result.script !== null) setScript(result.script);
+    if (result.script !== null) onDraft({ applied: result.script });
     onPreview(result.preview);
-  }, [queuedReverse, returnRoute.data, script, route, setScript, onPreview]);
+  }, [queuedReverse, returnRoute.data, script, route, planKey, onDraft, onPreview]);
 
-  const sameAttempt = activeAttempt.current?.snapshot === current && activeAttempt.current?.style === style;
-  const calculating = compile.isPending || (sameAttempt && calculation.pending);
-  const busy = calculating || previewScript.isPending || reverse.isPending || waitingForReturn;
+  const waitingForSlot = canCalculate && native && !!planKey
+    && (retry !== undefined || (lastDispatched.current !== planKey
+      && (calculation.pending || calculation.slotAvailableAt > now)));
+  const calculating = waitingForSlot || (native ? sameAttempt && calculation.pending : sameCompile && compile.isPending);
+  const busy = calculating || importScript.isPending || reverse.isPending || waitingForReturn;
   const exportable = !!route && route.preview_only !== true && !!script.trim();
 
+  function cancelImport() {
+    activeImport.current?.abort();
+    activeImport.current = null;
+    importScript.reset();
+  }
+
   function loadOrPreview(source: string | number) {
-    setCopyStatus(null);
-    setBeforeReverse(null);
-    setQueuedReverse(null);
-    reverse.reset();
-    previewScript.mutate(source, {
-      onSuccess: ({ text, route: nextRoute }) => {
-        setScript(text);
-        onPreview(nextRoute);
-        setPasteOpen(false);
+    if (busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
+    const request = new AbortController();
+    activeImport.current = request;
+    importScript.mutate({ source, signal: request.signal }, {
+      onSuccess: (result) => {
+        if (request.signal.aborted) return;
+        // A successful import supersedes calculations from the current waypoint plan.
+        activeAttempt.current = null;
+        lastDispatched.current = planKey;
+        compile.reset();
+        reverse.reset();
+        setCopyStatus(null);
+        setBeforeReverse(null);
+        setQueuedReverse(null);
+        if (typeof source === "number") {
+          onDraft({ applied: result.script });
+          setLoadOpen(false);
+        } else {
+          onDraft({ applied: result.script, pasted: undefined });
+          setPasteOpen(false);
+        }
+        onPreview(result.preview);
+      },
+      onSettled: () => {
+        if (activeImport.current === request) activeImport.current = null;
       },
     });
   }
@@ -272,11 +306,13 @@ export function RoutePlanner({
         setCopyStatus(null);
         const original = { script, preview: route };
         if ("id" in next) {
-          setQueuedReverse({ id: next.id, original });
+          setQueuedReverse({ id: next.id, original, key: planKey });
           return;
         }
+        const current = displayedRoute.current;
+        if (current.key !== planKey || current.script !== original.script || current.route !== original.preview) return;
         setBeforeReverse(original);
-        setScript(next.script);
+        onDraft({ applied: next.script });
         onPreview(next.preview);
       },
     });
@@ -409,7 +445,9 @@ export function RoutePlanner({
     || calculation.result.isError
     || (calculation.status != null && !["queued", "running", "ready"].includes(calculation.status))
   );
-  const canRetry = Boolean(csrf && current.destination && payload && !calculating && (calcFailed || compile.isError));
+  const calculationError = (sameCompile && compile.error) || (sameAttempt && !waitingForSlot
+    && (calculation.create.error || calculation.result.error));
+  const canRetry = canCalculate && !!planKey && !blocked && !calculating && (calcFailed || !!calculationError);
   const destHeadline = current.destination ? pointSummary(current.destination, locale) : t("clickMap");
 
   return (
@@ -477,21 +515,29 @@ export function RoutePlanner({
             </small>
           )}
           <ol>
-            {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger }, idx) => {
-              const arrival = walk_on_trigger ? route.legs[idx + 1]?.[0] : undefined;
+            {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger, walk_on_arrival: arrival }) => {
+              const arrivalArea = arrival ? routePointArea(arrival) : null;
+              const cave = arrivalArea === 0 ? null : arrivalArea;
+              const area = cave === null ? t("outdoors")
+                : caveChoices?.find(({ region }) => region === cave)?.name ?? t("caveRegion", { number: String(cave) });
+              const point = arrival ? portalCoordinates(arrival) : null;
+              const leg = arrival && cave !== null ? routeArrivalLeg(route.legs, arrival) : null;
               return (
                 <li key={line}>
                   <span>{fare?.source_name ?? source} → {fare?.destination_name ?? destination}</span>
                   {" · "}
                   <strong>{fare ? t("gold", { amount: fare.gold.toLocaleString(locale) }) : t("unknown")}</strong>
                   {walk_on_trigger && ` · ${t("walkOnPortal")}`}
-                  {arrival && (
+                  {point && (
                     <div className="muted">
-                      {t("portalArrival", {
-                        area: arrival.region == null ? t("outdoors") : t("caveRegion", { number: String(arrival.region) }),
-                        point: `${mapPointFormatter(locale)(arrival)} · Z ${arrival.z.toLocaleString(locale, { maximumFractionDigits: 1 })}`,
-                      })}
+                      {t("portalArrival", { area, point })}
                     </div>
+                  )}
+                  {leg !== null && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => onViewArrival(leg)}
+                      aria-label={`${t("viewPortalArrival")} · ${area} · ${point}`}>
+                      {t("viewPortalArrival")}
+                    </Button>
                   )}
                 </li>
               );
@@ -502,7 +548,7 @@ export function RoutePlanner({
 
       {calculating && (
         <p className="planner-status" role="status">
-          {style === "manual"
+          {waitingForSlot ? statusText("waiting_for_slot") : style === "manual"
             ? t("building")
             : calculation.status
               ? statusText(calculationStatus(calculation.status, style === "job_ferries" ? "job" : "outdoor"))
@@ -514,12 +560,12 @@ export function RoutePlanner({
           {statusText(calculationStatus(calculation.status, style === "job_ferries" ? "job" : "outdoor"))}
         </p>
       )}
-      {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error || previewScript.error) && (
-        <p className="planner-error" role="alert" lang="en">
-          <RequestErrorText error={compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error} />
+      {(calculationError || reverse.error) && (
+        <p className="planner-error" role="alert">
+          <RequestErrorText error={calculationError || reverse.error} />
         </p>
       )}
-      {queuedReverse && (returnRoute.error
+      {queuedReverse && queuedReverse.key === planKey && (returnRoute.error
         ? <p className="planner-error" role="alert"><RequestErrorText error={returnRoute.error} /></p>
         : returnStatus && <p className="planner-status" role="status">{statusText(calculationStatus(returnStatus, "outdoor"))}</p>)}
       {route?.preview_only && <p className="planner-status" role="status">{t("walkOnPreview")}</p>}
@@ -533,7 +579,7 @@ export function RoutePlanner({
         </p>
       )}
       {canRetry && (
-        <Button type="button" size="sm" variant="outline" onClick={() => runCalculation(true)}>
+        <Button type="button" size="sm" variant="outline" onClick={() => runCalculation()}>
           <RotateCcw aria-hidden="true" />
           {t("calculate")}
         </Button>
@@ -620,7 +666,7 @@ export function RoutePlanner({
           size="sm"
           variant="ghost"
           aria-pressed={current.training}
-          onClick={() => editor.change((plan) => ({ ...plan, training: true }))}
+          onClick={() => editor.change((plan) => plan.training ? plan : { ...plan, training: true })}
         >
           {t("train")}
         </Button>
@@ -629,7 +675,7 @@ export function RoutePlanner({
           size="sm"
           variant="ghost"
           aria-pressed={!current.training}
-          onClick={() => editor.change((plan) => ({ ...plan, training: false }))}
+          onClick={() => editor.change((plan) => plan.training ? { ...plan, training: false } : plan)}
         >
           {t("walk")}
         </Button>
@@ -712,7 +758,7 @@ export function RoutePlanner({
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
-                  setScript(beforeReverse.script);
+                  onDraft({ applied: beforeReverse.script });
                   onPreview(beforeReverse.preview);
                   setBeforeReverse(null);
                 }}
@@ -795,27 +841,33 @@ export function RoutePlanner({
       />
       <LoadRouteDialog
         open={loadOpen}
-        onOpenChange={setLoadOpen}
+        onOpenChange={(open) => {
+          if (!open) cancelImport();
+          setLoadOpen(open);
+        }}
         character={character}
         busy={busy}
-        onLoad={(id) => loadOrPreview(id)}
+        loadError={typeof importScript.variables?.source === "number" ? importScript.error : null}
+        onLoad={loadOrPreview}
       />
       <PasteRouteDialog
         open={pasteOpen}
-        onOpenChange={setPasteOpen}
-        script={script}
-        onChange={(value) => {
-          setScript(value);
-          previewScript.reset();
+        onOpenChange={(open) => {
+          if (!open) cancelImport();
+          setPasteOpen(open);
         }}
-        onSubmit={() => loadOrPreview(script)}
+        script={pasteText}
+        onChange={(value) => {
+          onDraft({ pasted: value });
+          importScript.reset();
+        }}
+        onSubmit={() => loadOrPreview(pasteText)}
         onClear={() => {
-          setScript("");
-          previewScript.reset();
-          onPreview(null);
+          onDraft({ pasted: "" });
+          importScript.reset();
         }}
         busy={busy}
-        error={previewScript.error}
+        error={typeof importScript.variables?.source === "string" ? importScript.error : null}
       />
     </aside>
   );

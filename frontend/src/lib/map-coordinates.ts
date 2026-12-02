@@ -53,6 +53,32 @@ export type RegionPosition = { region: number; x: number; y: number };
 
 type TerrainSpace = { server: string; region: number | null; outdoor: boolean; z: number | null };
 
+export function heightInRange(height: unknown, range?: readonly [number, number] | null): boolean {
+  return typeof height === "number" && !!range && range[0] <= height && height < range[1];
+}
+
+type StandingFloor = {
+  bounds: [number, number] | null;
+  overlaps: [number, number][];
+  reusable_heights: [number, number] | null;
+};
+
+export type CaveMapScope = { server: string; region: number; floor: StandingFloor | null };
+
+export function currentMapFloor(
+  scope: CaveMapScope | undefined,
+  focus: { server: string; region: number; z?: unknown },
+): StandingFloor | null | undefined {
+  if (focus.region < 0x8000) return null;
+  if (scope?.server !== focus.server || scope.region !== focus.region) return;
+  return scope.floor === null || heightInRange(focus.z, scope.floor.reusable_heights) ? scope.floor : undefined;
+}
+
+export function onMapFloor(floor: ReturnType<typeof currentMapFloor>, height: unknown): boolean {
+  return floor === null || !!floor && heightInRange(height, floor.bounds)
+    && !floor.overlaps.some((range) => heightInRange(height, range));
+}
+
 export function terrainMatches(
   terrain: (TerrainSpace & { reusable_heights?: readonly [number, number] }) | undefined,
   focus: TerrainSpace,
@@ -61,8 +87,7 @@ export function terrainMatches(
   if (focus.outdoor) return true;
   if (terrain.region !== focus.region) return false;
   if (terrain.z === focus.z) return true;
-  const range = terrain.reusable_heights;
-  return !!range && focus.z !== null && range[0] <= focus.z && focus.z < range[1];
+  return heightInRange(focus.z, terrain.reusable_heights);
 }
 
 // World coordinates use the same phBot section grid as the script parser.
@@ -73,6 +98,12 @@ export function outdoorRegion(x: number, y: number): number | null {
     return null;
   }
   return ((row << 8) | column) || null;
+}
+
+export function flowerSpotAt(origin: RegionPosition, x: number, y: number): RegionPosition | undefined {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1_000_000 || Math.abs(y) > 1_000_000) return;
+  const region = outdoorRegion(origin.x, origin.y) === origin.region ? outdoorRegion(x, y) : origin.region;
+  if (region !== null) return { region, x, y };
 }
 
 export function inMapArea(focus: RegionPosition, point: RegionPosition): boolean {
@@ -108,13 +139,38 @@ export function routePointArea(point: { region?: number; x: number; y: number })
 
 type RoutePoint = { region?: number; x: number; y: number; z: number };
 
-export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number) {
-  for (const [leg, [point]] of legs.entries()) {
-    if (!point || routePointArea(point) !== area || !Number.isFinite(point.z)) continue;
-    const region = point.region ?? outdoorRegion(point.x, point.y);
-    if (region !== null && (point.region === undefined || point.region >= 0x8000)) {
-      return { leg, position: { ...point, region } };
+type RouteWaypoint = RoutePoint & { line: number };
+
+export function routeArrivalLeg(legs: readonly (readonly RouteWaypoint[])[], arrival: RouteWaypoint) {
+  const index = legs.findIndex(([start]) => start?.line === arrival.line && start.region === arrival.region
+    && start.x === arrival.x && start.y === arrival.y && start.z === arrival.z);
+  return index === -1 ? null : index;
+}
+
+export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number, chosenLeg?: number) {
+  const fitsArea = (point: RoutePoint | undefined) => point !== undefined && routePointArea(point) === area
+    && Number.isFinite(point.z) && (point.region === undefined || point.region >= 0x8000);
+  const leg = chosenLeg ?? legs.findIndex(([point]) => fitsArea(point));
+  const point = legs[leg]?.[0];
+  if (!point || !fitsArea(point)) return null;
+  const region = point.region ?? outdoorRegion(point.x, point.y);
+  return region === null ? null : { leg, position: { ...point, region } };
+}
+
+export function routeLegOnFloor<T extends RoutePoint>(leg: T[], floor: StandingFloor | undefined | null): T[][] {
+  if (!floor) return [leg];
+  const segments: T[][] = [];
+  let segment: T[] | undefined;
+  for (const point of leg) {
+    if (!onMapFloor(floor, point.z)) {
+      segment = undefined;
+      continue;
     }
+    if (!segment) {
+      segment = [];
+      segments.push(segment);
+    }
+    segment.push(point);
   }
-  return null;
+  return segments;
 }

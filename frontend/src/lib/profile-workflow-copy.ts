@@ -8,12 +8,16 @@ const cancelReview: Translation = ["Cancel review", "İncelemeyi iptal et", "Pr�
 
 export const trainingScriptCopy = {
   title: ["Training walk script", "Antrenman yürüyüş betiği", "Laufskript fürs Training", "Script de recorrido de entrenamiento", "Script de caminhada do treino"],
+  changeNamed: ["Change walk script for {area}", "{area} için yürüyüş betiğini değiştir", "Laufskript für {area} ändern", "Cambiar el script de recorrido de {area}", "Alterar script de caminhada de {area}"],
+  localHelp: ["PC-local scripts stay on the phBot computer. Choose No script to clear an assignment.", "Yerel betikler phBot bilgisayarında kalır. Atamayı kaldırmak için Betik yok seçeneğini kullan.", "Lokale Skripte bleiben auf dem phBot-Rechner. Wähle Kein Skript, um eine Zuweisung zu entfernen.", "Los scripts locales se quedan en el equipo de phBot. Elige Sin script para quitar una asignación.", "Os scripts locais ficam no computador do phBot. Escolha Sem script para remover uma atribuição."],
   target: ["{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}"],
   loadingAreas: ["Loading saved areas…", "Kayıtlı alanlar yükleniyor…", "Gespeicherte Gebiete werden geladen…", "Cargando zonas guardadas…", "Carregando áreas salvas…"],
   unavailable: ["Script changes are unavailable for this area.", "Bu alanda betik değiştirilemiyor.", "Das Skript dieses Gebiets kann derzeit nicht geändert werden.", "No se puede cambiar el script de esta zona.", "Não é possível alterar o script desta área."],
   area: ["Saved area", "Kayıtlı alan", "Gespeichertes Gebiet", "Zona guardada", "Área salva"],
   chooseArea: ["Choose an area", "Alan seç", "Gebiet auswählen", "Elige una zona", "Escolha uma área"],
   assigned: ["A script is assigned.", "Bir betik atanmış.", "Ein Skript ist zugewiesen.", "Hay un script asignado.", "Há um script atribuído."],
+  currentScript: ["Current: {script}", "Geçerli: {script}", "Aktuell: {script}", "Actual: {script}", "Atual: {script}"],
+  inlineScript: ["Script saved in this area", "Bu alanda kayıtlı betik", "In diesem Gebiet gespeichertes Skript", "Script guardado en esta zona", "Script salvo nesta área"],
   unassigned: ["No script is assigned.", "Atanmış betik yok.", "Kein Skript ist zugewiesen.", "No hay ningún script asignado.", "Nenhum script está atribuído."],
   walkScript: ["Walk script", "Yürüyüş betiği", "Laufskript", "Script de recorrido", "Script de caminhada"],
   chooseScript: ["Choose a script", "Betik seç", "Skript auswählen", "Elige un script", "Escolha um script"],
@@ -42,7 +46,8 @@ export const trainingConditionCopy = {
   title: ["Training conditions", "Antrenman koşulları", "Trainingsbedingungen", "Condiciones de entrenamiento", "Condições de treino"],
   loading: ["Loading training conditions…", "Antrenman koşulları yükleniyor…", "Trainingsbedingungen werden geladen…", "Cargando condiciones de entrenamiento…", "Carregando condições de treino…"],
   unavailable: ["Saved training conditions are unavailable for this profile.", "Bu profilin kayıtlı antrenman koşulları kullanılamıyor.", "Für dieses Profil sind keine Daten zu gespeicherten Trainingsbedingungen verfügbar.", "Las condiciones de entrenamiento guardadas de este perfil no están disponibles.", "As condições de treino salvas deste perfil estão indisponíveis."],
-  add: ["Add level condition", "Seviye koşulu ekle", "Stufenbedingung hinzufügen", "Añadir condición de nivel", "Adicionar condição de nível"],
+  add: ["Add condition", "Koşul ekle", "Bedingung hinzufügen", "Añadir condición", "Adicionar condição"],
+  behavior: ["phBot changes to the selected training area when the condition is met.", "Koşul sağlandığında phBot seçilen antrenman alanına geçer.", "phBot wechselt zum ausgewählten Trainingsgebiet, sobald die Bedingung erfüllt ist.", "phBot cambia a la zona de entrenamiento seleccionada cuando se cumple la condición.", "O phBot muda para a área de treino selecionada quando a condição é atendida."],
   clear: routeCopy.clear,
   saved: ["Saved training conditions", "Kayıtlı antrenman koşulları", "Gespeicherte Trainingsbedingungen", "Condiciones de entrenamiento guardadas", "Condições de treino salvas"],
   condition: ["Condition", "Koşul", "Bedingung", "Condición", "Condição"],
@@ -66,6 +71,7 @@ export const trainingConditionCopy = {
   addPrompt: ["Level {level} → {area}.", "Seviye {level} → {area}.", "Stufe {level} → {area}.", "Nivel {level} → {area}.", "Nível {level} → {area}."],
   confirm: profileEditorCopy.confirm,
   back: ["Back", "Geri", "Zurück", "Volver", "Voltar"],
+  cancel: notesCopy.cancel,
   close: notesCopy.close,
   feedback: ["Training conditions save", "Antrenman koşullarını kaydetme", "Trainingsbedingungen speichern", "Guardado de condiciones de entrenamiento", "Gravação de condições de treino"],
 } satisfies Record<string, Translation>;
@@ -90,6 +96,30 @@ export const profileBackupCopy = {
   cancelReview,
   review: ["Review restore", "Geri yüklemeyi incele", "Wiederherstellung prüfen", "Revisar restauración", "Revisar restauração"],
   feedback: ["Profile restore", "Profil geri yükleme", "Profilwiederherstellung", "Restauración de perfil", "Restauração de perfil"],
+} satisfies Record<string, Translation>;
+
+export const profileSwitchCopy = {
+  profile: characterCopy.profile,
+  current: ["{profile} (active)", "{profile} (etkin)", "{profile} (aktiv)", "{profile} (activo)", "{profile} (ativo)"],
+  choicesUnavailable: [
+    "Profile choices are unavailable from this reporter.", "Bu yayıncıdan profil seçenekleri alınamıyor.",
+    "Von diesem Publisher sind keine Profiloptionen verfügbar.", "Las opciones de perfil no están disponibles desde este publicador.",
+    "As opções de perfil deste publicador estão indisponíveis.",
+  ],
+  offline: [
+    "Connect the character to change its profile.", "Profili değiştirmek için karakteri oyuna bağlayın.",
+    "Verbinde den Charakter, um sein Profil zu wechseln.", "Conecta el personaje para cambiar su perfil.",
+    "Conecte o personagem para alterar o perfil.",
+  ],
+  review: ["Review profile change", "Profil değişikliğini incele", "Profilwechsel prüfen", "Revisar cambio de perfil", "Revisar alteração de perfil"],
+  prompt: [
+    "Switch {name} on {server} from {from} to {to}?", "{server} sunucusundaki {name}, {from} profilinden {to} profiline geçirilsin mi?",
+    "Das Profil von {name} auf {server} von {from} zu {to} wechseln?", "¿Cambiar el perfil de {name} en {server} de {from} a {to}?",
+    "Mudar o perfil de {name} em {server} de {from} para {to}?",
+  ],
+  confirm: ["Confirm profile change", "Profil değişikliğini onayla", "Profilwechsel bestätigen", "Confirmar cambio de perfil", "Confirmar alteração de perfil"],
+  cancelReview,
+  feedback: ["Profile change", "Profil değişikliği", "Profilwechsel", "Cambio de perfil", "Alteração de perfil"],
 } satisfies Record<string, Translation>;
 
 export function formatProfileBackupDate(day: string, locale: Locale) {

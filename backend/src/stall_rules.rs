@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    auth, db::{ApiError, App, Result}, roster::VISIBLE, sharing::permissions,
+    auth, db::{ApiError, App, Result}, saved_item_rules::Catalog,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
@@ -63,7 +63,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid stall rules."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let advertised: Option<String> = tx.query_row(
@@ -85,8 +85,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Stall rules revision already describes different rows."));
         }
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
-    }).await
+        Ok(character)
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::SavedItemRules(character, Catalog::StallRules));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -248,24 +250,13 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     }
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (revision, at, raw, fresh, edit): (Option<String>, Option<i64>, Option<String>, bool, bool) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
-                THEN json_extract(c.latest,'$.stall_rules_revision') END,
-                f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
-                {edit_scope} AND coalesce(json_extract(c.latest,'$.stall_rules_edit'),0)
-              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
-              LEFT JOIN stall_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
-                AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.stall_rules_revision')
-              WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::ECONOMY])), params![viewer, id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        )?;
-        let editable = fresh && edit && raw.is_some();
-        if selection && !editable {
+        let frame = Catalog::StallRules.read(db, viewer, id, true)?;
+        if selection && !frame.editable {
             return Err(ApiError(StatusCode::CONFLICT, "Stall rule selection requires a current editable catalog."));
         }
-        let Some(raw) = raw else {
-            let status = if revision.is_some() { "waiting" } else { "unavailable" };
-            return Ok(Json(json!({"status":status,"at":null,"revision":revision,"fresh":false,
+        let status = frame.status();
+        let Some(raw) = frame.raw else {
+            return Ok(Json(json!({"status":status,"at":null,"revision":frame.revision,"fresh":false,
                 "editable":false,"categories":[],"total":0,"rows":[],"previous_offset":null,"next_offset":null})));
         };
         let mut rows = decode(&raw)?;
@@ -292,13 +283,13 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                 &rows[start.min(end)..=start.max(end)]
             } else { &rows };
             let rows: Vec<_> = rows.iter().filter(|row| row.selectable()).collect();
-            return Ok(Json(json!({"revision":revision,"rows":rows})));
+            return Ok(Json(json!({"revision":frame.revision,"rows":rows})));
         }
         let total = rows.len();
         let previous_offset = (offset > 0).then_some(offset.saturating_sub(PAGE_SIZE));
         let next_offset = (offset + PAGE_SIZE < total).then_some(offset + PAGE_SIZE);
         let rows: Vec<_> = rows.into_iter().skip(offset).take(PAGE_SIZE).collect();
-        Ok(Json(json!({"status":"ready","at":at,"revision":revision,"fresh":fresh,"editable":editable,
+        Ok(Json(json!({"status":status,"at":frame.at,"revision":frame.revision,"fresh":frame.fresh,"editable":frame.editable,
             "categories":categories,"total":total,"rows":rows,"previous_offset":previous_offset,"next_offset":next_offset})))
     }).await
 }

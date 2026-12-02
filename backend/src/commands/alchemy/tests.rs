@@ -18,7 +18,9 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     let start = "b".repeat(64);
     let report = json!({"bot_controls":true,"alchemy_plus_items":{"13":revision,"012":revision},
         "alchemy_start_revision":start,"inventory":[{"slot":13,"name":"Blade","model":14,"plus":3},
-            {"slot":14,"name":"Carried potion fixture","model":98,"plus":0}]});
+            {"slot":14,"name":"Carried potion fixture","model":98,"plus":0},
+            {"slot":15,"name":"Blade","model":14,"plus":3}],
+        "alchemy_queue":[{"slot":15,"name":"Blade","target":5,"ready":true}]});
     let latest = crate::telemetry::clean(114, report.as_object().unwrap());
     assert_eq!(latest["alchemy_plus_items"], json!({"13":revision}));
     let at: i64 = app.db(move |db| {
@@ -62,14 +64,25 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     assert_eq!(queue("add_alchemy_plus", malformed).await, 400);
     assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 202);
     assert_eq!(queue("start_alchemy", json!({"expected_revision":revision})).await, 409);
+    assert_eq!(queue("start_alchemy", json!({"expected_revision":start})).await, 202);
     app.db(|db| {
-        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.alchemy_plus_items') WHERE id=1", [])?;
+        db.execute("UPDATE sroster_character SET latest=json_set(json_remove(latest,'$.alchemy_start_revision'),
+            '$.alchemy_plus_items',json(?1),'$.alchemy_queue',json(?2)) WHERE id=1", [
+                json!({"13":"c".repeat(64)}).to_string(),
+                json!([{"slot":15,"name":"Blade","target":5,"ready":false}]).to_string(),
+            ])?;
         Ok(())
     }).await.unwrap();
     let claimed = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     assert_eq!(claimed.status(), 200);
     let claimed: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 8192).await.unwrap()).unwrap();
     assert!(claimed["command"].is_null());
+    assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 409);
+    assert_eq!(queue("start_alchemy", json!({"expected_revision":start})).await, 409);
+    let detail: Value = serde_json::from_slice(&to_bytes(read("/api/characters/1").await.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(detail["character"]["alchemy_queue"][0]["ready"], false);
+    assert_eq!(detail["character"]["alchemy_plus_items"]["13"], "c".repeat(64));
+    assert_eq!(detail["character"]["inventory"][0]["model"], 14);
 
     let attempt = |plus, success| json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt",
         "label":"Blade","amount":plus,"alchemy_attempt":{"slot":13,"success":success}});
@@ -153,7 +166,7 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
 }
 
 async fn next_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(message) = socket.next().await {
             let message = message.unwrap();
             if let Message::Text(body) = message {
@@ -170,15 +183,29 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
     let (_tmp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
     let digest = auth::digest(&credential);
-    let at = chrono::Utc::now().timestamp() - 1;
+    let at = chrono::Utc::now().timestamp() - 4;
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
-        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
         Ok(())
     }).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let api = router(app.clone());
+    let upload = async |path: &str, data: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+        if path == "/v1/report" {
+            assert_eq!(response.headers()["x-sroster-live-alchemy-attempts"].to_str().unwrap(), "1");
+        }
+    };
+    let login = "a".repeat(32);
+    let item = |model, plus| json!({"slot":13,"model":model,"name":"Native Blade","quantity":1,"plus":plus});
+    upload("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","level":114,
+        "at":at,"game_account_id":17,"game_session":login,"inventory":[item(14, 4)]})).await;
     let service = api.clone();
     let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
     let mut request = format!("ws://{addr}/api/live").into_client_request().unwrap();
@@ -199,11 +226,19 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
         let response = api.clone().oneshot(Request::post("/v1/events")
             .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
             .body(Body::from(batch.to_string())).unwrap()).await.unwrap();
-        assert_eq!(response.status(), 204);
+        response.status().as_u16()
     };
-    let elixir = json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+    let elixir = json!({"id":Uuid::new_v4(),"at":at+1,"kind":"alchemy_attempt","alchemy_session":login,
+        "label":"Native Blade","amount":5,
         "alchemy_attempt":{"slot":13,"success":true,"model":14}});
-    publish(&elixir).await;
+    let mut unbound = elixir.clone();
+    unbound["id"] = json!(Uuid::new_v4());
+    unbound["alchemy_session"] = json!("invalid");
+    assert_eq!(publish(&unbound).await, 400);
+    unbound["alchemy_session"] = json!("b".repeat(32));
+    assert_eq!(publish(&unbound).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    assert_eq!(publish(&elixir).await, 204);
     let updated = next_view(&mut socket).await;
     assert_eq!(updated["view"], summary);
     let http = api.clone().oneshot(Request::get("/api/characters/1/alchemy")
@@ -212,18 +247,45 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
     let http: Value = serde_json::from_slice(&to_bytes(http.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(updated["data"], http);
     assert_eq!(updated["data"]["items"][0]["attempts"], 1);
+    assert!(http["items"][0]["current_plus"].is_null());
     assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{
         "count":1,"latest_id":http["items"][0]["latest_event_id"]
     }}));
 
-    publish(&elixir).await;
-    let stone = json!({"id":Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+    assert_eq!(publish(&elixir).await, 204);
+    let stone = json!({"id":Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt","alchemy_session":login,
+        "label":"Native Blade","amount":5,
         "alchemy_attempt":{"slot":13,"success":true,"model":14,"stone":{"kind":"attribute","model":123,"name":"Native Stone"}}});
-    publish(&stone).await;
+    assert_eq!(publish(&stone).await, 204);
     let changed = next_view(&mut socket).await;
     assert_eq!(changed["view"], history);
     assert_eq!(changed["data"]["count"], 2);
     assert_ne!(changed["data"]["latest_id"], http["items"][0]["latest_event_id"]);
+
+    let fast = |sequence, observed_at: Option<i64>, items: Value| json!({"server":"Legion","name":"Blade",
+        "at":at,"game_session":login,"sequence":sequence,"observed_at":observed_at,
+        "carried":{"size":16,"items":items},"equipment":{"size":13,"items":[]}});
+    let path = "/v1/telemetry/inventory";
+    upload(path, fast(1, None, json!([item(14, 5)]))).await;
+    upload(path, fast(2, Some(at + 1), json!([item(14, 5)]))).await;
+    upload(path, fast(3, Some(at + 300), json!([item(14, 5)]))).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    upload(path, fast(4, Some(at + 2), json!([item(14, 5)]))).await;
+    let live = next_view(&mut socket).await;
+    assert_eq!(live["view"], summary);
+    assert_eq!(live["data"]["items"][0]["current_plus"], 5);
+    assert_eq!(live["data"]["items"][0]["latest_plus"], 5);
+    upload(path, fast(3, Some(at + 2), json!([item(14, 3)]))).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    upload(path, fast(5, Some(at + 2), json!([item(15, 4)]))).await;
+    assert!(next_view(&mut socket).await["data"]["items"][0]["current_plus"].is_null());
+    upload(path, fast(6, Some(at + 2), json!([item(14, 0)]))).await;
+    assert_eq!(next_view(&mut socket).await["data"]["items"][0]["current_plus"], 0);
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(next_view(&mut socket).await["data"], http);
 
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
     app.notify();

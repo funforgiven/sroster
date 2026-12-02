@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
-    sharing::permissions,
+    saved_item_rules::Catalog,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
@@ -61,7 +60,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid Town Buy catalog."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let revision: Option<String> = tx.query_row(
@@ -86,8 +85,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Town Buy revision already describes different items."));
         }
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
-    }).await
+        Ok(character)
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::SavedItemRules(character, Catalog::TownBuy));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -117,19 +118,10 @@ pub async fn get(
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (revision, at, items, fresh, edit): (Option<String>, Option<i64>, Option<String>, bool, bool) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN json_extract(c.latest,'$.town_buy_revision') END,
-                 f.at,f.items,unixepoch(c.received_at)>=unixepoch()-90,
-                 {edit_scope} AND coalesce(json_extract(c.latest,'$.town_buy_edit'),0)
-             FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
-             LEFT JOIN town_buy_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
-                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.town_buy_revision')
-             WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::TOWN])),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
-        )?;
-        let Some(items) = items else {
-            let status = if revision.is_some() { "waiting" } else { "unavailable" };
-            return Ok(Json(json!({"status":status,"revision":revision,"at":null,"fresh":false,
+        let frame = Catalog::TownBuy.read(db, viewer, id, true)?;
+        let status = frame.status();
+        let Some(items) = frame.raw else {
+            return Ok(Json(json!({"status":status,"revision":frame.revision,"at":null,"fresh":false,
                 "editable":false,"total":0,"items":[],"next_offset":null})));
         };
         let mut items = decode_items(&items)?;
@@ -145,8 +137,8 @@ pub async fn get(
         let total = items.len();
         let next_offset = (offset + limit < total).then_some(offset + limit);
         let page: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
-        Ok(Json(json!({"status":"ready","revision":revision,"at":at,"fresh":fresh,
-            "editable":fresh && edit,"total":total,"items":page,"next_offset":next_offset})))
+        Ok(Json(json!({"status":status,"revision":frame.revision,"at":frame.at,"fresh":frame.fresh,
+            "editable":frame.editable,"total":total,"items":page,"next_offset":next_offset})))
     }).await
 }
 

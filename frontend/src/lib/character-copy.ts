@@ -1,4 +1,5 @@
 import { characterPanels } from "./character-panels.ts";
+import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
 import type { Translation } from "./locale";
 
 export const characterCopy = {
@@ -43,10 +44,13 @@ export const characterCopy = {
   level: ["Level", "Seviye", "Stufe", "Nivel", "Nível"],
   experience: ["EXP", "TP", "EP", "EXP", "EXP"],
   nextLevel: ["Next level", "Sonraki seviye", "Nächste Stufe", "Siguiente nivel", "Próximo nível"],
-  weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
-  shield: ["Shield", "Kalkan", "Schild", "Escudo", "Escudo"],
+  weapon: equipmentSlotCopy.weapon,
+  shield: equipmentSlotCopy.offHand,
   lowestDurability: ["Lowest durability", "En düşük dayanıklılık", "Niedrigste Haltbarkeit", "Durabilidad mínima", "Menor durabilidade"],
   activeBuffs: ["Active buffs", "Etkin güçlendirmeler", "Aktive Buffs", "Mejoras activas", "Bônus ativos"],
+  lastReportedBuffs: ["Last reported buffs", "Son bildirilen güçlendirmeler", "Zuletzt gemeldete Buffs", "Últimas mejoras registradas", "Últimos bônus informados"],
+  noActiveBuffs: ["No active buffs", "Etkin güçlendirme yok", "Keine aktiven Buffs", "No hay mejoras activas", "Nenhum bônus ativo"],
+  buffsUnavailable: ["Buff data unavailable", "Güçlendirme verisi kullanılamıyor", "Buff-Daten nicht verfügbar", "Datos de mejoras no disponibles", "Dados de bônus indisponíveis"],
   profile: ["Profile", "Profil", "Profil", "Perfil", "Perfil"],
   zone: ["Zone", "Bölge", "Gebiet", "Zona", "Zona"],
   camp: ["Camp", "Kamp", "Lager", "Campamento", "Acampamento"],
@@ -57,6 +61,8 @@ export const characterCopy = {
   gold: ["Gold", "Altın", "Gold", "Oro", "Ouro"],
   storageGold: ["Storage gold", "Depodaki altın", "Gold im Lager", "Oro en el almacén", "Ouro no armazém"],
   freeSlots: ["Free slots", "Boş yuvalar", "Freie Plätze", "Espacios libres", "Espaços livres"],
-  potions: ["Potions", "İksirler", "Tränke", "Pociones", "Poções"],
-  scrolls: ["Scrolls", "Parşömenler", "Schriftrollen", "Pergaminos", "Pergaminhos"],
+  hpPotions: ["HP potions", "HP iksirleri", "HP-Tränke", "Pociones de HP", "Poções de HP"],
+  mpPotions: ["MP potions", "MP iksirleri", "MP-Tränke", "Pociones de MP", "Poções de MP"],
+  vigorPotions: ["Vigor potions", "Vigor iksirleri", "Vigor-Tränke", "Pociones de vigor", "Poções de vigor"],
+  returnScrolls: ["Return scrolls", "Dönüş parşömenleri", "Rückkehrschriftrollen", "Pergaminos de retorno", "Pergaminhos de retorno"],
 } satisfies Record<string, Translation>;

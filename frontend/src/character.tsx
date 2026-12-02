@@ -8,7 +8,9 @@ import {
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { api, type Character, type CharacterDetails } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import { LiveMeasurementsContext, withLiveMeasurements } from "./lib/live-measurements";
+import { useLiveView } from "./lib/live-views";
 import { PremiumSummary, VipSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
@@ -17,10 +19,12 @@ import {
   type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
-import { display, CharacterInventory } from "./measurements";
+import type { MapScriptDraft } from "./lib/route-draft";
+import { display, CharacterInventory, ReportedBuffs } from "./measurements";
 import { Gameplay } from "./gameplay";
-import { SavedProfileSettings } from "./profile-settings";
+import { CharacterProfileTabs, SavedProfileSettings } from "./profile-settings";
 import { ProfileBackups } from "./profile-backups";
+import { ProfileSwitch } from "./profile-switch";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
@@ -28,6 +32,7 @@ import { GuildDonation } from "./guild-donation";
 import { GuildInvite } from "./guild-invite";
 import { useCopy, useLocale } from "./lib/locale";
 import { characterCopy } from "./lib/character-copy";
+import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -38,6 +43,7 @@ const CharacterTown = lazy(() => import("./character-town"));
 const CharacterPickFilter = lazy(() => import("./character-pick-filter"));
 const CharacterParty = lazy(() => import("./character-party"));
 const CharacterTraining = lazy(() => import("./character-training"));
+const StandaloneConditions = lazy(() => import("./standalone-conditions").then((m) => ({ default: m.StandaloneConditions })));
 const CharacterAlchemy = lazy(() => import("./character-alchemy"));
 const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
@@ -60,7 +66,6 @@ const training = {
   profile: "profile", zone: "zone", x: "X", y: "Y", camp: "camp",
   radius: "radius", pick_radius: "pickupRadius", party_size: "partySize", mobs: "nearbyMonsters",
 } as const;
-const supplies = { gold: "gold", bank_gold: "storageGold", free_slots: "freeSlots", potions: "potions", scrolls: "scrolls" } as const;
 
 type IconProps = ComponentProps<typeof NavigationIcon>;
 const sectionIcons = {
@@ -98,22 +103,26 @@ const panelIcons = {
   pet: { icon: PawPrint, tone: "gold" },
 } satisfies Record<CharacterPanel, IconProps>;
 
-function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
+type RecentEvents = { drops: HistoryEvent[]; deaths: HistoryEvent[] };
+
+function RecentCharacterEvents({ id, kind }: { id: number; kind: keyof RecentEvents }) {
   const locale = useLocale();
   const t = useCopy(characterCopy);
   const drops = kind === "drops";
-  const params = new URLSearchParams({ character: String(id), kind, range: "24h" });
+  const queryKey = ["overview-events", id];
+  const streaming = useLiveView({ topic: "recent_events", character: id }, queryKey, true);
   const result = useQuery({
-    queryKey: ["overview-events", id, kind], meta: { characterAccess: true },
-    queryFn: () => api<{ events: HistoryEvent[] }>("/api/history?" + params),
-    refetchInterval: 15000,
+    queryKey, meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<RecentEvents>(`/api/characters/${id}/recent-events`, { signal }),
+    refetchInterval: streaming ? false : 15000,
+    refetchOnWindowFocus: !streaming,
   });
-  const events = result.data?.events;
+  const events = result.data?.[kind];
   return <section className="panel">
     <h2 className="card-label">{t(drops ? "recentDrops" : "recentDeaths")}</h2>
     {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !events ? <p role="status">{t("recentLoading")}</p>
-      : events.length ? <ul className="divided-list">{events.slice(0, 5).map((event) => {
+      : events.length ? <ul className="divided-list">{events.map((event) => {
         const at = new Date(event.at * 1000);
         return <li key={event.id}>
           <time dateTime={at.toISOString()}>{at.toLocaleString(locale)}</time>
@@ -123,8 +132,8 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "deat
   </section>;
 }
 
-function Fields({ title, character, fields, showGold = false }: {
-  title: string; character: Character; fields: Record<string, keyof typeof characterCopy | "X" | "Y">; showGold?: boolean;
+function Fields({ title, character, fields }: {
+  title: string; character: Character; fields: Record<string, keyof typeof characterCopy | "X" | "Y">;
 }) {
   const t = useCopy(characterCopy);
   const locale = useLocale();
@@ -132,13 +141,38 @@ function Fields({ title, character, fields, showGold = false }: {
     <section className="panel">
       <h2 className="card-label">{title}</h2>
       <dl>
-        {Object.entries(fields).map(([field, label]) => (
-          <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{display(character[field], locale)}</dd></div>
-        ))}
-        {showGold && <Suspense fallback={null}><CharacterGold id={character.id} /></Suspense>}
+        {Object.entries(fields).map(([field, label]) => {
+          if (field === "buffs") return <ReportedBuffs key={field} character={character} />;
+          const value = field === "weapon" || field === "shield"
+            ? equipmentHandValue(character[field], locale) : display(character[field], locale);
+          return <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{value}</dd></div>;
+        })}
       </dl>
     </section>
   );
+}
+
+function Supplies({ character }: { character: Character }) {
+  const t = useCopy(characterCopy);
+  const locale = useLocale();
+  const rows = [
+    ["hpPotions", character.potions?.hp],
+    ["mpPotions", character.potions?.mp],
+    ["vigorPotions", character.potions?.vigor],
+    ["returnScrolls", character.scrolls],
+    ["freeSlots", character.free_slots],
+    ["lowestDurability", character.durability],
+    ["gold", character.gold],
+    ["storageGold", character.bank_gold],
+  ] as const;
+
+  return <section className="panel">
+    <h2 className="card-label">{t("supplies")}</h2>
+    <dl>
+      {rows.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{display(value, locale)}</dd></div>)}
+      <Suspense fallback={null}><CharacterGold id={character.id} /></Suspense>
+    </dl>
+  </section>;
 }
 
 function PanelLinks({ id, active, panels }: { id: string; active: CharacterPanel; panels: readonly CharacterPanel[] }) {
@@ -215,23 +249,31 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const locale = useLocale();
   const t = useCopy(characterCopy);
   const shell = useCopy(shellCopy);
-  const [mapDraft, setMapDraft] = useState("");
+  const [mapDraft, setMapDraft] = useState<MapScriptDraft>({ applied: "" });
+  const draftText = mapDraft.pasted || mapDraft.applied;
+  function updateMapDraft(change: Partial<MapScriptDraft>) {
+    setMapDraft((previous) => ({ ...previous, ...change }));
+  }
+  const queryKey = ["character", id];
+  const streaming = useLiveView({ topic: "character", character: Number(id) }, queryKey, true);
   const result = useQuery({
-    meta: { characterAccess: true },
-    queryKey: ["character", id],
-    queryFn: () => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`),
-    refetchInterval: 10000,
+    meta: { characterAccess: true, liveCharacter: streaming },
+    queryKey,
+    queryFn: ({ signal }) => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`, { signal }),
+    refetchInterval: streaming ? false : 10000,
+    refetchOnWindowFocus: !streaming,
   });
   if (result.isError) return (
     <>
       <p role="alert"><RequestErrorText error={result.error} /></p>
-      {mapDraft && <label>{t("draft")}<textarea readOnly value={mapDraft} rows={5} /></label>}
+      {draftText && <label>{t("draft")}<textarea readOnly value={draftText} rows={5} /></label>}
       <Link to="/">{shell("backToRoster")}</Link>
     </>
   );
   if (!result.data) return <p role="status">{t("loading")}</p>;
   const { access } = result.data;
   const character = withLiveMeasurements(result.data.character, measurements.get(Number(id)));
+  const presence = characterPresence(character);
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
   const unlocked = !!csrf && !session.data?.user?.locked;
@@ -248,10 +290,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
     switch (active) {
       case "overview": return <OverviewLayout character={character} cards={{
         map: <Suspense fallback={<p role="status">{t("loadingMap")}</p>}>
-          <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />
+          <CharacterMap member={member} draft={mapDraft} onDraft={updateMapDraft} />
         </Suspense>,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
-        deaths: <RecentCharacterEvents id={character.id} kind="death" />,
+        deaths: <RecentCharacterEvents id={character.id} kind="deaths" />,
         controls: <section className="panel">
           <h2 className="card-label">{t("controls")}</h2>
           {typeof character.job_suit_worn === "boolean" && <p>
@@ -264,10 +306,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>{t("nearbyPlayers")}</Link>
           </div>
         </section>,
-        supplies: <Fields title={t("supplies")} character={character} fields={supplies} showGold />,
+        supplies: <Supplies character={character} />,
         training: <Fields title={t("training")} character={character} fields={training} />,
         party: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("party") })}</p>}>
-          <PartyRoster id={id} reportedCount={partyCount} compact />
+          <PartyRoster character={character} reportedCount={partyCount} compact />
         </Suspense>,
         stall: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("stall") })}</p>}>
           <CharacterStall {...gameplay("economy_settings")} canPublish={owner && unlocked} compact />
@@ -286,7 +328,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         </Suspense>,
       }} />;
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
-      case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />;
+      case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={updateMapDraft} />;
       case "inventory": return <CharacterInventory key={id} {...gameplay("use_items")}
         canEditExchange={canWrite("other_settings")} canEditPickRules={canEditPickRules} />;
       case "chat": return <GameChat character={id} />;
@@ -294,38 +336,41 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Fields title={t("activeTraining")} character={character} fields={training} />
         <Gameplay {...gameplay("training_area")} canOperate={canOperate} variant="training" />
       </CharacterTraining>;
-      case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite(active)}`}
-        {...gameplay(active)} panel={active} expanded />;
+      case "attack": case "protection": return <CharacterProfileTabs key={`${active}:${id}:${canWrite(active)}`}
+        {...gameplay(active)} panel={active} />;
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
       case "pick-filter": return <CharacterPickFilter key={id} {...gameplay("pick_filter")}
         canEditRules={canEditPickRules} canEditGold={canWrite("town")} />;
-      case "conditions": return <div className="stack">
-        <SavedProfileSettings key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} panel="training" section="Conditions" />
-      </div>;
+      case "conditions": return <StandaloneConditions key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} canRun={canOperate} />;
       case "auto-configure": return <div className="stack">
         <div className="columns">
-          <Gameplay key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} variant="profile" />
+          <ProfileSwitch key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} />
           <ProfileBackups key={`backups:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />
         </div>
         <SavedProfileSettings key={`options:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} panel="auto_configure" section="Options" />
       </div>;
       case "notifications": return <div className="stack">
         <p className="muted">{t("notificationHelp")} <Link to="/alerts">{t("notificationLink")}</Link></p>
-        <SavedProfileSettings key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" expanded />
+        <CharacterProfileTabs key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" />
       </div>;
-      case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
+      case "party": {
+        const social = gameplay("social");
+        const attack = canWrite("attack");
+        return <CharacterParty key={`${id}:${social.canWrite}:${attack}`} {...social}
+          canEditAttack={attack} reportedCount={partyCount} />;
+      }
       case "union-party": return <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")}
         panel="party" section="Union party" />;
       case "players": return <div className="workspace-main-side">
         <PlayersRoster key={id} id={id} />
         <div className="stack">
-          <Gameplay {...gameplay("run_bot")} variant="players" />
+          <Gameplay key={`trace:${id}`} {...gameplay("run_bot")} variant="players" />
           <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
           {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
         </div>
       </div>;
       case "guild": return <div className="stack">
-        <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
+        <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} reporter={character.name} name={typeof character.guild === "string" ? character.guild : undefined}
           canInvite={character.online ? character.guild_can_invite : undefined} />
         {canWrite("social") && (
           <div className={canUseItems ? "columns" : "stack"}>
@@ -341,7 +386,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "sharing": return <>
         {unlocked && <GrantForm scope="character" targets={[character]} csrf={csrf} fromRoster />}
         <fieldset className="character-link-controls" disabled={!unlocked}>
-          <CharacterLinks id={id} csrf={csrf} />
+          <CharacterLinks key={id} id={id} csrf={csrf} />
         </fieldset>
       </>;
       case "stall": return <CharacterStall key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} canPublish={owner && unlocked} />;
@@ -366,7 +411,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
               <h1>{character.name}</h1>
               <span className="badge">{t("levelBadge", { level: character.level.toLocaleString(locale) })}</span>
               <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
-                {character.online ? shell("online") : t("stale")}
+                {presence === "stale" ? t("stale") : shell(presence)}
               </span>
               {access === "read" && <span className="badge" title={grantPermissionSummary(locale, character.permissions)}>
                 {grantAccessLabel(locale, access, character.permissions)}
@@ -379,7 +424,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           </div>
         </div>
         <div className="character-actions">
-          {canOperate && <Gameplay {...gameplay("run_bot")} variant="compact" />}
+          {(canOperate || owner) && <Gameplay key={id} {...gameplay("run_bot")} variant="compact"
+            ownerActions={owner ? { unlocked } : undefined} />}
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>{t("share")}</Link>}
         </div>
       </div>

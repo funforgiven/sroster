@@ -1,12 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
+import { trainingScriptCopy } from "./lib/profile-workflow-copy";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel, trainingAreaChoices, type TrainingAreaSelection } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
-import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
+import { previewTrainingCoordinates, TrainingAreaEditor, useTrainingPosition,
+  type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
 import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } from "./training-area-management";
 import { TrainingAreaMap } from "./training-area-map";
 import { TrainingConditions } from "./training-conditions";
@@ -15,18 +20,23 @@ import { TrainingMonsterPicker, type MonsterAreaTarget } from "./training-monste
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
 import { RequestErrorText } from "./request-error-text";
 
-const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
+const views = Object.values(characterTabs.training);
 type EnableAreaRequest = { action: "set_training_area"; request_id: string; parameters: TrainingAreaSelection };
 
 function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
   const t = useCopy(trainingAreaCopy);
+  const scriptText = useCopy(trainingScriptCopy);
   const locale = useLocale();
   const coordinate = (value: number | null) => trainingCoordinate(value, locale);
   const [edit, setEdit] = useState<TrainingAreaTarget | null>(null);
   const [manage, setManage] = useState<AreaManagementTarget | null>(null);
   const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
+  const scriptOpener = useRef<HTMLButtonElement>(null);
+  const scriptPicker = useRef<HTMLSelectElement>(null);
+  const scriptTitle = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [mapSelection, setMapSelection] = useState<TrainingScriptTarget | null>(null);
   const [enableArea, setEnableArea] = useState<TrainingAreaSelection | null>(null);
   const [monsterTarget, setMonsterTarget] = useState<MonsterAreaTarget | null>(null);
@@ -41,7 +51,12 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
   const scriptWritable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
-  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked;
+  const capturePosition = useMutation({
+    mutationFn: (target: TrainingAreaTarget) => previewTrainingCoordinates(id, csrf, target, { current: true }),
+    onSuccess: (position, target) => setEdit({ ...target, position }),
+  });
+  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked
+    || capturePosition.isPending;
   const activation = canWrite && !query.error && character.online && profile != null && profile === character.profile
     ? trainingAreaChoices(character) : undefined;
   const liveChoice = enableArea && activation?.get(enableArea.area);
@@ -50,12 +65,13 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const activeArea = areas?.find((area) => area.name === character.camp);
   const selectedArea = (mapSelection && mapSelection.profile === profile
     ? areas?.find((area) => area.name === mapSelection.camp) : undefined) ?? activeArea ?? areas?.[0];
-  const livePosition = reportedPosition(character);
+  const livePosition = useTrainingPosition(character);
   const canUseCurrent = !!livePosition && (activeArea?.radius_based === true
     || (!character.camp && areas != null && areas.length < 128 && areas.every((area) => !area.enabled)));
   const managedArea = areas?.find((area) => area.name === manage?.area.name);
   const canDelete = (area: NonNullable<typeof areas>[number]) => Boolean(areas && areas.length > 1 && !area.enabled
     && character.camp !== area.name && area.management && !area.management.unresolved_reference);
+  if (scriptTarget && !canWrite) setScriptTarget(null);
 
   useEffect(() => {
     if (save.status === "done") {
@@ -65,7 +81,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   }, [client, id, save.status]);
 
   return <div className="stack" aria-labelledby="saved-training-heading">
-    <h2 id="saved-training-heading" className="sr-only">{t("title")}</h2>
+    <h2 id="saved-training-heading" ref={heading} tabIndex={-1} className="sr-only">{t("title")}</h2>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? (
       <p role="status">{t("loading")}</p>
     ) : <div className="workspace-main-side">
@@ -74,15 +90,19 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
           <div className="actions">
             {editable && areas && <>
               {areas.length < 128 && <Button type="button" size="sm" disabled={busy}
-                onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>{t("add")}</Button>}
+                onClick={() => {
+                  capturePosition.reset();
+                  setEdit({ area: null, profile, revision, position: livePosition });
+                }}>{t("add")}</Button>}
               <Button type="button" size="sm" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
-                if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
+                if (canUseCurrent) capturePosition.mutate({ area: activeArea ?? null, profile, revision });
               }}>{t("current")}</Button>
             </>}
           </div>
           {sample.profile !== null && <small className="muted">{profileLabel(sample.profile, locale)}
             {sample.at !== null && ` · ${t("sampled", { time: new Date(sample.at * 1000).toLocaleString(locale) })}`}</small>}
         </div>
+        {capturePosition.error && <p role="alert"><RequestErrorText error={capturePosition.error} /></p>}
         {areas == null ? <section className="panel empty"><p>{t("unavailable")}</p></section>
           : !areas.length ? <section className="panel empty"><p>{t("empty")}</p></section>
           : <div className="stack" role="list" aria-label={t("title")}>
@@ -113,7 +133,10 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                         ? () => setMonsterTarget({ area, profile, revision }) : undefined}
                       onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
                       onScript={scriptWritable && area.has_script != null
-                        ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
+                        ? (origin) => {
+                          scriptOpener.current = origin;
+                          setScriptTarget({ profile, camp: area.name });
+                        } : undefined} />
                   </div>
                   <div className="training-area-meta">
                     <span>{t("compactRadius")} <strong>{coordinate(area.radius)}</strong></span>
@@ -133,7 +156,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
       </div>
       <div className="stack">
         {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
-          area={selectedArea.name} sampledAt={sample.at} />}
+          area={selectedArea.name} />}
       </div>
     </div>}
     {monsterTarget && canWrite && <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
@@ -166,8 +189,21 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
         setManage(null);
       }} cancel={() => setManage(null)} />}
     {canWrite && <ProfileSaveFeedback save={save} label={t("change")} />}
-    {canWrite && scriptTarget && <TrainingScript id={id} character={character} csrf={csrf} canWrite={canWrite}
-      target={scriptTarget} onClose={() => setScriptTarget(null)} />}
+    <Dialog.Root open={canWrite && scriptTarget !== null} onOpenChange={(open) => { if (!open) setScriptTarget(null); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog stack"
+          initialFocus={() => scriptPicker.current?.disabled === false ? scriptPicker.current : scriptTitle.current}
+          finalFocus={() => scriptOpener.current?.isConnected && !scriptOpener.current.disabled ? scriptOpener.current : heading.current}>
+          {canWrite && scriptTarget && <>
+            <Dialog.Title ref={scriptTitle} tabIndex={-1}>{scriptText("changeNamed", { area: scriptTarget.camp })}</Dialog.Title>
+            <Dialog.Description>{scriptText("localHelp")}</Dialog.Description>
+            <TrainingScript id={id} character={character} csrf={csrf} canWrite={canWrite}
+              target={scriptTarget} picker={scriptPicker} />
+          </>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   </div>;
 }
 
@@ -175,7 +211,7 @@ export default function CharacterTraining({ children, ...settings }: {
   id: string; character: Character; csrf: string; canWrite: boolean; children: ReactNode;
 }) {
   const t = useCopy(trainingAreaCopy);
-  const [view, setView] = useState<(typeof views)[number]>("Training");
+  const [view, setView] = useCharacterTab(settings.id, "training");
   const showAreas = view === "Training";
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>

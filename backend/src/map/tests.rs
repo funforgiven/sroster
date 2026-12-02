@@ -7,6 +7,88 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn focused_cave_map_rejects_observations_from_the_previous_floor() {
+    let (temp, mut app, session) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 1;
+    let game_session = "d".repeat(32);
+    let manifest = json!({"version":1,"tiles":[
+        {"server":"Legion","id":"lower","region":32769,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":-7.17,"max":10}},
+        {"server":"Legion","id":"upper","region":32769,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":8,"max":20}}
+    ]});
+    std::fs::write(temp.path().join("manifest.json"), manifest.to_string()).unwrap();
+    app.terrain = Some(std::sync::Arc::new(super::terrain::Terrain::load(temp.path()).unwrap()));
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&data).unwrap())
+    };
+    let nearby = "/api/characters/1/nearby";
+    let telemetry = "/v1/telemetry/live";
+    let focused = "/api/telemetry?focus=1";
+    let training_map = "/api/characters/1/training/area-map?profile=Hunt&area=Upper";
+    let point = |z: f64| json!({"region":32769,"x":20,"y":30,"z":z});
+    let live = |sequence, z, observed_z| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":game_session,"sequence":sequence,"teleport":1,"position":point(z),
+        "map_observer":point(observed_z),"nearby_objects":{"npcs":[]},
+        "nearby":{"region":32769,"x":20,"y":30,"monsters":[
+            {"name":"Upper","region":32769,"x":20,"y":30,"z":13}
+        ]}});
+    assert_eq!(publish("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,
+        "level":114,"profile":"Hunt","game_session":game_session,"region":32769,"x":20,"y":30,"z":-10,"camp_z":-10})).await, 204);
+    assert_eq!(publish("/v1/training", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","areas":[
+        {"name":"Upper","enabled":false,"radius_based":true,"region":32769,"x":20,"y":30,"z":12,"radius":5}
+    ]})).await, 204);
+    let monsters = [("Lower", Some(-9.0)), ("Upper", Some(13.0)), ("Overlap", Some(8.0)), ("Unknown", None)]
+        .map(|(name, z)| json!({"name":name,"region":32769,"x":20,"y":30,"z":z}));
+    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at,
+        "layers":{"monsters":monsters}})).await, 204);
+    let lower = read(nearby).await.1;
+    assert_eq!(lower["cave"]["region"], 32769);
+    let monsters = lower["layers"]["monsters"].as_array().unwrap();
+    assert_eq!(monsters.iter().map(|row| row["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Lower", "Unknown"]);
+    assert_eq!(read("/api/characters/1").await.1["character"]["camp_z"], -10.0);
+
+    let mut invalid = live(1, 12.0, -10.0);
+    invalid["map_observer"]["region"] = json!(32770);
+    assert_eq!(publish(telemetry, invalid).await, 400);
+    assert_eq!(publish(telemetry, live(1, 12.0, -10.0)).await, 204);
+    let upper = read(nearby).await.1;
+    assert_eq!(upper["cave"]["floor"]["reusable_heights"], json!([10.0,20.0]));
+    assert!(upper["layers"].is_null());
+    let fast = read(focused).await.1;
+    assert_eq!(fast[0]["position"]["z"], 12.0);
+    assert_eq!(fast[0]["map_observer"]["z"], -10.0);
+    assert!(read(training_map).await.1["monsters"].is_null());
+    assert_eq!(publish(telemetry, live(2, 12.0, 12.0)).await, 204);
+    assert_eq!(read(focused).await.1[0]["map_observer"]["z"], 12.0);
+    assert_eq!(read(training_map).await.1["monsters"]["nearby"], 1);
+    assert_eq!(publish(telemetry, live(3, 9.0, 12.0)).await, 204);
+    assert!(read(nearby).await.1["cave"]["floor"]["bounds"].is_null());
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(nearby).await.0, 404);
+    assert_eq!(read(focused).await.1, json!([]));
+}
+
+#[tokio::test]
 async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scoped_character() {
     let (_temp, app, session) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
@@ -95,6 +177,135 @@ async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scop
         Ok(())
     }).await.unwrap();
     assert_eq!(read("Hunt", "Circle").await.0, 404);
+}
+
+#[tokio::test]
+async fn saved_training_map_stream_uses_current_native_positions_and_sightings() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn area_frame(socket: &mut Socket, view: &Value) -> Value {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(&frame["view"], view);
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("Training map subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training/area-map?profile=&area=Circle")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let report = |at| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"",
+        "game_session":session,"game_account_id":17,"region":32775,"x":3,"y":0,"z":0});
+    publish("/v1/report", report(at)).await;
+    let areas = json!([{"name":"Circle","enabled":true,"radius_based":true,
+        "region":32775,"x":0,"y":0,"z":0,"radius":6}]);
+    publish("/v1/training", json!({"server":"Legion","name":"Blade","at":at,"profile":"","areas":areas})).await;
+    publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at,"layers":{
+        "monsters":[{"name":"Earlier","model":12,"region":32775,"x":1,"y":0}]
+    }})).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let view = json!({"topic":"training_area_map","character":1,"selection":{"profile":"","area":"Circle"}});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let first = area_frame(&mut socket, &view).await;
+    assert_eq!(first, read().await.1);
+    assert_eq!(first["live_fast"], false);
+    assert_eq!(first["monsters"]["species"][0]["name"], "Earlier");
+
+    let live = |sequence, region, x, monsters| json!({
+        "server":"Legion","name":"Blade","at":at,"game_session":session,"sequence":sequence,
+        "teleport":0,"observed_at":at+sequence,"position":{"region":region,"x":x,"y":0,"z":0},
+        "nearby":{"region":region,"x":x,"y":0,"monsters":monsters}
+    });
+    publish("/v1/telemetry/live", live(1, 32775, 4, json!([
+        {"name":"Wolf","model":15,"region":32775,"x":5,"y":0,"z":0},
+        {"name":"Bear","model":16,"region":32776,"x":5,"y":0,"z":0}
+    ]))).await;
+    let current = area_frame(&mut socket, &view).await;
+    assert_eq!(current, read().await.1);
+    assert_eq!(current["live_fast"], true);
+    assert_eq!(current["live"]["x"], 4.0);
+    assert_eq!(current["monsters"]["at"], at + 1);
+    assert_eq!(current["monsters"]["nearby"], 1);
+    assert_eq!(current["monsters"]["species"][0]["model"], 15);
+    publish("/v1/telemetry/live", live(2, 32775, 5, json!([]))).await;
+    let empty = area_frame(&mut socket, &view).await;
+    assert_eq!(empty["monsters"]["nearby"], 0);
+    publish("/v1/telemetry/live", live(3, 32776, 5, json!([]))).await;
+    let elsewhere = area_frame(&mut socket, &view).await;
+    assert_eq!(elsewhere["live_on_map"], false);
+    assert!(elsewhere["monsters"].is_null());
+    publish("/v1/report", report(at + 4)).await;
+    let next = area_frame(&mut socket, &view).await;
+    assert_eq!(next["live_fast"], false);
+    assert_eq!(next["live"]["x"], 3.0);
+    assert!(next["monsters"].is_null());
+    publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+4,"layers":{
+        "monsters":[{"name":"Last nearby monster","model":12,"region":32775,"x":1,"y":0}]
+    }})).await;
+    assert_eq!(area_frame(&mut socket, &view).await["monsters"]["nearby"], 1);
+    publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+4,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+5,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await;
+    let disconnected = area_frame(&mut socket, &view).await;
+    assert_eq!(disconnected, read().await.1);
+    assert!(disconnected["live"].is_null());
+    assert_eq!(disconnected["live_on_map"], false);
+    assert!(disconnected["monsters"].is_null());
+    assert_eq!(disconnected["center"], first["center"]);
+    assert_eq!(disconnected["radius"], first["radius"]);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(area_frame(&mut socket, &view).await.is_null());
+    assert_eq!(read().await.0, 404);
+    server.abort();
 }
 
 #[tokio::test]
@@ -283,7 +494,11 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
 
     let visible = read(&friend,"?level=31&model=1933").await.1;
     assert_eq!(visible["monsters"], json!([{"model":1933,"name":"Wolf","area_count":3},{"model":1934,"name":"Wolf","area_count":1}]));
-    assert_eq!(visible["areas"], json!([
+    let mut locations = visible["areas"].clone();
+    for row in locations.as_array_mut().unwrap() {
+        assert!(row.as_object_mut().unwrap().remove("sighting_id").unwrap().is_string());
+    }
+    assert_eq!(locations, json!([
         {"region":32775,"x":-15.0,"y":9.0,"z":-8.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
         {"region":32775,"x":-1.0,"y":9.0,"z":-7.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
         {"region":32775,"x":1.0,"y":9.0,"z":null,"floor":null,"zone":"Fixture cave","seen_at":at+2}
@@ -301,12 +516,25 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
         db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 4);
+    let shared = read(&friend,"?level=31&model=1933").await.1;
+    assert_eq!(shared["monsters"][0]["area_count"], 4);
+    let bard = shared["areas"].as_array().unwrap().iter().find(|area| area["x"] == 80.).unwrap();
+    let bard_terrain = format!("/terrain?source=sightings&level=31&model=1933&location={}&seen_at={}&left=0&bottom=0&right=192&top=192",
+        bard["sighting_id"].as_str().unwrap(), bard["seen_at"].as_i64().unwrap());
+    assert_eq!(read(&friend, &bard_terrain).await.0, 200);
     app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&friend, &bard_terrain).await.0, 404);
+    assert_eq!(read(&owner, &bard_terrain).await.0, 200);
+    app.db(|db| {
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         db.execute("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(7,'Legion',7,1)", [])?;
         db.execute("UPDATE sroster_character SET account_id=7 WHERE id=2", [])?;
         Ok(())
     }).await.unwrap();
+    assert_eq!(read(&friend, &bard_terrain).await.0, 404);
     assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
     app.db(|db| {
         db.execute("UPDATE monster_area_sightings SET seen_at=unixepoch()-2592001 WHERE character=1", [])?;

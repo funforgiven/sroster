@@ -5,6 +5,7 @@ mod pick_rules;
 mod town_buy;
 mod trade_items;
 mod stall_rules;
+mod saved_item_rules;
 mod appearance;
 mod admissions;
 mod alerts;
@@ -85,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
     let mut state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
+    state.public_market_servers = market::configured_servers()?;
     state.discord = alerts::discord::configured()?;
     if state.discord.is_some() {
         tokio::spawn(alerts::discord::run(state.clone()));
@@ -180,18 +182,21 @@ async fn clock(app: db::App) {
                 eprintln!("Retention check unavailable.");
             }
         }
-        if app
-            .db(move |db| alerts::presence::tick(db, now))
-            .await
-            .is_err()
-        {
-            eprintln!("Character availability check unavailable.");
+        match app.db(move |db| alerts::presence::tick(db, now)).await {
+            Ok(true) => app.notify(),
+            Ok(false) => (),
+            Err(_) => eprintln!("Character availability check unavailable."),
         }
-        if app.db(move |db| reminders::tick(db, now)).await.is_err() {
-            eprintln!("Reminder check unavailable.");
+        match app.db(move |db| reminders::tick(db, now)).await {
+            Ok(changed) if changed > 0 => {
+                let _ = app.view_changes.send(live::Change::ReminderInbox(None));
+            }
+            Ok(_) => (),
+            Err(_) => eprintln!("Reminder check unavailable."),
         }
-        if app.db(move |db| schedules::tick(db, now)).await.is_err() {
-            eprintln!("Schedule check unavailable.");
+        match app.db(move |db| schedules::tick(db, now)).await {
+            Ok(changes) => changes.notify(&app),
+            Err(_) => eprintln!("Schedule check unavailable."),
         }
     }
 }
@@ -261,6 +266,7 @@ fn router(state: db::App) -> Router {
             axum::routing::put(sharing::set_link_section),
         )
         .route("/api/public/profile", get(sharing::public_profile))
+        .route("/api/public/profile/live", get(sharing::public_live::upgrade))
         .merge(publisher_routes())
         .route(
             "/api/alerts/settings",
@@ -288,7 +294,7 @@ fn router(state: db::App) -> Router {
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))
         .route("/api/notifications/read", post(reminders::mark_read))
-        .route("/api/notes/characters", get(notes::characters))
+        .route("/api/notes/characters", get(roster::character_choices))
         .route("/api/notes", get(notes::list))
         .route(
             "/api/notes/{id}",
@@ -305,8 +311,10 @@ fn router(state: db::App) -> Router {
             post(overlays::samples::start),
         )
         .route("/api/public/stream", get(overlays::public))
+        .route("/api/public/stream/live", get(overlays::live::upgrade))
         .route("/api/public/stream/icons/{key}", get(overlays::public_icon))
         .route("/api/schedules", get(schedules::list))
+        .route("/api/schedules/preview", post(schedules::preview))
         .route("/api/grants/received", get(sharing::received::list))
         .route("/api/account/sessions", get(auth::sessions::list))
         .route(
@@ -337,6 +345,7 @@ fn router(state: db::App) -> Router {
             "/api/admissions",
             get(admissions::list).put(admissions::policy),
         )
+        .route("/api/admissions/review-count", get(admissions::review_count))
         .route(
             "/api/admissions/{id}",
             axum::routing::put(admissions::decide),
@@ -357,6 +366,8 @@ fn router(state: db::App) -> Router {
         .route("/api/preferences/overview-layouts/placement-preview", post(organization::overviews::preview))
         .route("/api/preferences/chat", get(chat::preferences::get).put(chat::preferences::save))
         .route("/api/layout-gallery", get(organization::gallery::browse).post(organization::gallery::publish))
+        .route("/api/layout-gallery/live", get(organization::gallery::live::browse))
+        .route("/api/layout-gallery/publication/live", get(organization::gallery::live::publication))
         .route("/api/layout-gallery/mine", get(organization::gallery::mine))
         .route("/api/layout-gallery/preview", get(organization::gallery::preview))
         .route("/api/layout-gallery/{id}", get(organization::gallery::detail)
@@ -379,6 +390,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/history/guild-storage", get(guild_storage::list))
         .route("/api/history/summary", get(progress::daily))
+        .route("/api/history/summary/live", get(progress::live::upgrade))
         .route("/api/console", get(console::list))
         .route("/api/console/live", get(console::upgrade))
         .route("/api/console/chat", get(chat::console::inbox))
@@ -393,12 +405,17 @@ fn router(state: db::App) -> Router {
             axum::routing::delete(history::marks::remove),
         )
         .route("/api/items", get(items::search))
+        .route("/api/items/live", get(items::live::upgrade))
         .route("/api/public/market", get(market::browse))
+        .route("/api/public/market/live", get(market::live::upgrade))
+        .route("/api/public/market/icons/{key}", get(market::public_icon))
         .route(
             "/api/characters/{id}/stall",
             get(market::detail).put(market::publish),
         )
         .route("/api/party", get(roster::party))
+        .route("/api/character-choices", get(roster::character_choices))
+        .route("/api/party/training", get(roster::training))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))
         .route(
@@ -411,6 +428,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/characters/{id}/overview-metrics", get(progress::overview))
+        .route("/api/characters/{id}/recent-events", get(history::recent::get))
         .route(
             "/api/characters/{id}/statistics",
             get(history::statistics::series),
@@ -427,7 +445,11 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/training/area-map", get(profile_settings::area_map::get))
         .route("/api/characters/{id}/training/area-map/terrain", get(map::terrain::training_list))
         .route("/api/characters/{id}/training/area-map/terrain/{tile}", get(map::terrain::training_image))
+        .route("/api/characters/{id}/training/flowers/{slot}/terrain", get(map::terrain::flower_list))
+        .route("/api/characters/{id}/training/flowers/{slot}/terrain/{tile}", get(map::terrain::flower_image))
         .route("/api/characters/{id}/training/monster-areas", get(map::monsters::get))
+        .route("/api/characters/{id}/training/monster-areas/terrain", get(map::terrain::monster_list))
+        .route("/api/characters/{id}/training/monster-areas/terrain/{tile}", get(map::terrain::monster_image))
         .route("/api/characters/{id}/training/coordinates", post(profile_settings::training::coordinate_preview))
         .route("/api/characters/{id}/trace", get(profile_settings::trace))
         .route("/api/characters/{id}/auto_configure", get(profile_settings::auto_configure))
@@ -536,6 +558,8 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/console", post(console::native_log::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/inventory", post(containers::live::ingest).layer(axum::extract::DefaultBodyLimit::max(262_144)))
+        .route("/v1/telemetry/consignment", post(consignment::ingest).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))
+        .route("/v1/telemetry/stall", post(market::ingest_native).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/map/radar/result",
             post(map::radar::sampling::result).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route(
@@ -587,8 +611,10 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/chat/send/next", post(chat::outgoing::next))
+        .route("/v1/chat/send/{id}/authorize", post(chat::outgoing::authorize))
         .route("/v1/chat/send/{id}/ack", post(chat::outgoing::ack))
         .route("/v1/commands/next", post(commands::next).layer(middleware::from_fn(response_headers)))
+        .route("/v1/commands/{id}/authorize", post(commands::authorize).layer(middleware::from_fn(response_headers)))
         .route("/v1/commands/{id}/ack", post(commands::ack))
         .route("/v1/routes/next", post(map::native::next))
         .route(

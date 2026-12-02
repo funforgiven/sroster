@@ -12,13 +12,14 @@ import { levelDuration } from "./lib/history-events";
 import { goldAmount, useTodayGold } from "./lib/gold";
 import { useOverviewMetrics, type ObservedMetric, type OverviewMetrics } from "./lib/overview-metrics";
 import { galleryPath, useGalleryChange, type Adoptions, type OverviewBoard } from "./lib/layout-gallery";
-import { ShareLayout, StopUsingLayout } from "./layout-sharing";
+import { BrowseLayouts, ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy } from "./lib/layout-copy";
 import { characterCopy } from "./lib/character-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { formatStatistics } from "./lib/statistics-format";
 import { useSession } from "./lib/session";
 import { useLayoutDevice } from "./lib/layout-device";
+import { useLiveView } from "./lib/live-views";
 import {
   activeLayout, addOverviewLayout, deleteLayout, devices, fallbackBoard, isMetric, metricKinds,
   newOverviewLayout, overrideFor, placement, placeMetric, setOverride, tileGroups,
@@ -41,9 +42,10 @@ const inherited = "inherited";
 function useOverviewLayouts() {
   const session = useSession();
   const cache = useQueryClient();
+  const live = useLiveView({ topic: "layout_settings", surface: "overview" }, key, !!session.data?.user);
   const query = useQuery({
-    queryKey: key, queryFn: () => api<Response>(path),
-    meta: { characterAccess: true }, refetchInterval: 30000,
+    queryKey: key, queryFn: ({ signal }) => api<Response>(path, { signal }),
+    meta: { characterAccess: true }, refetchInterval: live ? false : 30000, refetchOnWindowFocus: !live,
   });
   const save = useMutation({
     mutationFn: (settings: Settings) => api<Response>(path, {
@@ -51,7 +53,7 @@ function useOverviewLayouts() {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
       body: JSON.stringify(settings),
     }),
-    onSuccess: (next) => cache.setQueryData(key, next),
+    onSuccess: () => cache.invalidateQueries({ queryKey: key, exact: true }),
   });
   const commit: SaveOverview = (settings, onSuccess) => save.mutate(settings, { onSuccess });
   return { query, save, commit, disabled: !session.data?.csrf_token || !!session.data?.user?.locked || save.isPending };
@@ -156,7 +158,7 @@ export function OverviewLayoutPreferences() {
     <div className="actions">
       {devices.map((device) => <OverviewDefaultPicker key={device} data={data} device={device}
         label={t("sameDevice", { device: sharedText(device) })} disabled={disabled} commit={commit} />)}
-      <Link to="/layouts" search={{ surface: "overview" }}>{sharedText("gallery")}</Link>
+      <BrowseLayouts source={{ page: "preferences", surface: "overview" }} />
     </div>
     <div className="actions">
       <Button variant="outline" disabled={disabled} onClick={create}>{t("newOverview")}</Button>
@@ -499,7 +501,8 @@ export function OverviewLayout({ character, cards }: { character: Character; car
               </label>}
               {adopted && (
                 <div className="actions">
-                  <StopUsingLayout id={adopted.id} disabled={disabled} onStop={() => setMenuOpen(false)} />
+                  <StopUsingLayout id={adopted.id} source={{ page: "overview", characterId: id }}
+                    disabled={disabled} onStop={() => setMenuOpen(false)} />
                 </div>
               )}
               <div className="actions">
@@ -530,9 +533,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
                 <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts" onClick={() => setMenuOpen(false)}>
                   {t("manage")}
                 </Link>
-                <Link to="/layouts" search={{ surface: "overview" }} onClick={() => setMenuOpen(false)}>
-                  {sharedText("gallery")}
-                </Link>
+                <BrowseLayouts source={{ page: "overview", characterId: id }} onClick={() => setMenuOpen(false)} />
               </div>
             </Popover.Popup>
           </Popover.Positioner>

@@ -3,7 +3,14 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -147,4 +154,117 @@ async fn script_libraries_follow_the_player_and_server_and_recheck_each_grant() 
         404
     );
     assert_eq!(call("GET", "1/routes", "", "", Value::Null).await.0, 401);
+}
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn route_view(socket: &mut Socket) -> Value {
+    while let Some(message) = socket.next().await {
+        let Message::Text(text) = message.unwrap() else { continue };
+        let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+        if frame["view"]["topic"] == "route_library" {
+            return frame;
+        }
+    }
+    panic!("Route library subscription closed");
+}
+
+#[tokio::test]
+async fn live_route_libraries_follow_committed_changes_and_current_character_access() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let reader = auth::random();
+    let sessions = [auth::digest(&owner), auth::digest(&reader)];
+    let grant = app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'owner-csrf',unixepoch()+600),
+            (?2,1,'reader-csrf',unixepoch()+600)", sessions)?;
+        db.execute_batch("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Second','Legion',1,1,CURRENT_TIMESTAMP,0,'{}','[]'),
+                  (3,'Blade','Elsewhere',1,1,CURRENT_TIMESTAMP,0,'{}','[]');")?;
+        Ok(db.query_row("SELECT id FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2",
+            [], |row| row.get::<_, i64>(0))?)
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let subscribe = async |token: &str, characters: &[i64]| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={token}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
+        let views: Vec<_> = characters.iter()
+            .map(|id| json!({"topic":"route_library","character":id})).collect();
+        socket.send(Message::Text(json!({"type":"subscribe","views":views}).to_string().into()))
+            .await.unwrap();
+        socket
+    };
+    let call = async |method: &str, path: &str, token: &str, csrf: &str, body: Value| {
+        let response = api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", csrf)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 32768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let next = async |socket: &mut Socket| {
+        tokio::time::timeout(Duration::from_secs(3), route_view(socket)).await.unwrap()
+    };
+    let draft = json!({"name":"Rally","script":"walk,0,0,0\nwalk,30,40,0"});
+    let empty = json!({"server":"Legion","scripts":[]});
+    let mut owner_view = subscribe(&reader, &[2, 3]).await;
+    let mut friend_view = subscribe(&friend, &[1]).await;
+    assert_eq!(next(&mut owner_view).await["data"], empty);
+    assert_eq!(next(&mut owner_view).await["data"], json!({"server":"Elsewhere","scripts":[]}));
+    assert_eq!(next(&mut friend_view).await["data"], empty);
+
+    let saved = call("POST", "/api/characters/1/routes", &owner, "owner-csrf", draft.clone()).await;
+    assert_eq!(saved.0, 200);
+    let updated = next(&mut owner_view).await;
+    assert_eq!(updated["view"]["character"], 2);
+    let listed = call("GET", "/api/characters/2/routes", &reader, "", Value::Null).await;
+    assert_eq!(listed, (200, json!({"server":"Legion","scripts":[saved.1.clone()]})));
+    assert_eq!(updated["data"], listed.1);
+    assert_eq!(call("POST", "/api/characters/1/routes", &owner, "owner-csrf", draft.clone()).await, saved);
+    assert!(tokio::time::timeout(Duration::from_millis(250), route_view(&mut owner_view)).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(250), route_view(&mut friend_view)).await.is_err());
+
+    let personal = call("POST", "/api/characters/1/routes", &friend, "fixture-csrf", draft).await;
+    assert_eq!(personal.0, 200);
+    let personal_id = personal.1["id"].as_i64().unwrap();
+    assert_eq!(next(&mut friend_view).await["data"]["scripts"], json!([personal.1]));
+    assert!(tokio::time::timeout(Duration::from_millis(250), route_view(&mut owner_view)).await.is_err());
+    let old_id = saved.1["id"].as_i64().unwrap();
+    let delete = format!("/api/characters/1/routes/{old_id}");
+    assert_eq!(call("DELETE", &delete, &owner, "owner-csrf", Value::Null).await.0, 204);
+    assert_eq!(next(&mut owner_view).await["data"], empty);
+
+    let stale_detail = format!("/api/characters/2/routes/{old_id}");
+    assert_eq!(call("GET", &stale_detail, &reader, "", Value::Null).await.0, 404);
+    let new_script = "walk,0,0,0\r\nwait,1000\r\nwalk,12,16,0\r\n";
+    let replacement = call("POST", "/api/characters/1/routes", &owner, "owner-csrf",
+        json!({"name":"Rally","script":new_script})).await;
+    assert_eq!(replacement.0, 200);
+    let replacement_id = replacement.1["id"].as_i64().unwrap();
+    assert_ne!(replacement_id, old_id);
+    assert_eq!(next(&mut owner_view).await["data"]["scripts"], json!([replacement.1]));
+    assert_eq!(call("GET", &stale_detail, &reader, "", Value::Null).await.0, 404);
+    let detail = format!("/api/characters/2/routes/{replacement_id}");
+    let loaded = call("GET", &detail, &reader, "", Value::Null).await;
+    assert_eq!(loaded.0, 200);
+    assert_eq!(loaded.1["script"], new_script);
+
+    let revoke = format!("/api/grants/{grant}/revoke");
+    assert_eq!(call("POST", &revoke, &owner, "owner-csrf", Value::Null).await.0, 204);
+    assert_eq!(next(&mut friend_view).await["data"], Value::Null);
+    assert_eq!(call("GET", "/api/characters/1/routes", &friend, "", Value::Null).await.0, 404);
+    let personal_detail = format!("/api/characters/1/routes/{personal_id}");
+    assert_eq!(call("GET", &personal_detail, &friend, "", Value::Null).await.0, 404);
+    server.abort();
 }

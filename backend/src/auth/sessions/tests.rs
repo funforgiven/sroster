@@ -4,10 +4,14 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::time::Duration;
-use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -60,8 +64,24 @@ async fn request(
     )
 }
 
+async fn next_sessions(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" && frame["view"]["topic"] == "browser_sessions" {
+                    return frame["data"].clone();
+                }
+            }
+        }
+        panic!("stream closed before the browser sessions snapshot");
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
-async fn ending_browser_sessions_is_scoped_and_closes_an_open_roster() {
+async fn browser_sessions_stream_is_scoped_and_revocation_closes_the_socket() {
     let (_tmp, app, current) = fixture().await;
     let api = router(app.clone());
     let other = auth::random();
@@ -116,18 +136,44 @@ async fn ending_browser_sessions_is_scoped_and_closes_an_open_roster() {
     let address = listener.local_addr().unwrap();
     let live = api.clone();
     let server = tokio::spawn(async move { axum::serve(listener, live).await.unwrap() });
-    let mut handshake = format!("ws://{address}/api/live")
-        .into_client_request()
-        .unwrap();
-    handshake
-        .headers_mut()
-        .insert("origin", "http://localhost:8000".parse().unwrap());
-    handshake.headers_mut().insert(
-        "cookie",
-        format!("sroster_session={other}").parse().unwrap(),
-    );
-    let (mut socket, _) = connect_async(handshake).await.unwrap();
-    assert!(socket.next().await.unwrap().unwrap().is_text());
+    let handshake = |token: &str| {
+        let mut req = format!("ws://{address}/api/live")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("origin", "http://localhost:8000".parse().unwrap());
+        req.headers_mut()
+            .insert("cookie", format!("sroster_session={token}").parse().unwrap());
+        req
+    };
+    let (mut initiator, _) = connect_async(handshake(&current)).await.unwrap();
+    let (mut revoked, _) = connect_async(handshake(&other)).await.unwrap();
+    for socket in [&mut initiator, &mut revoked] {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), socket.next())
+                .await.unwrap().unwrap().unwrap().is_text()
+        );
+        socket
+            .send(Message::Text(
+                r#"{"type":"subscribe","views":[{"topic":"browser_sessions"}]}"#.into(),
+            ))
+            .await
+            .unwrap();
+    }
+    assert_eq!(next_sessions(&mut initiator).await, list);
+    let other_view = next_sessions(&mut revoked).await;
+    assert_eq!(other_view["sessions"][0]["id"], entries[1]["id"]);
+    assert_eq!(other_view["sessions"][0]["current"], true);
+    assert!(other_view["sessions"][0]["device"].is_null());
+    assert_eq!(other_view["sessions"][1]["id"], entries[0]["id"]);
+    assert_eq!(other_view["sessions"][1]["current"], false);
+
+    // An authenticated HTTP request supplies a device label for the second browser.
+    assert_eq!(request(&api, "GET", path, &other, "").await.0, 200);
+    let change = next_sessions(&mut initiator).await;
+    assert_eq!(change["sessions"][1]["device"], "Firefox on Linux");
+    assert_eq!(next_sessions(&mut revoked).await["sessions"][0]["device"], "Firefox on Linux");
+
     assert_eq!(
         request(&api, "DELETE", &other_path, &current, "fixture-csrf")
             .await
@@ -135,15 +181,21 @@ async fn ending_browser_sessions_is_scoped_and_closes_an_open_roster() {
         1
     );
     assert!(
-        tokio::time::timeout(Duration::from_secs(3), socket.next())
+        tokio::time::timeout(Duration::from_secs(3), revoked.next())
             .await
             .unwrap()
             .unwrap()
             .unwrap()
             .is_close()
     );
+    let remaining = next_sessions(&mut initiator).await;
+    assert_eq!(remaining, request(&api, "GET", path, &current, "").await.1);
+    assert_eq!(remaining["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(request(&api, "GET", path, &other, "").await.0, 401);
-    assert_eq!(request(&api, "GET", path, &unrelated, "").await.0, 200);
+    let (status, unrelated_view) = request(&api, "GET", path, &unrelated, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(unrelated_view["sessions"].as_array().unwrap().len(), 1);
+    assert_ne!(unrelated_view["sessions"][0]["id"], remaining["sessions"][0]["id"]);
     app.db(|db| {
         for _ in 0..2 {
             db.execute(

@@ -1,7 +1,126 @@
 use super::*;
 use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+async fn next_marker(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            let Message::Text(text) = message.unwrap() else { continue; };
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["view"]["topic"] == "pick_rule_catalog" {
+                assert_eq!(frame["view"]["character"], 1);
+                return frame["data"].clone();
+            }
+        }
+        panic!("Pick Filter subscription closed");
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn pick_rule_marker_tracks_committed_catalog_and_scoped_edit_eligibility() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 6;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap().status();
+    let read = async |suffix: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/pick-rules{suffix}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let personal = "b".repeat(64);
+    let shared = "c".repeat(64);
+    let report = |time, source: &str, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"game_session":session,"game_account_id":17,"profile":"Hunt","bot_controls":true,
+        "pick_rules_source":source,"pick_rules_revision":revision,"pick_rules_ez":true,"pick_rules_edit":true,
+        "pick_rules_sound_edit":true});
+    let frame = |time, source: &str, revision: &str, choices: Value| json!({"server":"Legion","name":"Blade","at":time,
+        "source":source,"revision":revision,"rows":[{"id":17,"name":"Blade","ez_group":"weapons","has_sound":false,
+        "pick":false,"pet_pick":false,"sell":false,"store":false,"store_guild":false}],
+        "sound_catalog":{"profile":"Hunt","choices":choices}});
+    assert_eq!(publish("/v1/report", report(at, "personal", &personal)).await, 204);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"pick_rule_catalog","character":1}]}).to_string().into()))
+        .await.unwrap();
+    let waiting = next_marker(&mut socket).await;
+    assert_eq!(waiting["revision"], personal);
+    assert_eq!(waiting["status"], "waiting");
+    assert_eq!(waiting["ez_status"], "waiting");
+    assert_eq!(waiting["editable"], false);
+
+    let sounds = json!([{"id":"d".repeat(64),"label":"Rare pickup"}]);
+    assert_eq!(publish("/v1/pick-rules", frame(at, "personal", &personal, sounds.clone())).await, 204);
+    let ready = next_marker(&mut socket).await;
+    let page = read("?q=17").await;
+    assert_eq!(page["rows"][0]["id"], 17);
+    assert_eq!(page["sound_choices"], sounds);
+    assert_eq!(ready["ez_status"], "ready");
+    assert_eq!(ready["editable"], true);
+    assert!(ready.get("rows").is_none());
+    for field in ["status", "revision", "source", "fresh", "edit_profile", "selection_limit"] {
+        assert_eq!(ready[field], page[field]);
+    }
+    let ez = read("/ez").await;
+    assert_eq!(ez["status"], ready["ez_status"]);
+    assert_eq!(ez["revision"], ready["revision"]);
+    assert_eq!(ez["groups"][1]["matched"], 1);
+
+    assert_eq!(publish("/v1/pick-rules", frame(at, "personal", &personal, json!([]))).await, 204);
+    let changed = next_marker(&mut socket).await;
+    assert_eq!(changed["revision"], ready["revision"]);
+    assert!(changed["sound_version"].is_string());
+    assert_ne!(changed["sound_version"], ready["sound_version"]);
+    assert_eq!(read("").await["sound_choices"], json!([]));
+
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+1,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await, 204);
+    let stale = next_marker(&mut socket).await;
+    assert_eq!(stale["status"], "ready");
+    assert_eq!(stale["fresh"], false);
+    assert_eq!(stale["editable"], false);
+    assert!(stale["sound_version"].is_null());
+    assert!(read("/ez").await["edit_profile"].is_null());
+
+    assert_eq!(publish("/v1/report", report(at + 2, "locale_shared", &shared)).await, 204);
+    let hidden = next_marker(&mut socket).await;
+    assert_eq!(hidden["status"], "unavailable");
+    assert_eq!(hidden["ez_status"], "unavailable");
+    assert!(hidden["revision"].is_null());
+    assert_eq!(publish("/v1/pick-rules/shared", frame(at + 2, "locale_shared", &shared, json!([]))).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(125), next_marker(&mut socket)).await.is_err());
+    assert_eq!(read("").await["rows"], json!([]));
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next_marker(&mut socket).await.is_null());
+    server.abort();
+}
 
 #[tokio::test]
 async fn locale_shared_rules_require_both_ownership_and_an_explicit_current_source() {

@@ -4,10 +4,11 @@ import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { characterPanels } from "./lib/character-panels";
 import { commandStatusCopy } from "./lib/console-copy";
-import { useLiveView } from "./lib/live-views";
+import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileFieldLabel } from "./lib/profile-field-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
@@ -17,9 +18,6 @@ type PartyBuffAssignments = Record<string, string[]>;
 type PartyBuffRank = { id: number; name: string; level: number | null };
 type Setting = number | boolean | string | string[] | PartyBuffAssignments;
 type Draft = Exclude<Setting, number>;
-type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
-  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
-  | "academy" | "guild";
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
@@ -64,6 +62,7 @@ export type SavedTrainingArea = {
 };
 export type SavedTrainingCondition =
   { kind: "level"; area: string; level: number } | { kind: "unsupported" };
+export type TrainingConditionType = { kind: "level"; min: number; max: number; default: number };
 export type FlowerPosition = { region: number; x: number; y: number };
 export type FlowerSlot = { enabled: boolean; item: string | null; position: FlowerPosition | null };
 export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot | null)[] | null };
@@ -71,6 +70,27 @@ type LureScript = {
   assigned: boolean;
   revision: string | null;
   local_scripts: { id: string; label: string }[] | null;
+};
+export type ConditionDraftPredicate =
+  | { kind: "weekday"; day: number }
+  | { kind: "time"; clock: string; comparison: "at_or_after" | "at_or_before" }
+  | { kind: "not_botting" | "not_tracing" | "job_suit_not_equipped" };
+export type ConditionDraftAction =
+  | { kind: "script"; script_id: string }
+  | { kind: "local_python"; function_id: string }
+  | { kind: "disable_all" };
+export type ConditionDraft = { predicates: ConditionDraftPredicate[]; actions: ConditionDraftAction[] };
+export type StandalonePredicate = ConditionDraftPredicate
+  | { kind: "item_count"; item: string; count: number }
+  | { kind: "unsupported" };
+type StandaloneAction = "script" | "local_python" | "disable_all" | "unsupported";
+export type StandaloneRule = { enabled: boolean | null; predicates: StandalonePredicate[]; actions: StandaloneAction[] };
+type ConditionLocalChoice = { id: string; label: string };
+export type StandaloneBuilder = {
+  scripts: ConditionLocalChoice[];
+  functions?: ConditionLocalChoice[];
+  job_suit_predicate?: boolean;
+  editable_rules: (ConditionDraft | null)[];
 };
 type Profile = {
   profile: string | null;
@@ -84,12 +104,15 @@ type Profile = {
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
   local_scripts?: { id: string; label: string }[] | null;
-  saved_area_scripts?: { id: string; label: string }[] | null;
+  saved_area_scripts?: { id: string; label: string; assignment?: { kind: "inline" } | { kind: "local"; id: string } }[] | null;
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
+  condition_types?: TrainingConditionType[];
+  standalone?: { revision: string | null; rules: StandaloneRule[]; builder?: StandaloneBuilder };
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];
+  flower_choice_source?: "native" | "legacy" | "unavailable" | null;
   lure_script?: LureScript | null;
 };
 export type ProfileUpdate = {
@@ -652,18 +675,22 @@ export function reportedSettingsRevision(panel: Panel, character: Character) {
 }
 
 export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
+  const queryKey = [panel, id, character.profile, reportedSettingsRevision(panel, character),
+    panel === "training" ? character.training_area_edit_revision : null,
+    panel === "training" ? character.saved_training_script_revision : null,
+    panel === "training" ? character.training_conditions_edit_revision : null,
+    panel === "training" ? character.standalone_conditions_revision : null,
+    panel === "training" ? character.training_flowers_edit_revision : null,
+    panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
+    panel === "attack" ? character.lure_script_revision : null];
+  const live = useLiveView({ topic: "profile_settings", character: Number(id), panel }, queryKey, observe);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
-      panel === "training" ? character.training_area_edit_revision : null,
-      panel === "training" ? character.saved_training_script_revision : null,
-      panel === "training" ? character.training_conditions_edit_revision : null,
-      panel === "training" ? character.training_flowers_edit_revision : null,
-      panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
-      panel === "attack" ? character.lure_script_revision : null],
-    queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
+    queryKey,
+    queryFn: ({ signal }) => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`, { signal }),
     enabled: observe,
-    refetchInterval: observe ? 15000 : false,
+    refetchInterval: observe && !live ? 15000 : false,
+    refetchOnWindowFocus: !live,
   });
 }
 
@@ -803,11 +830,19 @@ function LureScriptAssignment({ id, character, csrf, canWrite, sample, profile }
   </section>;
 }
 
+export function CharacterProfileTabs(props: {
+  id: string; character: Character; csrf: string; canWrite: boolean; panel: "attack" | "protection" | "bot_notifications";
+}) {
+  const [value, select] = useCharacterTab(props.id, props.panel === "bot_notifications" ? "notifications" : props.panel);
+  return <SavedProfileSettings {...props} expanded sectionSelection={{ value, select }} />;
+}
+
 export function SavedProfileSettings({
-  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
+  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true, sectionSelection,
 }: {
   id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel;
   expanded?: boolean; section?: string; visible?: boolean;
+  sectionSelection?: { value: string; select: (name: string) => void };
 }) {
   const locale = useLocale();
   const t = useCopy(profileEditorCopy);
@@ -821,7 +856,7 @@ export function SavedProfileSettings({
     bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options", stall_options: "Options",
     exchange: "Exchange", academy: "Options", guild: "Invitations",
   }[panel]);
-  const section = externalSection ?? localSection;
+  const section = externalSection ?? sectionSelection?.value ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
   const reportedRevision = reportedSettingsRevision(panel, character);
   const query = useSavedProfileSettings(id, character, panel, observe);
@@ -846,7 +881,7 @@ export function SavedProfileSettings({
       && <div className="segmented" role="group" aria-label={t("sections", { panel: title })}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
           <Button key={name} type="button" variant={section === name ? "default" : "outline"}
-            aria-pressed={section === name} onClick={() => setSection(name)}>{profileFieldLabel(name, locale)}</Button>
+            aria-pressed={section === name} onClick={() => (sectionSelection?.select ?? setSection)(name)}>{profileFieldLabel(name, locale)}</Button>
         ))}
     </div>}
     <p className="profile-meta-bar">

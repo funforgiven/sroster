@@ -2,6 +2,7 @@ import { useState } from "react";
 import { itineraryArea, itineraryRegion } from "./map-coordinates";
 
 export type Coordinates = { x: number; y: number; z: number };
+export type MapScriptDraft = { applied: string; pasted?: string };
 export type WaypointDraft = { id: string; x: string; y: string; z: string; area?: number };
 export type CaveChoice = { region: number; name: string | null };
 export type Placement = "start" | "stop" | "destination";

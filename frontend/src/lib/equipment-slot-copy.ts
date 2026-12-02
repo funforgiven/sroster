@@ -1,10 +1,10 @@
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const equipmentSlotCopy = {
   weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
   weaponShort: ["Wpn", "Silah", "Waffe", "Arma", "Arma"],
-  shield: ["Shield", "Kalkan", "Schild", "Escudo", "Escudo"],
-  shieldShort: ["Shd", "Klkn.", "Schild", "Esc.", "Esc."],
+  offHand: ["Off hand", "Sol el", "Nebenhand", "Mano secundaria", "Mão secundária"],
+  offHandShort: ["Off hand", "Sol el", "Nebenh.", "Secund.", "Secund."],
   head: ["Head", "Baş", "Kopf", "Cabeza", "Cabeça"],
   chest: ["Chest", "Gövde", "Brust", "Pecho", "Torso"],
   legs: ["Legs", "Bacak", "Beine", "Piernas", "Pernas"],
@@ -28,6 +28,7 @@ export const equipmentSlotCopy = {
   jobSuit: ["Job suit", "Meslek kıyafeti", "Berufskleidung", "Traje de profesión", "Traje de profissão"],
   jobShort: ["Job", "Meslek", "Beruf", "Prof.", "Prof."],
   equippedGear: ["Equipped gear", "Takılı ekipman", "Angelegte Ausrüstung", "Equipo puesto", "Equipamento equipado"],
+  empty: ["Empty slot", "Boş yuva", "Leerer Platz", "Espacio vacío", "Espaço vazio"],
   emptySlot: ["{slot}: empty", "{slot}: boş", "{slot}: leer", "{slot}: vacío", "{slot}: vazio"],
   containerPages: ["Container pages", "Envanter sayfaları", "Behälterseiten", "Páginas del contenedor", "Páginas do recipiente"],
   page: ["Page {number}", "Sayfa {number}", "Seite {number}", "Página {number}", "Página {number}"],
@@ -35,3 +36,28 @@ export const equipmentSlotCopy = {
   count: ["Count", "Miktar", "Anzahl", "Recuento", "Contagem"],
   noItems: ["No items in this container.", "Bu envanter bölümünde eşya yok.", "Keine Gegenstände in diesem Behälter.", "No hay objetos en este contenedor.", "Nenhum item neste recipiente."],
 } satisfies Record<string, Translation>;
+
+export function equipmentHandValue(value: string | null | undefined, locale: Locale): string {
+  return value === null ? copyFor(equipmentSlotCopy, locale)("empty") : value ?? "—";
+}
+
+export const equipmentTopSlots = [
+  { slot: 6, label: "weapon", short: "weaponShort" },
+  { slot: 7, label: "offHand", short: "offHandShort" },
+] as const;
+
+export const equipmentLeftSlots = [
+  { slot: 0, label: "head", short: "head" },
+  { slot: 1, label: "chest", short: "chest" },
+  { slot: 4, label: "legs", short: "legs" },
+  { slot: 9, label: "earrings", short: "earringsShort" },
+  { slot: 11, label: "leftRing", short: "ringShort" },
+] as const;
+
+export const equipmentRightSlots = [
+  { slot: 2, label: "shoulders", short: "shouldersShort" },
+  { slot: 3, label: "hands", short: "hands" },
+  { slot: 5, label: "feet", short: "feet" },
+  { slot: 10, label: "necklace", short: "necklaceShort" },
+  { slot: 12, label: "rightRing", short: "ringShort" },
+] as const;

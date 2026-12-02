@@ -8,7 +8,9 @@ import { ItemCard } from "./item-card";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { marketCopy, marketEmptyState } from "./lib/market-copy";
+import { currentPageResult, previousPageOffset } from "./lib/offset-pagination";
 import { stackPrice, unitPrice } from "./lib/stall-price";
 
 import {
@@ -18,6 +20,8 @@ import {
 import { RequestErrorText } from "./request-error-text";
 
 const sorts = ["cheapest", "dearest", "name"] as const;
+const marketKey = "public-market";
+const marketScope = "anonymous";
 type Sort = (typeof sorts)[number];
 type Item = {
   name: string;
@@ -26,15 +30,25 @@ type Item = {
   unit_gold: number | null;
   total_gold?: string;
 };
-type Listing = Item & { seller: string };
+type Listing = Item & { seller: string; icon?: string; listing_key?: string };
 type Catalog = {
   server: string | null;
   servers: string[];
   listings: Listing[];
   next: number | null;
+  previous_offset?: number | null;
   listed_count?: number;
   matching_count?: number;
 };
+
+function validCatalog(data: Catalog) {
+  return Boolean(data && Array.isArray(data.servers) && Array.isArray(data.listings));
+}
+
+function listingIcon(server: string | null, item: Listing) {
+  if (!server || !item.icon || !/^[a-f0-9]{64}$/.test(item.icon)) return undefined;
+  return `/api/public/market/icons/${item.icon}?${new URLSearchParams({ server, name: item.name })}`;
+}
 
 export default function Market() {
   const t = useCopy(marketCopy);
@@ -59,13 +73,27 @@ export default function Market() {
     offset: String(offset),
   });
   if (requestedServer) params.set("server", requestedServer);
+  const searchParams = params.toString();
+  const live = useFilteredLiveRead({ path: "/api/public/market/live", namespace: marketKey,
+    scope: marketScope, query: searchParams, enabled: true, valid: validCatalog, heartbeat: true });
   const query = useQuery({
-    queryKey: ["public-market", requestedServer ?? "", category, sort, term, offset],
+    enabled: (query) => !live || query.state.data === undefined,
+    queryKey: [marketKey, marketScope, searchParams],
     queryFn: ({ signal }) =>
-      api<Catalog>("/api/public/market?" + params, { credentials: "omit", signal }),
-    refetchInterval: 5000,
+      api<Catalog>("/api/public/market?" + searchParams, { credentials: "omit", signal }),
+    staleTime: 0,
+    refetchInterval: live ? false : 5000,
   });
-  const listed = requestedServer || query.data?.server || "";
+  const results = currentPageResult(query, live);
+  const listed = requestedServer || results?.server || "";
+  const resultServer = results?.server ?? null;
+  const previousOffset = previousPageOffset(offset, results?.matching_count, results?.previous_offset);
+  const canRecoverPage = offset > 0 && results?.listings.length === 0 && !query.isError && !query.isFetching;
+  useEffect(() => {
+    if (canRecoverPage && previousOffset !== null) {
+      setOffset((current) => current === offset ? previousOffset : current);
+    }
+  }, [canRecoverPage, offset, previousOffset]);
   const defaultsReady = session.isFetched && (!session.data?.user || !ownServers.isPending);
   useEffect(() => {
     if (defaultsReady && !server && listed) setServer(listed);
@@ -73,12 +101,12 @@ export default function Market() {
 
   const options = [
     ...new Set([
-      ...(query.data?.servers ?? []),
+      ...(results?.servers ?? []),
       ...roster.map((character) => character.server),
       ...(listed ? [listed] : []),
     ]),
   ].sort();
-  const empty = marketEmptyState(query.data?.listed_count, query.data?.matching_count, offset,
+  const empty = marketEmptyState(results?.listed_count, results?.matching_count, offset,
     Boolean(term) || category !== "all");
   function search(e: FormEvent) {
     e.preventDefault();
@@ -130,9 +158,9 @@ export default function Market() {
       </form>
       {query.error ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : !query.data ? (
+      ) : !results || canRecoverPage ? (
         <p role="status">{t("loading")}</p>
-      ) : query.data.listings.length ? (
+      ) : results.listings.length ? (
         <div className="table-scroll">
           <table>
             <thead>
@@ -146,10 +174,13 @@ export default function Market() {
               </tr>
             </thead>
             <tbody>
-              {query.data.listings.map((item, i) => (
-                <tr key={i}>
+              {results.listings.map((item, index) => (
+                <tr key={item.listing_key ?? JSON.stringify([
+                  resultServer, item.seller, item.name, item.category, item.icon,
+                  item.quantity, item.unit_gold, item.total_gold, index,
+                ])}>
                   <td>
-                    <ItemCard item={item} />
+                    <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
                   </td>
                   <td>{categoryName(item.category)}</td>
                   <td>{item.seller}</td>
@@ -167,19 +198,19 @@ export default function Market() {
             : listed ? t("noServerListings", { server: listed }) : t("noListings")}
         </p>
       )}
-      {(offset > 0 || query.data?.next != null) && (
+      {(offset > 0 || results?.next != null) && (
         <nav className="actions" aria-label={t("pages")}>
           <Button
             variant="outline"
-            disabled={!offset}
-            onClick={() => setOffset(Math.max(0, offset - 50))}
+            disabled={previousOffset === null}
+            onClick={() => { if (previousOffset !== null) setOffset(previousOffset); }}
           >
             {t("previous")}
           </Button>
           <Button
             variant="outline"
-            disabled={query.data?.next == null}
-            onClick={() => setOffset(query.data!.next!)}
+            disabled={results?.next == null}
+            onClick={() => { if (results?.next != null) setOffset(results.next); }}
           >
             {t("next")}
           </Button>

@@ -19,11 +19,17 @@ export const scheduleCopy = {
   updated: ["Schedule updated.", "Zamanlama güncellendi.", "Zeitplan aktualisiert.", "Programación actualizada.", "Agendamento atualizado."],
   added: ["Schedule added.", "Zamanlama eklendi.", "Zeitplan hinzugefügt.", "Programación añadida.", "Agendamento adicionado."],
   editSchedule: ["Edit schedule", "Zamanlamayı düzenle", "Zeitplan bearbeiten", "Editar programación", "Editar agendamento"],
+  editChanged: ["This schedule changed. Select Edit in the list to review the current version.",
+    "Bu zamanlama değişti. Güncel sürümü gözden geçirmek için listeden Düzenle’yi seç.",
+    "Dieser Zeitplan wurde geändert. Wähle in der Liste Bearbeiten, um die aktuelle Version zu prüfen.",
+    "Esta programación cambió. Selecciona Editar en la lista para revisar la versión actual.",
+    "Este agendamento mudou. Selecione Editar na lista para revisar a versão atual."],
   newSchedule: ["New schedule", "Yeni zamanlama", "Neuer Zeitplan", "Nueva programación", "Novo agendamento"],
   who: ["Who", "Kim", "Wer", "Quién", "Quem"],
   chooseTarget: ["Choose a target", "Hedef seç", "Ziel auswählen", "Elige un destinatario", "Escolha um alvo"],
   everyOwned: ["Every owned character", "Sahip olduğun tüm karakterler", "Alle eigenen Charaktere", "Todos tus personajes", "Todos os seus personagens"],
   controlTarget: ["Choose a character you have permission to control.", "Kontrol etme iznin olan bir karakter seç.", "Wähle einen Charakter, den du steuern darfst.", "Elige un personaje que tengas permiso para controlar.", "Escolha um personagem que você tenha permissão para controlar."],
+  reviewTarget: ["Select the current character again.", "Güncel karakteri tekrar seç.", "Wähle den aktuellen Charakter erneut aus.", "Vuelve a seleccionar el personaje actual.", "Selecione o personagem atual novamente."],
   what: ["What", "İşlem", "Aktion", "Acción", "Ação"],
   at: ["At", "Saat", "Uhrzeit", "A las", "Às"],
   hourFormat: ["24-hour time, HH:MM", "24 saat biçimi, HH:MM", "24-Stunden-Format, HH:MM", "Hora en formato de 24 horas, HH:MM", "Horário no formato de 24 horas, HH:MM"],
@@ -42,6 +48,9 @@ export const scheduleCopy = {
   missingCharacter: ["Character unavailable", "Karakter kullanılamıyor", "Charakter nicht verfügbar", "Personaje no disponible", "Personagem indisponível"],
   runTime: ["{time} {days} · {zone}", "{days} saat {time} · {zone}", "{days} um {time} · {zone}", "{days} a las {time} · {zone}", "{days} às {time} · {zone}"],
   nextRun: ["Next run: {time}", "Sonraki çalıştırma: {time}", "Nächster Lauf: {time}", "Próxima ejecución: {time}", "Próxima execução: {time}"],
+  previewLoading: ["Checking schedule…", "Zamanlama kontrol ediliyor…", "Zeitplan wird geprüft…", "Comprobando la programación…", "Verificando o agendamento…"],
+  eligibleNow: ["{count} of {total} eligible now", "{total} karakterden {count} tanesi şu anda uygun", "{count} von {total} derzeit berechtigt",
+    "{count} de {total} disponibles ahora", "{count} de {total} elegíveis agora"],
   notRun: ["Not run yet", "Henüz çalıştırılmadı", "Noch nicht ausgeführt", "Aún sin ejecutar", "Ainda não executado"],
   lastRun: ["Last run: {time}", "Son çalıştırma: {time}", "Letzter Lauf: {time}", "Última ejecución: {time}", "Última execução: {time}"],
   queued: ["Queued: {count}", "Kuyrukta: {count}", "Eingereiht: {count}", "En cola: {count}", "Na fila: {count}"],
@@ -78,8 +87,10 @@ export function scheduleRecurrence(days: number[], locale: Locale) {
     : copyFor(scheduleCopy, locale)(preset);
 }
 
+export const scheduleClockPattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
 export function scheduleClock(time: string, locale: Locale) {
-  if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return time;
+  if (!scheduleClockPattern.test(time)) return time;
   const [hours, minutes] = time.split(":").map(Number);
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: "UTC" })
     .format(Date.UTC(2024, 0, 1, hours, minutes));

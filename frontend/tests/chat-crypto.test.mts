@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
 import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
-import { allChatCategories, chatCategory, matchesChatSearch } from "../src/lib/chat-categories.ts";
-import { updateConsoleInbox, type ChatSource, type ConsolePacket } from "../src/lib/console-inbox.ts";
+import { allChatCategories, chatCategory, latestChatDisplay, matchesChatSearch, type ChatDisplayOptions } from "../src/lib/chat-categories.ts";
+import { appendChatPage, updateCharacterChat, type CharacterChatPage } from "../src/lib/chat-history.ts";
+import { appendConsolePage, consoleSourceIdentity, updateConsoleInbox,
+  type ChatSource, type ConsoleInbox, type ConsolePacket } from "../src/lib/console-inbox.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 const token = `sroster-chat-v1.${raw.toString("base64url")}`;
@@ -27,6 +29,17 @@ test("chat search matches all words across text and sender with Unicode normaliz
   assert.ok(matchesChatSearch("appeared BOW", null, "A bow appeared"));
   assert.ok(!matchesChatSearch("unknown BOW", null, "A bow appeared"));
   assert.ok(matchesChatSearch("  ", null, "A bow appeared"));
+});
+
+test("a delayed chat preferences response preserves the newest selection, including empty", () => {
+  const available = [...allChatCategories];
+  const earlier: ChatDisplayOptions = { available, settings: { revision: 2, categories: ["guild", "unique"] } };
+  const latest: ChatDisplayOptions = { available, settings: { revision: 3, categories: [] } };
+  assert.strictEqual(latestChatDisplay(undefined, earlier), earlier);
+  assert.strictEqual(latestChatDisplay(earlier, latest), latest);
+  assert.strictEqual(latestChatDisplay(latest, earlier), latest);
+  const sameRevision = { ...latest, available: latest.available.filter((category) => category !== "other") };
+  assert.strictEqual(latestChatDisplay(latest, sameRevision), sameRevision);
 });
 
 const blade: ChatSource = { character: 1, server: "Legion", name: "Blade", binding,
@@ -60,6 +73,68 @@ test("Console history pages from the newest cursor after a burst replaces the en
   const reloaded = updateConsoleInbox(inbox, previous);
   assert.deepEqual(reloaded.messages.map((row) => row.sequence), [200, 199]);
   assert.equal(reloaded.before, 199);
+});
+
+test("a delayed older Console page extends the live history accumulated since the request", () => {
+  const inbox = (sequences: number[], next_before: number): ConsoleInbox => ({
+    sources: [blade, bard],
+    messages: sequences.map((sequence) => observedPacket(sequence, sequence % 2 === 0 ? blade : bard)),
+    next_before,
+    retained_after: 50,
+  });
+  const before = 8;
+  const requested = updateConsoleInbox(inbox([10, 9, 8], before), null);
+  const firstUpdate = updateConsoleInbox(inbox([12, 11, 10], 10), requested);
+  const newest = inbox([14, 13, 12], 12);
+  const current = updateConsoleInbox(newest, firstUpdate);
+  const page = inbox([7, 6, 5], 5);
+  const combined = updateConsoleInbox(newest, appendConsolePage(current, before, page));
+  assert.deepEqual(combined.messages.map(({ sequence }) => sequence), [14, 13, 12, 11, 10, 9, 8, 7, 6, 5]);
+  assert.equal(combined.head, 14);
+  assert.equal(combined.before, 5);
+
+  const replacement = updateConsoleInbox(inbox([30, 29, 28], 28), firstUpdate);
+  assert.strictEqual(appendConsolePage(replacement, before, page), replacement);
+});
+
+test("older Console reads follow current pairing identity independently from retention", () => {
+  const before = consoleSourceIdentity([blade, bard]);
+  assert.equal(consoleSourceIdentity([{ ...blade, oldest_sequence: 8 }, bard]), before);
+  assert.notEqual(consoleSourceIdentity([{ ...blade, key_id: "d".repeat(64) }, bard]), before);
+  assert.notEqual(consoleSourceIdentity([blade]), before);
+  assert.notEqual(consoleSourceIdentity([blade, { ...bard, binding: "new-pairing" }]), before);
+});
+
+function characterPage(sequences: number[], next_before: number | null, oldest_sequence: number | null = 8): CharacterChatPage {
+  return { messages: sequences.map((sequence) => ({ sequence, id: `${id}-${sequence}`, at,
+    nonce: "fixture", ciphertext: "fixture" })), next_before, oldest_sequence };
+}
+
+test("an earlier character chat response follows overlapping live pages and the latest retention", () => {
+  const requested = updateCharacterChat(characterPage([120, 102, 84], 84), null);
+  const firstUpdate = updateCharacterChat(characterPage([145, 129, 120], 120), requested);
+  const newest = characterPage([210, 176, 145], 145, 63);
+  const current = updateCharacterChat(newest, firstUpdate);
+  const older = characterPage([78, 63, 50], 50);
+  const merged = updateCharacterChat(newest, appendChatPage(current, 84, older));
+  assert.deepEqual(merged.messages.map(({ sequence }) => sequence), [210, 176, 145, 129, 120, 102, 84, 78, 63]);
+  assert.equal(merged.before, 50);
+  assert.equal(merged.head, 210);
+});
+
+test("a character chat burst discards an in-flight cursor and Load earlier begins at the new page", () => {
+  const previous = updateCharacterChat(characterPage([120, 102, 84], 84), null);
+  const latest = characterPage([450, 435, 420], 420);
+  const current = updateCharacterChat(latest, previous);
+  const obsolete = characterPage([78, 63, 50], 50);
+  assert.strictEqual(appendChatPage(current, 84, obsolete), current);
+  assert.deepEqual(current.messages.map(({ sequence }) => sequence), [450, 435, 420]);
+  assert.equal(current.before, 420);
+  const next = characterPage([415, 405, 391], 391);
+  const extended = updateCharacterChat(latest, appendChatPage(current, 420, next));
+  assert.deepEqual(extended.messages.map(({ sequence }) => sequence), [450, 435, 420, 415, 405, 391]);
+  assert.equal(extended.before, 391);
+  assert.deepEqual(updateCharacterChat(characterPage([], null, null), extended), { head: 0, messages: [], before: null });
 });
 
 test("imports the publisher format into a non-extractable key", async () => {

@@ -128,6 +128,13 @@ impl Catalog {
         locale == Some(VSRO_LOCALE) && self.servers.contains_key(server)
     }
 
+    pub(super) fn terrain_position(&self, server: &str, level: u8, model: u32, nest: u32) -> Option<super::monsters::Location> {
+        let group = self.servers.get(server)?.species.get(&model).filter(|group| group.level == level)?;
+        let index = group.locations.binary_search_by_key(&nest, |point| point.id).ok()?;
+        let point = &group.locations[index];
+        Some((point.region, point.x, point.y, Some(point.z)))
+    }
+
     pub(super) fn browse(&self, server: &str, level: u8, model: Option<u32>, offset: u32,
         page_size: u32, terrain: Option<&Terrain>,
     ) -> (Vec<Value>, Vec<Value>) {

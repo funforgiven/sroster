@@ -5,15 +5,17 @@ const Statistics = lazy(() => import("./statistics"));
 const DailySummary = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.DailySummary })),
 );
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api } from "./lib/api";
-import { useParty } from "./lib/party";
-import type { Mark } from "./history-mark";
+import { useCharacterChoices } from "./lib/character-choices";
+import { useHistoryMarks, type Mark } from "./history-mark";
 import type { ItemCategory } from "./lib/item-categories";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { eventDetailCopy, eventFilterCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
+import { journalRefreshDelay, minJournalRefreshMs, type JournalPage } from "./lib/history-page";
 import { ItemCard } from "./item-card";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
@@ -104,7 +106,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               index: event.id,
             }}
             item={{
-              name: event.label ?? "Unknown item",
+              name: event.label ?? t("unknownItem"),
               name_known: event.label == null ? false : undefined,
               model: event.amount,
               category: event.drop_item?.category,
@@ -231,20 +233,19 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const drops = view === "Drops";
   const session = useSession();
   const cache = useQueryClient();
-  const [confirm, setConfirm] = useState(false);
-  const marks = useQuery({
-    queryKey: ["history-marks"],
-    meta: { characterAccess: true },
-    queryFn: () => api<{ marks: Mark[] }>("/api/history/marks"),
-    enabled: active,
-  });
+  const [confirm, setConfirm] = useState<string>();
+  const marks = useHistoryMarks(active);
   const availableMarks = marks.data?.marks.filter((entry) =>
     characterId === undefined || entry.characters.some((character) => character.id === characterId),
   ) ?? [];
   const selectedMark = availableMarks.find((m) => m.id === mark);
+  const confirmingMark = selectedMark ? JSON.stringify([selectedMark.id, selectedMark.at]) : undefined;
+  const confirmed = confirmingMark !== undefined && confirmingMark === confirm;
+  const readAllowed = !mark || (marks.isSuccess && selectedMark !== undefined);
+  const markScope = selectedMark ? [selectedMark.at, selectedMark.characters.map(({ id }) => id)] : null;
   function chooseMark(nextMark?: string) {
-    setPagination({ mark: nextMark, pages: [] });
-    setConfirm(false);
+    setPages([]);
+    setConfirm(undefined);
     onMarkChange(nextMark);
   }
   const remove = useMutation({
@@ -262,12 +263,22 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const [kind, setKind] = useState<string>(journal.kind);
   const [category, setCategory] = useState<ItemCategory>("all");
   const [characterFilter, setCharacterFilter] = useState("");
-  const character = characterId === undefined ? characterFilter : String(characterId);
+  const choices = useCharacterChoices(active && characterId === undefined);
+  const availableCharacters = mark ? selectedMark?.characters : choices.data?.characters;
+  const selectionRevoked = characterId === undefined && characterFilter !== "" && !!choices.data
+    && !choices.data.characters.some(({ id }) => String(id) === characterFilter);
+  const outsideMark = !!selectedMark && !selectedMark.characters.some(({ id }) => String(id) === characterFilter);
+  const character = characterId !== undefined ? String(characterId)
+    : selectionRevoked || outsideMark ? "" : characterFilter;
+  useEffect(() => {
+    if (selectionRevoked) setCharacterFilter("");
+  }, [selectionRevoked]);
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
-  const [pagination, setPagination] = useState<{ mark?: string; pages: string[] }>({ pages: [] });
-  const pages = pagination.mark === mark ? pagination.pages : [];
-  function setPages(next: string[]) { setPagination({ mark, pages: next }); }
+  const pageScope = JSON.stringify([mark, markScope, character]);
+  const [pagination, setPagination] = useState<{ scope: string; pages: string[] }>({ scope: pageScope, pages: [] });
+  const pages = pagination.scope === pageScope ? pagination.pages : [];
+  function setPages(next: string[]) { setPagination({ scope: pageScope, pages: next }); }
   const cursor = pages[pages.length - 1];
   const params = new URLSearchParams({ range, kind });
   if (q) params.set(drops ? "item" : "q", q);
@@ -275,26 +286,41 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   if (mark) params.set("mark", mark);
   if (character) params.set("character", character);
   if (cursor) params.set("before", cursor);
+  const scope = session.data?.cache_scope ?? null;
+  const query = params.toString();
+  const headKey = ["history-head", scope, character];
+  const headOpen = active && scope !== null && !cursor && readAllowed;
+  const live = useLiveView({ topic: "history_head", character: character ? Number(character) : null }, headKey, headOpen);
+  const version = useQuery<{ latest_id: number | null }>({
+    queryKey: headKey, enabled: false, meta: { characterAccess: true },
+  }).data;
+  const historyKey = ["history", scope, query, pageScope];
   const history = useQuery({
     meta: { characterAccess: true },
-    queryKey: [
-      "history",
-      range,
-      mark ?? "",
-      kind,
-      character,
-      category,
-      q,
-      cursor ?? "",
-    ],
-    queryFn: () =>
-      api<{ events: HistoryEvent[]; next: string | null }>(
-        "/api/history?" + params,
-      ),
-    enabled: active,
-    refetchInterval: active && !cursor ? 10000 : false,
+    queryKey: historyKey,
+    queryFn: async ({ signal }) => {
+      const page = await api<JournalPage>("/api/history?" + query, { signal });
+      return { ...page, receivedAt: Date.now() };
+    },
+    enabled: active && scope !== null && readAllowed,
+    refetchInterval: ({ state }) => {
+      if (!active || scope === null || !readAllowed) return false;
+      if (state.error) return 10000;
+      const due = state.data ? journalRefreshDelay([state.data], range, Boolean(mark)) : false;
+      return headOpen && !live ? Math.min(due || 10000, 10000) : due;
+    },
+    refetchOnWindowFocus: ({ state }) => (headOpen && !live) ||
+      (state.data != null && journalRefreshDelay([state.data], range, Boolean(mark)) === minJournalRefreshMs),
   });
-  const party = useParty({ enabled: active && characterId === undefined });
+  useEffect(() => {
+    if (!live || !version) return;
+    const activePage = { queryKey: ["history", scope, query, pageScope], exact: true };
+    let current = true;
+    void cache.cancelQueries(activePage).then(() => {
+      if (current) void cache.invalidateQueries(activePage);
+    });
+    return () => { current = false; };
+  }, [cache, live, pageScope, query, scope, version]);
   function search(e: FormEvent) {
     e.preventDefault();
     setQ(text.trim());
@@ -313,13 +339,13 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
             variant="outline"
             disabled={remove.isPending}
             onClick={() =>
-              confirm ? remove.mutate(selectedMark.id) : setConfirm(true)
+              confirmed ? remove.mutate(selectedMark.id) : setConfirm(confirmingMark)
             }
           >
-            {t(confirm ? "confirmMarkDeletion" : "deleteMark")}
+            {t(confirmed ? "confirmMarkDeletion" : "deleteMark")}
           </Button>
-          {confirm && (
-            <Button variant="outline" onClick={() => setConfirm(false)}>
+          {confirmed && (
+            <Button variant="outline" onClick={() => setConfirm(undefined)}>
               {t("cancel")}
             </Button>
           )}
@@ -403,7 +429,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               }}
             >
               <option value="">{t("allCharacters")}</option>
-              {party.data?.members.map((c) => (
+              {availableCharacters?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.server} · {c.name}
                 </option>
@@ -422,9 +448,14 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
         </form>
-        {history.isError ? (
+        {!mark && characterId === undefined && choices.isError && (
+          <p className="data-card-empty" role="alert"><RequestErrorText error={choices.error} /></p>
+        )}
+        {!readAllowed && marks.isSuccess ? (
+          <p className="data-card-empty" role="alert"><RequestErrorText error="Mark unavailable." /></p>
+        ) : history.isError ? (
           <p className="data-card-empty" role="alert"><RequestErrorText error={history.error} /></p>
-        ) : history.isPending ? (
+        ) : !readAllowed || history.isPending ? (
           <p className="data-card-empty" role="status" lang={locale}>{t("loadingHistory")}</p>
         ) : history.data.events.length ? (
           <div className="table-scroll" lang={locale}>
@@ -462,7 +493,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           <p className="data-card-empty" lang={locale}>{t(journal.empty)}</p>
         )}
       </section>
-      {(pages.length > 0 || history.data?.next) && (
+      {readAllowed && (pages.length > 0 || history.data?.next) && (
         <nav className="actions" lang={locale} aria-label={t("pages")}>
           <Button
             variant="outline"

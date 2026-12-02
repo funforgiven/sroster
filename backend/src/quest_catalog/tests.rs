@@ -1,7 +1,26 @@
 use super::*;
 use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+async fn next_marker(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            let Message::Text(text) = message.unwrap() else { continue; };
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["view"]["topic"] == "quest_catalog" {
+                assert_eq!(frame["view"]["character"], 1);
+                return frame["data"].clone();
+            }
+        }
+        panic!("Quest catalog subscription closed");
+    }).await.unwrap()
+}
 
 #[tokio::test]
 async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
@@ -31,13 +50,16 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     };
     let rev = "a".repeat(64);
     let rule_rev = "c".repeat(64);
+    let session = "1".repeat(32);
     let report = |at, revision: Option<&str>| json!({
         "server":"Legion","name":"Blade","at":at,"version":1,"level":114,"quest_catalog_revision":revision,
+        "game_session":session,
         "profile":"Hunt","bot_controls":true,"quest_rules_revision":revision.map(|_| rule_rev.as_str()),
         "quest_rules_edit":true,"quest_rules_bulk":true,
         "activity":{"quests":[
             {"id":44,"name":"Fixture","code":"Q_ALPHA","npcs":[],"completed":false},
-            {"id":71,"name":"Fixture","code":"Q_OTHER","npcs":[],"completed":false}
+            {"id":71,"name":"Fixture","code":"Q_OTHER","npcs":[],"completed":false},
+            {"id":124,"name":"Q_NEW","code":"Q_NEW","npcs":[],"completed":false}
         ]}
     });
     let quests = json!([
@@ -55,8 +77,28 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests.clone())).await, 409);
     assert_eq!(publish("/v1/report", report(now, Some(&rev))).await, 204);
     assert_eq!(read("").await.1["status"], "waiting");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+    let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+    assert_eq!(roster["type"], "roster");
+    socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"quest_catalog","character":1}]}).to_string().into()))
+        .await.unwrap();
+    assert_eq!(next_marker(&mut socket).await, json!({"status":"waiting","revision":rev,"fresh":false,
+        "rules_revision":null,"edit_profile":null,"bulk_selection":false,"script_version":null}));
+
     assert_eq!(publish("/v1/quest-catalog", frame(now, &"b".repeat(64), quests.clone())).await, 409);
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests.clone())).await, 204);
+    let definitions = next_marker(&mut socket).await;
+    assert_eq!(definitions["status"], "ready");
+    assert!(definitions["rules_revision"].is_null());
+    assert!(definitions.get("rows").is_none());
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests.clone())).await, 204);
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, json!([]))).await, 409);
     let first = read("?sort=level&direction=desc&limit=1").await.1;
@@ -71,6 +113,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert!(active["rows"][0].get("notice").is_none());
     assert_eq!(read("?active=true&quest_id=44").await.1["rows"], json!([quests[1]]));
     assert_eq!(read("?active=true&quest_id=71").await.1["rows"], json!([]));
+    assert_eq!(read("?active=true&quest_id=124").await.1["rows"], json!([]));
     assert_eq!(read("?quest_id=0").await.1["rows"], json!([quests[0]]));
     assert_eq!(read("?quest_id=44&selection=true").await.0, 400);
     assert_eq!(read("?limit=0").await.0, 400);
@@ -89,14 +132,22 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     private[0]["script"] = json!("local-only-fixture");
     assert_eq!(publish("/v1/quest-rules", rule_frame(private)).await, 422);
     assert_eq!(publish("/v1/quest-rules", rule_frame(rules.clone())).await, 204);
+    let read_only = next_marker(&mut socket).await;
+    assert_eq!(read_only["rules_revision"], rule_rev);
+    assert!(read_only["edit_profile"].is_null());
+    assert!(read_only["script_version"].is_null());
     assert_eq!(publish("/v1/quest-rules", rule_frame(json!([]))).await, 409);
     let script_id = "d".repeat(64);
-    let choices = json!([{ "id":script_id,"label":"Turn in quest" }]);
+    let choices = json!([{ "id":script_id,"label":"Quest return / Çoban" }]);
     let mut script_frame = rule_frame(rules.clone());
     script_frame["script_catalog"] = json!({"profile":"Other","choices":choices});
     assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 409);
     script_frame["script_catalog"]["profile"] = json!("Hunt");
+    let mut private_choice = script_frame.clone();
+    private_choice["script_catalog"]["choices"][0]["path"] = json!("C:/Local fixture/quest.txt");
+    assert_eq!(publish("/v1/quest-rules", private_choice).await, 422);
     assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(125), next_marker(&mut socket)).await.is_err());
     let saved = read("?sort=enabled&direction=desc").await.1;
     assert_eq!(saved["rows"][0]["id"], 44);
     assert_eq!(saved["rows"][1]["automation"]["has_script"], true);
@@ -123,11 +174,18 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    let editable = next_marker(&mut socket).await;
     assert_eq!(read("").await.1["edit_profile"], "Hunt");
     assert_eq!(read("").await.1["script_choices"], choices);
     let active_play = read("?active=true&quest_id=44").await.1;
     assert_eq!(active_play["edit_profile"], "Hunt");
     assert_eq!(active_play["script_choices"], choices);
+    assert!(editable["script_version"].is_string());
+    assert!(editable.get("script_choices").is_none());
+    for key in ["status", "revision", "rules_revision", "fresh", "edit_profile", "bulk_selection", "script_version"] {
+        assert_eq!(editable[key], active_play[key]);
+    }
     let (status, selection) = read("?selection=true&q=fixture&limit=1&sort=id&direction=desc").await;
     assert_eq!(status, 200);
     assert_eq!(selection["bulk_selection"], true);
@@ -178,6 +236,9 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(queue_script(local.clone()).await, 202);
     script_frame["script_catalog"]["choices"] = json!([]);
     assert_eq!(publish("/v1/quest-rules", script_frame).await, 204);
+    let changed = next_marker(&mut socket).await;
+    assert_eq!(changed["rules_revision"], editable["rules_revision"]);
+    assert_ne!(changed["script_version"], editable["script_version"]);
     let expired_choice = api.clone().oneshot(Request::post("/v1/commands/next")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
@@ -190,19 +251,46 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    assert_eq!(next_marker(&mut socket).await, read_only);
     let downgraded = claim().await;
     let body: Value = serde_json::from_slice(&to_bytes(downgraded.into_body(), 32768).await.unwrap()).unwrap();
     assert!(body["command"].is_null());
     assert!(read("?active=true&quest_id=44").await.1["edit_profile"].is_null());
+    let observe = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":now,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":now+1,"quests":{"rows":rows}});
+    let correct = json!([{"id":71,"code":"Q_LOCAL","name":"Native live quest","npcs":[]}]);
+    assert_eq!(publish("/v1/telemetry/live", observe(1, correct)).await, 204);
+    assert_eq!(read("?active=true&quest_id=71").await.1["rows"], json!([quests[2]]));
+    assert_eq!(read("?active=true&quest_id=44").await.1["rows"], json!([]));
+    let wrong = json!([{"id":71,"code":"Q_OTHER","name":"Different active quest","npcs":[]}]);
+    assert_eq!(publish("/v1/telemetry/live", observe(2, wrong)).await, 204);
+    assert_eq!(read("?active=true").await.1["rows"], json!([]));
+    assert_eq!(publish("/v1/telemetry/live", observe(3, Value::Null)).await, 204);
+    assert_eq!(read("?active=true").await.1["rows"], json!([]));
+    assert_eq!(read("?quest_id=44").await.1["rows"][0]["id"], 44);
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":now,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":now+1,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await, 204);
+    let disconnected = next_marker(&mut socket).await;
+    assert_eq!(disconnected["status"], "ready");
+    assert_eq!(disconnected["fresh"], false);
+    let cached = read("?quest_id=44").await.1;
+    assert_eq!(cached["fresh"], false);
+    assert_eq!(cached["rows"][0]["id"], 44);
     assert_eq!(publish("/v1/report", report(now + 1, None)).await, 204);
+    assert_eq!(next_marker(&mut socket).await["status"], "unavailable");
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests)).await, 409);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    assert!(next_marker(&mut socket).await.is_null());
     assert_eq!(read("").await.0, 404);
     assert_eq!(read("?quest_id=44").await.0, 404);
+    server.abort();
 }
 
 #[test]

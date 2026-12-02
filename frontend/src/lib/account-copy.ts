@@ -78,6 +78,7 @@ export const accountCopy = {
   removePin: ["Remove PIN", "PIN’i kaldır", "PIN entfernen", "Eliminar PIN", "Remover PIN"],
   createPin: ["Create PIN and lock", "PIN oluştur ve kilitle", "PIN erstellen und sperren", "Crear PIN y bloquear", "Criar PIN e bloquear"],
   newPin: ["New PIN", "Yeni PIN", "Neue PIN", "Nuevo PIN", "Novo PIN"],
+  pin: ["PIN", "PIN", "PIN", "PIN", "PIN"],
   confirmPin: ["Confirm PIN", "PIN’i doğrula", "PIN bestätigen", "Confirmar PIN", "Confirmar PIN"],
   pinMismatch: ["Both PINs must match.", "İki PIN aynı olmalı.", "Beide PIN-Eingaben müssen übereinstimmen.", "Los dos PIN deben coincidir.", "Os dois PINs devem ser iguais."],
   setupLockHelp: [
@@ -107,6 +108,9 @@ export const accountCopy = {
   open: ["Open", "Aç", "Öffnen", "Abrir", "Abrir"],
   openCharacter: ["Open {name} on {server}", "{server} sunucusundaki {name} karakterini aç", "{name} auf {server} öffnen", "Abrir {name} en {server}", "Abrir {name} em {server}"],
   deleteCharacter: ["Delete {name} on {server}", "{server} sunucusundaki {name} karakterini sil", "{name} auf {server} löschen", "Eliminar {name} en {server}", "Excluir {name} em {server}"],
+  removeCharacter: ["Remove character", "Karakteri kaldır", "Charakter entfernen", "Quitar personaje", "Remover personagem"],
+  removeOne: ["Remove this character from Sroster?", "Bu karakter Sroster’dan kaldırılsın mı?", "Diesen Charakter aus Sroster entfernen?", "¿Quitar este personaje de Sroster?", "Remover este personagem do Sroster?"],
+  removalMode: ["Choose how to remove the character", "Karakteri nasıl kaldıracağını seç", "Wähle, wie der Charakter entfernt werden soll", "Elige cómo quitar el personaje", "Escolha como remover o personagem"],
   manageIgnored: ["Manage ignored characters", "Yok sayılan karakterleri yönet", "Ignorierte Charaktere verwalten", "Gestionar personajes ignorados", "Gerenciar personagens ignorados"],
   delete: ["Delete", "Sil", "Löschen", "Eliminar", "Excluir"],
   deleteAndIgnore: ["Delete and ignore", "Sil ve yok say", "Löschen und ignorieren", "Eliminar e ignorar", "Excluir e ignorar"],

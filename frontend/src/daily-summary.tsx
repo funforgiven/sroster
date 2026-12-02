@@ -1,13 +1,16 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { goldAmount, useTodayGold } from "./lib/gold";
 import { historyDayParam, localDay, offsetHistoryDay } from "./lib/history-day";
 import { eventDetailCopy } from "./lib/history-copy";
 import { levelDuration } from "./lib/history-events";
 import { dailyCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
 type Metrics = Record<
@@ -53,14 +56,46 @@ const measures = [
   ["rare_drops", "rareDrops"],
   ["bot_seconds", "botTime"],
 ] as const satisfies readonly (readonly [keyof Metrics, keyof typeof dailyCopy])[];
+
+function useLocalDay() {
+  const [day, setDay] = useState(() => localDay(new Date()));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function refresh() {
+      clearTimeout(timer);
+      const now = new Date();
+      setDay(localDay(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(refresh, Math.max(1, midnight.getTime() - now.getTime()));
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return day;
+}
+
+function validSummary(value: Summary) {
+  return Boolean(value && value.totals && value.gold && Array.isArray(value.characters));
+}
+
 function useDay(day: string, today: string) {
+  const namespace = "daily-summary";
+  const scope = useSession().data?.cache_scope ?? null;
+  const current = day === today;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const params = new URLSearchParams({ date: day, timezone });
+  const params = new URLSearchParams({ date: day, timezone, live: String(current) }).toString();
+  const live = useFilteredLiveRead({ path: "/api/history/summary/live", namespace, scope, query: params,
+    enabled: current, valid: validSummary, heartbeat: true, characterAccess: true });
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["daily-summary", day, timezone],
-    queryFn: () => api<Summary>("/api/history/summary?" + params),
-    refetchInterval: day === today ? 15000 : false,
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
+    queryKey: [namespace, scope, params],
+    queryFn: ({ signal }) => api<Summary>("/api/history/summary?" + params, { signal }),
+    refetchInterval: current && !live ? 15000 : false,
   });
   return { result, timezone };
 }
@@ -80,7 +115,7 @@ export function CharacterGold({ id }: { id: number }) {
 export function TodayPanel() {
   const locale = useLocale();
   const t = useCopy(dailyCopy);
-  const today = localDay(new Date());
+  const today = useLocalDay();
   const { result } = useDay(today, today);
   const data = result.data;
   return (
@@ -132,7 +167,7 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
   const locale = useLocale();
   const t = useCopy(dailyCopy);
   const detail = useCopy(eventDetailCopy);
-  const today = localDay(new Date());
+  const today = useLocalDay();
   const day = date && date <= today ? date : today;
   const { result, timezone } = useDay(day, today);
   const gold = new Map<number, number | null>(

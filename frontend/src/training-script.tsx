@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type Ref } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -21,10 +22,11 @@ type Request = { action: "assign_training_script"; request_id: string; parameter
 type Source = { kind: "remove" } | { kind: "copy" | "assign"; name: string };
 type Review = { assignment: Assignment; source: Source; character: Pick<Character, "id" | "name"> };
 
-export function TrainingScript({ id, character, csrf, canWrite, target, onClose }: {
+export function TrainingScript({ id, character, csrf, canWrite, target, picker }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
-  target?: TrainingScriptTarget; onClose?: () => void;
+  target?: TrainingScriptTarget; picker?: Ref<HTMLSelectElement>;
 }) {
+  const heading = useId();
   const locale = useLocale();
   const t = useCopy(trainingScriptCopy);
   const [areaName, setAreaName] = useState<string>();
@@ -47,29 +49,36 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     : typeof character.training_script_revision === "string" ? character.training_script_revision : null;
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
-  const entry = library.error ? undefined : library.data?.scripts.find((script) => String(script.id) === selected);
+  const libraryScripts = library.error ? [] : library.data?.scripts ?? [];
+  const entry = libraryScripts.find((script) => String(script.id) === selected);
   const localChoices = saved ? sample?.local_scripts ?? [] : [];
-  const savedAreaChoices = saved ? sample?.saved_area_scripts?.filter((choice) => choice.label !== camp) ?? [] : [];
-  const local = localChoices.find((choice) => `local:${choice.id}` === selected);
+  const savedScripts = saved ? sample?.saved_area_scripts ?? [] : [];
+  const savedAreaChoices = savedScripts.filter((choice) => choice.label !== camp);
+  const assignment = savedScripts.find((choice) => choice.label === camp)?.assignment;
+  const assignedLocal = assignment?.kind === "local" ? localChoices.find((choice) => choice.id === assignment.id) : undefined;
+  const assignedName = assignment?.kind === "inline" ? t("inlineScript") : assignedLocal?.label;
+  const local = localChoices.find((choice) => choice.id !== assignedLocal?.id && `local:${choice.id}` === selected);
   const savedArea = savedAreaChoices.find((choice) => `area:${choice.id}` === selected);
   const nativeChoice = local ?? savedArea;
   const route = useQuery({
-    queryKey: ["training-script-source", character.id, entry?.id],
+    queryKey: ["training-script-source", character.id, entry?.id, character.training_named_gates === true],
     meta: { characterAccess: true },
     enabled: eligible && !!entry,
-    queryFn: () => api<{ training_compatible: boolean }>(
-      `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`,
+    queryFn: ({ signal }) => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
+      `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`, { signal },
     ),
   });
 
   useEffect(() => {
     if (save.status === "done") {
+      setSelected("");
       void client.invalidateQueries({ queryKey: ["training", id] });
       void client.invalidateQueries({ queryKey: ["character", id] });
     }
   }, [client, id, save.status]);
 
   const clear = saved && area?.has_script === true && selected === "clear";
+  const currentSelection = clear || nativeChoice || entry ? selected : "";
   const libraryScript = entry && !route.error && route.data?.training_compatible === true ? entry : undefined;
   const scriptId = clear || nativeChoice ? null : libraryScript?.id;
   const source: Source | undefined = clear ? { kind: "remove" }
@@ -88,8 +97,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   const confirmed = current ? prior : undefined;
   const [beforeMap, afterMap] = t("noScripts").split("{map}");
 
-  return <section className="panel stack" aria-labelledby="training-script-heading">
-    <h2 id="training-script-heading">{t("title")}</h2>
+  return <section className={target ? "stack" : "panel stack"} aria-labelledby={target ? undefined : heading}>
+    {!target && <h2 id={heading}>{t("title")}</h2>}
     {eligible ? <p>{t("target", { server: character.server, profile: profileLabel(profile, locale), area: camp })}</p>
       : saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : <p>{t(saved && canWrite && query.isFetching ? "loadingAreas" : "unavailable")}</p>}
@@ -104,34 +113,38 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
       </select>
     </label>}
     {eligible && <>
-      {saved && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
-      {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0 || localChoices.length > 0
-        || savedAreaChoices.length > 0) && <label>{t("walkScript")}{" "}
-        <select autoFocus={!!target} value={selected} disabled={save.blocked} onChange={(event) => {
+      {saved && !assignedName && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
+      <label>{t("walkScript")}{" "}
+        <select ref={picker} value={currentSelection} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
-          <option value="">{t("chooseScript")}</option>
+          <option value="">{assignedName ? t("currentScript", { script: assignedName })
+            : saved && area?.has_script === false ? t("noScript") : t("chooseScript")}</option>
           {area?.has_script === true && <option value="clear">{t("noScript")}</option>}
           {localChoices.length > 0 && <optgroup label={t("localGroup")}>
-            {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`}>{option.label}</option>)}
+            {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`} disabled={option.id === assignedLocal?.id}>
+              {option.label}</option>)}
           </optgroup>}
           {savedAreaChoices.length > 0 && <optgroup label={t("areaGroup")}>
             {savedAreaChoices.map((option) => <option key={option.id} value={`area:${option.id}`}>{option.label}</option>)}
           </optgroup>}
-          {!!library.data?.scripts.length && <optgroup label={t("libraryGroup")}>
-            {library.data.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          {libraryScripts.length > 0 && <optgroup label={t("libraryGroup")}>
+            {libraryScripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </optgroup>}
         </select>
-      </label>}
+      </label>
       {library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
         : !library.data ? <p role="status">{t("loadingScripts")}</p>
           : library.data.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
             {beforeMap}<Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>{t("characterMap")}</Link>{afterMap}
           </p>}
       {route.error && <p role="alert"><RequestErrorText error={route.error} /></p>}
-      {entry && route.data?.training_compatible === false &&
-        <p role="status">{t("incompatible")}</p>}
+      {entry && route.data?.training_compatible === false && <p role="status">
+        {route.data.training_requires_publisher_update
+          ? <RequestErrorText error="Named teleports require a saved training area and an updated Sroster plugin." />
+          : t("incompatible")}
+      </p>}
     </>}
     {canWrite && review && <>
       <p>{t(review.source.kind === "remove" ? "removePrompt" : review.source.kind === "copy" ? "copyPrompt" : "assignPrompt", {
@@ -155,7 +168,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
       }}>
         {t(clear ? "reviewRemoval" : "reviewAssignment")}
       </Button>}
-      {onClose && <Button type="button" variant="outline" onClick={onClose}>{t("close")}</Button>}
+      {target && <Dialog.Close render={<Button type="button" variant="outline" />}>{t("close")}</Dialog.Close>}
     </div>
     {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
   </section>;

@@ -1,7 +1,442 @@
 use super::*;
 use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
+use std::time::Duration;
+use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+#[tokio::test]
+async fn nearby_players_streams_gear_and_departures_for_current_character_access() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let login = "a".repeat(32);
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap();
+    let get = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let report = |at, login: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
+        "level":51,"game_account_id":17,"game_session":login});
+    let response = send("/v1/report", report(at, &login)).await;
+    assert_eq!(response.status(), 204);
+    assert_eq!(response.headers()["x-sroster-live-players"].to_str().unwrap(), "1");
+    let routine = json!({"source":"party","rows":[{"name":"Bard","level":34}]});
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "observations":{"players":routine,"party":[{"name":"Bard"}]}})).await.status(), 204);
+    let path = "/api/characters/1/social?players_only=true";
+    let before = get(path).await.1;
+    assert_eq!(before["observations"]["players"]["source"], "party");
+    assert!(before["observations"].get("party").is_none());
+    assert_eq!(get("/api/characters/1/social?players_only=true&taxi_only=true").await.0, 400);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"nearby_players","character":1}]}"#.into())).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "nearby_players" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(next().await["observations"], before["observations"]);
+
+    let fast = |sequence, teleport, players: Value| json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "sequence":sequence,"teleport":teleport,"players":{"players":players}});
+    let upload = "/v1/telemetry/live";
+    let equipped = json!({"source":"spawns","rows":[{"name":"Scout","guild":"Native guild","gear":[
+        {"name":"Native blade","model":1203,"plus":0},{"name":"Native blade","model":1203,"plus":5}]}]});
+    let mut own = equipped.clone();
+    own["rows"][0]["name"] = json!("BLADE");
+    assert_eq!(send(upload, fast(1, 0, own)).await.status(), 400);
+    assert_eq!(send(upload, fast(1, 0, equipped.clone())).await.status(), 204);
+    let observed = next().await;
+    assert_eq!(observed["players_live"], true);
+    assert_eq!(observed["observations"]["players"]["rows"][0]["gear"][1]["plus"], 5);
+    assert_eq!(get(path).await.1["observations"], observed["observations"]);
+    assert_eq!(get("/api/characters/1/social").await.1["observations"]["players"]["source"], "party");
+    assert!(!get("/api/characters/1").await.1.to_string().contains("Native blade"));
+
+    let mut sparse = fast(2, 0, Value::Null);
+    sparse.as_object_mut().unwrap().remove("players");
+    sparse["values"] = json!({"hp":42});
+    assert_eq!(send(upload, sparse.clone()).await.status(), 204);
+    assert_eq!(get(path).await.1["observations"], observed["observations"]);
+    sparse["sequence"] = json!(3);
+    sparse["teleport"] = json!(1);
+    assert_eq!(send(upload, sparse).await.status(), 204);
+    assert_eq!(next().await["observations"], before["observations"]);
+
+    assert_eq!(send(upload, fast(4, 1, json!({"source":"spawns","rows":[]}))).await.status(), 204);
+    assert_eq!(next().await["observations"]["players"]["rows"], json!([]));
+    assert_eq!(send(upload, fast(1, 0, equipped.clone())).await.status(), 204);
+    assert_eq!(get(path).await.1["observations"]["players"]["rows"], json!([]));
+    assert_eq!(send(upload, fast(5, 1, Value::Null)).await.status(), 204);
+    assert!(next().await["observations"]["players"].is_null());
+
+    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
+    assert!(next().await["observations"].is_null());
+    let mut retired = fast(6, 1, equipped);
+    retired["at"] = json!(at + 1);
+    assert_eq!(send(upload, retired).await.status(), 409);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next().await.is_null());
+    assert_eq!(get(path).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
+async fn focused_academy_stream_tracks_private_roster_and_notice_within_the_current_login() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap();
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let login = "a".repeat(32);
+    let report = |time, session: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,"level":51,
+        "game_account_id":17,"game_session":session});
+    let accepted = send("/v1/report", report(at, &login)).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-academy"].to_str().unwrap(), "1");
+    let routine = json!({"game_locale":22,"academy":[{"name":"Blade","member_type":0}],
+        "academy_notice":{"title":"First notice","body":"Old snapshot"},"guild":[{"name":"Guild fixture"}]});
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "observations":routine})).await.status(), 204);
+    let compact = "/api/characters/1/social?academy_only=true";
+    let prior = read(compact).await.1;
+    assert_eq!(prior["observations"]["academy"][0]["role"], "guardian");
+    assert_eq!(prior["observations"]["academy_notice"]["title"], "First notice");
+    assert!(prior["observations"].get("guild").is_none());
+    assert_eq!(read("/api/characters/1/social?academy_only=true&guild_only=true").await.0, 400);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"academy","character":1}]}"#.into())).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "academy" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(next().await["observations"], prior["observations"]);
+
+    let path = "/v1/telemetry/live";
+    let fast = |stamp, sequence, session: &str, academy: Value| json!({"server":"Legion","name":"Blade","at":stamp,
+        "game_session":session,"sequence":sequence,"teleport":0,"academy":academy});
+    let live_roster = json!({"game_locale":22,"academy":[{"name":"Blade","member_type":0},
+        {"name":"Scout","member_type":2,"online":true},{"name":"New class","member_type":15}],
+        "academy_notice":{"title":"Résumé","body":"Today\nOutside"}});
+    let mut unrelated = live_roster.clone();
+    unrelated["academy"][0]["name"] = json!("Different reporter");
+    unrelated.as_object_mut().unwrap().remove("academy_notice");
+    assert_eq!(send(path, fast(at, 1, &login, unrelated)).await.status(), 400);
+    let mut native_id = live_roster.clone();
+    native_id["academy_id"] = json!(237);
+    assert_eq!(send(path, fast(at, 1, &login, native_id)).await.status(), 422);
+    assert_eq!(send(path, fast(at, 1, &login, live_roster.clone())).await.status(), 204);
+    let live = next().await;
+    assert_eq!(live["academy_live"], true);
+    assert_eq!(live["observations"]["academy"][1]["role"], "apprentice");
+    assert_eq!(live["observations"]["academy"][1]["online"], true);
+    assert_eq!(live["observations"]["academy"][2]["member_type"], 15);
+    assert!(live["observations"]["academy"][2].get("role").is_none());
+    assert_eq!(live["observations"]["academy_notice"]["body"], "Today\nOutside");
+    assert_eq!(read(compact).await.1["observations"], live["observations"]);
+    assert_eq!(read("/api/characters/1/social").await.1["observations"]["academy_notice"]["title"], "First notice");
+    assert!(!read("/api/telemetry").await.1.to_string().contains("Résumé"));
+
+    let mut positions_only = fast(at, 2, &login, Value::Null);
+    positions_only.as_object_mut().unwrap().remove("academy");
+    positions_only["values"] = json!({"hp":42});
+    assert_eq!(send(path, positions_only).await.status(), 204);
+    assert_eq!(read(compact).await.1["observations"], live["observations"]);
+    let mut blank = live_roster.clone();
+    blank["academy_notice"] = json!({"title":"","body":""});
+    assert_eq!(send(path, fast(at, 3, &login, blank)).await.status(), 204);
+    assert_eq!(next().await["observations"]["academy_notice"], json!({"title":"","body":""}));
+    assert_eq!(send(path, fast(at, 4, &login, json!({"academy":null}))).await.status(), 204);
+    assert!(next().await["observations"]["academy"].is_null());
+    assert_eq!(send(path, fast(at, 5, &login, json!({"academy":[]}))).await.status(), 204);
+    assert_eq!(next().await["observations"]["academy"], json!([]));
+
+    let relog = "b".repeat(32);
+    assert_eq!(send("/v1/report", report(at + 1, &relog)).await.status(), 204);
+    assert!(next().await["observations"].is_null());
+    assert_eq!(send(path, fast(at + 1, 6, &login, live_roster.clone())).await.status(), 409);
+    assert_eq!(send(path, fast(at + 1, 7, &relog, live_roster)).await.status(), 204);
+    assert_eq!(next().await["academy_live"], true);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next().await.is_null());
+    assert_eq!(read(compact).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
+async fn focused_taxi_stream_delivers_native_time_and_falls_back_with_current_scope() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap().status();
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let report = |time, login: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,"level":51,
+        "game_account_id":17,"game_session":login});
+    assert_eq!(send("/v1/report", report(at, &session)).await, 204);
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "observations":{"taxi":[{"name":"Guest","remaining":120,"party":true,"exchanging":false}],
+            "guild":[{"name":"Guild fixture"}]}})).await, 204);
+    let full = "/api/characters/1/social";
+    let compact = "/api/characters/1/social?taxi_only=true";
+    let regular = read(compact).await.1;
+    assert_eq!(regular["observations"]["taxi"][0]["remaining"], 120);
+    assert!(regular["observations"].get("guild").is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"taxi","character":1}]}"#.into())).await.unwrap();
+    let mut frame = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "taxi" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(frame().await["observations"], regular["observations"]);
+    let path = "/v1/telemetry/live";
+    let fast = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":sequence,"teleport":0,"observed_at":at+1,"taxi":{"rows":rows}});
+    let passenger = |remaining, party, exchanging| json!([{"name":"Guest","remaining":remaining,
+        "party":party,"exchanging":exchanging}]);
+    assert_eq!(send(path, fast(1, passenger(135, true, true))).await, 204);
+    let live = frame().await;
+    assert_eq!(live["at"], at + 1);
+    assert_eq!(live["taxi_live"], true);
+    assert_eq!(live["observations"]["taxi"][0]["remaining"], 135);
+    assert_eq!(live["observations"]["taxi"][0]["exchanging"], true);
+    assert_eq!(live["observations"], read(compact).await.1["observations"]);
+    assert_eq!(read(full).await.1["observations"]["taxi"], regular["observations"]["taxi"]);
+    assert!(!read("/api/telemetry").await.1.to_string().contains("taxi"));
+
+    assert_eq!(send(path, fast(2, json!([{"name":"Guest","player_id":99}]))).await, 422);
+    assert_eq!(send(path, fast(3, passenger(-1, false, false))).await, 204);
+    assert_eq!(frame().await["observations"]["taxi"][0]["remaining"], -1);
+    assert_eq!(send(path, fast(2, passenger(7, true, false))).await, 204);
+    assert_eq!(read(compact).await.1["observations"]["taxi"][0]["remaining"], -1);
+    assert_eq!(send(path, fast(4, Value::Null)).await, 204);
+    assert!(frame().await["observations"]["taxi"].is_null());
+    assert_eq!(send(path, fast(5, json!([]))).await, 204);
+    assert_eq!(frame().await["observations"]["taxi"], json!([]));
+
+    let mut older = fast(6, Value::Null);
+    older.as_object_mut().unwrap().remove("taxi");
+    older["values"] = json!({"hp":100});
+    assert_eq!(send(path, older).await, 204);
+    assert_eq!(frame().await["observations"], regular["observations"]);
+    assert_eq!(send(path, fast(7, passenger(18, true, false))).await, 204);
+    assert_eq!(frame().await["taxi_live"], true);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(frame().await.is_null());
+    assert_eq!(read(compact).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
+async fn guild_stream_keeps_native_authority_and_presence_bound_to_the_current_guild() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap();
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let login = "a".repeat(32);
+    let report = |time, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,"level":51,
+        "guild":guild,"game_account_id":17,"game_session":login});
+    let accepted = send("/v1/report", report(at, "North")).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-guild"].to_str().unwrap(), "1");
+    let observations = |guild: &str, online, union: Value| json!({"game_locale":22,
+        "guild":[{"name":"Blade","authority":1,"member_class":0,"level":51,"online":true},
+                 {"name":format!("{guild} Member"),"authority":4,"member_class":5,"online":online}],
+        "guild_union":union});
+    let legacy = observations("North", false, json!([]));
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "observations":legacy})).await.status(), 204);
+    let guild_path = "/api/characters/1/social?guild_only=true";
+    let initial = read(guild_path).await.1;
+    assert_eq!(initial["guild_name"], "North");
+    assert_eq!(initial["observations"]["guild"][1]["role"], "staff");
+    assert_eq!(initial["observations"]["guild"][1]["authorities"]["union"], true);
+    assert!(initial["observations"].get("game_locale").is_none());
+    assert!(initial["observations"].get("party").is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"guild_roster","character":1}]}"#.into())).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "guild_roster" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(next().await["observations"], initial["observations"]);
+    let path = "/v1/telemetry/live";
+    let fast = |report_at, sequence, name: Option<&str>, roster: Value| json!({"server":"Legion","name":"Blade","at":report_at,
+        "game_session":login,"sequence":sequence,"teleport":0,"guild":{"name":name,"observations":roster}});
+    let mut roster = observations("North", true, json!([{"name":"North","count":2,"master":"Blade"}]));
+    roster["guild"][1]["region"] = json!(25000);
+    roster["guild"][1]["zone"] = json!("Native town");
+    assert_eq!(send(path, fast(at, 1, Some("North"), roster)).await.status(), 204);
+    let live = next().await;
+    assert_eq!(live["guild_live"], true);
+    assert_eq!(live["observations"]["guild"][1]["online"], true);
+    assert_eq!(live["observations"]["guild"][1]["zone"], "Native town");
+    assert_eq!(live["observations"]["guild_union"][0]["count"], 2);
+    assert_eq!(live["observations"], read(guild_path).await.1["observations"]);
+    assert_eq!(read("/api/characters/1/social").await.1["observations"]["guild"], initial["observations"]["guild"]);
+    assert!(!read("/api/telemetry").await.1.to_string().contains("North Member"));
+
+    let mut renewal = fast(at, 2, Some("North"), Value::Null);
+    renewal.as_object_mut().unwrap().remove("guild");
+    renewal["values"] = json!({"hp":42});
+    assert_eq!(send(path, renewal).await.status(), 204);
+    assert_eq!(send(path, fast(at, 1, Some("North"), legacy)).await.status(), 204);
+    assert_eq!(read(guild_path).await.1["observations"], live["observations"]);
+    let wrong_union = observations("North", true, json!([{"name":"Wrong Guild"}]));
+    assert_eq!(send(path, fast(at, 3, Some("North"), wrong_union)).await.status(), 400);
+    let unavailable = json!({"guild":null,"guild_union":[]});
+    assert_eq!(send(path, fast(at, 3, Some("North"), unavailable)).await.status(), 204);
+    let partial = next().await;
+    assert!(partial["observations"]["guild"].is_null());
+    assert_eq!(partial["observations"]["guild_union"], json!([]));
+
+    let south = observations("South", true, json!([]));
+    assert_eq!(send(path, fast(at, 4, Some("South"), south.clone())).await.status(), 204);
+    let transitioning = next().await;
+    assert!(transitioning["guild_name"].is_null());
+    assert!(transitioning["observations"].is_null());
+    assert_eq!(transitioning["fresh"], false);
+    assert_eq!(send("/v1/report", report(at + 1, "South")).await.status(), 204);
+    assert_eq!(next().await["guild_name"], "South");
+    assert_eq!(send(path, fast(at, 5, Some("South"), south.clone())).await.status(), 409);
+    assert_eq!(send(path, fast(at + 1, 6, Some("South"), south)).await.status(), 204);
+    assert_eq!(next().await["observations"]["guild"][1]["name"], "South Member");
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next().await.is_null());
+    assert_eq!(read(guild_path).await.0, 404);
+    server.abort();
+}
 
 #[tokio::test]
 async fn social_frames_require_a_matching_report_and_follow_current_grants() {
@@ -32,11 +467,11 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let session = "a".repeat(32);
     let base = |time, game_session: &str, guild: &str| publish("/v1/report",json!({
         "version":1,"server":"Legion","name":"Blade","level":50,"at":time,
-        "game_account_id":17,"game_session":game_session,"guild":guild,
+        "game_account_id":17,"game_session":game_session,"guild":guild,"game_locale":22,
     }));
     let observations = json!({
         "game_locale":22,
-        "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false},
+        "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false,"remote_region":32769,"zone":"Donwhang Stone Cave"},
             {"name":"Cleric","nearby":true,"position":{"region":32769,"x":14,"y":-52},"zone":"Donwhang Stone Cave","distance":0},
             {"name":"Mage","nearby":true,"position":{"region":25000,"x":14,"y":-52}}],
         "guild":[{"name":"Bard","level":51,"online":true,"region":32769,"zone":"Donwhang Stone Cave"},
@@ -71,7 +506,7 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["party"][0]["position"] = json!({"region":22,"x":3,"y":5});
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
-    invalid["party"][0]["zone"] = json!("Private zone");
+    invalid["party"][0].as_object_mut().unwrap().remove("remote_region");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
     invalid["party"][1]["position"]["region"] = Value::Null;
@@ -122,6 +557,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(side(at,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     let accepted = send(read(path)).await.1;
     assert_eq!(accepted["observations"]["party"][0]["hp"],3);
+    assert_eq!(accepted["observations"]["party"][0]["remote_region"],32769);
+    assert_eq!(accepted["observations"]["party"][0]["zone"],"Donwhang Stone Cave");
+    assert!(accepted["observations"]["party"][0]["position"].is_null());
     assert_eq!(accepted["observations"]["party"][1]["zone"],"Donwhang Stone Cave");
     assert_eq!(accepted["observations"]["party"][1]["distance"].as_f64(),Some(0.0));
     assert!(accepted["observations"]["party"][2].get("zone").is_none());

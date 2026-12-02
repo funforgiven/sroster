@@ -16,7 +16,8 @@ pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
             .exists([])?;
     if commands {
         tx.execute_batch(
-            "CREATE TEMP TABLE prior_commands AS SELECT rowid AS position,* FROM gameplay_commands;
+            "DROP TRIGGER IF EXISTS cancel_commands_on_browser_withdrawal;
+            CREATE TEMP TABLE prior_commands AS SELECT rowid AS position,* FROM gameplay_commands;
             DROP TABLE gameplay_commands;",
         )?;
         if !tx

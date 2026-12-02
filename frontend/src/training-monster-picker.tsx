@@ -6,6 +6,8 @@ import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel } from "./native-selection";
 import type { TrainingAreaTarget } from "./training-area-edit";
+import { inMapArea } from "./lib/map-coordinates";
+import type { MonsterTerrain } from "./map-terrain";
 import { TrainingMonsterMap } from "./training-area-map";
 import { RequestErrorText } from "./request-error-text";
 
@@ -13,6 +15,7 @@ type Location = {
   region: number; x: number; y: number; z: number | null; zone: string | null; seen_at: number | null;
   floor?: [min: number, max: number] | null;
   spawn_id?: number;
+  sighting_id?: string;
 };
 type Source = "sightings" | "spawns";
 type Species = { model: number; name: string; area_count: number };
@@ -21,8 +24,7 @@ type Catalog = { status: "ready" | "unavailable"; monsters: Species[]; areas: Lo
 export type MonsterAreaTarget = TrainingAreaTarget & { area: NonNullable<TrainingAreaTarget["area"]> };
 
 function locationKey(area: Location) {
-  if (area.spawn_id != null) return `spawn-${area.spawn_id}`;
-  return JSON.stringify([area.region, area.x, area.y, area.z, area.seen_at]);
+  return JSON.stringify([area.spawn_id ?? area.sighting_id, area.region, area.x, area.y, area.z, area.seen_at]);
 }
 
 function locationLabel(area: Location, locale: Locale) {
@@ -35,7 +37,7 @@ function locationLabel(area: Location, locale: Locale) {
 }
 
 function previewLocations(selected: Location, areas: Location[]) {
-  if (selected.region < 0x8000) return areas.filter((area) => area.region === selected.region);
+  if (selected.region < 0x8000) return areas.filter((area) => inMapArea(selected, area));
   const floor = selected.floor;
   if (!floor) return [selected];
   return areas.filter((area) => area.region === selected.region && area.floor?.[0] === floor[0] && area.floor?.[1] === floor[1]);
@@ -73,6 +75,14 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
   const areas = query.isPlaceholderData ? [] : data?.areas ?? [];
   const monster = monsters.find((entry) => String(entry.model) === model);
   const selected = areas.find((entry) => locationKey(entry) === area);
+  const terrainSource: MonsterTerrain | undefined = selected && monster
+    ? activeSource === "spawns" && selected.spawn_id != null
+      ? { kind: "monster", source: "spawns", level: numericLevel, model: monster.model, location: String(selected.spawn_id) }
+      : activeSource === "sightings" && selected.sighting_id && selected.seen_at != null
+        ? { kind: "monster", source: "sightings", level: numericLevel, model: monster.model,
+          location: selected.sighting_id, seenAt: selected.seen_at }
+        : undefined
+    : undefined;
   const useHeight = selected?.z
     ?? (selected && selected.region < 0x8000 && selected.region === target.area.region ? target.area.z : null);
 
@@ -135,7 +145,8 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
       <p>{locationLabel(selected, locale)}
         {selected.seen_at != null && ` · ${t("seen", { time: new Date(selected.seen_at * 1000).toLocaleString(locale) })}`}</p>
       <TrainingMonsterMap key={locationKey(selected)} center={selected} name={monster.name} level={numericLevel}
-        source={activeSource} locations={previewLocations(selected, areas)} radius={target.area.radius} pickup={target.area.pick_radius} />
+        source={activeSource} locations={previewLocations(selected, areas)} radius={target.area.radius} pickup={target.area.pick_radius}
+        terrain={terrainSource ? { id: character.id, server: character.server, source: terrainSource } : undefined} />
       {useHeight == null && <p>{t("missingHeight")}</p>}
     </>}
     <div className="actions">

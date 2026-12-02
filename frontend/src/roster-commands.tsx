@@ -11,6 +11,8 @@ import { commandReceiptStatus } from "./lib/console-events";
 import { useCopy, useLocale } from "./lib/locale";
 import { commandActionCopy } from "./lib/console-copy";
 import { rosterTableCopy } from "./lib/roster-table-copy";
+import type { GroupCommand } from "./lib/roster-group-actions";
+import { useLiveView } from "./lib/live-views";
 import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
@@ -33,14 +35,18 @@ type Request = {
     parameters?: NativeChoiceParameters | ReverseParameters | TransitionParameters }[];
 };
 type Accepted = { character: number; id: string };
-type Receipt = Accepted & { action: Action; status: string; arrival_observed?: boolean };
+type Receipt = Accepted & { action: Action; status: string; name?: string; server?: string; arrival_observed?: boolean };
 
 export function RosterCommands({
   members,
   csrf,
+  groupCommand,
+  closeReview,
 }: {
   members: Character[];
   csrf: string;
+  groupCommand?: GroupCommand;
+  closeReview?: () => void;
 }) {
   const t = useCopy(rosterTableCopy);
   const actionText = useCopy(commandActionCopy);
@@ -59,21 +65,21 @@ export function RosterCommands({
       void cache.invalidateQueries({ queryKey: ["dashboard-console"] });
     },
   });
-  const ids = accepted.map((command) => command.id).join(",");
+  const ids = accepted.map((command) => command.id);
+  const receiptKey = ["command-receipts", ids];
+  const liveReceipts = useLiveView({ topic: "command_receipts", ids }, receiptKey, ids.length > 0);
   const receipts = useQuery({
-    queryKey: ["command-receipts", ids],
-    enabled: !!ids,
+    queryKey: receiptKey,
+    enabled: ids.length > 0,
     meta: { characterAccess: true },
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ commands: Receipt[] }>(
-        "/api/commands/receipts?ids=" + encodeURIComponent(ids),
+        "/api/commands/receipts?ids=" + encodeURIComponent(ids.join(",")), { signal },
       ),
     refetchInterval: (q) =>
-      q.state.data?.commands.some((c) =>
-        ["queued", "dispatched"].includes(c.status),
-      )
-        ? 1500
-        : false,
+      !liveReceipts && (!q.state.data || q.state.data.commands.some((c) => c.status === "queued" || c.status === "dispatched"))
+        ? 1500 : false,
+    refetchOnWindowFocus: !liveReceipts,
   });
   const withinLimit = members.length <= 100;
   const can = (permission: GrantPermission) => members.every((member) => canPerform(member, permission));
@@ -84,7 +90,12 @@ export function RosterCommands({
   if (can("social")) transitions.push("leave_party");
   const enabled =
     withinLimit && members.every((m) => m.online && m.bot_controls === true);
+  const canQueue = !!csrf && enabled && !send.isPending;
+  const groupTravel = groupCommand === "return_to_town" || groupCommand === "disconnect" ? groupCommand : null;
+  const review = groupTravel ?? confirm;
+  const travelAvailable = review !== null && members.every((member) => available(review, member));
   function queue(action: BotAction | "stop_trace") {
+    if (!canQueue) return;
     const request =
       attempt?.action === action
         ? attempt
@@ -100,6 +111,7 @@ export function RosterCommands({
   }
   function queueSelection(action: NativeSelection | NativeTransitionAction | "reverse_return",
     changes: (NativeChoiceTarget | ReverseTarget | TransitionTarget)[]) {
+    if (!canQueue) return;
     const same =
       attempt?.action === action &&
       attempt.targets.length === changes.length &&
@@ -116,17 +128,17 @@ export function RosterCommands({
   }
   return (
     <div className="roster-batch">
-      {operate && <div className="actions">
+      {operate && !groupCommand && <div className="actions">
         <Button
           variant="outline"
-          disabled={send.isPending || !enabled}
+          disabled={!canQueue}
           onClick={() => queue("start_bot")}
         >
           {t("startSelected")}
         </Button>
         <Button
           variant="outline"
-          disabled={send.isPending || !enabled}
+          disabled={!canQueue}
           onClick={() => queue("stop_bot")}
         >
           {t("stopSelected")}
@@ -134,7 +146,7 @@ export function RosterCommands({
         {members.every((member) => member.stop_trace_controls === true) && (
           <Button
             variant="outline"
-            disabled={!csrf || !enabled || send.isPending}
+            disabled={!canQueue}
             onClick={() => queue("stop_trace")}
           >
             {t("stopTrace")}
@@ -146,45 +158,44 @@ export function RosterCommands({
             <Button
               key={action}
               variant="outline"
-              disabled={send.isPending || !enabled}
+              disabled={!canQueue}
               onClick={() => setConfirm(action)}
             >
               {t(action === "return_to_town" ? "returnSelected" : "disconnectSelected")}
             </Button>
           ))}
-        {confirm && members.every((m) => available(confirm, m)) && (
-          <>
-            <span>{travelDescription(confirm, members.length, locale)}</span>
-            <Button
-              disabled={send.isPending || !enabled}
-              onClick={() => {
-                queue(confirm);
-                setConfirm(null);
-              }}
-            >
-              {t(confirm === "return_to_town" ? "confirmReturn" : "confirmDisconnect")}
-            </Button>
-            <Button variant="outline" onClick={() => setConfirm(null)}>
-              {t("cancel")}
-            </Button>
-          </>
-        )}
       </div>}
-      {!enabled && <p>{t("commandNeedsOnline")}</p>}
+      {operate && review && (groupTravel ? !accepted.length : travelAvailable) && (
+        <div className="actions">
+          <span>{travelDescription(review, members.length, locale)}</span>
+          <Button disabled={!canQueue || !travelAvailable} onClick={() => {
+            queue(review);
+            setConfirm(null);
+          }}>
+            {t(review === "return_to_town" ? "confirmReturn" : "confirmDisconnect")}
+          </Button>
+          <Button variant="outline" disabled={!!groupTravel && send.isPending} onClick={closeReview ?? (() => setConfirm(null))}>
+            {t("cancel")}
+          </Button>
+        </div>
+      )}
+      {!enabled && (!groupCommand || !accepted.length) && <p>{t("commandNeedsOnline")}</p>}
       {nativeSelections
-        .filter((action) => action === "set_training_area" ? training : operate).map((action) => (
+        .filter((action) => (!groupCommand || (action === groupCommand && !accepted.length))
+          && (action === "set_training_area" ? training : operate)).map((action) => (
         <NativeSelectionCommand
           key={action}
           action={action}
           members={members}
-          disabled={!csrf || !enabled || send.isPending}
+          disabled={!canQueue}
+          showUnavailable={!!groupCommand}
           send={(changes) => queueSelection(action, changes)}
         />
       ))}
-      {operate && <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
+      {operate && !groupCommand && <ReverseCommand members={members} disabled={!canQueue}
         send={(changes) => queueSelection("reverse_return", changes)} />}
-      {transitions.length > 0 && <NativeTransitionControls members={members} actions={transitions}
-        disabled={!csrf || !enabled || send.isPending} send={queueSelection} />}
+      {!groupCommand && transitions.length > 0 && <NativeTransitionControls members={members} actions={transitions}
+        disabled={!canQueue} send={queueSelection} />}
       {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
       {receipts.error && <p role="alert"><RequestErrorText error={receipts.error} /></p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
@@ -192,13 +203,13 @@ export function RosterCommands({
       )}
       {!!receipts.data?.commands.length && (
         <ul aria-label={t("receipts")}>
-          {receipts.data.commands.map((receipt) => (
-            <li key={receipt.id}>
-              {members.find((m) => m.id === receipt.character)?.name} ·{" "}
-              {actionText(receipt.action)}{" "}
+          {receipts.data.commands.map((receipt) => {
+            const member = members.find((candidate) => candidate.id === receipt.character);
+            return <li key={receipt.id}>
+              {receipt.name ?? member?.name} · {receipt.server ?? member?.server} · {actionText(receipt.action)}{" "}
               · {commandReceiptStatus(receipt.action, receipt.status, locale, receipt.arrival_observed)}
-            </li>
-          ))}
+            </li>;
+          })}
         </ul>
       )}
     </div>

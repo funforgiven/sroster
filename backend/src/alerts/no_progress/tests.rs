@@ -1,5 +1,6 @@
 use super::super::delivery::{self, Content, Source};
 use crate::{
+    auth,
     db::Result,
     router,
     telemetry::{self, Report},
@@ -145,6 +146,75 @@ async fn missing_state_trace_death_gain_and_reconnect_restart_the_observation() 
             sample(db, at+delay, at+delay, &changed)?;
         }
         assert_eq!(old(db)?, 2);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn live_recovery_cancels_pending_delivery_and_rearms_on_the_next_full_report() {
+    let (_tmp, app, _) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let anchor = Utc::now().timestamp() + 1;
+    let event = app.db(move |db| {
+        let base = anchor - 600;
+        start_fixture(db, base)?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes)
+            VALUES(1,1,1,0,'[\"no_progress\"]',10)", [])?;
+        let values = measurements();
+        for delay in (0..=600).step_by(60) {
+            sample(db, base + delay, base + delay, &values)?;
+        }
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        Ok(db.query_row("SELECT event FROM alert_no_progress_notices WHERE recipient=1", [], |r| r.get::<_, i64>(0))?)
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let login = measurements()["game_session"].as_str().unwrap().to_owned();
+    let publish = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap())
+            .await.unwrap().status().as_u16()
+    };
+    let observe = async |session: &str, sequence, at, values: Value| {
+        publish("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":anchor,
+            "game_session":session,"sequence":sequence,"observed_at":at,"teleport":0,"values":values})).await
+    };
+    let deliverable = async || {
+        app.db(move |db| {
+            let source = Source { player:1, event:Some(event), note:None, reminder:None,
+                kind:"no_progress".into(), occurred_at:anchor };
+            Ok(delivery::content(db, &source)?.is_some())
+        }).await.unwrap()
+    };
+    assert!(deliverable().await);
+    assert_eq!(observe(&login, 1, anchor, json!({"xp":51})).await, 204);
+    assert_eq!(observe(&login, 2, anchor + 2, json!({"gold":49900,"sp":299,"kill_count":100})).await, 204);
+    assert_eq!(observe(&"a".repeat(32), 3, anchor + 2, json!({"kill_count":101})).await, 409);
+    assert_eq!(observe(&login, 2, anchor + 2, json!({"kill_count":101})).await, 204);
+    assert_eq!(observe(&login, 3, anchor + 1, json!({"tracing":true})).await, 204);
+    assert!(deliverable().await);
+
+    assert_eq!(observe(&login, 4, anchor + 2, json!({"kill_count":101})).await, 204);
+    assert!(!deliverable().await);
+    let next = anchor + 3;
+    let mut report = measurements();
+    report.as_object_mut().unwrap().extend(json!({"version":1,"server":"Legion","name":"Blade",
+        "at":next,"level":114}).as_object().unwrap().clone());
+    assert_eq!(publish("/v1/report", report).await, 204);
+    app.db(move |db| {
+        assert_eq!(db.query_row("SELECT started FROM alert_no_progress_episodes WHERE character=1",
+            [], |r| r.get::<_, i64>(0))?, next);
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_alerts WHERE kind='no_progress'",
+            [], |r| r.get::<_, i64>(0))?, 1);
+        assert!(!db.prepare("SELECT 1 FROM alert_no_progress_notices")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+
+    assert_eq!(publish("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":next,
+        "game_session":login,"sequence":5,"observed_at":next+1,"teleport":0,"values":{"tracing":true}})).await, 204);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM alert_no_progress_episodes WHERE character=1")?.exists([])?);
         Ok(())
     }).await.unwrap();
 }

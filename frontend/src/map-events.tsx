@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { mapCopy, mapEventCopy, mapPointFormatter } from "./lib/map-copy";
+import { useSession } from "./lib/session";
 
 const hourOptions = [1, 6, 12, 24] as const;
 type Hours = (typeof hourOptions)[number];
@@ -19,7 +21,10 @@ export type EventMarker = {
   x: number;
   y: number;
 };
-type EventFrame = { region: number | null; server: string; now: number; markers: EventMarker[]; truncated: boolean };
+type EventFrame = {
+  region: number | null; server: string; now: number; markers: EventMarker[]; truncated: boolean;
+  floor_calibrated?: boolean; height_range?: [number, number] | null;
+};
 function eventTitle(marker: EventMarker, locale: Locale) {
   const kind = copyFor(mapEventCopy, locale)(marker.kind);
   return marker.label ? `${kind} · ${marker.label}` : kind;
@@ -35,13 +40,17 @@ export function useMapEvents(character: number, region: number, server: string, 
   const deaths = settings?.deaths ?? true;
   const rares = settings?.rares ?? true;
   const equipment = settings?.equipment ?? true;
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const enabled = scope !== null && active && !!settings?.visible && (deaths || rares || equipment);
+  const queryKey = ["map-events", scope, character, server, region, hours, deaths, rares, equipment];
+  const live = useLiveView({ topic: "map_events", character, filter: { hours, deaths, rares, equipment } }, queryKey, enabled);
   return useQuery({
-    queryKey: ["map-events", character, server, region, hours, deaths, rares, equipment],
+    queryKey,
     queryFn: ({ signal }) => api<EventFrame>(`/api/characters/${character}/map/events?` + new URLSearchParams({
       hours: String(hours), deaths: String(deaths), rares: String(rares), equipment: String(equipment),
     }), { signal }),
-    enabled: active && !!settings?.visible && (deaths || rares || equipment),
-    refetchInterval: 10000,
+    enabled: enabled && !live,
+    refetchInterval: enabled && !live ? 10000 : false,
     meta: { characterAccess: true },
   });
 }

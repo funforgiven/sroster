@@ -2,6 +2,7 @@ use super::{Settings, panel};
 use crate::{
     auth,
     db::{App, Result},
+    live::Change,
 };
 use axum::{Json, extract::State, http::HeaderMap};
 use rusqlite::{Connection, params};
@@ -50,6 +51,7 @@ pub async fn start(
             )?)
         })
         .await?;
+    let _ = app.view_changes.send(Change::OverlayPreviewSamples(owner));
     Ok(Json(json!({"expires_at":start + DURATION})))
 }
 

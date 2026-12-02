@@ -22,6 +22,7 @@ export const goldPreferencesCopy = {
   loading: ["Loading gold preferences…", "Altın tercihleri yükleniyor…", "Goldeinstellungen werden geladen…", "Cargando las preferencias de oro…", "Carregando as preferências de ouro…"],
   save: ["Save gold preferences", "Altın tercihlerini kaydet", "Goldeinstellungen speichern", "Guardar preferencias de oro", "Salvar preferências de ouro"],
   discard: ["Discard and reload", "Değişiklikleri at ve yeniden yükle", "Verwerfen und neu laden", "Descartar y volver a cargar", "Descartar e recarregar"],
+  staleDraft: ["Gold preferences changed in another session. Discard this draft to edit the current preferences.", "Altın tercihleri başka bir oturumda değişti. Güncel tercihleri düzenlemek için bu taslağı at.", "Die Goldeinstellungen wurden in einer anderen Sitzung geändert. Verwirf diesen Entwurf, um die aktuellen Einstellungen zu bearbeiten.", "Las preferencias de oro cambiaron en otra sesión. Descarta este borrador para editar las preferencias actuales.", "As preferências de ouro mudaram em outra sessão. Descarte este rascunho para editar as preferências atuais."],
   saved: ["Gold preferences saved.", "Altın tercihleri kaydedildi.", "Goldeinstellungen gespeichert.", "Preferencias de oro guardadas.", "Preferências de ouro salvas."],
   close: notesCopy.close,
 } satisfies Record<string, Translation>;
