@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::{AcademyFrame, GuildFrame, PartyMember, TaxiFrame, valid_party_members, valid_session},
+    social::{AcademyFrame, GuildFrame, PartyMember, PlayersFrame, TaxiFrame, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -56,6 +56,7 @@ pub struct Upload {
     guild: Option<GuildFrame>,
     academy: Option<AcademyFrame>,
     quests: Option<QuestFrame>,
+    players: Option<PlayersFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -148,6 +149,7 @@ struct Sample {
     guild: Option<Arc<LeasedObservation<GuildFrame>>>,
     academy: Option<Arc<LeasedObservation<AcademyFrame>>>,
     quests: Option<Arc<LeasedObservation<QuestFrame>>>,
+    players: Option<Arc<LeasedObservation<PlayersFrame>>>,
     values: Map<String, Value>,
 }
 
@@ -185,6 +187,7 @@ impl Sample {
         self.guild = self.guild.take().filter(|guild| guild.live());
         self.academy = self.academy.take().filter(|academy| academy.live());
         self.quests = self.quests.take().filter(|quests| quests.live());
+        self.players = self.players.take().filter(|players| players.live());
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.observed_at = None;
@@ -233,6 +236,7 @@ struct Changes {
     guild: bool,
     academy: bool,
     quests: bool,
+    players: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -289,6 +293,10 @@ impl Measurements {
         })
     }
 
+    pub(crate) fn current_players(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, PlayersFrame)>> {
+        self.current(db, id, |sample| sample.players.as_deref()?.snapshot())
+    }
+
     fn record(&self, id: i64, mut sample: Sample) -> Changes {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
@@ -303,6 +311,10 @@ impl Measurements {
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
         let quests_changed = LeasedObservation::update(&mut sample.quests, previous.and_then(|previous| previous.quests.as_ref()));
+        let previous_players = previous.and_then(|previous| previous.players.as_ref());
+        let same_teleport = previous.is_some_and(|previous| previous.teleport == sample.teleport);
+        let players_changed = LeasedObservation::update(&mut sample.players, previous_players.filter(|_| same_teleport))
+            || (previous_players.is_some() && !same_teleport);
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
@@ -321,7 +333,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed, quests: quests_changed }
+            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -423,7 +435,8 @@ pub async fn ingest(
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
-            && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none())
+            && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
+            && upload.players.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
@@ -434,6 +447,7 @@ pub async fn ingest(
         || upload.guild.as_ref().is_some_and(|guild| !guild.valid(&upload.target.name))
         || upload.academy.as_ref().is_some_and(|academy| !academy.valid(&upload.target.name))
         || upload.quests.as_ref().is_some_and(|quests| !quests.valid())
+        || upload.players.as_ref().is_some_and(|players| !players.valid(&upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -463,11 +477,15 @@ pub async fn ingest(
         let quests = upload.quests.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
+        let players = upload.players.map(|frame| Arc::new(LeasedObservation {
+            observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
+        }));
         let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, academy, quests, values,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
+            guild, academy, quests, players, values,
         });
         Ok((id, changes))
     }).await?;
@@ -491,6 +509,9 @@ pub async fn ingest(
     }
     if changes.quests {
         let _ = app.view_changes.send(crate::live::Change::ActiveQuests(id));
+    }
+    if changes.players {
+        let _ = app.view_changes.send(crate::live::Change::NearbyPlayers(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

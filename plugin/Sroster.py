@@ -4255,7 +4255,8 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild academy quests", defaults=(False, False, False))
+ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild academy quests players",
+                                defaults=(False, False, False, False))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4275,7 +4276,7 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        optional_fields = ("nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests")
+        optional_fields = ("nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
         for field in optional_fields:
@@ -4400,7 +4401,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Cargo") == "1",
                                           response.getheader("X-Sroster-Live-Guild") == "1",
                                           response.getheader("X-Sroster-Live-Academy") == "1",
-                                          response.getheader("X-Sroster-Live-Quests") == "1")
+                                          response.getheader("X-Sroster-Live-Quests") == "1",
+                                          response.getheader("X-Sroster-Live-Players") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8980,6 +8982,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.guild_name = social_label(data.get("guild"))
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
     live_measurements.quests_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.quests else None
+    live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console)
@@ -9442,6 +9445,10 @@ class LiveMeasurementPublisher:
         self.quests = None
         self.sent_quests = None
         self.next_quests_refresh = 0
+        self.players_frame = None
+        self.players = None
+        self.sent_players = None
+        self.next_players_refresh = 0
         self.inventory = None
         self.cargo_frame = None
         self.inventory_observed_at = None
@@ -9505,7 +9512,11 @@ class LiveMeasurementPublisher:
             rows = party_roster(party, observer)
             # An incomplete list cannot confirm that a previously shown member left.
             self.party_members = rows if rows is not None and len(rows) == len(party) else None
-            players, _ = nearby_player_source(config, observer, positions_only=True) if region else (None, None)
+            include_players = self.players_frame == confirmed
+            players, source = (nearby_player_source(config, observer, positions_only=not include_players)
+                               if region or include_players else (None, None))
+            if include_players:
+                self.players = players_observation(observer, party, players, source)
             actors = map_actor_layers(observer, party, players)
             markers = actors["party"] if region else None
             self.party = None if markers is None else sorted(
@@ -9564,7 +9575,10 @@ class LiveMeasurementPublisher:
         quest_identity = confirmed, session, self.quests
         send_quests = (self.quests_frame == confirmed and self.quests is not None
                        and (self.sent_quests != quest_identity or now >= self.next_quests_refresh))
-        if not (send_guild or send_academy or send_quests) and identity == self.last and now < self.next_refresh:
+        player_identity = confirmed, session, gold_location_epoch, self.players
+        send_players = (self.players_frame == confirmed
+                        and (self.sent_players != player_identity or now >= self.next_players_refresh))
+        if not (send_guild or send_academy or send_quests or send_players) and identity == self.last and now < self.next_refresh:
             return
         self.last = identity
         self.next_refresh = now + 3
@@ -9584,6 +9598,10 @@ class LiveMeasurementPublisher:
             self.sent_quests = quest_identity
             self.next_quests_refresh = now + 3
             body["quests"] = self.quests
+        if send_players:
+            self.sent_players = player_identity
+            self.next_players_refresh = now + 3
+            body["players"] = {"players": self.players}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:

@@ -7,6 +7,112 @@ use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClient
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn nearby_players_streams_gear_and_departures_for_current_character_access() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let login = "a".repeat(32);
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap())
+        .await.unwrap();
+    let get = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let report = |at, login: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
+        "level":51,"game_account_id":17,"game_session":login});
+    let response = send("/v1/report", report(at, &login)).await;
+    assert_eq!(response.status(), 204);
+    assert_eq!(response.headers()["x-sroster-live-players"].to_str().unwrap(), "1");
+    let routine = json!({"source":"party","rows":[{"name":"Bard","level":34}]});
+    assert_eq!(send("/v1/social", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "observations":{"players":routine,"party":[{"name":"Bard"}]}})).await.status(), 204);
+    let path = "/api/characters/1/social?players_only=true";
+    let before = get(path).await.1;
+    assert_eq!(before["observations"]["players"]["source"], "party");
+    assert!(before["observations"].get("party").is_none());
+    assert_eq!(get("/api/characters/1/social?players_only=true&taxi_only=true").await.0, 400);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"nearby_players","character":1}]}"#.into())).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "nearby_players" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(next().await["observations"], before["observations"]);
+
+    let fast = |sequence, teleport, players: Value| json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+        "sequence":sequence,"teleport":teleport,"players":{"players":players}});
+    let upload = "/v1/telemetry/live";
+    let equipped = json!({"source":"spawns","rows":[{"name":"Scout","guild":"Native guild","gear":[
+        {"name":"Native blade","model":1203,"plus":0},{"name":"Native blade","model":1203,"plus":5}]}]});
+    let mut own = equipped.clone();
+    own["rows"][0]["name"] = json!("BLADE");
+    assert_eq!(send(upload, fast(1, 0, own)).await.status(), 400);
+    assert_eq!(send(upload, fast(1, 0, equipped.clone())).await.status(), 204);
+    let observed = next().await;
+    assert_eq!(observed["players_live"], true);
+    assert_eq!(observed["observations"]["players"]["rows"][0]["gear"][1]["plus"], 5);
+    assert_eq!(get(path).await.1["observations"], observed["observations"]);
+    assert_eq!(get("/api/characters/1/social").await.1["observations"]["players"]["source"], "party");
+    assert!(!get("/api/characters/1").await.1.to_string().contains("Native blade"));
+
+    let mut sparse = fast(2, 0, Value::Null);
+    sparse.as_object_mut().unwrap().remove("players");
+    sparse["values"] = json!({"hp":42});
+    assert_eq!(send(upload, sparse.clone()).await.status(), 204);
+    assert_eq!(get(path).await.1["observations"], observed["observations"]);
+    sparse["sequence"] = json!(3);
+    sparse["teleport"] = json!(1);
+    assert_eq!(send(upload, sparse).await.status(), 204);
+    assert_eq!(next().await["observations"], before["observations"]);
+
+    assert_eq!(send(upload, fast(4, 1, json!({"source":"spawns","rows":[]}))).await.status(), 204);
+    assert_eq!(next().await["observations"]["players"]["rows"], json!([]));
+    assert_eq!(send(upload, fast(1, 0, equipped.clone())).await.status(), 204);
+    assert_eq!(get(path).await.1["observations"]["players"]["rows"], json!([]));
+    assert_eq!(send(upload, fast(5, 1, Value::Null)).await.status(), 204);
+    assert!(next().await["observations"]["players"].is_null());
+
+    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
+    assert!(next().await["observations"].is_null());
+    let mut retired = fast(6, 1, equipped);
+    retired["at"] = json!(at + 1);
+    assert_eq!(send(upload, retired).await.status(), 409);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next().await.is_null());
+    assert_eq!(get(path).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn focused_academy_stream_tracks_private_roster_and_notice_within_the_current_login() {
     let (_tmp, app, friend) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

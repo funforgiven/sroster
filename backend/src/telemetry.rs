@@ -922,5 +922,6 @@ pub async fn ingest(
         ("x-sroster-live-guild", "1"),
         ("x-sroster-live-academy", "1"),
         ("x-sroster-live-quests", "1"),
+        ("x-sroster-live-players", "1"),
     ]))
 }

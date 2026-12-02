@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Dialog } from "@base-ui/react/dialog";
@@ -35,6 +35,7 @@ type AcademyMember = Member & { online: boolean | null; member_type: number | nu
 type AcademyNotice = { title: string; body: string };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
+type NearbyPlayers = { source: "nearby" | "party" | "spawns"; rows: NearbyPlayer[] };
 type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
 type SocialObservationTime = {
   at: number | null;
@@ -52,6 +53,10 @@ type AcademyFrame = SocialObservationTime & {
   academy_live?: true;
   observations: { academy: AcademyMember[] | null; academy_notice?: AcademyNotice } | null;
 };
+type PlayersFrame = SocialObservationTime & {
+  players_live?: true;
+  observations: { players: NearbyPlayers | null } | null;
+};
 type SocialFrame = SocialObservationTime & {
   observations: {
     party: PartyMember[] | null;
@@ -59,7 +64,7 @@ type SocialFrame = SocialObservationTime & {
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
     academy_notice?: AcademyNotice;
-    players?: { source: "nearby" | "party" | "spawns"; rows: NearbyPlayer[] } | null;
+    players?: NearbyPlayers | null;
     taxi?: TaxiPassenger[] | null;
   } | null;
 };
@@ -77,7 +82,9 @@ export function useSocial(id: string, enabled = true) {
   });
 }
 
-const socialFilters = { taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only" } as const;
+const socialFilters = {
+  taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only", nearby_players: "players_only",
+} as const;
 
 function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
   const queryKey = ["social", id, topic];
@@ -180,11 +187,15 @@ function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
 export function PlayersRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useFocusedSocial<PlayersFrame>(id, "nearby_players");
   const frame = result.data;
   const players = frame?.observations?.players;
-  const [clearedAt, setClearedAt] = useState<number | null>(null);
-  const cleared = clearedAt !== null && clearedAt === frame?.at;
+  const observation = useMemo(() => players ? JSON.stringify(players) : null, [players]);
+  const [clearedObservation, setClearedObservation] = useState<string | null>(null);
+  const cleared = clearedObservation !== null && clearedObservation === observation;
+  useEffect(() => {
+    setClearedObservation((previous) => previous === observation ? previous : null);
+  }, [observation]);
   const rows = !result.error && !cleared ? players?.rows : undefined;
 
   return <section className="panel">
@@ -192,15 +203,15 @@ export function PlayersRoster({ id }: { id: string }) {
       <h2>{t(players?.source === "party" ? "nearbyParty" : "nearbyPlayers")}</h2>
       <div className="actions">
         <Button variant="outline" disabled={result.isFetching} onClick={() => {
-          setClearedAt(null);
+          setClearedObservation(null);
           void result.refetch();
         }}>{t("refresh")}</Button>
         <Button variant="outline" disabled={!rows?.length} onClick={() => {
-          setClearedAt(frame?.at ?? null);
+          setClearedObservation(observation);
         }}>{t("clear")}</Button>
       </div>
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.players_live ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
     {players?.source === "spawns" && <p className="muted">{t("spawnCoverage")}</p>}
     {!result.error && frame?.at != null && (
       !players ? <p>{t("nearbyUnavailable")}</p>

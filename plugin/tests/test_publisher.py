@@ -61,12 +61,12 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
-            "X-Sroster-Live-Quests": "1",
+            "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
-                                                                    guild=True, academy=True, quests=True))
+                                                                    guild=True, academy=True, quests=True, players=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -711,6 +711,51 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+
+    def test_live_players_sends_native_gear_changes_with_current_report_scope(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        player = {"name": "Scout", "guild": "Native guild", "x": 4, "y": 5, "region": 12,
+                  "items": [{"model": 1203, "name": "Native blade", "plus": 0}]}
+        with patch.object(plugin.phBot, "get_players", create=True, return_value={98: player}) as native, \
+             patch.object(plugin, "nearby_spawns") as spawns, patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertNotIn("players", thread.call_args.kwargs["args"][1])
+            publisher.players_frame = confirmed
+            native.reset_mock()
+            publisher.tick(self.config, 2)
+            native.assert_called_once_with()
+            body = thread.call_args.kwargs["args"][1]
+            row = body["players"]["players"]["rows"][0]
+            self.assertEqual(row["gear"], [{"model": 1203, "name": "Native blade", "plus": 0, "level": None, "degree": None}])
+            self.assertNotIn("id", row)
+            player["items"][0]["plus"] = 5
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["at"], changed["at"])
+            self.assertEqual(changed["players"]["players"]["rows"][0]["gear"][0]["plus"], 5)
+
+            native.return_value = None
+            spawns.snapshot.return_value = {}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": {"source": "spawns", "rows": []}})
+            spawns.snapshot.assert_called_once()
+            self.assertFalse(spawns.snapshot.call_args.kwargs["positions_only"])
+            spawns.snapshot.return_value = None
+            plugin.get_party.return_value = None
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": None})
+            me["hp"] -= 1
+            publisher.tick(self.config, 6)
+            self.assertNotIn("players", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["players"], {"players": None})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

@@ -240,11 +240,11 @@ fn valid_taxi(rows: &Option<Vec<TaxiPassenger>>) -> bool {
     valid_roster(rows, 64, |m| m.name.as_str(), |m| m.level != Some(0))
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum PlayerSource { Nearby, Party, Spawns }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct PlayerGear {
     name: String,
@@ -254,7 +254,7 @@ struct PlayerGear {
     plus: Option<u8>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NearbyPlayer {
     name: String,
@@ -264,7 +264,7 @@ struct NearbyPlayer {
     gear: Option<Vec<PlayerGear>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Players {
     source: PlayerSource,
@@ -287,6 +287,21 @@ impl Players {
                 && player.gear.as_ref().is_none_or(|gear| matches!(self.source, PlayerSource::Nearby | PlayerSource::Spawns)
                     && gear.len() <= 32 && gear.iter().all(|item| label(&item.name, 120)
                         && item.model != Some(0) && item.degree.is_none_or(|degree| degree <= 32)))
+        })
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlayersFrame {
+    players: Option<Players>,
+}
+
+impl PlayersFrame {
+    pub(crate) fn valid(&self, reporter: &str) -> bool {
+        let reporter = reporter.to_lowercase();
+        self.players.as_ref().is_none_or(|players| {
+            players.valid() && players.rows.iter().all(|row| row.name.to_lowercase() != reporter)
         })
     }
 }
@@ -468,6 +483,8 @@ pub struct Selection {
     guild_only: bool,
     #[serde(default)]
     academy_only: bool,
+    #[serde(default)]
+    players_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -476,6 +493,7 @@ enum SocialView<'a> {
     Taxi(&'a Measurements),
     Guild(&'a Measurements),
     Academy(&'a Measurements),
+    Players(&'a Measurements),
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
@@ -485,11 +503,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let view = match (selection.taxi_only, selection.guild_only, selection.academy_only) {
-            (true, false, false) => SocialView::Taxi(&measurements),
-            (false, true, false) => SocialView::Guild(&measurements),
-            (false, false, true) => SocialView::Academy(&measurements),
-            (false, false, false) => SocialView::Full,
+        let view = match (selection.taxi_only, selection.guild_only, selection.academy_only, selection.players_only) {
+            (true, false, false, false) => SocialView::Taxi(&measurements),
+            (false, true, false, false) => SocialView::Guild(&measurements),
+            (false, false, true, false) => SocialView::Academy(&measurements),
+            (false, false, false, true) => SocialView::Players(&measurements),
+            (false, false, false, false) => SocialView::Full,
             _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection.")),
         };
         read_snapshot(&tx, viewer, id, view).map(Json)
@@ -512,6 +531,10 @@ pub(crate) fn academy_snapshot(db: &Connection, measurements: &Measurements, vie
     read_snapshot(db, viewer, id, SocialView::Academy(measurements))
 }
 
+pub(crate) fn players_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
+    read_snapshot(db, viewer, id, SocialView::Players(measurements))
+}
+
 fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) -> Result<Value> {
     let columns = match view {
         SocialView::Taxi(_) => "json_extract(f.observations,'$.taxi')",
@@ -521,6 +544,7 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
         SocialView::Academy(_) => "CASE WHEN f.observations IS NOT NULL THEN json_object(
             'academy',json_extract(f.observations,'$.academy'),'academy_notice',json_extract(f.observations,'$.academy_notice'),
             'game_locale',json_extract(f.observations,'$.game_locale')) END",
+        SocialView::Players(_) => "json_extract(f.observations,'$.players')",
         SocialView::Full => "f.observations",
     };
     let (at, fresh, raw, active, received_at, now, guild):
@@ -565,6 +589,16 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
         let observations = raw.map(|value| serde_json::from_str::<AcademyFrame>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?
             .map(AcademyFrame::project);
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,"observations":observations}));
+    }
+    if let SocialView::Players(measurements) = view {
+        if let Some((observed_at, received_at, sample)) = measurements.current_players(db, id)? {
+            return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
+                "players_live":true,"observations":sample}));
+        }
+        let players = raw.filter(|_| active).map(|value| serde_json::from_str::<Players>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+        let observations = at.map(|_| PlayersFrame { players });
         return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,"observations":observations}));
     }
     let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()

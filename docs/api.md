@@ -34,6 +34,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `taxi` | | `/api/characters/{id}/social?taxi_only=true` |
 | `guild_roster` | | `/api/characters/{id}/social?guild_only=true` |
 | `academy` | | `/api/characters/{id}/social?academy_only=true` |
+| `nearby_players` | | `/api/characters/{id}/social?players_only=true` |
 | `nearby` | | `/api/characters/{id}/nearby` |
 | `map_events` | `filter: {hours,deaths,rares,equipment}` | `/api/characters/{id}/map/events` with the same query parameters |
 | `radar` | `group` UUID | `/api/characters/{id}/map/radar/{group}` |
@@ -1111,7 +1112,9 @@ For an already-observed spawn player, `0x3038` and `0x3039` update the next Play
 
 The observer accepts the exact evidenced frame lengths and an ordinary slot matching the model’s native type. It ignores unknown models, malformed broadcasts, unsupported visual slots and subjects outside the current spawn observation. Private accessory slots and the wearer’s ammunition count are unavailable in this source. The projected gear shape, native Players precedence and viewer grants stay the same. [Native ammunition count](https://github.com/TheOpenSRO/OpenSRO/blob/3b2bd7207a4b0c00cae328dde9fea5a01c65c5de/server/internal/session/ammo.go#L24-L30) · [phBot item data](https://plugins.phbot.org/phbot-api/game-data#get_item-id)
 
-The Players table uses the same authenticated GET for automatic and manual refreshes. Clear hides the current frame in that view until a newer frame arrives or the viewer refreshes. The table remains observational. Trace commands use the independently validated current target list.
+The `/v1/report` response advertises `X-Sroster-Live-Players: 1`. The publisher reuses its roughly one-second native map read to send `players: {players: {source,rows}}` on `/v1/telemetry/live` when the Players projection changes. It renews unchanged data every three seconds. `players: {players: null}` means the current source is unavailable. `rows: []` establishes an observed empty list. An omitted `players` field leaves the previous live snapshot until expiry within the same report, login and teleport sequence. The publisher can omit this optional field when the complete frame would exceed the 32 KiB measurements budget. The regular social upload remains available in crowded scenes. [phBot Players reader](https://plugins.phbot.org/phbot-api/players) · [phBot Party reader](https://plugins.phbot.org/phbot-api/party)
+
+`GET /api/characters/{id}/social?players_only=true` and the `nearby_players` topic return the same view. The view sets `players_live: true` for a current sample bound to the reporter’s exact installation, credential, account, game login and accepted report. After the six-second lease expires, the view falls back to the regular social observation. Unchanged renewals stay quiet on the socket. The browser polls the focused GET while the subscription is unavailable. Clear hides the current observation through unchanged renewals. A changed observation or Refresh shows the current rows. Trace commands keep their independently validated native target list. The roster, regular social read, account exports and anonymous routes gain no live Players fields.
 
 ### Taxi observations
 
