@@ -246,6 +246,11 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let at = if let Some(observation) = report.storage_observation {
+            if observation.at == report.target.at && !tx.prepare(
+                "SELECT 1 FROM sroster_character WHERE id=?1 AND latest->>'continuous_snapshot'=1"
+            )?.exists([character])? {
+                return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live storage observation."));
+            }
             if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
                   AND session=?4 AND game_disconnected_at IS NULL AND (?5 IS NULL OR guild IS ?5)")?
                 .exists(params![character, installation, account, observation.game_session, observation.guild])?

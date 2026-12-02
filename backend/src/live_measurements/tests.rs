@@ -42,6 +42,10 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
         "equipment":{"size":13,"items":[]}});
     assert_eq!(send("/v1/telemetry/live", movement).await, 204);
     assert_eq!(send("/v1/telemetry/inventory", carried).await, 204);
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
+        "storage_observation":{"at":at,"game_session":session,"guild":null},
+        "containers":{"storage":{"size":4,"items":[],"bank_gold":123}}})).await, 204);
+    assert_eq!(read("/api/characters/1").await["character"]["bank_gold"], 123);
     let telemetry = "/api/telemetry?focus=1";
     let inventory = "/api/characters/1/containers?carried_and_worn=true";
     let original_motion = read(telemetry).await[0]["position"]["motion"].clone();
