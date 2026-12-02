@@ -842,13 +842,16 @@ test("the short stuck waits use the singular and plural forms in every language"
   }
 });
 
-test("the Deaths journal uses localized counts, search, and empty text", () => {
+test("the Deaths journal uses localized counts, outcomes, search, and empty text", () => {
+  const outcomes = { en: "Died", tr: "Öldü", de: "Gestorben", es: "Murió", "pt-BR": "Morreu" } satisfies Record<Locale, string>;
   for (const locale of Object.keys(localeNames) as Locale[]) {
     const t = copyFor(historyCopy, locale);
     const count = (1532).toLocaleString(locale);
     assert.ok(t("deathCount", { count }).includes(count));
     assert.ok(t("deathCountOne", { count: (1).toLocaleString(locale) }).includes("1"));
     assert.notEqual(t("deaths"), t("events"));
+    assert.equal(t("died"), outcomes[locale]);
+    assert.equal(alertKindLabel("death", locale), outcomes[locale]);
     assert.notEqual(t("searchDeaths"), t("searchEvents"));
     assert.notEqual(t("noDeaths"), t("noEvents"));
   }
@@ -986,20 +989,27 @@ test("the journal exposes the audited categories in order and preserves exact ev
 });
 
 test("consignment sale details keep exact native labels and full-range prices", () => {
-  const name = "İşaretli eşya";
+  const name = "İşaretli eşya {gold}";
   const amount = "18446744073709551615";
   const entry = { kind: "consignment_sale", consignment_sale: {
     model: 731, name, quantity: 3000, listed_price: amount,
   } } as HistoryEvent;
   for (const locale of Object.keys(localeNames) as Locale[]) {
-    const text = describe(entry, locale);
-    assert.ok(text.startsWith(`${name} × ${(3000).toLocaleString(locale)}`));
-    assert.ok(text.includes(BigInt(amount).toLocaleString(locale)));
+    const item = `${name} × ${(3000).toLocaleString(locale)}`;
+    const gold = BigInt(amount).toLocaleString(locale);
+    const expected = {
+      en: `${item} listed for ${gold} gold`,
+      tr: `${item}, ${gold} altına listelendi`,
+      de: `${item} für ${gold} Gold eingestellt`,
+      es: `El precio anunciado de ${item} es de ${gold} de oro`,
+      "pt-BR": `O preço anunciado de ${item} é de ${gold} de ouro`,
+    } satisfies Record<Locale, string>;
+    assert.equal(describe(entry, locale), expected[locale]);
     const unavailable = { ...entry, consignment_sale: { model: 731, name: null, quantity: null, listed_price: null } };
     assert.equal(describe(unavailable, locale), copyFor(eventDetailCopy, locale)("model", { number: "731" }));
   }
   const zero = { ...entry, consignment_sale: { model: 731, name, quantity: null, listed_price: "0" } };
-  assert.equal(describe(zero, "en"), `${name} · Listed for 0 gold`);
+  assert.equal(describe(zero, "en"), `${name} listed for 0 gold`);
 });
 
 test("Alert labels cover the API rule IDs, quiet-hour exceptions and standalone receipts", () => {

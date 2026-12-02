@@ -4542,6 +4542,12 @@ The source review checked the shared visual tokens, the combat KPI and table pat
 
 In final verification, run the locale dictionary and authored JSX checks. Review the changed Notes and Combat views in light and dark themes on phone and desktop with the rail expanded and collapsed. Check field and button alignment, local table scrolling, long labels and character names, keyboard focus, and nested dialogs and popovers. Switch through all five languages with an unsaved reminder, a selected repeated time and an open combat history page. Verify the draft, selected character, exact clock occurrence and history cursor survive, and that delivered notifications use the current language.
 
+#### Recent gameplay UI and localization review — 2026-12-03
+
+The source review covered the Deaths journal, consignment and stuck alert settings, and the Item count Condition editor. Deaths uses the shared segmented period control, data-card toolbar and named keyboard-scrollable table. Its ordinary rows now share the translated outcome with Alerts. Consignment uses a complete message with item and price placeholders across History, the bell, Alerts, Discord and Telegram. Device push keeps the localized alert title on the lock screen. The Condition editor uses labeled native controls and shared input styling. Translated counts and validation leave the native item text and action IDs intact in the request.
+
+Written regressions cover the Deaths outcome and the complete consignment receipt in all five locales, including zero price and a native name containing placeholder-like text. In final verification, check the journal toolbar, count, scroll region, bell popover, alert toggles and Condition review in light and dark themes on phone and desktop with the rail expanded and collapsed. Switch languages with an open search on a cursor page and an unsaved Condition review. Confirm that filters, page, selected character and typed native names persist. Compare the in-app and delivered consignment wording, including a legacy listing without a price. Record browser and suite results under `PRODUCT-UI` and `PRODUCT-LOCALIZATION`.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

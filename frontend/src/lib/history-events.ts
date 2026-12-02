@@ -53,12 +53,12 @@ export function describeStallSale({ buyer, slot, listing }: StallSale, locale: L
 
 export function describeConsignmentSale({ model, name, quantity, listed_price }: ConsignmentSale, locale: Locale) {
   const t = copyFor(eventDetailCopy, locale);
-  const item = name ?? t("model", { number: String(model) });
-  const units = quantity == null ? "" : ` × ${quantity.toLocaleString(locale)}`;
-  const price = listed_price == null ? "" : ` · ${t("consignmentListedFor", {
+  const label = name ?? t("model", { number: String(model) });
+  const item = quantity == null ? label : `${label} × ${quantity.toLocaleString(locale)}`;
+  return listed_price == null ? item : t("consignmentListedFor", {
+    item,
     gold: BigInt(listed_price).toLocaleString(locale),
-  })}`;
-  return item + units + price;
+  });
 }
 
 export type HistoryEvent = {

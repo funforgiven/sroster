@@ -90,7 +90,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const detail = useCopy(eventDetailCopy);
   const itemType = useCopy(historyItemCopy);
   if (view === "Deaths")
-    return <td>{eventKindLabel(event.kind, locale)}{event.label && <> · {event.label}</>}</td>;
+    return <td>{t("died")}{event.label && <> · {event.label}</>}</td>;
   if (view === "Levels")
     return (
       <>

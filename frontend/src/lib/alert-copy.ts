@@ -14,7 +14,7 @@ export const alertKindCopy = {
   observed_bot_stop: ["Bot stopped on its own", "Bot kendiliğinden durdu", "Bot hat selbstständig angehalten", "El bot se detuvo solo", "O bot parou sozinho"],
   no_progress: ["Stuck: no progress", "Takıldı: ilerleme yok", "Festgefahren: kein Fortschritt", "Atascado: sin progreso", "Travado: sem progresso"],
   level_up: ["Level up", "Seviye atladı", "Stufenaufstieg", "Subida de nivel", "Subiu de nível"],
-  death: ["Died", "Öldü", "Gestorben", "Murió", "Morreu"],
+  death: historyCopy.died,
   repeated_deaths: ["Three deaths in 30 minutes", "30 dakikada üç ölüm", "Drei Tode in 30 Minuten", "Tres muertes en 30 minutos", "Três mortes em 30 minutos"],
   transport_death: ["Pet or transport died", "Hayvan veya binek öldü", "Begleiter oder Reittier gestorben", "Murió la mascota o la montura", "O pet ou a montaria morreu"],
   attack: ["Attacked by a player", "Bir oyuncu saldırdı", "Angriff durch einen Spieler", "Ataque de un jugador", "Ataque de outro jogador"],

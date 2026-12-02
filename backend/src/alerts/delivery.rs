@@ -273,22 +273,21 @@ pub(super) fn disconnect_message(members: &[DisconnectedCharacter], locale: Loca
 pub(super) fn describe_consignment_sale(
     sale: &ConsignmentSale, locale: Locale, display: impl Fn(&str) -> String,
 ) -> String {
-    let mut detail = sale.name.as_deref().map(display).unwrap_or_else(|| {
+    let mut item = sale.name.as_deref().map(display).unwrap_or_else(|| {
         let model = locale.text(["Model", "Model", "Modell", "Modelo", "Modelo"]);
         format!("{model} {}", sale.model)
     });
     if let Some(quantity) = sale.quantity {
-        detail.push_str(&format!(" × {}", locale.grouped_integer(quantity.into())));
+        item.push_str(&format!(" × {}", locale.grouped_integer(quantity.into())));
     }
     if let Some(price) = sale.listed_price.as_deref().and_then(|price| price.parse::<u64>().ok()) {
         let template = locale.text([
-            "Listed for {gold} gold", "{gold} altına listelendi", "Eingestellt für {gold} Gold",
-            "Publicado por {gold} de oro", "Anunciado por {gold} de ouro",
+            "{item} listed for {gold} gold", "{item}, {gold} altına listelendi", "{item} für {gold} Gold eingestellt",
+            "El precio anunciado de {item} es de {gold} de oro", "O preço anunciado de {item} é de {gold} de ouro",
         ]);
-        detail.push_str(" · ");
-        detail.push_str(&template.replace("{gold}", &locale.grouped_unsigned(price.into())));
+        return template.replace("{gold}", &locale.grouped_unsigned(price.into())).replace("{item}", &item);
     }
-    detail
+    item
 }
 
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
@@ -362,15 +361,22 @@ mod tests {
 
     #[test]
     fn consignment_sale_details_keep_the_native_label_and_unsigned_price() {
-        let name = "İşaretli eşya";
+        let name = "İşaretli eşya {gold}";
         let sale = ConsignmentSale {
             model: 731, name: Some(name.to_owned()), quantity: Some(3),
             listed_price: Some(u64::MAX.to_string()),
         };
         for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
-            let text = describe_consignment_sale(&sale, locale, str::to_owned);
-            assert!(text.starts_with(&format!("{name} × 3")));
-            assert!(text.contains(&locale.grouped_unsigned(u64::MAX.into())));
+            let item = format!("{name} × 3");
+            let gold = locale.grouped_unsigned(u64::MAX.into());
+            let expected = match locale {
+                Locale::En => format!("{item} listed for {gold} gold"),
+                Locale::Tr => format!("{item}, {gold} altına listelendi"),
+                Locale::De => format!("{item} für {gold} Gold eingestellt"),
+                Locale::Es => format!("El precio anunciado de {item} es de {gold} de oro"),
+                Locale::PtBr => format!("O preço anunciado de {item} é de {gold} de ouro"),
+            };
+            assert_eq!(describe_consignment_sale(&sale, locale, str::to_owned), expected);
         }
         let unknown = ConsignmentSale { name: None, quantity: None, listed_price: None, ..sale };
         assert_eq!(describe_consignment_sale(&unknown, Locale::En, str::to_owned), "Model 731");

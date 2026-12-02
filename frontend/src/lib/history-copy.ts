@@ -13,6 +13,7 @@ export const historyCopy = {
   drops: ["Drops", "Düşen eşyalar", "Beute", "Botín", "Espólios"],
   levels: ["Levels", "Seviyeler", "Stufen", "Niveles", "Níveis"],
   deaths: ["Deaths", "Ölümler", "Tode", "Muertes", "Mortes"],
+  died: ["Died", "Öldü", "Gestorben", "Murió", "Morreu"],
   deathCountOne: ["{count} death", "{count} ölüm", "{count} Tod", "{count} muerte", "{count} morte"],
   deathCount: ["{count} deaths", "{count} ölüm", "{count} Tode", "{count} muertes", "{count} mortes"],
   noDeaths: ["No matching deaths in this period.", "Bu dönemde eşleşen ölüm yok.", "Keine passenden Tode in diesem Zeitraum.", "No hay muertes que coincidan en este periodo.", "Nenhuma morte correspondente neste período."],
@@ -179,8 +180,8 @@ export const eventDetailCopy = {
   failed: ["Failed", "Başarısız", "Fehlgeschlagen", "Fallido", "Falhou"],
   gold: ["{number} gold", "{number} altın", "{number} Gold", "{number} de oro", "{number} de ouro"],
   consignmentListedFor: [
-    "Listed for {gold} gold", "{gold} altına listelendi", "Eingestellt für {gold} Gold",
-    "Publicado por {gold} de oro", "Anunciado por {gold} de ouro",
+    "{item} listed for {gold} gold", "{item}, {gold} altına listelendi", "{item} für {gold} Gold eingestellt",
+    "El precio anunciado de {item} es de {gold} de oro", "O preço anunciado de {item} é de {gold} de ouro",
   ],
   goldDeposited: ["{number} gold deposited", "{number} altın yatırıldı", "{number} Gold eingezahlt", "Se depositaron {number} de oro", "{number} de ouro depositados"],
   goldReceivedInExchange: ["Received {number} gold in an exchange", "Takasta {number} altın alındı", "{number} Gold beim Handel erhalten", "Se recibió {number} de oro en un intercambio", "Recebeu {number} de ouro em uma troca"],
