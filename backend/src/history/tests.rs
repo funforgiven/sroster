@@ -997,6 +997,98 @@ async fn message_arrivals_require_the_current_publisher_session_and_stay_owner_o
 }
 
 #[tokio::test]
+async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching_login() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+    use serde_json::Value;
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    let (_tmp, app, _) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let installation_digest = auth::digest(&credential);
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let at = chrono::Utc::now().timestamp() - 12;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={owner}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 16000).await.unwrap()).unwrap()
+    };
+    let queue = async |action: &str| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
+        .header("content-type", "application/json").body(Body::from(json!({"request_id":Uuid::new_v4(),"action":action})
+            .to_string())).unwrap()).await.unwrap();
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let report = |offset, session: &str, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","level":114,
+        "at":at+offset,"game_account_id":17,"game_session":session,"guild":guild,"bot_controls":true,"disconnect_controls":true});
+    let lost = |offset, session: &str| json!({"id":Uuid::new_v4(),"at":at+offset,"kind":"game_disconnect","disconnect_session":session});
+    let batch = |offset, event: Value| json!({"server":"Legion","name":"Blade","at":at+offset,"events":[event]});
+    let claim = json!({"server":"Legion","name":"Blade","game_session":first,"authorize_dispatch":true});
+
+    assert_eq!(publish("/v1/report", report(0, &first, "Original guild")).await.status(), 204);
+    let before = read("/api/party").await;
+    assert_eq!(before["online"], 1);
+    assert_eq!(before["members"][0]["publisher_fresh"], true);
+    assert_eq!(queue("disconnect").await.status(), 202);
+    let claimed = publish("/v1/commands/next", claim.clone()).await;
+    let receipt: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 8192).await.unwrap()).unwrap();
+    let id = receipt["command"]["id"].as_str().unwrap();
+    assert_eq!(publish(&format!("/v1/commands/{id}/authorize"), claim.clone()).await.status(), 204);
+
+    let disconnect = lost(3, &first);
+    let mut presence = app.changes.subscribe();
+    assert_eq!(publish("/v1/events", batch(0, disconnect.clone())).await.status(), 204);
+    assert!(presence.has_changed().unwrap());
+    let _ = *presence.borrow_and_update();
+    let offline = read("/api/party").await;
+    let member = &offline["members"][0];
+    assert_eq!(offline["online"], 0);
+    assert_eq!(member["game_disconnected_at"], at + 3);
+    assert_eq!(member["publisher_fresh"], true);
+    assert_eq!(member["received_at"], before["members"][0]["received_at"]);
+    assert_eq!(read("/api/characters/1").await["character"]["online"], false);
+    assert_eq!(queue("start_bot").await.status(), 409);
+    assert_eq!(publish("/v1/commands/next", claim.clone()).await.status(), 409);
+    assert_eq!(publish(&format!("/v1/commands/{id}/ack"), json!({
+        "server":"Legion","name":"Blade","success":true})).await.status(), 204);
+    assert_eq!(publish("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":first,"sequence":1,"teleport":0,"values":{"hp":15}})).await.status(), 409);
+    assert_eq!(publish("/v1/events", batch(0, disconnect)).await.status(), 204);
+    assert!(!presence.has_changed().unwrap());
+
+    assert_eq!(publish("/v1/report", report(2, &first, "New guild")).await.status(), 204);
+    assert_eq!(read("/api/party").await["online"], 0);
+    assert_eq!(publish("/v1/report", report(4, &second, "New guild")).await.status(), 204);
+    assert_eq!(publish("/v1/events", batch(4, lost(3, &first))).await.status(), 204);
+    assert_eq!(publish("/v1/events", batch(4, json!({"id":Uuid::new_v4(),"at":at+4,"kind":"game_disconnect"}))).await.status(), 204);
+    let recovered = read("/api/party").await;
+    assert_eq!(recovered["online"], 1);
+    assert!(recovered["members"][0]["game_disconnected_at"].is_null());
+    assert_eq!(queue("start_bot").await.status(), 202);
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let stale = read("/api/party").await;
+    assert_eq!(stale["online"], 0);
+    assert_eq!(stale["members"][0]["publisher_fresh"], false);
+}
+
+#[tokio::test]
 async fn disconnect_retries_use_the_exact_last_report_without_refreshing_presence() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{body::Body, http::Request};

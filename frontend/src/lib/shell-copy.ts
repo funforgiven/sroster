@@ -38,6 +38,7 @@ export const shellCopy = {
   character: ["Character", "Karakter", "Charakter", "Personaje", "Personagem"],
   characterShortcuts: ["Character shortcuts", "Karakter kısayolları", "Charakter-Kurzlinks", "Accesos a personajes", "Atalhos de personagens"],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "Online"],
+  gameDisconnected: ["Disconnected from the game", "Oyun bağlantısı kesildi", "Spielverbindung getrennt", "Desconectado del juego", "Desconectado do jogo"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Offline"],
   live: ["Live", "Canlı", "Live", "En directo", "Ao vivo"],
   connecting: ["Connecting", "Bağlanıyor", "Verbindung wird hergestellt", "Conectando", "Conectando"],

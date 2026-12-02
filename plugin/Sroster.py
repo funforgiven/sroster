@@ -8423,6 +8423,7 @@ def disconnected():
         if active_game_frame and active_game_frame[0] == scope and epoch == game_epoch and time.time() < expires:
             threading.Thread(target=acknowledge, args=(config, target, command_id, True),
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
+    disconnected_epoch = game_epoch
     game_epoch += 1
     game_loading = True
     drop_pickups.flush(None)
@@ -8441,7 +8442,9 @@ def disconnected():
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
-        buffer_event(lost_game_scope, connection_event("game_disconnect"), at)
+        event = connection_event("game_disconnect")
+        event["disconnect_session"] = game_session_id(disconnected_epoch)
+        buffer_event(lost_game_scope, event, at)
         next_report = 0
 
 

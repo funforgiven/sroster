@@ -299,6 +299,7 @@ impl Measurements {
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+               AND f.game_disconnected_at IS NULL
              WHERE c.id=?1 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"
         ), [id], |row| Ok((Reporter {
             installation: row.get(0)?, account: row.get(1)?, session: row.get(2)?, credential: row.get(3)?,
@@ -436,6 +437,7 @@ impl Measurements {
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+               AND f.game_disconnected_at IS NULL
              WHERE {VISIBLE} AND (?2 IS NULL OR c.server=?2) AND (?3 IS NULL OR c.id=?3)
                 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
              ORDER BY c.id"
@@ -537,6 +539,7 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+         AND f.game_disconnected_at IS NULL
          AND (?5 IS NULL OR c.latest->>'game_locale'=?5)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?)),

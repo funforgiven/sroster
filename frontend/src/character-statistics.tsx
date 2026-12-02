@@ -6,6 +6,7 @@ import { buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
 import type { Character, CharacterDetails } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
@@ -47,7 +48,8 @@ function Live({ character }: { character: Character }) {
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";
   const currentActivity = activity(character);
-  const status = !character.online ? t("stale") : currentActivity
+  const presence = characterPresence(character);
+  const status = presence !== "online" ? t(presence) : currentActivity
     ? `${t("connected")} · ${t(currentActivity)}` : t("connected");
   const { session_events: counts, received_at: received, ping_average: pingAverage } = character;
   const stats = [
@@ -114,7 +116,7 @@ function Live({ character }: { character: Character }) {
     <div className="row">
       <div className="actions">
         <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
-          {t(character.online ? "online" : "stale")}
+          {t(presence)}
         </span>
         <small className="muted">
           {t("lastReport")} <time dateTime={seen.toISOString()}>{seen.toLocaleString(locale)}</time>

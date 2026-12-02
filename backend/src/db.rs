@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 129;
+const SCHEMA_VERSION: i64 = 130;
 
 #[derive(Clone)]
 pub struct App {
@@ -109,6 +109,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
             ALTER TABLE live_inventory_frames RENAME TO prior_live_inventory_frames;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('social_frames') WHERE name='game_disconnected_at'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE social_frames ADD COLUMN game_disconnected_at INTEGER CHECK(game_disconnected_at>0)")?;
+    }
     if expand_live_inventory {
         let observed_at = if tx.prepare("SELECT 1 FROM pragma_table_info('prior_live_inventory_frames')
             WHERE name='observed_at'")?.exists([])? { "observed_at" } else { "NULL" };
@@ -483,6 +486,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_130_preserves_bound_logins_and_adds_unknown_disconnect_state() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE social_frames DROP COLUMN game_disconnected_at;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',40,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,guild,at,received,observations)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Guild',40,43,'{}');
+            PRAGMA user_version=129;").unwrap();
+        initialize(&mut db).unwrap();
+        let state = db.query_row("SELECT session,guild,at,received,observations,game_disconnected_at FROM social_frames WHERE character=1",
+            [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?, row.get::<_, String>(4)?, row.get::<_, Option<i64>>(5)?))).unwrap();
+        assert_eq!(state, ("a".repeat(32), "Guild".to_owned(), 40, 43, "{}".to_owned(), None));
+    }
 
     #[test]
     fn version_129_keeps_older_level_events_and_durations() {

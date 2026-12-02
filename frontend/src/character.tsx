@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { api, type Character, type CharacterDetails } from "./lib/api";
+import { characterPresence } from "./lib/character-presence";
 import { LiveMeasurementsContext, withLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { PremiumSummary, VipSummary } from "./premium-timer";
@@ -240,6 +241,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   if (!result.data) return <p role="status">{t("loading")}</p>;
   const { access } = result.data;
   const character = withLiveMeasurements(result.data.character, measurements.get(Number(id)));
+  const presence = characterPresence(character);
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
   const unlocked = !!csrf && !session.data?.user?.locked;
@@ -374,7 +376,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
               <h1>{character.name}</h1>
               <span className="badge">{t("levelBadge", { level: character.level.toLocaleString(locale) })}</span>
               <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
-                {character.online ? shell("online") : t("stale")}
+                {presence === "stale" ? t("stale") : shell(presence)}
               </span>
               {access === "read" && <span className="badge" title={grantPermissionSummary(locale, character.permissions)}>
                 {grantAccessLabel(locale, access, character.permissions)}

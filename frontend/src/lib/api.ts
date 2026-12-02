@@ -78,6 +78,8 @@ export interface Character {
   received_at: number;
   reported_at?: number;
   online: boolean;
+  publisher_fresh?: boolean;
+  game_disconnected_at?: number | null;
   access?: CharacterDetails["access"];
   permissions?: GrantPermission[];
   profile_backups?: ProfileBackups;

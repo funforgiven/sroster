@@ -11,6 +11,7 @@ export const statisticsCopy = {
   drops: historyCopy.drops,
   details: historyCopy.details,
   online: shellCopy.online,
+  gameDisconnected: shellCopy.gameDisconnected,
   sinceMark: historyCopy.sinceMark,
   selectedMark: historyCopy.selectedMark,
   hours24: historyCopy.hours24,

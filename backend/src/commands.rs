@@ -9,7 +9,7 @@ pub mod batch;
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
+    roster::{GAME_DISCONNECTED_AT, VISIBLE},
     sharing::permissions,
 };
 use axum::{
@@ -178,7 +178,8 @@ fn enqueue(
 ) -> Result<String> {
     let key = request_id.to_string();
     let access = command_access(action, parameters);
-    let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL,c.latest
+    let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),
+        i.revoked_at IS NULL AND {GAME_DISCONNECTED_AT} IS NULL,c.latest
         FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {access} AND c.id=?2");
     let (installation, age, active, latest): (i64, i64, bool, Value) = db
         .query_row(&sql, params![actor, character], |r| {
@@ -286,7 +287,8 @@ pub(crate) fn target(db: &Connection, hash: &str, server: &str, name: &str) -> R
 fn check_game_session(db: &Connection, character: i64, installation: i64, session: &str) -> Result<()> {
     let current: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM social_frames f JOIN sroster_character c ON c.id=f.character
-         WHERE c.id=?1 AND f.installation=?2 AND f.account IS c.account_id AND f.session=?3)",
+         WHERE c.id=?1 AND f.installation=?2 AND f.account IS c.account_id AND f.session=?3
+           AND f.game_disconnected_at IS NULL)",
         params![character, installation, session], |row| row.get(0),
     )?;
     if !current {
@@ -298,7 +300,7 @@ fn check_game_session(db: &Connection, character: i64, installation: i64, sessio
 fn can_dispatch(db: &Connection, command: &str, actor: i64, character: i64, action: &str, parameters: &Value) -> Result<bool> {
     let access = command_access(action, parameters);
     let latest = db.query_row(
-        &format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
+        &format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2 AND {GAME_DISCONNECTED_AT} IS NULL
           AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
         params![actor, character, command], |row| stored_json(row.get(0)?),
     ).optional()?;

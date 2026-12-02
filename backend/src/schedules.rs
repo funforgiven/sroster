@@ -3,7 +3,7 @@ use crate::{
     commands::{RECEIPT_STATUS, notify_changed},
     db::{ApiError, App, Result},
     live::Change,
-    roster::ONLINE_SECONDS,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
     sharing::permissions::{RUN_BOT, write_scope},
 };
 use axum::{
@@ -342,6 +342,7 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
         if now - job.at < 60 {
             let targets=tx.prepare(&format!("SELECT c.id,c.installation_id FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
                 WHERE {scope} AND ((?2 IS NULL AND c.owner_id=?1) OR c.id=?2) AND i.revoked_at IS NULL
+                AND {GAME_DISCONNECTED_AT} IS NULL
                 AND unixepoch(c.received_at)>=?3-{ONLINE_SECONDS} AND json_extract(c.latest,'$.bot_controls')=1
                 AND (?4!='return_to_town' OR json_extract(c.latest,'$.return_controls')=1)
                 AND (?4!='disconnect' OR json_extract(c.latest,'$.disconnect_controls')=1)"))?

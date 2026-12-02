@@ -13,6 +13,8 @@ use rusqlite::{Connection, Row, params, types::Type};
 use serde_json::{Map, Value, json};
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
+pub(crate) const GAME_DISCONNECTED_AT: &str = "(SELECT f.game_disconnected_at FROM social_frames f
+    WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id)";
 
 // Reads and live snapshots resolve every grant against the current roster.
 pub const VISIBLE: &str =
@@ -39,7 +41,11 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
     record["reported_at"] = json!(row.get::<_, i64>("reported_at")?);
-    record["online"] = json!(now - seen <= ONLINE_SECONDS);
+    let publisher_fresh = now - seen <= ONLINE_SECONDS;
+    let disconnected: Option<i64> = row.get("game_disconnected_at")?;
+    record["publisher_fresh"] = json!(publisher_fresh);
+    record["game_disconnected_at"] = json!(disconnected);
+    record["online"] = json!(publisher_fresh && disconnected.is_none());
     if record["online"] == false && let Some(fields) = record.as_object_mut() {
         fields.remove("ping");
     }
@@ -93,7 +99,7 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS}
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{GAME_DISCONNECTED_AT} AS game_disconnected_at
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
@@ -134,7 +140,7 @@ pub async fn detail(
 
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{GAME_DISCONNECTED_AT} AS game_disconnected_at,
                 (SELECT c.account_id FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL) AS ping_account
          FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
     );

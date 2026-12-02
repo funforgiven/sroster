@@ -9257,6 +9257,7 @@ class PublisherTests(unittest.TestCase):
         event = plugin.event_buffer[0][1]
         self.assertTrue(plugin.game_loading)
         self.assertEqual(len(plugin.event_buffer), 1)
+        self.assertEqual(event["disconnect_session"], report["game_session"])
 
         with patch.object(plugin.profile_writer, "tick", return_value=True), \
              patch.object(plugin.time, "monotonic", return_value=10) as clock, \

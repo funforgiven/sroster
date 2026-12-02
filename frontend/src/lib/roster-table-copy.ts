@@ -3,6 +3,7 @@ import { premiumCopy } from "./expiry-warning-copy.ts";
 import { layoutEditorCopy, overviewBlockCopy, overviewTileCopy } from "./layout-copy.ts";
 import type { Translation } from "./locale";
 import { rosterCopy } from "./roster-copy.ts";
+import { shellCopy } from "./shell-copy.ts";
 
 export const rosterColumnCopy = {
   character: ["Character", "Karakter", "Charakter", "Personaje", "Personagem"],
@@ -44,6 +45,7 @@ export const rosterTableCopy = {
   resizeHelp: ["Drag to resize. Double-click or press Enter to reset.", "Boyutlandırmak için sürükle. Sıfırlamak için çift tıkla veya Enter’a bas.", "Zum Skalieren ziehen. Zum Zurücksetzen doppelklicken oder die Eingabetaste drücken.", "Arrastra para cambiar el tamaño. Haz doble clic o pulsa Intro para restablecerlo.", "Arraste para redimensionar. Clique duas vezes ou pressione Enter para redefinir."],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "Online"],
   stale: characterCopy.stale,
+  gameDisconnected: shellCopy.gameDisconnected,
   tracing: ["Tracing", "Takipte", "Folgt", "Siguiendo", "Seguindo"],
   observedSince: layoutEditorCopy.observedSince,
   oneFree: ["{count} free slot", "{count} boş yuva", "{count} freier Platz", "{count} espacio libre", "{count} espaço livre"],

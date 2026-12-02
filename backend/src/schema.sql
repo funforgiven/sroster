@@ -649,7 +649,8 @@ CREATE TABLE IF NOT EXISTS social_frames (
     guild TEXT,
     at INTEGER,
     received INTEGER,
-    observations TEXT CHECK(observations IS NULL OR json_valid(observations))
+    observations TEXT CHECK(observations IS NULL OR json_valid(observations)),
+    game_disconnected_at INTEGER CHECK(game_disconnected_at>0)
 );
 
 CREATE TABLE IF NOT EXISTS activity_frames (

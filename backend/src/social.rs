@@ -437,7 +437,10 @@ pub(crate) fn bind_report(
         db.execute(
             "INSERT INTO social_frames(character,installation,account,session,guild) VALUES(?1,?2,?3,?4,?5)
              ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
-               session=excluded.session,guild=excluded.guild,at=NULL,received=NULL,observations=NULL
+               session=excluded.session,guild=excluded.guild,at=NULL,received=NULL,observations=NULL,
+               game_disconnected_at=CASE WHEN social_frames.installation=excluded.installation
+                   AND social_frames.account IS excluded.account AND social_frames.session=excluded.session
+                   THEN social_frames.game_disconnected_at END
              WHERE social_frames.installation!=excluded.installation OR social_frames.account IS NOT excluded.account
                 OR social_frames.session!=excluded.session OR social_frames.guild IS NOT excluded.guild",
             params![character,installation,account,session,guild],
@@ -446,6 +449,16 @@ pub(crate) fn bind_report(
         db.execute("DELETE FROM social_frames WHERE character=?1", [character])?;
     }
     Ok(())
+}
+
+pub(crate) fn observe_game_disconnect(
+    db: &Connection, character: i64, installation: i64, account: Option<i64>, session: &str, at: i64,
+) -> Result<bool> {
+    Ok(db.execute(
+        "UPDATE social_frames SET game_disconnected_at=?5 WHERE character=?1 AND installation=?2
+         AND account IS ?3 AND session=?4 AND game_disconnected_at IS NULL",
+        params![character, installation, account, session, at],
+    )? != 0)
 }
 
 #[derive(Deserialize)]

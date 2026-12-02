@@ -116,6 +116,7 @@ struct Event {
     acquisition_session: Option<String>,
     level_session: Option<String>,
     alchemy_session: Option<String>,
+    disconnect_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -380,6 +381,9 @@ pub async fn ingest(
                 })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
+                || e.disconnect_session.as_deref().is_some_and(|session| {
+                    e.kind != "game_disconnect" || !crate::social::valid_session(session)
+                })
                 || e.drop_item.as_ref().is_some_and(|item| {
                     !matches!(e.kind.as_str(), "drop" | "rare_drop")
                         || item.source != "equipment"
@@ -420,7 +424,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    let changes = app.db(move |db| {
+    let (changes, game_presence_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A disconnected character cannot send a fresh roster sample. Only a
         // disconnect may use an older timestamp, still matched to the latest
@@ -442,6 +446,7 @@ pub async fn ingest(
         let mut gold_changed = false;
         let mut alerts_changed = false;
         let mut reminders_changed = false;
+        let mut game_presence_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
@@ -524,6 +529,12 @@ pub async fn ingest(
                 uniques_changed |= e.kind == "unique" && e.label.is_some();
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
+                if let Some(session) = e.disconnect_session.as_deref()
+                    && crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at)?
+                {
+                    game_presence_changed = true;
+                    crate::alerts::no_progress::clear(&tx, target)?;
+                }
                 if let Some(position) = e.position {
                     position.save(&tx, id, installation, e.position_zone.as_deref(), e.position_z)?;
                     map_events_changed = true;
@@ -569,7 +580,7 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok([
+        Ok(([
             alchemy_changed.then_some(Change::Alchemy(target)),
             uniques_changed.then_some(Change::ConsoleUniques(target)),
             overlay_changed.then_some(Change::OverlayEvent(target)),
@@ -578,11 +589,14 @@ pub async fn ingest(
             gold_changed.then_some(Change::GoldWallet(target)),
             alerts_changed.then_some(Change::AlertInbox(None)),
             reminders_changed.then_some(Change::ReminderInbox(None)),
-        ])
+        ], game_presence_changed))
     })
     .await?;
     for change in changes.into_iter().flatten() {
         let _ = app.view_changes.send(change);
+    }
+    if game_presence_changed {
+        app.notify();
     }
     Ok(StatusCode::NO_CONTENT)
 }

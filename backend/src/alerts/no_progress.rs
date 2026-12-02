@@ -56,6 +56,10 @@ pub(crate) fn report(db: &Connection, sample: Observation<'_>) -> Result<()> {
     ) else {
         return clear(db, sample.character);
     };
+    if db.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND game_disconnected_at IS NOT NULL")?
+        .exists([sample.character])? {
+        return clear(db, sample.character);
+    }
     let continuous = sample.previous.is_some_and(|old| {
         old.account == sample.account
             && old.installation == Some(sample.installation)
