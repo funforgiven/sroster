@@ -7,14 +7,15 @@ import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import type { NativeSearchLocale } from "./lib/native-labels";
 import { questCopy } from "./lib/quest-copy";
+import { activeQuestMatcher, questNpcLabel, targetLabel, type ActiveQuestNpc } from "./lib/quest-labels";
 import type { TownShops } from "./lib/town-goods";
 import { api, type Character } from "./lib/api";
 import { display, useCharacterContainers } from "./measurements";
 import { ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
 import {
-  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, questNpcLabel, targetLabel,
-  useQuestCatalog, useQuestRuleSave, type ActiveQuestNpc, type ActiveQuestObjective, type Changes, type QuestEditorProps, type QuestSelection,
+  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker,
+  useQuestCatalog, useQuestRuleSave, type ActiveQuestObjective, type Changes, type QuestEditorProps, type QuestSelection,
   type ScriptEdit,
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
@@ -171,12 +172,11 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     }
   }
 
-  const term = search.trim().toLocaleLowerCase();
+  const searchLocale = result.data?.search_locale;
+  const matchesQuest = activeQuestMatcher(search, searchLocale);
   const visible = quests?.filter((quest) => (!status || questState(quest) === status)
-    && (!term || [quest.name, quest.code, String(quest.id), npcLabel(quest), monsterLabel(quest),
-      ...quest.npcs.map((npc) => String(npc.model))]
-      .some((value) => value?.toLocaleLowerCase().includes(term))))
-    .sort((a, b) => (order === "name" ? a.name.localeCompare(b.name) : 0) || a.id - b.id);
+    && matchesQuest(quest, details(quest)))
+    .sort((a, b) => (order === "name" ? a.name.localeCompare(b.name, searchLocale ?? undefined) : 0) || a.id - b.id);
 
   return <div className="stack">
     <ActivityStatus result={result} />
@@ -195,7 +195,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             <option value="name">{t("name")}</option><option value="id">{t("questId")}</option>
           </select></label>
         </div>
-        {visible?.length ? <div className="table-scroll"><table>
+        {visible?.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("active")}><table>
           <thead><tr><th scope="col">{t("state")}</th><th scope="col">{t("name")}</th><th scope="col">{t("npc")}</th><th scope="col">{t("monster")}</th>
             <th scope="col">{t("questId")}</th><th scope="col">{t("actions")}</th></tr></thead>
           <tbody>{visible.map((quest) => {
@@ -209,7 +209,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
               setMenu({ id: quest.id, code: quest.code, anchor: event.target instanceof Element ? event.target : event.currentTarget });
             }}>
               <td><span className="badge" data-tone={state === "complete" ? "ok" : state === "objectivesComplete" ? "primary" : undefined}>{t(state)}</span></td>
-              <th scope="row">{quest.name}</th>
+              <th scope="row" title={quest.code ?? undefined}>{quest.name}</th>
               <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
               <td><QuestRowMenu active quest={quest} open={rowMenu !== null} anchor={rowMenu?.anchor} onOpenChange={(open) => {
                 if (open) setMenu({ id: quest.id, code: quest.code });

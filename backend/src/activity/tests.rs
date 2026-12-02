@@ -473,9 +473,10 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
         .body(Body::empty()).unwrap()).await.unwrap();
     let regular = json!({"id":5,"name":"Regular quest","code":"Q_REGULAR",
         "npcs":[{"model":104,"name":"Distant quest NPC"}]});
-    let report = |at, session: &str| json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,
-        "game_session":session,"game_account_id":17,"activity":{"quests":[regular],"pets":[{"kind":"horse"}]}});
-    let accepted = send("/v1/report", report(at, &session)).await;
+    let report = |at, session: &str, locale| json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,
+        "game_session":session,"game_account_id":17,"game_locale":locale,
+        "activity":{"quests":[regular],"pets":[{"kind":"horse"}]}});
+    let accepted = send("/v1/report", report(at, &session, 56)).await;
     assert_eq!(accepted.status(), 204);
     assert_eq!(accepted.headers()["x-sroster-live-quests"].to_str().unwrap(), "1");
     assert_eq!(accepted.headers()["x-sroster-quest-objectives"].to_str().unwrap(), "1");
@@ -502,6 +503,7 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
         }).await.unwrap()
     };
     let fallback = view().await;
+    assert_eq!(fallback["search_locale"], "tr");
     assert_eq!(fallback["observations"]["quests"][0]["id"], 5);
     assert_eq!(fallback["observations"]["quests"][0]["npcs"], regular["npcs"]);
     assert!(fallback["observations"]["quests"][0].get("objectives").is_none());
@@ -509,13 +511,14 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     let fast = "/v1/telemetry/live";
     let frame = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
         "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,"quests":{"rows":rows}});
-    let quest = json!({"id":17,"name":"Live native quest","code":"Q_LIVE",
-        "npcs":[{"model":253,"name":"Native target"},{"model":254,"name":null}],
+    let quest = json!({"id":17,"name":"Işık Seferi","code":"Q_LIVE",
+        "npcs":[{"model":253,"name":"İzci"},{"model":254,"name":null}],
         "objectives_completed":true,"completed":false});
     assert_eq!(send(fast, frame(1, json!([quest, quest]))).await.status(), 400);
     assert_eq!(send(fast, frame(2, json!([quest]))).await.status(), 204);
     let live = view().await;
     assert_eq!(live["at"], at + 1);
+    assert_eq!(live["search_locale"], "tr");
     assert_eq!(live["quests_live"], true);
     assert_eq!(live["observations"]["quests"], json!([quest]));
     let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
@@ -550,13 +553,18 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
 
     assert_eq!(send(fast, frame(1, json!([]))).await.status(), 204);
     assert_eq!(send(fast, frame(7, Value::Null)).await.status(), 204);
-    assert!(view().await["observations"]["quests"].is_null());
+    let unavailable = view().await;
+    assert!(unavailable["observations"]["quests"].is_null());
+    assert!(unavailable.get("search_locale").is_none());
     assert_eq!(send(fast, frame(8, json!([]))).await.status(), 204);
-    assert_eq!(view().await["observations"]["quests"], json!([]));
+    let empty = view().await;
+    assert_eq!(empty["observations"]["quests"], json!([]));
+    assert_eq!(empty["search_locale"], "tr");
 
-    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
+    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32), 22)).await.status(), 204);
     let rejoined = view().await;
     assert!(rejoined.get("quests_live").is_none());
+    assert_eq!(rejoined["search_locale"], Value::Null);
     assert_eq!(rejoined["observations"]["quests"][0]["id"], 5);
     assert!(rejoined["observations"]["quests"][0].get("objectives").is_none());
     assert_eq!(send(fast, frame(9, json!([]))).await.status(), 409);

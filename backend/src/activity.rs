@@ -537,7 +537,7 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
         }
     }
     let has_searchable_labels = observations.as_ref()
-        .is_some_and(|reading| reading.mastery.is_some() || reading.town_shops.is_some());
+        .is_some_and(|reading| reading.quests.is_some() || reading.mastery.is_some() || reading.town_shops.is_some());
     let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
     if has_searchable_labels {
         data["search_locale"] = json!(crate::native_labels::search_locale(game_locale));

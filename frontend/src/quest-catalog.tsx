@@ -7,12 +7,11 @@ import { api, type Character } from "./lib/api";
 import { useLiveCatalogMarker } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { questCopy } from "./lib/quest-copy";
+import { questNpcLabel, targetLabel, type ActiveQuestNpc, type QuestTarget } from "./lib/quest-labels";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
-type QuestTarget = { code: string; name: string | null };
-export type ActiveQuestNpc = { model: number; name: string | null };
 export type ActiveQuestObjective = {
   id: number;
   code: string | null;
@@ -59,16 +58,6 @@ function questRange(rows: QuestSelection[], start: number, end: number) {
   const first = rows.findIndex((row) => row.id === start);
   const last = rows.findIndex((row) => row.id === end);
   return first < 0 || last < 0 ? null : rows.slice(Math.min(first, last), Math.max(first, last) + 1);
-}
-
-export function targetLabel(targets: QuestTarget[]) {
-  return targets.map((target) => target.name ?? target.code).join(", ");
-}
-
-export function questNpcLabel(observed: ActiveQuestNpc[] | undefined, definition: QuestTarget[] | undefined,
-  labelModel: (id: number) => string) {
-  return observed?.length ? observed.map((npc) => npc.name ?? labelModel(npc.model)).join(", ")
-    : targetLabel(definition ?? []);
 }
 
 function currentPage(page: CatalogPage | undefined, marker: CatalogMarker | undefined) {
