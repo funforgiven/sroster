@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 144;
+const SCHEMA_VERSION: i64 = 145;
 
 #[derive(Clone)]
 pub struct App {
@@ -124,7 +124,22 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("DROP TRIGGER IF EXISTS capture_command_account;
             ALTER TABLE command_accounts ADD COLUMN game_session TEXT;")?;
     }
+    let old_town_estimates = version < 145 && tx.prepare("SELECT 1 FROM sqlite_schema
+        WHERE type='table' AND name='gold_town_estimates'")?.exists([])?
+        && !tx.prepare("SELECT 1 FROM pragma_table_info('gold_town_estimates') WHERE name='from_at'")?.exists([])?;
+    if old_town_estimates {
+        tx.execute_batch("CREATE TEMP TABLE prior_gold_town_estimates AS
+            SELECT character,account,at,change,balance FROM gold_town_estimates;
+            DROP TABLE gold_town_estimates;")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if old_town_estimates {
+        tx.execute_batch("INSERT INTO gold_town_estimates(character,account,at,change,balance,from_at)
+            SELECT t.character,t.account,t.at,t.change,t.balance,w.from_at FROM prior_gold_town_estimates t
+            LEFT JOIN gold_stall_windows w ON w.character=t.character AND w.account IS t.account
+                AND w.at=t.at AND w.town_residual IS NOT NULL;
+            DROP TABLE prior_gold_town_estimates;")?;
+    }
     if version < 143 {
         crate::combat::backfill_monster_totals(&tx)?;
     }
@@ -550,6 +565,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_145_recovers_only_known_merchant_opening_times() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_town_estimates;
+            CREATE TABLE gold_town_estimates(character INTEGER NOT NULL,account INTEGER,at INTEGER NOT NULL,
+                change INTEGER NOT NULL CHECK(change!=0),balance INTEGER NOT NULL,PRIMARY KEY(character,at));
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO gold_town_estimates VALUES(1,1,20,20,120),(1,1,30,-20,100);
+            INSERT INTO gold_stall_windows VALUES(1,1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',10,100,20,120,1,'20');
+            PRAGMA user_version=144;").unwrap();
+        initialize(&mut db).unwrap();
+        let rows = db.prepare("SELECT at,from_at,change FROM gold_town_estimates ORDER BY at").unwrap()
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, i64>(2)?)))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(rows, [(20, Some(10), 20), (30, None, -20)]);
+        db.execute("INSERT INTO gold_town_estimates VALUES(1,1,40,0,100,30)", []).unwrap();
+    }
 
     #[test]
     fn version_144_preserves_existing_disconnect_receipts() {
@@ -1007,7 +1045,7 @@ mod tests {
             INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
                 VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
             INSERT INTO gold_stall_credits VALUES(1,1,unixepoch()-10,1000,unixepoch(),1100,'100');
-            INSERT INTO gold_town_estimates VALUES(1,1,unixepoch(),-25,1100);
+            INSERT INTO gold_town_estimates(character,account,at,change,balance) VALUES(1,1,unixepoch(),-25,1100);
             PRAGMA user_version=124;").unwrap();
         initialize(&mut db).unwrap();
         assert!(db.prepare("SELECT 1 FROM gold_stall_credits WHERE character=1 AND amount='100'").unwrap().exists([]).unwrap());

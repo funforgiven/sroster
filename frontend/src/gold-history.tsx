@@ -242,7 +242,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
             </p>
             {basis === "selected" && today && (
               <dl className="gold-summary" aria-label={t("observedComponents")}>
-                {goldComponents.map((key) => (
+                {goldComponents.filter((key) => Object.hasOwn(today, key)).map((key) => (
                   <div key={key}>
                     <dt>{t(key)}</dt>
                     <dd>{amount(today[key], locale)}</dd>

@@ -106,7 +106,7 @@ fn reconcile(db: &Connection, seller: StallSeller<'_>, window: &Window) -> Resul
         let residual = residual.parse::<i128>().map_err(|_| {
             crate::db::ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Stall sale totals unavailable.")
         })?;
-        super::town::save_estimate(db, character, Some(account), *at, *balance, total.map(|sales| residual - sales))?;
+        super::town::save_estimate(db, character, Some(account), (*from, *at), *balance, total.map(|sales| residual - sales))?;
     }
     Ok(total)
 }

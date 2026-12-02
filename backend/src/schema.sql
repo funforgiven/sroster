@@ -1268,6 +1268,8 @@ CREATE INDEX IF NOT EXISTS game_ping_samples_by_time ON game_ping_samples(at);
 
 CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
     WHERE kind='storage_deposit';
+CREATE INDEX IF NOT EXISTS gold_exchanges_by_character ON character_events(character,account,at)
+    WHERE kind='exchange_gold';
 
 CREATE TABLE IF NOT EXISTS gold_pickups (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
@@ -1325,8 +1327,9 @@ CREATE TABLE IF NOT EXISTS gold_town_estimates (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
-    change INTEGER NOT NULL CHECK(change != 0),
+    change INTEGER NOT NULL,
     balance INTEGER NOT NULL CHECK(balance >= 0),
+    from_at INTEGER CHECK(from_at IS NULL OR at-from_at BETWEEN 1 AND 90),
     PRIMARY KEY(character, at)
 );
 CREATE INDEX IF NOT EXISTS gold_town_estimates_by_time ON gold_town_estimates(at);

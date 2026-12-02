@@ -304,6 +304,7 @@ struct Balance {
     storage_adjustment: i128,
     picked_up: i128,
     stall_sales: i128,
+    exchange: i128,
     town_sales: i128,
     town_spend: i128,
 }
@@ -330,6 +331,7 @@ struct DayResult {
 struct Amounts {
     picked_up: i128,
     stall_sales: i128,
+    exchange: i128,
     town_sales: i128,
     town_spend: i128,
     other: i128,
@@ -339,10 +341,11 @@ impl Amounts {
     fn selected(self, components: Components) -> i128 {
         let picked_up = if components.picked_up { self.picked_up } else { 0 };
         let stall_sales = if components.stall_sales { self.stall_sales } else { 0 };
+        let exchange = if components.exchange { self.exchange } else { 0 };
         let town_sales = if components.town_sales { self.town_sales } else { 0 };
         let town_spend = if components.town_spend { self.town_spend } else { 0 };
         let other = if components.other { self.other } else { 0 };
-        picked_up + stall_sales + town_sales + town_spend + other
+        picked_up + stall_sales + exchange + town_sales + town_spend + other
     }
 }
 
@@ -351,6 +354,7 @@ impl Serialize for Amounts {
         json!({
             "picked_up": i64::try_from(self.picked_up).ok(),
             "stall_sales": i64::try_from(self.stall_sales).ok(),
+            "exchange": i64::try_from(self.exchange).ok(),
             "town_sales": i64::try_from(self.town_sales).ok(),
             "town_spend": i64::try_from(self.town_spend).ok(),
             "other": i64::try_from(self.other).ok(),
@@ -377,14 +381,16 @@ fn differences(days: &[BalanceDay], measure: Measure) -> Vec<DayResult> {
                     Basis::Selected => {
                         let picked_up = end.picked_up - start.picked_up;
                         let stall_sales = end.stall_sales - start.stall_sales;
+                        let exchange = end.exchange - start.exchange;
                         let town_sales = end.town_sales - start.town_sales;
                         let town_spend = end.town_spend - start.town_spend;
                         let amounts = Amounts {
                             picked_up,
                             stall_sales,
+                            exchange,
                             town_sales,
                             town_spend,
-                            other: adjusted - picked_up - stall_sales - town_sales - town_spend,
+                            other: adjusted - picked_up - stall_sales - exchange - town_sales - town_spend,
                         };
                         components = Some(amounts);
                         amounts.selected(measure.components)
@@ -433,6 +439,7 @@ struct Character {
     storage_adjustment: i128,
     picked_up: i128,
     stall_sales: i128,
+    exchange: i128,
     town_sales: i128,
     town_spend: i128,
 }
@@ -469,6 +476,7 @@ impl FleetDay {
             let total = self.components.get_or_insert_with(Amounts::default);
             total.picked_up += amounts.picked_up;
             total.stall_sales += amounts.stall_sales;
+            total.exchange += amounts.exchange;
             total.town_sales += amounts.town_sales;
             total.town_spend += amounts.town_spend;
             total.other += amounts.other;
@@ -492,45 +500,61 @@ fn series(
              WHERE o.player=?1 AND json_extract(g.value,'$.id')=?2",
             params![viewer,group.to_string()], |r|r.get::<_,String>(0))?),
     };
+    let exchange_at = exchange::WALLET_AT;
     let mut stmt = db.prepare(&format!(
         "WITH visible AS (
             SELECT c.id,c.name,c.server,c.account_id,c.reported_at,c.latest FROM sroster_character c WHERE {VISIBLE}
             AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
             AND (?5 IS NULL OR c.id=?5)
             AND c.id NOT IN (SELECT value FROM json_each(?6))
+         ), town AS (
+            SELECT t.character,t.at,t.balance,t.change,
+                (SELECT json_group_array(e.amount) FROM character_events e
+                 WHERE e.character=t.character AND e.account IS t.account AND e.kind='exchange_gold' AND e.amount IS NOT NULL
+                   AND e.at BETWEEN t.from_at AND t.at AND {exchange_at}>t.from_at AND {exchange_at}<=t.at) AS exchange_amounts
+            FROM visible c JOIN gold_town_estimates t ON t.character=c.id
+            AND t.account IS c.account_id AND t.at>=?2 AND t.at<?3 WHERE ?7
          ), observed AS (
-            SELECT s.character,s.at,s.balance,NULL AS deposit,NULL AS storage,NULL AS pickup,NULL AS town,NULL AS stall
+            SELECT s.character,s.at,s.balance,NULL AS deposit,NULL AS storage,NULL AS pickup,NULL AS town,NULL AS stall,
+                NULL AS exchange_amount,NULL AS town_exchanges
             FROM visible c JOIN gold_samples s ON s.character=c.id
             AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
             UNION ALL
-            SELECT e.character,e.at,NULL,CASE WHEN e.kind='storage_deposit' THEN e.amount END,{STORAGE_ADJUSTMENT},NULL,NULL,NULL
+            SELECT e.character,e.at,NULL,CASE WHEN e.kind='storage_deposit' THEN e.amount END,{STORAGE_ADJUSTMENT},NULL,NULL,NULL,NULL,NULL
             FROM visible c JOIN character_events e ON e.character=c.id AND e.account IS c.account_id
             AND e.kind IN ('storage_deposit','storage_withdrawal','guild_storage_deposit','guild_storage_withdrawal') AND e.at>=?2 AND e.at<?3
             UNION ALL
-            SELECT p.character,p.at,p.balance,NULL,NULL,p.amount,NULL,NULL FROM visible c JOIN gold_pickups p ON p.character=c.id
+            SELECT p.character,p.at,p.balance,NULL,NULL,p.amount,NULL,NULL,NULL,NULL FROM visible c JOIN gold_pickups p ON p.character=c.id
             AND p.account IS c.account_id AND p.at>=?2 AND p.at<?3 WHERE ?7
             UNION ALL
-            SELECT t.character,t.at,t.balance,NULL,NULL,NULL,t.change,NULL FROM visible c JOIN gold_town_estimates t ON t.character=c.id
-            AND t.account IS c.account_id AND t.at>=?2 AND t.at<?3 WHERE ?7
+            SELECT character,at,balance,NULL,NULL,NULL,change,NULL,NULL,exchange_amounts
+            FROM town WHERE change!=0 OR json_array_length(exchange_amounts)>0
             UNION ALL
-            SELECT s.character,s.at,s.balance,NULL,NULL,NULL,NULL,s.amount FROM visible c JOIN gold_stall_credits s ON s.character=c.id
+            SELECT s.character,s.at,s.balance,NULL,NULL,NULL,NULL,s.amount,NULL,NULL FROM visible c JOIN gold_stall_credits s ON s.character=c.id
             AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3 WHERE ?7
             UNION ALL
-            SELECT s.character,s.from_at,s.opening,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_stall_credits s ON s.character=c.id
+            SELECT s.character,s.from_at,s.opening,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_stall_credits s ON s.character=c.id
             AND s.account IS c.account_id AND s.from_at>=?2 AND s.at<?3 WHERE ?7
             UNION ALL
-            SELECT w.character,w.at,w.balance,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_wallet_observations w ON w.character=c.id
+            SELECT w.character,w.at,w.balance,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM visible c JOIN gold_wallet_observations w ON w.character=c.id
             AND w.account IS c.account_id AND w.at>=?2 AND w.at<?3 WHERE ?7
             UNION ALL
-            SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL,NULL,NULL FROM visible c
+            SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM visible c
             WHERE ?7 AND c.reported_at>=?2 AND c.reported_at<?3
             AND json_type(c.latest,'$.gold')='integer' AND json_extract(c.latest,'$.gold')>=0
+            UNION ALL
+            SELECT e.character,{exchange_at},NULL,NULL,NULL,NULL,NULL,NULL,e.amount,NULL
+            FROM visible c JOIN character_events e ON e.character=c.id AND e.account IS c.account_id
+                AND e.kind='exchange_gold' AND e.amount IS NOT NULL AND e.at>=?2-1 AND e.at<?3
+            WHERE ?7 AND {exchange_at}>=?2 AND {exchange_at}<?3
          ), moments AS (
             SELECT character,at,max(balance) AS balance,sum(deposit) AS deposit,sum(storage) AS storage,
-                max(pickup) AS pickup,max(town) AS town,max(stall) AS stall
+                max(pickup) AS pickup,max(town) AS town,max(stall) AS stall,
+                CASE WHEN count(exchange_amount)>0 THEN json_group_array(exchange_amount) FILTER (WHERE exchange_amount IS NOT NULL) END AS exchanges,
+                max(town_exchanges) AS town_exchanges
             FROM observed GROUP BY character,at
          )
-         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit,o.storage,o.pickup,o.town,o.stall
+         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit,o.storage,o.pickup,o.town,o.stall,o.exchanges,o.town_exchanges
          FROM visible c LEFT JOIN moments o ON o.character=c.id
          ORDER BY c.server,c.name,c.id,o.at"))?;
     let mut rows = stmt.query(params![
@@ -552,6 +576,7 @@ fn series(
                 storage_adjustment: 0,
                 picked_up: 0,
                 stall_sales: 0,
+                exchange: 0,
                 town_sales: 0,
                 town_spend: 0,
                 name: row.get(1)?,
@@ -572,9 +597,11 @@ fn series(
                 character.picked_up += i128::from(picked_up);
             }
             if let Some(town) = row.get::<_, Option<i64>>(8)? {
-                character.town_sales += i128::from(town.max(0));
-                character.town_spend += i128::from(town.min(0));
+                let town = i128::from(town) - exchange::sum_amounts(row, 11)?;
+                character.town_sales += town.max(0);
+                character.town_spend += town.min(0);
             }
+            character.exchange += exchange::sum_amounts(row, 10)?;
             if let Some(stall) = row.get::<_, Option<String>>(9)? {
                 character.stall_sales += stall.parse::<i128>()
                     .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Stall sale totals unavailable."))?;
@@ -589,6 +616,7 @@ fn series(
                 storage_adjustment: character.storage_adjustment,
                 picked_up: character.picked_up,
                 stall_sales: character.stall_sales,
+                exchange: character.exchange,
                 town_sales: character.town_sales,
                 town_spend: character.town_spend,
             };

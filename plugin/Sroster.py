@@ -9971,7 +9971,7 @@ def sample_gold_exchanges(scope, report):
         return [{key: value for key, value in event.items() if key != "kind"}
                 for target, event, _ in event_buffer
                 if target == scope and event["kind"] == "exchange_gold" and event["session"] == report["game_session"]
-                and report["at"] - 86400 <= event["at"] <= report["at"]][:64]
+                and report["at"] - 86400 <= event["at"] <= report["at"] and event["from_at"] < report["at"]][:64]
 
 
 def sized_event_batch(scope, at, events):

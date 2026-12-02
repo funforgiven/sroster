@@ -61,6 +61,77 @@ async fn confirmed_exchange_gold_enters_private_history_once_in_its_native_accou
     assert_eq!(history().await, json!([]));
 }
 
+#[tokio::test]
+async fn distributions_attribute_each_wallet_and_correct_late_merchant_estimates() {
+    use crate::telemetry::save;
+
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-12-02T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let start = calendar.bounds[7];
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start-2])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Wizard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+                  (3,'Scout','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [start-2])?;
+        let session = "a".repeat(32);
+        let merchant = "b".repeat(32);
+        let event = |offset: i64, amount: i64| json!({"id":Uuid::new_v4(),"at":start+offset,
+            "session":session,"amount":amount,"from_at":start-1});
+        let blade_first = event(-1, -100);
+        let blade_second = event(2, -250);
+        let wizard = event(1, 100);
+        let scout = event(2, 250);
+        let mut publish = |name: &str, account: i64, offset: i64, wallet: i64, events: Value| -> Result<()> {
+            let at = start + offset;
+            let mut payload = json!({"version":1,"server":"Legion","name":name,"level":114,"at":at,
+                "game_account_id":account,"game_session":session,"game_locale":22,"gold":wallet,
+                "gold_merchant":merchant,"stall_sale_observation":name=="Blade","gold_exchange_events":events});
+            if name == "Blade" && offset == 10 {
+                payload["stall_sale_events"] = json!([{"id":Uuid::new_v4(),"at":start+4,
+                    "sale_session":session,"balance_from_at":start-1,"stall_sale":{
+                        "slot":2,"buyer":"Native buyer","listing":{"model":731,"quantity":1,"total_gold":40}
+                    }}]);
+            }
+            assert!(save(db, "test".into(), serde_json::from_value(payload).unwrap(), at)?);
+            Ok(())
+        };
+        for (name, account) in [("Blade",17),("Wizard",18),("Scout",19)] {
+            publish(name, account, -1, 1000, json!([]))?;
+        }
+        publish("Blade", 17, 10, 690, json!([]))?;
+        publish("Wizard", 18, 10, 1100, json!([wizard]))?;
+        publish("Scout", 19, 10, 1000, json!([]))?;
+        publish("Blade", 17, 20, 690, json!([blade_first.clone(), blade_second]))?;
+        publish("Scout", 19, 20, 1000, json!([scout]))?;
+        publish("Blade", 17, 30, 690, json!([blade_first]))?;
+
+        let today = |db: &Connection, viewer, character| for_day(db, viewer, calendar.dates[7], chrono_tz::UTC,
+            (start, now.timestamp()+1), now.timestamp(), character);
+        let fleet = today(db, 1, None)?;
+        assert_eq!(fleet["change"], -210);
+        assert_eq!(fleet["components"], json!({"picked_up":0,"stall_sales":40,"exchange":0,
+            "town_sales":0,"town_spend":-250,"other":0}));
+        for (id, exchange, town_spend, total) in [(1,-350,0,-310),(2,100,0,100),(3,250,-250,0)] {
+            let item = today(db, 1, Some(id))?;
+            assert_eq!(item["change"], total);
+            assert_eq!(item["components"]["exchange"], exchange);
+            assert_eq!(item["components"]["town_spend"], town_spend);
+            let scope = Scope { character: Some(id), ..Scope::default() };
+            assert_eq!(summarize(db,1,scope,&calendar,now.timestamp(),Basis::Selected)?["days"][6]["components"], item["components"]);
+        }
+        assert_eq!(today(db, 2, None)?["components"]["exchange"], -350);
+        db.execute("INSERT INTO gold_preferences(player,revision,aggregation,excluded,components)
+            VALUES(1,1,'summed','[]','{\"exchange\":false}')", [])?;
+        assert_eq!(today(db, 1, Some(1))?["change"], 40);
+        assert_eq!(today(db, 1, Some(2))?["change"], 0);
+        assert_eq!(today(db, 1, Some(3))?["change"], -250);
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=1", [])?;
+        assert_eq!(today(db, 2, None)?["components"], Value::Null);
+        Ok(())
+    }).await.unwrap();
+}
+
 #[test]
 fn shifted_days_follow_dst_gaps_and_the_first_repeated_hour() {
     let zone: Tz = "America/New_York".parse().unwrap();
@@ -430,7 +501,7 @@ async fn storage_acknowledgements_adjust_both_directions_and_preserve_other_wall
             assert_eq!(day["confirmed_deposits"], 100);
             assert_eq!(day["storage_adjustment"], 95);
             if matches!(basis, Basis::Selected) {
-                assert_eq!(day["components"], json!({"picked_up":0,"stall_sales":0,"town_sales":60,"town_spend":-30,"other":25}));
+                assert_eq!(day["components"], json!({"picked_up":0,"stall_sales":0,"exchange":0,"town_sales":60,"town_spend":-30,"other":25}));
             }
         }
 
@@ -488,7 +559,7 @@ async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_t
         assert_eq!(credits, vec![(-4, 15, "101".to_owned()), (15, 35, "800".to_owned()), (35, 55, "201".to_owned())]);
         assert!(!db.prepare("SELECT 1 FROM gold_town_estimates WHERE at=?1")?.exists([midnight + 35])?);
         let history = || summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected);
-        let breakdown = json!({"picked_up":0,"stall_sales":1102,"town_sales":0,"town_spend":-41,"other":-730});
+        let breakdown = json!({"picked_up":0,"stall_sales":1102,"exchange":0,"town_sales":0,"town_spend":-41,"other":-730});
         let all = history()?;
         assert_eq!(all["summary"]["today"], 331);
         assert_eq!(all["days"][6]["components"], breakdown);
@@ -546,7 +617,7 @@ async fn selected_gold_reconciles_exact_pickups_with_untagged_changes_and_storag
             params![midnight+45,json!({"gold":900}).to_string()])?;
         let selected = read(Basis::Selected)?;
         assert_eq!(selected["summary"]["today"], 0);
-        assert_eq!(selected["days"][6]["components"],json!({"picked_up":250,"stall_sales":0,"town_sales":0,"town_spend":0,"other":-250}));
+        assert_eq!(selected["days"][6]["components"],json!({"picked_up":250,"stall_sales":0,"exchange":0,"town_sales":0,"town_spend":0,"other":-250}));
         assert_eq!(read(Basis::Carried)?["summary"]["today"],0);
         assert_eq!(read(Basis::Adjusted)?["characters"][0]["days"][6]["confirmed_deposits"],0);
         db.execute("INSERT INTO gold_preferences(player,revision,aggregation,excluded,components)
@@ -613,7 +684,7 @@ async fn late_stall_receipts_reconcile_the_closed_wallet_and_merchant_estimate()
         post("/v1/report", report(time, wallet)).await;
     }
     let expected = |stall_sales, town_sales, town_spend, other| json!({
-        "picked_up":0,"stall_sales":stall_sales,"town_sales":town_sales,"town_spend":town_spend,"other":other
+        "picked_up":0,"stall_sales":stall_sales,"exchange":0,"town_sales":town_sales,"town_spend":town_spend,"other":other
     });
     assert_eq!(read().await, expected(0, 120, -20, 0));
 
@@ -702,13 +773,13 @@ async fn town_estimates_count_only_net_residual_across_the_same_merchant() {
         observe(199, Some(&prior(99,1350,500)), json!({"gold":1350,"bank_gold":500}), &moved)?;
         db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1",
             params![start+199,json!({"gold":1350}).to_string()])?;
-        let estimates = db.prepare("SELECT change FROM gold_town_estimates ORDER BY at")?
+        let estimates = db.prepare("SELECT change FROM gold_town_estimates WHERE change!=0 ORDER BY at")?
             .query_map([],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(estimates,vec![-30,80]);
         let query = || summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected);
         let all = query()?;
         assert_eq!(all["summary"]["today"],450);
-        assert_eq!(all["days"][6]["components"],json!({"picked_up":100,"stall_sales":0,"town_sales":80,"town_spend":-30,"other":300}));
+        assert_eq!(all["days"][6]["components"],json!({"picked_up":100,"stall_sales":0,"exchange":0,"town_sales":80,"town_spend":-30,"other":300}));
         for (sales, spend, expected) in [(true,false,80),(false,true,-30),(false,false,0)] {
             db.execute("INSERT INTO gold_preferences(player,revision,aggregation,excluded,components)
                 VALUES(2,1,'summed','[]',?1) ON CONFLICT(player) DO UPDATE SET components=excluded.components",
@@ -774,7 +845,7 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
     let read = |url: &str| request("GET", url, &friend, "", Value::Null);
     let initial = send(read(prefs)).await.1;
     assert_eq!(initial["aggregation"], "summed");
-    assert_eq!(initial["components"], json!({"picked_up":true,"stall_sales":true,"town_sales":true,"town_spend":true,"other":true}));
+    assert_eq!(initial["components"], json!({"picked_up":true,"stall_sales":true,"exchange":true,"town_sales":true,"town_spend":true,"other":true}));
     assert_eq!(initial["characters"].as_array().unwrap().len(), 5);
     let initial_day = send(read(&summary)).await.1;
     assert_eq!(initial_day["gold"]["groups"], json!([]));
@@ -827,7 +898,7 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
     assert_eq!(regrouped["gold"]["groups"][0]["id"], 2);
     assert_eq!(regrouped["gold"]["change"], 30);
 
-    let neither = json!({"picked_up":false,"stall_sales":false,"town_sales":false,"town_spend":false,"other":false});
+    let neither = json!({"picked_up":false,"stall_sales":false,"exchange":false,"town_sales":false,"town_spend":false,"other":false});
     let change = request("PUT", prefs, &friend, "fixture-csrf", json!({
         "revision":1,"aggregation":"summed","excluded":[],"components":neither,
     }));

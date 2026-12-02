@@ -4515,6 +4515,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual([row["amount"] for row in receipts], [-180, 800, -200])
         self.assertTrue(all(set(row) == {"id", "at", "session", "amount", "from_at"} for row in receipts))
         self.assertTrue(all(row["from_at"] == at for row in receipts))
+        self.assertEqual(plugin.sample_gold_exchanges(scope, {**report, "at": at}), [])
         self.assertEqual(plugin.sample_gold_exchanges(scope, report), receipts)
         plugin.joined_game()
         plugin.active_game_frame = (scope, at + 2)
