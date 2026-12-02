@@ -63,6 +63,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `chat_preferences` | Uses the current signed-in viewer | `/api/preferences/chat` |
+| `browser_sessions` | Uses the current signed-in account and identifies the subscribing browser as current | `/api/account/sessions` |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
 | `history_marks` | Uses the current signed-in author | `/api/history/marks` |
@@ -212,6 +213,8 @@ Gameplay alerts require the recipient’s current alert rule and character acces
 ## Browser sessions
 
 `GET /api/account/sessions` lists the signed-in player's active Sroster sessions, with the current browser first. Each entry contains an opaque management `id`, a coarse browser and platform label in `device`, Unix sign-in, last-used and expiry times (`started`, `last_used`, `expires`), and `current`. Existing sessions keep working across the upgrade. Their original sign-in time is unknown. Last use advances at most once per minute after a device is recognized. The server stores the device family without its IP address or complete user-agent string.
+
+Subscribe to `{"topic":"browser_sessions"}` on the private dashboard WebSocket to get the same list when a session starts, ends, expires or updates its session metadata. The subscription takes no account or session identifier and evaluates `current` for its own session. The Account page uses a 15-second HTTP refresh when live snapshots are unavailable.
 
 `DELETE /api/account/sessions/{id}` signs out one other browser. `DELETE /api/account/sessions/others` signs out all other browsers for that player. Both require an unlocked session and CSRF and return `{"signed_out":count}`. An unrelated or expired handle returns 404. Targeting the current session returns 409. Use `POST /auth/logout` to sign out the current browser. Revocation invalidates the local session and wakes the live-connection authorization check. Backups omit browser-session records and their management handles. [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons)
 

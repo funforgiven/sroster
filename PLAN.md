@@ -3662,6 +3662,12 @@ Trade → Loop now supports moving and removing existing runs in a stopped phBot
 
 Written cases cover reorder and removal, clearing a loop, unchanged and duplicate positions, a profile revision change, start during review, read-only access and preservation of opaque fields. In final verification, populate three disposable routes in phBot. Reorder and remove them from Sroster, confirm the exact native differences and the Start review for the new sequence, and repeat with a concurrent native edit and a revoked grant. Restore the original profile and preserve the original walk scripts.
 
+#### Live browser sessions — 2026-12-02
+
+Account subscribes to the authenticated browser-session list while the panel is open. HTTP and WebSocket share the projection, which checks that the requesting session is active and marks that browser as current. Sign-in, sign-out, expiry and session metadata updates refresh the list. Ending another session rechecks the initiating browser's PIN lock inside the write transaction. [Browser sessions API](docs/api.md#browser-sessions)
+
+Written cases cover matching HTTP and socket results, two distinct current-browser markers, a device change delivered to open browsers, account isolation and connection closure on revocation. In final verification, repeat with dedicated ZITADEL identities, verify replacement sign-in and natural expiry, interrupt and restore the socket, and verify individual and collective sign-out while Account is open in each browser.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

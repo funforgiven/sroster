@@ -265,6 +265,8 @@ pub async fn callback(
         tx.commit()?;
         Ok(forget)
     }).await?;
+    // Signing in can replace the session associated with the previous cookie.
+    app.notify();
     let destination = login_destination(feedback_entry.as_deref());
     let mut response = Redirect::to(&destination).into_response();
     response.headers_mut().append(
@@ -377,7 +379,7 @@ impl User {
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     let device = sessions::device(headers);
-    app.db(move |db| {
+    let (user, changed) = app.db(move |db| {
         let (user, touch) = db.query_row("SELECT p.id,coalesce(n.nickname,p.display_name),p.friend_code,s.csrf,pin.player IS NOT NULL,
             pin.player IS NOT NULL AND u.session IS NULL,
             d.last_used IS NULL OR d.last_used<=unixepoch()-60 OR (d.device IS NULL AND ?2 IS NOT NULL)
@@ -388,13 +390,16 @@ pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
             WHERE s.digest=?1 AND s.expires>unixepoch()",params![hash,device],|r| Ok((User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
             session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?},r.get::<_,bool>(6)?)))
             .optional()?.ok_or_else(unauthenticated)?;
-        if touch {
-            db.execute("UPDATE browser_session_details SET device=coalesce(device,?2),last_used=unixepoch()
+        let changed = touch
+            && db.execute("UPDATE browser_session_details SET device=coalesce(device,?2),last_used=unixepoch()
                 WHERE session=?1 AND (last_used IS NULL OR last_used<=unixepoch()-60 OR (device IS NULL AND ?2 IS NOT NULL))",
-                params![hash,device])?;
-        }
-        Ok(user)
-    }).await
+                params![hash,device])? > 0;
+        Ok((user, changed))
+    }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::BrowserSessions(user.id));
+    }
+    Ok(user)
 }
 
 pub async fn writer(app: &App, headers: &HeaderMap) -> Result<User> {

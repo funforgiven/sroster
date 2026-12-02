@@ -1,5 +1,5 @@
 use crate::{
-    activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
+    activity, admissions, alerts, auth, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange}, item_cards,
     map, market, notes, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences",
+    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -36,6 +36,7 @@ pub(super) enum View {
     GoldToday { character: Option<i64>, timezone: String },
     GoldPreferences {},
     ChatPreferences {},
+    BrowserSessions {},
     TrainingSummary {},
     ScheduleList {},
     ScheduleRun {
@@ -215,6 +216,7 @@ pub(crate) enum Change {
     Schedules(i64),
     ChatOutgoing(i64),
     ChatPreferences(i64),
+    BrowserSessions(i64),
     Alchemy(i64),
     ConsoleLog(i64),
     ConsoleUniques(i64),
@@ -245,7 +247,8 @@ impl View {
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
-            | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::TrainingSummary {} => true,
+            | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {}
+            | Self::TrainingSummary {} => true,
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
@@ -300,6 +303,7 @@ impl View {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
             (Self::ChatPreferences {}, Change::ChatPreferences(player)) => player == viewer,
+            (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
@@ -416,6 +420,12 @@ impl View {
                 .and_then(|entry| entry["expires_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
         }
+        if matches!(self, Self::BrowserSessions {}) {
+            let now = chrono::Utc::now().timestamp();
+            return previous.and_then(|data| data["sessions"].as_array()).is_some_and(|sessions| {
+                sessions.iter().any(|entry| entry["expires"].as_i64().is_some_and(|end| end <= now))
+            });
+        }
         if matches!(self, Self::TrainingAreaMap { .. }) {
             return previous.is_some_and(|data| data["live_fast"] == true);
         }
@@ -485,8 +495,9 @@ impl View {
         &self,
         db: &Connection,
         app: &App,
-        viewer: i64,
+        player: &auth::User,
     ) -> Result<Option<Value>> {
+        let viewer = player.id;
         let live_data = &app.live_measurements;
         let result = match *self {
             Self::Admissions {} => admissions::list_snapshot(db, viewer),
@@ -530,6 +541,7 @@ impl View {
             Self::GoldToday { character, ref timezone } => gold::today_snapshot(db, viewer, timezone, character),
             Self::GoldPreferences {} => gold::preferences::snapshot(db, viewer),
             Self::ChatPreferences {} => chat::preferences::snapshot(db, viewer),
+            Self::BrowserSessions {} => auth::sessions::snapshot(db, player),
             Self::StatisticsToday { character, ref timezone } => {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }

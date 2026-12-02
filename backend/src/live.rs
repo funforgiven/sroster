@@ -198,7 +198,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                     selected
                         .into_iter()
                         .map(|view| {
-                            let data = view.snapshot(&tx, &state, player.id)?.unwrap_or(Value::Null);
+                            let data = view.snapshot(&tx, &state, &player)?.unwrap_or(Value::Null);
                             Ok((view, data))
                         })
                         .collect::<Result<Vec<_>>>()
