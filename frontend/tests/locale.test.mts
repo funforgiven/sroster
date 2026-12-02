@@ -377,8 +377,11 @@ test("request error text resolves against the current language and preserves dia
     { text: "La solicitud falló (503).", locale: "es" });
   assert.deepEqual(requestErrorText("Could not connect to Sroster.", "pt-BR"),
     { text: "Não foi possível conectar ao Sroster.", locale: "pt-BR" });
-  assert.deepEqual(requestErrorText("Unknown server diagnostic.", "tr"),
-    { text: "Unknown server diagnostic.", locale: "en" });
+  const unknown = Object.assign(new Error("Unknown server diagnostic."), { status: 503 });
+  assert.deepEqual(requestErrorText(unknown, "tr"), { text: "İstek başarısız oldu (503).", locale: "tr" });
+  assert.equal(unknown.message, "Unknown server diagnostic.");
+  assert.deepEqual(requestErrorText(new Error("Internal client diagnostic."), "de"),
+    { text: "Anfrage fehlgeschlagen.", locale: "de" });
 });
 
 test("every literal API error and publisher admission reason has dashboard translations", () => {

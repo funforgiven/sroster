@@ -104,7 +104,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               index: event.id,
             }}
             item={{
-              name: event.label ?? "Unknown item",
+              name: event.label ?? t("unknownItem"),
               name_known: event.label == null ? false : undefined,
               model: event.amount,
               category: event.drop_item?.category,
