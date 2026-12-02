@@ -325,101 +325,105 @@ function SettingsForm({
       </fieldset>
       <fieldset>
         <legend>{t("display")}</legend>
-        {fields.map((key) => (
-          <label key={key}>
-            <input
-              type="checkbox"
-              checked={d[key]}
-              onChange={(e) => set({ ...d, [key]: e.target.checked })}
-            />
-            {t(key)}
+        <div className="overlay-checkboxes">
+          {fields.map((key) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                checked={d[key]}
+                onChange={(e) => set({ ...d, [key]: e.target.checked })}
+              />
+              {t(key)}
+            </label>
+          ))}
+        </div>
+        <div className="overlay-selects">
+          <label>
+            {t("corner")}{" "}
+            <select
+              value={d.corner}
+              onChange={(e) => set({ ...d, corner: e.target.value })}
+            >
+              {corners.map((id) => (
+                <option key={id} value={id}>
+                  {t(id)}
+                </option>
+              ))}
+            </select>
           </label>
-        ))}
-        <label>
-          {t("corner")}{" "}
-          <select
-            value={d.corner}
-            onChange={(e) => set({ ...d, corner: e.target.value })}
-          >
-            {corners.map((id) => (
-              <option key={id} value={id}>
-                {t(id)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {shell("theme")}
-          <select
-            value={d.theme}
-            onChange={(e) =>
-              set({ ...d, theme: e.target.value as Settings["theme"] })
-            }
-          >
-            <option value="dark">{shell("dark")}</option>
-            <option value="light">{shell("light")}</option>
-          </select>
-        </label>
-        <label>
-          {t("size")}
-          <select
-            value={d.scale}
-            onChange={(e) => set({ ...d, scale: Number(e.target.value) })}
-          >
-            {[75, 100, 125, 150].map((n) => (
-              <option key={n} value={n}>
-                {(n / 100).toLocaleString(locale, { style: "percent" })}
-              </option>
-            ))}
-          </select>
-        </label>
-        {d.drops && (
-          <>
-            <label>
-              {t("whichDrops")}
-              <select
-                value={d.drop_filter}
-                onChange={(e) => set({ ...d, drop_filter: e.target.value as Settings["drop_filter"] })}
-              >
-                <option value="all">{t("all")}</option>
-                <option value="rare">{t("rare")}</option>
-                <option value="rare_and_blue">{t("rare_and_blue")}</option>
-              </select>
-            </label>
-            {d.drop_filter === "rare_and_blue" && (
-              <p className="muted">{t("blueAvailability")}</p>
-            )}
-            <label>
-              {t("dropDisplay")}
-              <select
-                value={d.keep_drops ? "keep" : "timed"}
-                onChange={(e) =>
-                  set({ ...d, keep_drops: e.target.value === "keep" })
-                }
-              >
-                <option value="timed">{t("timed")}</option>
-                <option value="keep">{t("keep")}</option>
-              </select>
-            </label>
-            {!d.keep_drops && (
+          <label>
+            {shell("theme")}
+            <select
+              value={d.theme}
+              onChange={(e) =>
+                set({ ...d, theme: e.target.value as Settings["theme"] })
+              }
+            >
+              <option value="dark">{shell("dark")}</option>
+              <option value="light">{shell("light")}</option>
+            </select>
+          </label>
+          <label>
+            {t("size")}
+            <select
+              value={d.scale}
+              onChange={(e) => set({ ...d, scale: Number(e.target.value) })}
+            >
+              {[75, 100, 125, 150].map((n) => (
+                <option key={n} value={n}>
+                  {(n / 100).toLocaleString(locale, { style: "percent" })}
+                </option>
+              ))}
+            </select>
+          </label>
+          {d.drops && (
+            <>
               <label>
-                {t("duration")}
+                {t("whichDrops")}
                 <select
-                  value={d.drop_seconds}
-                  onChange={(e) =>
-                    set({ ...d, drop_seconds: Number(e.target.value) })
-                  }
+                  value={d.drop_filter}
+                  onChange={(e) => set({ ...d, drop_filter: e.target.value as Settings["drop_filter"] })}
                 >
-                  {[5, 8, 12, 15, 20].map((n) => (
-                    <option key={n} value={n}>
-                      {t("seconds", { count: n.toLocaleString(locale) })}
-                    </option>
-                  ))}
+                  <option value="all">{t("all")}</option>
+                  <option value="rare">{t("rare")}</option>
+                  <option value="rare_and_blue">{t("rare_and_blue")}</option>
                 </select>
               </label>
-            )}
-          </>
-        )}
+              <label>
+                {t("dropDisplay")}
+                <select
+                  value={d.keep_drops ? "keep" : "timed"}
+                  onChange={(e) =>
+                    set({ ...d, keep_drops: e.target.value === "keep" })
+                  }
+                >
+                  <option value="timed">{t("timed")}</option>
+                  <option value="keep">{t("keep")}</option>
+                </select>
+              </label>
+              {!d.keep_drops && (
+                <label>
+                  {t("duration")}
+                  <select
+                    value={d.drop_seconds}
+                    onChange={(e) =>
+                      set({ ...d, drop_seconds: Number(e.target.value) })
+                    }
+                  >
+                    {[5, 8, 12, 15, 20].map((n) => (
+                      <option key={n} value={n}>
+                        {t("seconds", { count: n.toLocaleString(locale) })}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {d.drop_filter === "rare_and_blue" && (
+                <p className="muted">{t("blueAvailability")}</p>
+              )}
+            </>
+          )}
+        </div>
       </fieldset>
       <Button type="submit" disabled={pending}>
         {t("saveOverlay")}

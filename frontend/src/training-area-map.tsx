@@ -280,7 +280,7 @@ export function TrainingAreaMap({ id, character, profile, area }: {
   const renderSpawns = showSpawns && !!spawns.data && !spawns.error;
   const display = query.data && { ...query.data, live: character.online ? query.data.live : null,
     monsters: renderSpawns ? spawns.data?.spawns ?? null : character.online ? query.data.monsters : null };
-  return <section className="stack" aria-label={t("savedMap")}>
+  return <section className="panel stack training-area-map-card" aria-label={t("savedMap")}>
     <h3>{t("onMap", { name: area })}</h3>
     {query.data?.spawn_catalog && !query.error && (
       <label>{t("monsterLayer")} <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>

@@ -245,14 +245,14 @@ export function Notifications({ csrf }: { csrf: string }) {
   return (
     <>
       <div className="page-header">
-        <div>
+        <div className="actions">
           <h1>{shell("notifications")}</h1>
+          {!!query.data?.unread && (
+            <span className="badge" data-tone="primary" data-dot>
+              {query.data.unread.toLocaleString(locale)}
+            </span>
+          )}
         </div>
-        {!!query.data?.unread && (
-          <span className="badge" data-tone="primary" data-dot>
-            {query.data.unread.toLocaleString(locale)}
-          </span>
-        )}
       </div>
       {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
       {query.isError ? (
@@ -263,7 +263,7 @@ export function Notifications({ csrf }: { csrf: string }) {
         <section className="panel">
           <div className="divided-list">
             {query.data.notifications.map((n) => (
-              <div key={n.note + n.id} className="row">
+              <div key={n.note + n.id} className="list-row">
                 <div>
                   <div className="actions">
                     <strong>{n.title}</strong>
@@ -276,14 +276,16 @@ export function Notifications({ csrf }: { csrf: string }) {
                   <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>
                 </div>
                 {!n.read && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={read.isPending}
-                    onClick={() => read.mutate(n)}
-                  >
-                    {t("markRead")}
-                  </Button>
+                  <div className="actions">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={read.isPending}
+                      onClick={() => read.mutate(n)}
+                    >
+                      {t("markRead")}
+                    </Button>
+                  </div>
                 )}
               </div>
             ))}

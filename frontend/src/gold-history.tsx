@@ -78,18 +78,18 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
             <thead>
               <tr>
                 <th scope="col">{t("date")}</th>
-                <th scope="col">{t("change")}</th>
-                <th scope="col">{t("measured")}</th>
-                <th scope="col">{t("partial")}</th>
+                <th scope="col" className="num">{t("change")}</th>
+                <th scope="col" className="num">{t("measured")}</th>
+                <th scope="col" className="num">{t("partial")}</th>
               </tr>
             </thead>
             <tbody>
               {days.map((d) => (
                 <tr key={d.date}>
-                  <td><time dateTime={d.date}>{formatHistoryDay(d.date, locale)}</time></td>
-                  <td>{amount(d.change, locale)}</td>
-                  <td>{d.measured_characters.toLocaleString(locale)}</td>
-                  <td>{d.partial_baselines.toLocaleString(locale)}</td>
+                  <td className="nowrap"><time dateTime={d.date}>{formatHistoryDay(d.date, locale)}</time></td>
+                  <td className="num">{amount(d.change, locale)}</td>
+                  <td className="num">{d.measured_characters.toLocaleString(locale)}</td>
+                  <td className="num">{d.partial_baselines.toLocaleString(locale)}</td>
                 </tr>
               ))}
             </tbody>
@@ -148,7 +148,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   ];
   return (
     <>
-      <div className="panel actions">
+      <div className="filter-bar">
         <label>
           {t("measure")}{" "}
           <select value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
@@ -200,6 +200,8 @@ export default function GoldHistoryView({ character }: { character?: number }) {
               required
               pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
               maxLength={5}
+              size={5}
+              style={{ width: "5.2rem" }}
               placeholder="HH:MM"
               title={t("clockFormat")}
               value={draftStart}
@@ -214,7 +216,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
             {t("applyStart")}
           </Button>
         </form>
-        <small>
+        <small className="muted">
           {start} · {timezone}
         </small>
       </div>

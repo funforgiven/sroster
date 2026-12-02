@@ -1,5 +1,5 @@
 import { botActions } from "./lib/commands";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
@@ -163,6 +163,7 @@ export function Schedules({ csrf }: { csrf: string }) {
   const t = useCopy(scheduleCopy);
   const actionLabel = useCopy(commandActionCopy);
   const [draft, setDraft] = useState<Draft>(blank);
+  const formRef = useRef<HTMLFormElement>(null);
   const [invalidTime, setInvalidTime] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
@@ -270,7 +271,7 @@ export function Schedules({ csrf }: { csrf: string }) {
         </div>
       </div>
       <div className="workspace-form-list">
-        <form onSubmit={submit} className="panel stack">
+        <form ref={formRef} onSubmit={submit} className="panel stack" tabIndex={-1}>
           <h2>{t(draft.revision ? "editSchedule" : "newSchedule")}</h2>
           <label>
             {t("who")}
@@ -436,9 +437,10 @@ export function Schedules({ csrf }: { csrf: string }) {
                   : c
                     ? `${c.server} · ${c.name}`
                     : t("missingCharacter");
+                const editingThis = draft.revision > 0 && draft.id === s.id;
                 return (
-                  <article className="stack" key={s.id}>
-                    <div className="row">
+                  <article className={editingThis ? "stack schedule-item-editing" : "stack"} key={s.id}>
+                    <div className="list-row">
                       <div>
                         <div className="actions">
                           <strong>{Object.hasOwn(commandActionCopy, s.action)
@@ -476,12 +478,15 @@ export function Schedules({ csrf }: { csrf: string }) {
                         )}
                         <Button
                           size="sm"
-                          variant="outline"
+                          variant={editingThis ? "secondary" : "outline"}
+                          aria-pressed={editingThis}
                           disabled={!canWrite || change.isPending}
                           onClick={() => {
                             setDraft(fromSchedule(s, c));
                             setNotice(null);
                             setInvalidTime(false);
+                            formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                            formRef.current?.focus({ preventScroll: true });
                           }}
                         >
                           {t("edit")}

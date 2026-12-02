@@ -320,13 +320,13 @@ export function CharacterInventory({
           {inventoryKinds.map((value) => {
             const Icon = inventoryTabIcons[value];
             return (
-              <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
+              <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "ghost" })}>
                 <Icon aria-hidden="true" />
                 {tab(value)}
               </Tabs.Tab>
             );
           })}
-          <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>
+          <Tabs.Tab value="exchange" className={buttonVariants({ variant: "ghost" })}>
             <ArrowLeftRight aria-hidden="true" />
             {t("exchange")}
           </Tabs.Tab>
@@ -374,7 +374,7 @@ export function CharacterInventory({
                     <Button
                       type="button"
                       size="sm"
-                      variant={viewMode === "grid" ? "default" : "outline"}
+                      variant="ghost"
                       aria-pressed={viewMode === "grid"}
                       onClick={() => setViewMode("grid")}
                     >
@@ -384,7 +384,7 @@ export function CharacterInventory({
                     <Button
                       type="button"
                       size="sm"
-                      variant={viewMode === "list" ? "default" : "outline"}
+                      variant="ghost"
                       aria-pressed={viewMode === "list"}
                       onClick={() => setViewMode("list")}
                     >

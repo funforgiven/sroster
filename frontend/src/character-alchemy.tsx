@@ -203,12 +203,12 @@ function GearSummary({ id }: { id: string }) {
       : summary.isPending ? <p role="status">{text("loadingSummary")}</p>
       : !summary.data?.items.length ? <p>{text("noElixirs")}</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">{text("gear")}</th><th scope="col">{text("elixirs")}</th>
-          <th scope="col">{text("best")}</th><th scope="col">{text("now")}</th></tr></thead>
+        <thead><tr><th scope="col">{text("gear")}</th><th scope="col" className="num">{text("elixirs")}</th>
+          <th scope="col" className="num">{text("best")}</th><th scope="col" className="num">{text("now")}</th></tr></thead>
         <tbody>{summary.data.items.map((row) => <tr key={row.latest_event_id ?? `${row.slot}:${row.name ?? ""}`}>
           <th scope="row">{alchemyGearName(row.name, row.model, locale)} · {text("slotNumber", { number: row.slot.toLocaleString(locale) })}</th>
-          <td>{row.attempts.toLocaleString(locale)}</td><td>{alchemyGrade(row.best, locale)}</td>
-          <td>{alchemyGrade(row.current_plus, locale)}</td>
+          <td className="num">{row.attempts.toLocaleString(locale)}</td><td className="num">{alchemyGrade(row.best, locale)}</td>
+          <td className="num">{alchemyGrade(row.current_plus, locale)}</td>
         </tr>)}</tbody>
       </table></div>}
   </section>;
@@ -289,9 +289,9 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
 
   return <div className="stack">
     <nav className="segmented" aria-label={text("panels")}>
-      <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"}
+      <Button type="button" variant="ghost" aria-pressed={tab === "gear"}
         onClick={() => setView(mode)}>{text("gear")}</Button>
-      <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"}
+      <Button type="button" variant="ghost" aria-pressed={tab === "history"}
         onClick={() => { setLastGear(mode); setView("history"); }}>{text("history")}</Button>
     </nav>
     {tab === "history" ? <AttemptHistory id={id} /> : <div className="alchemy-workspace">
@@ -300,7 +300,7 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
           <Tabs.Root value={mode} onValueChange={setView} className="stack">
             <Tabs.List className="segmented inventory-tabs" aria-label={text("gearMode")}>
               {gearModes.map((value) => <Tabs.Tab key={value} value={value}
-                className={buttonVariants({ variant: "outline" })}>{modeLabel(value)}</Tabs.Tab>)}
+                className={buttonVariants({ variant: "ghost" })}>{modeLabel(value)}</Tabs.Tab>)}
             </Tabs.List>
             <div className="stack alchemy-item-picker">
               <label>{text("item")} <select value={choice?.key ?? ""} disabled={choices.length === 0}

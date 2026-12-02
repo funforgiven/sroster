@@ -26,9 +26,9 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
   const position = area.region && coordinates.every((part) => part != null) ? coordinates.join(",") : null;
   const management = editable ? area.management : undefined;
   if (!position && !(editable && area.radius_based) && !management && !onScript && enable === undefined) return null;
-  return <details>
+  return <details className="training-area-actions-details">
     <summary aria-label={t("actionsFor", { name: area.name })}>{t("actions")}</summary>
-    <div className="stack">
+    <div className="actions">
       {enable !== undefined && <Button type="button" size="sm" variant="outline" disabled={busy || !enable}
         onClick={enable ?? undefined}>{t("enable")}</Button>}
       {position && <Button type="button" size="sm" variant="outline" onClick={async () => {

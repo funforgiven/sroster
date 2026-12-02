@@ -140,7 +140,7 @@ export default function Market() {
         <Button type="submit">{t("search")}</Button>
         <div className="segmented" role="group" aria-label={t("category")}>
           {(Object.keys(groups) as Category[]).map((value) => (
-            <Button key={value} type="button" variant={category === value ? "default" : "outline"}
+            <Button key={value} type="button" variant="ghost"
               aria-pressed={category === value} onClick={() => {
                 setCategory(value);
                 setOffset(0);
@@ -168,9 +168,9 @@ export default function Market() {
                 <th scope="col">{t("item")}</th>
                 <th scope="col">{t("category")}</th>
                 <th scope="col">{t("seller")}</th>
-                <th scope="col">{t("quantity")}</th>
-                <th scope="col">{t("price")}</th>
-                <th scope="col">{inventory("totalGold")}</th>
+                <th scope="col" className="num">{t("quantity")}</th>
+                <th scope="col" className="num">{t("price")}</th>
+                <th scope="col" className="num">{inventory("totalGold")}</th>
               </tr>
             </thead>
             <tbody>
@@ -182,11 +182,11 @@ export default function Market() {
                   <td>
                     <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
                   </td>
-                  <td>{categoryName(item.category)}</td>
+                  <td className="nowrap">{categoryName(item.category)}</td>
                   <td>{item.seller}</td>
-                  <td>{item.quantity.toLocaleString(locale)}</td>
-                  <td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
-                  <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
+                  <td className="num">{item.quantity.toLocaleString(locale)}</td>
+                  <td className="market-price num">{unitPrice(item, locale) ?? "—"}</td>
+                  <td className="market-price num">{stackPrice(item, locale) ?? "—"}</td>
                 </tr>
               ))}
             </tbody>

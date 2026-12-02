@@ -383,12 +383,12 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       </div>;
       case "academy": return <CharacterAcademy key={`${id}:${canWrite("social")}`} {...gameplay("social")} />;
       case "guild-storage": return <GuildStorage character={id} />;
-      case "sharing": return <>
+      case "sharing": return <div className={unlocked ? "columns" : "stack"}>
         {unlocked && <GrantForm scope="character" targets={[character]} csrf={csrf} fromRoster />}
         <fieldset className="character-link-controls" disabled={!unlocked}>
           <CharacterLinks key={id} id={id} csrf={csrf} />
         </fieldset>
-      </>;
+      </div>;
       case "stall": return <CharacterStall key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} canPublish={owner && unlocked} />;
       case "trade": return <CharacterTrade {...gameplay("economy_settings")} canOperateTrade={canUseItems} />;
       case "alchemy": return <CharacterAlchemy key={`${id}:${canUseItems}`} {...gameplay("use_items")} />;

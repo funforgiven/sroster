@@ -34,13 +34,13 @@ export default function CharacterPickFilter({ canEditRules, canEditGold, ...sett
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
       {views.map((view) => (
-        <Button key={view} type="button" variant={active === view ? "default" : "outline"}
+        <Button key={view} type="button" variant="ghost"
           aria-pressed={active === view} onClick={() => setSection(sections[view][0])}>{t(view)}</Button>
       ))}
     </div>
     {choices.length > 1 && <div className="segmented" role="group" aria-label={t("sections", { panel: t(active) })}>
       {choices.map((choice) => (
-        <Button key={choice} type="button" variant={section === choice ? "default" : "outline"}
+        <Button key={choice} type="button" variant="ghost"
           aria-pressed={section === choice} onClick={() => setSection(choice)}>
           {t(choice === active ? "general" : choice)}
         </Button>

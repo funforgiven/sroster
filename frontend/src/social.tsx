@@ -158,9 +158,9 @@ function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
           <ChevronRight size={14} aria-hidden="true" />{player.name}
         </button>
       </th>
-      <td>{socialNumber(player.level, locale)}</td>
+      <td className="num">{socialNumber(player.level, locale)}</td>
       <td>{player.guild ?? "—"}</td>
-      <td>{gear === null ? t("unavailable") : socialNumber(gear.length, locale)}</td>
+      <td className="num">{gear === null ? t("unavailable") : socialNumber(gear.length, locale)}</td>
     </tr>
     {expanded && <tr className="nearby-player-details">
       <td colSpan={4}>
@@ -222,8 +222,8 @@ export function PlayersRoster({ id }: { id: string }) {
       : <>
         <p className="muted">{t(rows.length === 1 ? "onePlayer" : "players", { count: socialNumber(rows.length, locale) })}</p>
         <div className="table-scroll">
-          <table>
-            <thead><tr><th scope="col">{t("player")}</th><th scope="col">{t("level")}</th><th scope="col">{t("guild")}</th><th scope="col">{t("gear")}</th></tr></thead>
+          <table className="nearby-players-table">
+            <thead><tr><th scope="col">{t("player")}</th><th scope="col" className="num">{t("level")}</th><th scope="col">{t("guild")}</th><th scope="col" className="num">{t("gear")}</th></tr></thead>
             <tbody>{rows.map((player) => <NearbyPlayerRow key={player.name} player={player} />)}</tbody>
           </table>
         </div>
@@ -282,8 +282,8 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
     {!result.error && frame?.at != null && (
       rows == null ? <p>{t("partyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noParty")}</p>
-      : compact ? <ul>{rows.map((row) => <li key={row.name}>
-        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
+      : compact ? <ul className="divided-list">{rows.map((row) => <li key={row.name}>
+        <strong>{row.name}</strong>{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
         {(row.remote_region != null || row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
       : <RosterTable rows={rows} onRowContextMenu={actions ? (event, row) => {
@@ -357,8 +357,8 @@ export function GuildRoster({ id, reporter, name, canInvite }: { id: string; rep
       </div>
       <div className="actions">
         <div className="segmented" role="group" aria-label={t("guildSections")}>
-          <Button type="button" size="sm" variant={tab === "guild" ? "default" : "outline"} aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>{t("members")}</Button>
-          <Button type="button" size="sm" variant={tab === "guild_union" ? "default" : "outline"} aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>{t("guildUnion")}</Button>
+          <Button type="button" size="sm" variant="ghost" aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>{t("members")}</Button>
+          <Button type="button" size="sm" variant="ghost" aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>{t("guildUnion")}</Button>
         </div>
         <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>{t("guildStorage")}</Link>
       </div>

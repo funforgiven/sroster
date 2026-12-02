@@ -124,7 +124,7 @@ export function StandaloneConditions({ canRun, ...props }: ConditionContext) {
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("rules")}>
       {(["rules", "builder", "options"] as const).map((tab) => <Button key={tab} type="button"
-        variant={tab === view ? "default" : "outline"} aria-pressed={tab === view} onClick={() => select(tab)}>{t(tab)}</Button>)}
+        variant="ghost" aria-pressed={tab === view} onClick={() => select(tab)}>{t(tab)}</Button>)}
     </div>
     {view === "options" ? <SavedProfileSettings {...props} panel="training" section="Conditions" />
       : view === "builder" ? <ConditionBuilder key={target?.index ?? "new"} {...props} canRun={canRun} target={target} />

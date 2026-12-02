@@ -52,63 +52,65 @@ export function Account() {
           <h1>{shell("account")}</h1>
         </div>
       </div>
-      <section className="panel">
-        <h2>{t("nickname")}</h2>
-        {profile.data && (
-          <form
-            className="stack form-narrow"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (draft && !disabled) save.mutate(draft);
-            }}
-          >
-            <label>
-              {t("nickname")}{" "}
-              <input
-                value={draft?.nickname ?? profile.data.nickname}
-                disabled={disabled}
-                maxLength={48}
-                onChange={(e) => {
-                  save.reset();
-                  setDraft({
-                    nickname: e.target.value,
-                    expected: draft?.expected ?? profile.data.nickname,
-                  });
-                }}
-              />
-            </label>
-            <p>{t("nicknameHelp")}</p>
-            <div className="actions">
-              <Button
-                type="submit"
-                disabled={
-                  disabled || !draft || draft.nickname === profile.data.nickname
-                }
-              >
-                {t("saveNickname")}
-              </Button>
-              {draft && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={save.isPending}
-                  onClick={() => {
-                    setDraft(null);
+      <div className="columns">
+        <section className="panel">
+          <h2>{t("nickname")}</h2>
+          {profile.data && (
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (draft && !disabled) save.mutate(draft);
+              }}
+            >
+              <label>
+                {t("nickname")}{" "}
+                <input
+                  value={draft?.nickname ?? profile.data.nickname}
+                  disabled={disabled}
+                  maxLength={48}
+                  onChange={(e) => {
                     save.reset();
+                    setDraft({
+                      nickname: e.target.value,
+                      expected: draft?.expected ?? profile.data.nickname,
+                    });
                   }}
+                />
+              </label>
+              <p>{t("nicknameHelp")}</p>
+              <div className="actions">
+                <Button
+                  type="submit"
+                  disabled={
+                    disabled || !draft || draft.nickname === profile.data.nickname
+                  }
                 >
-                  {t("discardChanges")}
+                  {t("saveNickname")}
                 </Button>
-              )}
-            </div>
-          </form>
-        )}
-        {save.isSuccess && <p role="status">{t("profileSaved")}</p>}
-        {profile.isPending && <p role="status">{t("loadingProfile")}</p>}
-        {profile.error && <p role="alert"><RequestErrorText error={profile.error} /></p>}
-        {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
-      </section>
-      <BrowserSessions />
+                {draft && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={save.isPending}
+                    onClick={() => {
+                      setDraft(null);
+                      save.reset();
+                    }}
+                  >
+                    {t("discardChanges")}
+                  </Button>
+                )}
+              </div>
+            </form>
+          )}
+          {save.isSuccess && <p role="status">{t("profileSaved")}</p>}
+          {profile.isPending && <p role="status">{t("loadingProfile")}</p>}
+          {profile.error && <p role="alert"><RequestErrorText error={profile.error} /></p>}
+          {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
+        </section>
+        <BrowserSessions />
+      </div>
       <div className="columns">
         <section className="panel">
           <h2>{t("yourData")}</h2>
