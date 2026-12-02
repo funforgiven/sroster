@@ -104,6 +104,7 @@ last_social = None
 last_quest_catalog = None
 observed_guild_scope = None
 event_buffer = deque(maxlen=1024)
+WALLET_REPORT_EVENTS = {"gold_exchange_events": "exchange_gold", "storage_transfer_events": "storage_transfer"}
 event_lock = threading.Lock()
 # phBot can clear native character data before announcing a disconnect.
 # These three values are owned by the native event thread.
@@ -4939,6 +4940,11 @@ def post(config, data, route="report", expected_credential=None):
         data = {**data, "consignment_revision": 0}
         data.pop("consignment")
         body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "storage_transfer_events" in data:
+        # A partial batch cannot establish the whole personal bank movement.
+        data["storage_transfer_events"].clear()
+        data = {key: value for key, value in data.items() if key != "storage_transfer_events"}
+        body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "gold_exchange_events" in data:
         # Trim the caller's sampled list so only receipts actually sent can be acknowledged.
         exchanges = data["gold_exchange_events"]
@@ -5510,7 +5516,7 @@ def handle_chat(t, player, msg):
 
 
 class GoldStorageMoves:
-    # Successful vSRO inventory-operation acknowledgements identify direction.
+    # A vSRO success reply carries the operation and an unsigned gold amount.
     kinds = {0x0B: "storage_withdrawal", 0x0C: "storage_deposit",
              0x20: "guild_storage_deposit", 0x21: "guild_storage_withdrawal"}
 
@@ -5519,14 +5525,23 @@ class GoldStorageMoves:
         self.previous = None
         self.observed = set()
 
-    def capture(self, session, data):
+    def capture(self, session, data, report_at=None):
         if not isinstance(data, (bytes, bytearray)) or len(data) < 2 or data[0] != 1:
             return
         kind = self.kinds.get(data[1])
         if kind is not None:
             with self.lock:
-                if self.previous is not None and self.previous[0] == session:
-                    self.observed.add(kind)
+                prior = self.previous
+                if prior is None or prior[0] != session:
+                    return
+                self.observed.add(kind)
+            if len(data) == 10:
+                amount = social_int(int.from_bytes(data[2:], "little"), 1, 2**53 - 1)
+                if amount is not None:
+                    receipt = connection_event("storage_transfer")
+                    anchor = prior[2] if report_at is None else max(prior[2], report_at)
+                    receipt.update(session=game_session_id(session[1]), movement=kind, amount=amount, from_at=anchor)
+                    buffer_event(session[0], receipt)
 
     def sample(self, session, report, locale, guild):
         identity = report.get("guild")
@@ -9336,7 +9351,7 @@ def handle_joymax(opcode, data):
         if shop_purchases.pending or any_reporters_allowed(active_config, "item_watch_characters"):
             shop_purchases.capture(frame, data)
         if frame is not None:
-            gold_storage_moves.capture((frame[0], game_epoch), data)
+            gold_storage_moves.capture((frame[0], game_epoch), data, frame[1])
             if isinstance(data, (bytes, bytearray)) and data[:2] == EXCHANGE_SELF_GOLD:
                 observe_exchange_acquisitions(opcode, data, frame)
         if context is not None and pickup is not None:
@@ -9966,11 +9981,11 @@ def sample_stall_sales(scope, report):
                 and at - 86400 <= event["at"] <= at][:128]
 
 
-def sample_gold_exchanges(scope, report):
+def sample_wallet_events(scope, report, kind):
     with event_lock:
         return [{key: value for key, value in event.items() if key != "kind"}
                 for target, event, _ in event_buffer
-                if target == scope and event["kind"] == "exchange_gold" and event["session"] == report["game_session"]
+                if target == scope and event["kind"] == kind and event["session"] == report["game_session"]
                 and report["at"] - 86400 <= event["at"] <= report["at"] and event["from_at"] < report["at"]][:64]
 
 
@@ -10005,7 +10020,7 @@ def allows_alchemy_attempt(config, scope, session, event):
 
 def publish_events(config, report=None, target=None):
     now = int(time.time())
-    settled = {event["id"] for event in (report or {}).get("gold_exchange_events", ())}
+    settled = {event["id"] for field in WALLET_REPORT_EVENTS for event in (report or {}).get(field, ())}
     with event_lock:
         entries = [entry for entry in event_buffer if entry[1]["id"] not in settled and event_within_retention(entry[1], now)]
         event_buffer.clear()
@@ -10022,7 +10037,7 @@ def publish_events(config, report=None, target=None):
     session = (report or {}).get("game_session")
     batches = {}
     for scope, event, anchor in entries:
-        if event["kind"] == "exchange_gold":
+        if event["kind"] in WALLET_REPORT_EVENTS.values():
             continue
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
@@ -14468,9 +14483,10 @@ def event_loop():
                         if sales:
                             payload["stall_sale_events"] = sales
                     if locale == VSRO:
-                        exchanges = sample_gold_exchanges(session[0], payload)
-                        if exchanges:
-                            payload["gold_exchange_events"] = exchanges
+                        for field, kind in WALLET_REPORT_EVENTS.items():
+                            receipts = sample_wallet_events(session[0], payload, kind)
+                            if receipts:
+                                payload[field] = receipts
                     storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
                     if storage_movement is not None:
                         payload["storage_movement"] = storage_movement

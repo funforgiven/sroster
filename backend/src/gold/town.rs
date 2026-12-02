@@ -32,7 +32,8 @@ pub(crate) fn record(
         )?;
         if let Some(stall_sales) = evidence.stall_sales
             && frame.exists(params![character, prior.at, tag])?
-            && (!report.contains_key("storage_movement") || evidence.storage_confirmed)
+            && (!(report.contains_key("storage_movement") || report.contains_key("storage_transfer_events"))
+                || evidence.storage_confirmed)
         {
             estimate(db, character, at, prior, values, report, stall_sales)?;
         }

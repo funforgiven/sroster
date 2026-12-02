@@ -94,6 +94,88 @@ enum StorageKind {
     GuildStorageWithdrawal,
 }
 
+impl StorageKind {
+    fn event(self) -> &'static str {
+        match self {
+            Self::StorageDeposit => "storage_deposit",
+            Self::StorageWithdrawal => "storage_withdrawal",
+            Self::GuildStorageDeposit => "guild_storage_deposit",
+            Self::GuildStorageWithdrawal => "guild_storage_withdrawal",
+        }
+    }
+
+    fn personal(self) -> bool {
+        matches!(self, Self::StorageDeposit | Self::StorageWithdrawal)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StorageTransfer {
+    id: Uuid,
+    at: i64,
+    session: String,
+    from_at: i64,
+    movement: StorageKind,
+    amount: i64,
+}
+
+pub(crate) fn confirm_storage_transfers(
+    db: &Connection, character: i64, at: i64, prior: &Previous, values: &Value, pending: &Value,
+) -> Result<bool> {
+    let (Some(account), Some(session), Some(receipts)) = (prior.account, prior.game_session.as_deref(), pending.as_array())
+    else { return Ok(false); };
+    if !(1..=64).contains(&receipts.len()) || !(1..=90).contains(&(at - prior.at))
+        || balance_change(prior.gold, &values["gold"]).is_none() {
+        return Ok(false);
+    }
+    let mut admitted = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut recorded = db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2")?;
+    for receipt in receipts {
+        let Ok(receipt) = StorageTransfer::deserialize(receipt) else { return Ok(false); };
+        if receipt.session != session || receipt.from_at < prior.at {
+            continue;
+        }
+        if receipt.from_at >= at || !(receipt.from_at..=at).contains(&receipt.at)
+            || !(1..=(1_i64 << 53) - 1).contains(&receipt.amount) {
+            return Ok(false);
+        }
+        if seen.insert(receipt.id) {
+            let key = format!("storage:{}", receipt.id);
+            if !recorded.exists(params![character, key])? {
+                admitted.push((key, receipt));
+            }
+        }
+    }
+    if admitted.is_empty() {
+        return Ok(false);
+    }
+    let personal = admitted.iter().filter_map(|(_, receipt)| match receipt.movement {
+        StorageKind::StorageDeposit => Some(receipt.amount),
+        StorageKind::StorageWithdrawal => Some(-receipt.amount),
+        _ => None,
+    });
+    let bank = balance_change(prior.bank_gold, &values["bank_gold"]);
+    if admitted.iter().any(|(_, receipt)| receipt.movement.personal()) {
+        if bank.map(i128::from) != Some(personal.map(i128::from).sum()) {
+            return Ok(false);
+        }
+    } else if bank.is_some_and(|change| change != 0) {
+        return Ok(false);
+    }
+    if admitted.iter().any(|(_, receipt)| !receipt.movement.personal())
+        && !prior.guild.as_deref().is_some_and(|guild| !guild.is_empty() && values["guild"].as_str() == Some(guild)) {
+        return Ok(false);
+    }
+    let mut insert = db.prepare("INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
+        VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING")?;
+    for (key, receipt) in admitted {
+        insert.execute(params![character, account, key, at, receipt.movement.event(), receipt.amount, prior.at])?;
+    }
+    Ok(true)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Movement {
@@ -117,15 +199,15 @@ pub(crate) fn confirm_storage_movement(
         prior.guild.as_deref().is_some_and(|name| !name.is_empty() && current["guild"].as_str() == Some(name))
             && *change == -wallet && personal.unwrap_or(0) == 0
     });
-    let (name, change, direction) = match kind {
-        StorageKind::StorageDeposit => ("storage_deposit", personal, 1),
-        StorageKind::StorageWithdrawal => ("storage_withdrawal", personal, -1),
-        StorageKind::GuildStorageDeposit => ("guild_storage_deposit", guild, 1),
-        StorageKind::GuildStorageWithdrawal => ("guild_storage_withdrawal", guild, -1),
+    let (change, direction) = match kind {
+        StorageKind::StorageDeposit => (personal, 1),
+        StorageKind::StorageWithdrawal => (personal, -1),
+        StorageKind::GuildStorageDeposit => (guild, 1),
+        StorageKind::GuildStorageWithdrawal => (guild, -1),
     };
     let Some(amount) = change.and_then(|n| n.checked_mul(direction)).filter(|n| (1..=MAX_TRANSFER).contains(n))
     else { return Ok(false); };
-    storage_event(db, character, at, prior, name, amount)?;
+    storage_event(db, character, at, prior, kind.event(), amount)?;
     Ok(true)
 }
 

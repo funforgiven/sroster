@@ -896,15 +896,21 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
             same_run, measurements["gold"].as_i64())?;
     }
     let native_prior = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90);
+    let exact_storage = if let Some((prior, pending)) = same_run.zip(report.measurements.get("storage_transfer_events"))
+        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE)) {
+        crate::gold::confirm_storage_transfers(&tx, target, report.at, prior, &measurements, pending)?
+    } else { false };
     if let Some(prior) = native_prior {
-        if let Some(candidate) = report.measurements.get("storage_deposit") {
+        if !exact_storage && let Some(candidate) = report.measurements.get("storage_deposit") {
             crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
         }
         if let Some(evidence) = report.measurements.get("gold_pickup") {
             crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
         }
     }
-    let storage_confirmed = if let Some((prior, evidence)) = same_run.zip(report.measurements.get("storage_movement")) {
+    let storage_confirmed = if exact_storage {
+        true
+    } else if let Some((prior, evidence)) = same_run.zip(report.measurements.get("storage_movement")) {
         crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?
     } else {
         false

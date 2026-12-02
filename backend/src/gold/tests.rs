@@ -520,6 +520,68 @@ async fn storage_acknowledgements_adjust_both_directions_and_preserve_other_wall
 }
 
 #[tokio::test]
+async fn exact_storage_transfers_reconcile_several_moves_and_deduplicate_the_phbot_log() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-12-02T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let start = calendar.bounds[7];
+        let session = "a".repeat(32);
+        let retired = "b".repeat(32);
+        let merchant = "c".repeat(32);
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start-11])?;
+        let transfer = |from: i64, offset: i64, movement: &str, amount: i64, session: &str| json!({
+            "id":Uuid::new_v4(),"at":start+offset,"session":session,"from_at":start+from,
+            "movement":movement,"amount":amount
+        });
+        let mut publish = |offset: i64, wallet: i64, bank: i64, guild: &str, transfers: Value| {
+            let at = start + offset;
+            let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+                "game_session":session,"game_account_id":17,"game_locale":22,"gold":wallet,"bank_gold":bank,
+                "guild":guild,"gold_merchant":merchant});
+            if !transfers.is_null() {
+                report["storage_transfer_events"] = transfers;
+            }
+            if offset == 55 {
+                report["storage_deposit"] = json!({"from_at":start-10,"amount":100});
+                report["storage_movement"] = json!({"from_at":start-10,"kinds":["storage_deposit",
+                    "storage_withdrawal","guild_storage_deposit","guild_storage_withdrawal"],"guild_change":900});
+            }
+            crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
+        };
+        assert!(publish(-10,1000,500,"Same guild",Value::Null)?);
+        let first = transfer(-10, 10, "storage_deposit", 100, &session);
+        let operations = json!([
+            first.clone(), first.clone(),
+            transfer(10, 12, "storage_withdrawal", 35, &session),
+            transfer(10, 16, "guild_storage_deposit", 80, &session),
+            transfer(10, 30, "guild_storage_withdrawal", 20, &session),
+            transfer(-10, 8, "guild_storage_deposit", 500, &retired),
+        ]);
+        assert!(publish(55,930,565,"Same guild",operations.clone())?);
+        assert!(!publish(55,930,565,"Same guild",operations)?);
+        assert!(publish(70,930,565,"Same guild",json!([first]))?);
+        assert!(publish(75,930,565,"Same guild",json!([transfer(70,72,"storage_deposit",500,&session)]))?);
+        assert!(publish(80,930,565,"New guild",json!([transfer(75,77,"guild_storage_withdrawal",90,&session)]))?);
+
+        let items = db.prepare("SELECT kind,amount,at,wallet_since FROM character_events
+            WHERE kind IN ('storage_deposit','storage_withdrawal','guild_storage_deposit','guild_storage_withdrawal') ORDER BY id")?
+            .query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(items,[("storage_deposit".to_owned(),100,start+55,start-10),
+            ("storage_withdrawal".to_owned(),35,start+55,start-10),("guild_storage_deposit".to_owned(),80,start+55,start-10),
+            ("guild_storage_withdrawal".to_owned(),20,start+55,start-10)]);
+        assert_eq!(summarize(db,2,Scope::default(),&calendar,now.timestamp(),Basis::Carried)?["summary"]["today"], -70);
+        let selected = summarize(db,2,Scope::default(),&calendar,now.timestamp(),Basis::Selected)?;
+        assert_eq!(selected["summary"]["today"], 55);
+        assert_eq!(selected["characters"][0]["days"][6]["storage_adjustment"], 125);
+        assert_eq!(selected["days"][6]["components"]["town_sales"], 55);
+        assert_eq!(selected["days"][6]["components"]["other"], 0);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_town() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {

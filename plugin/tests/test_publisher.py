@@ -3470,6 +3470,40 @@ class PublisherTests(unittest.TestCase):
             capture.capture(next_session, b"\x01\x0b")
             self.assertIsNone(capture.sample(next_session, dict(report, at=205), 18, observed))
 
+    def test_native_storage_receipts_keep_distinct_amounts_and_the_accepted_login(self):
+        plugin = self.plugin
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        capture = plugin.GoldStorageMoves()
+        at = int(time.time())
+        opened = {"at": at, "guild": "Native guild"}
+        capture.sample(session, opened, plugin.VSRO, None)
+        plugin.active_game_frame = (scope, at)
+        with patch.object(plugin, "gold_storage_moves", capture), patch.object(plugin.time, "time", return_value=at+2):
+            for code, amount in [(0x0C, 90), (0x0C, 10), (0x0B, 15), (0x20, 44), (0x21, 11)]:
+                self.assertTrue(plugin.handle_joymax(0xB034, bytes((1, code)) + struct.pack("<Q", amount)))
+            for packet in (b"\x01\x20", b"\x02\x21"+struct.pack("<Q", 7),
+                           b"\x01\x20"+struct.pack("<Q", 7)+b"\x00", b"\x01\x20"+bytes(8)):
+                self.assertTrue(plugin.handle_joymax(0xB034, packet))
+            # A newer local sample protects a callback arriving after its wallet read.
+            plugin.active_game_frame = (scope, at + 2)
+            plugin.handle_joymax(0xB034, b"\x01\x20"+struct.pack("<Q", 8))
+        report = {"at": at + 2, "game_session": plugin.game_session_id(plugin.game_epoch)}
+        sample = plugin.sample_wallet_events(scope, report, "storage_transfer")
+        expected = [("storage_deposit", 90), ("storage_deposit", 10), ("storage_withdrawal", 15),
+                    ("guild_storage_deposit", 44), ("guild_storage_withdrawal", 11)]
+        self.assertEqual([(row["movement"], row["amount"]) for row in sample], expected)
+        self.assertEqual(len({row["id"] for row in sample}), len(expected))
+        self.assertTrue(all(row["at"] == at+2 and row["from_at"] == at for row in sample))
+        self.assertEqual(plugin.sample_wallet_events(scope, report, "storage_transfer"), sample)
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(self.config, {**report, "storage_transfer_events": sample}, scope)
+            post.assert_not_called()
+        later = plugin.sample_wallet_events(scope, {**report, "at": at+20}, "storage_transfer")
+        self.assertEqual([row["amount"] for row in later], [8])
+        self.assertEqual(plugin.sample_wallet_events(scope, {**report, "at": at+20,
+            "game_session": plugin.game_session_id(plugin.game_epoch+1)}, "storage_transfer"), [])
+
     def test_native_stall_sale_uses_only_owned_listings_and_exact_server_gold(self):
         plugin = self.plugin
         scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
@@ -4511,16 +4545,16 @@ class PublisherTests(unittest.TestCase):
         finish()
 
         report = {"at": at + 10, "game_session": plugin.game_session_id(plugin.game_epoch)}
-        receipts = plugin.sample_gold_exchanges(scope, report)
+        receipts = plugin.sample_wallet_events(scope, report, "exchange_gold")
         self.assertEqual([row["amount"] for row in receipts], [-180, 800, -200])
         self.assertTrue(all(set(row) == {"id", "at", "session", "amount", "from_at"} for row in receipts))
         self.assertTrue(all(row["from_at"] == at for row in receipts))
-        self.assertEqual(plugin.sample_gold_exchanges(scope, {**report, "at": at}), [])
-        self.assertEqual(plugin.sample_gold_exchanges(scope, report), receipts)
+        self.assertEqual(plugin.sample_wallet_events(scope, {**report, "at": at}, "exchange_gold"), [])
+        self.assertEqual(plugin.sample_wallet_events(scope, report, "exchange_gold"), receipts)
         plugin.joined_game()
         plugin.active_game_frame = (scope, at + 2)
         receive(0x3087, b"")
-        self.assertEqual(plugin.sample_gold_exchanges(scope, {**report, "game_session": plugin.game_session_id(plugin.game_epoch)}), [])
+        self.assertEqual(plugin.sample_wallet_events(scope, {**report, "game_session": plugin.game_session_id(plugin.game_epoch)}, "exchange_gold"), [])
         with patch.object(plugin, "post") as post:
             plugin.publish_events(config, report, scope)
             post.assert_not_called()
