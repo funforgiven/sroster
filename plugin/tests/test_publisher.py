@@ -93,6 +93,31 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_full_and_live_buff_reads_distinguish_empty_and_unavailable(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        bag = plugin.get_inventory()
+        publisher = plugin.LiveMeasurementPublisher()
+        samples = [
+            ({1: {"name": "Ward"}, 2: {"name": "Ward"},
+              3: {"servername": "SKILL_FIXTURE_ONLY"}, 4: {"name": "Bénédiction", "servername": "NATIVE_CODE"}},
+             ["Bénédiction", "SKILL_FIXTURE_ONLY", "Ward"]),
+            ({}, []),
+            (None, None),
+            ({1: {"name": "Known"}, 2: {"name": ""}}, None),
+        ]
+        for native, expected in samples:
+            with self.subTest(native=native), patch.object(plugin.phBot, "get_active_skills", return_value=native):
+                self.assertEqual(plugin.collect(me)["buffs"], expected)
+                self.assertEqual(publisher.read_details(me["name"], bag, None, plugin.VSRO)["buffs"], expected)
+        with patch.object(plugin.phBot, "get_active_skills", side_effect=RuntimeError), \
+                patch.object(plugin.phBot, "get_mastery", return_value=None):
+            report = plugin.collect(me)
+            self.assertIsNone(report["buffs"])
+            self.assertNotIn("masteries", report)
+        with patch.object(plugin.phBot, "get_mastery", return_value={4: {"name": "Untrained", "level": 0}}):
+            self.assertEqual(plugin.collect(me)["masteries"], {})
+
     def test_publisher_reuses_one_secure_socket_and_falls_back_after_a_lost_acknowledgement(self):
         plugin = self.plugin
         config = dict(self.config, publisher_websocket=True)

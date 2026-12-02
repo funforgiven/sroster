@@ -129,6 +129,18 @@ test("current native Statistics absences clear a previous reading while older fr
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
 });
 
+test("only a matching live buff reading overrides the last accepted report", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, buffs: ["Guard"], sp: 100 };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null, values: { sp: 0 } };
+  assert.deepEqual(withLiveMeasurements(reporter, sample).buffs, ["Guard"]);
+  assert.equal(withLiveMeasurements(reporter, { ...sample, values: { buffs: null } }).buffs, null);
+  const cleared = withLiveMeasurements(reporter, { ...sample, values: { ...sample.values, buffs: [] } });
+  assert.deepEqual(cleared.buffs, []);
+  assert.equal(cleared.sp, 0);
+  assert.deepEqual(withLiveMeasurements(reporter, { ...sample, reported_at: 19, values: { buffs: [] } }).buffs, ["Guard"]);
+});
+
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {
   const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
     reported_at: 15, xp_percent: 99 };

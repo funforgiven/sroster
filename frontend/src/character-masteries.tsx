@@ -8,7 +8,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
 import { missingAutoNames } from "./lib/mastery-tree";
 import { MasteryTree } from "./mastery-tree";
-import { display } from "./measurements";
+import { display, ReportedBuffs } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 
@@ -240,7 +240,8 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
             <div><dt>{t("weapon")}</dt><dd>{display(character.weapon, locale)}</dd></div>
             <div><dt>{t("shield")}</dt><dd>{display(character.shield, locale)}</dd></div>
             <div><dt>{t("lowestDurability")}</dt><dd>{display(character.durability, locale)}</dd></div>
-            <div><dt>{t("activeBuffs")}</dt><dd>{display(character.buffs, locale)}</dd></div>
+            <div><dt>{t("sp")}</dt><dd>{display(character.sp, locale)}</dd></div>
+            <ReportedBuffs character={character} />
           </dl>
         </section>
       </div>

@@ -3470,6 +3470,12 @@ The Preferences editor also subscribes to the saved revision and current exclusi
 
 The written socket regression compares Gold History, fleet and character Gold today, saved preferences, direct reads, an unrelated character, a fleet exclusion and an open revoked view. In final verification, compare the Blade’s accepted balance and a delayed attribution with open Overview, History and Preferences. Check local midnight, a saved component or group change in another session, a stale editor draft, and HTTP fallback.
 
+#### Legacy skill points and buff readings — 2026-12-02
+
+PartyStats groups trained mastery levels, skill points and active buffs in the same view. Sroster’s Masteries panel now includes native SP, with zero shown as a measured value. Masteries and Overview distinguish a confirmed empty buff list from an unavailable native read and label stale lists as last reported. The publisher uses phBot display names with the active skill’s native code as a fallback. An older publisher that omits the live field keeps its full-report value. [Legacy source](../infra/deployments/homelab/cluster/apps/legion-party/app.js) · [phBot character readers](https://plugins.phbot.org/phbot-api/character) · [API contract](docs/api.md#live-measurements)
+
+Written regressions cover the phBot reader, normal and live API validation, and the browser merge across matching and retired report times. During final verification, compare the Blade’s masteries, SP and active skill labels in PartyStats, phBot and Sroster. Observe a buff appearing or expiring between full reports. Exercise an empty list, an unavailable sample, socket reconnect, and a confirmed native disconnect while the panel is open.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

@@ -468,19 +468,14 @@ fn clean_with_instances(
             out.insert("alchemy_queue".into(), json!(queue));
         }
     }
-    for key in ["buffs", "mobs"] {
-        if let Some(list) = input.get(key).and_then(Value::as_array) {
-            out.insert(
-                key.into(),
-                json!(
-                    list.iter()
-                        .take(80)
-                        .filter_map(Value::as_str)
-                        .filter(|v| label(v, 120))
-                        .collect::<Vec<_>>()
-                ),
-            );
-        }
+    if let Some(value) = input.get("buffs") {
+        let buffs = value.as_array().filter(|rows| rows.len() <= 80
+            && rows.iter().all(|row| row.as_str().is_some_and(|name| label(name, 120))));
+        out.insert("buffs".into(), buffs.map_or(Value::Null, |rows| Value::Array(rows.clone())));
+    }
+    if let Some(list) = input.get("mobs").and_then(Value::as_array) {
+        out.insert("mobs".into(), json!(list.iter().take(80).filter_map(Value::as_str)
+            .filter(|name| label(name, 120)).collect::<Vec<_>>()));
     }
     for key in ["potions", "masteries"] {
         if let Some(object) = input.get(key).and_then(Value::as_object) {

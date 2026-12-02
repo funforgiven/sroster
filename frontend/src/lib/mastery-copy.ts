@@ -1,6 +1,7 @@
 import { characterCopy } from "./character-copy.ts";
 import type { Translation } from "./locale";
 import { profileEditorCopy } from "./profile-editor-copy.ts";
+import { statisticsCopy } from "./statistics-copy.ts";
 
 export const masteryCopy = {
   masteries: characterCopy.masteries,
@@ -12,7 +13,7 @@ export const masteryCopy = {
   weapon: characterCopy.weapon,
   shield: characterCopy.shield,
   lowestDurability: characterCopy.lowestDurability,
-  activeBuffs: characterCopy.activeBuffs,
+  sp: statisticsCopy.sp,
   add: profileEditorCopy.add,
   moveUp: profileEditorCopy.moveUp,
   moveDown: profileEditorCopy.moveDown,

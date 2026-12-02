@@ -92,6 +92,7 @@ export interface Character {
   native_sp?: { per_minute?: number; per_hour?: number; gained?: number } | null;
   free_slots?: number | null;
   durability?: number | null;
+  buffs?: string[] | null;
   potions?: Record<string, number> | null;
   scrolls?: number | null;
   inventory?: Item[];

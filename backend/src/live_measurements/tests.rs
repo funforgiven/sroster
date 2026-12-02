@@ -156,6 +156,27 @@ fn live_percentage_requires_a_complete_bounded_experience_pair() {
 }
 
 #[test]
+fn full_and_live_buff_values_preserve_empty_unavailable_and_legacy_omission() {
+    for (provided, expected) in [
+        (json!(["Bénédiction", "Native ward"]), json!(["Bénédiction", "Native ward"])),
+        (json!([]), json!([])),
+        (Value::Null, Value::Null),
+        (json!(["Native ward", ""]), Value::Null),
+        (json!([{"name":"Native ward"}]), Value::Null),
+        (json!(vec!["Native ward"; 81]), Value::Null),
+    ] {
+        let input = json!({"hp":100,"buffs":provided});
+        let fields = input.as_object().unwrap();
+        for reading in [crate::telemetry::clean(1, fields), values(fields.clone())] {
+            assert_eq!(reading.get("buffs"), Some(&expected));
+            assert_eq!(reading["hp"], 100);
+        }
+    }
+    let no_buffs = json!({"hp":100}).as_object().unwrap().clone();
+    assert!(!values(no_buffs).contains_key("buffs"));
+}
+
+#[test]
 fn supplies_preserve_measured_zero_and_reject_invalid_counts() {
     let input = json!({"potions":{"hp":19,"mp":0,"vigor":0},"scrolls":0,"free_slots":0,"durability":0});
     let fields = input.as_object().unwrap();

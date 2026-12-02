@@ -59,11 +59,9 @@ try:
 except ImportError:
     QtBind = None
 from phBot import (
-    get_active_skills,
     get_character_data,
     get_config_dir,
     get_inventory,
-    get_mastery,
     get_monsters,
     get_party,
     get_profile,
@@ -3929,8 +3927,17 @@ def party_member_names(party):
 
 
 def active_buff_names(skills):
-    return sorted({name for row in skills.values() if isinstance(row, dict)
-                   and (name := social_label(row.get("name"))) is not None}) if isinstance(skills, dict) else []
+    if not isinstance(skills, dict) or len(skills) > 80:
+        return None
+    names = set()
+    for row in skills.values():
+        if not isinstance(row, dict):
+            return None
+        name = social_label(row.get("name")) or social_label(row.get("servername"))
+        if name is None:
+            return None
+        names.add(name)
+    return sorted(names)
 
 
 def carried_supplies(slots, capacity, locale=None):
@@ -4000,7 +4007,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     native_players, player_source = None, "nearby"
     if nearby is not None or social is not None:
         native_players, player_source = nearby_player_source(publisher_config, me)
-    native_masteries = get_mastery()
+    native_masteries = optional_read("get_mastery")
     party = party_member_names(native_party)
     if social is not None:
         party_session = None
@@ -4061,13 +4068,15 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         weapon=equipment(weapon),
         shield=equipment(shield),
         party_size=len(party | {me["name"]}),
-        masteries={
-            v["name"]: v["level"]
-            for v in (native_masteries or {}).values()
-            if v.get("name") and v.get("level")
-        },
-        buffs=active_buff_names(get_active_skills()),
+        buffs=active_buff_names(optional_read("get_active_skills")),
     )
+    if isinstance(native_masteries, dict):
+        data["masteries"] = {
+            v["name"]: v["level"]
+            for v in native_masteries.values()
+            if isinstance(v, dict) and valid_label(v.get("name"))
+            and social_int(v.get("level"), 1, 255) is not None
+        }
     mobs = {}
     monsters = get_monsters()
     npcs = optional_read("get_npcs") if nearby is not None else None
@@ -9979,9 +9988,7 @@ class LiveMeasurementPublisher:
         details = {}
         if isinstance(party, dict):
             details["party_size"] = len(party_member_names(party) | {name})
-        skills = optional_read("get_active_skills")
-        if isinstance(skills, dict):
-            details["buffs"] = active_buff_names(skills)[:32]
+        details["buffs"] = active_buff_names(optional_read("get_active_skills"))
         slots = bag.get("items") if isinstance(bag, dict) else None
         if isinstance(slots, list):
             details.update(carried_supplies(slots, bag.get("size", len(slots)), locale))

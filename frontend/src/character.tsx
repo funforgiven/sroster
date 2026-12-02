@@ -19,7 +19,7 @@ import {
   type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
-import { display, CharacterInventory } from "./measurements";
+import { display, CharacterInventory, ReportedBuffs } from "./measurements";
 import { Gameplay } from "./gameplay";
 import { CharacterProfileTabs, SavedProfileSettings } from "./profile-settings";
 import { ProfileBackups } from "./profile-backups";
@@ -138,7 +138,7 @@ function Fields({ title, character, fields }: {
     <section className="panel">
       <h2 className="card-label">{title}</h2>
       <dl>
-        {Object.entries(fields).map(([field, label]) => (
+        {Object.entries(fields).map(([field, label]) => field === "buffs" ? <ReportedBuffs key={field} character={character} /> : (
           <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{display(character[field], locale)}</dd></div>
         ))}
       </dl>

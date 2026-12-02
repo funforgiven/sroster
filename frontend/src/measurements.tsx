@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, ApiError, type Character, type Item } from "./lib/api";
+import { characterCopy } from "./lib/character-copy";
 import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
@@ -33,6 +34,19 @@ export function display(value: unknown, locale?: Locale): string {
     );
   return String(value);
 }
+
+export function ReportedBuffs({ character }: { character: Pick<Character, "buffs" | "online"> }) {
+  const t = useCopy(characterCopy);
+  const locale = useLocale();
+  const buffs = character.buffs;
+  return (
+    <div>
+      <dt>{t(character.online ? "activeBuffs" : "lastReportedBuffs")}</dt>
+      <dd>{buffs == null ? t("buffsUnavailable") : buffs.length ? display(buffs, locale) : t("noActiveBuffs")}</dd>
+    </div>
+  );
+}
+
 export function ItemTable(props: ComponentProps<typeof InventoryTable>) {
   const t = useCopy(inventoryCopy);
   const locale = useLocale();
