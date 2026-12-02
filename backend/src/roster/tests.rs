@@ -11,6 +11,58 @@ use tokio_tungstenite::{
 };
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn experience_rate_restarts_after_login_handoff_or_report_gap() {
+    use crate::telemetry::{self, Report};
+    use rusqlite::Connection;
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        db.execute(
+            "INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+             VALUES(2,'Second PC','second',CURRENT_TIMESTAMP,1)",
+            [],
+        )?;
+        let start = db.query_row("SELECT reported_at + 1 FROM sroster_character WHERE id=1", [], |row| row.get::<_, i64>(0))?;
+        let login = "a".repeat(32);
+        let next_login = "b".repeat(32);
+        let sample = |db: &mut Connection, publisher: &str, login: &str,
+                      sent: i64, received: i64, (level, xp): (i64, i64)| -> crate::db::Result<Value> {
+            let report: Report = serde_json::from_value(json!({
+                "version": 1, "server": "Legion", "name": "Blade", "at": start + sent,
+                "level": level, "xp": xp, "max_xp": 100, "game_account_id": 17, "game_session": login,
+            })).unwrap();
+            assert!(telemetry::save(db, publisher.into(), report, start + received)?);
+            let roster = snapshot(db, 1, start + received)?;
+            Ok(roster["members"][0].clone())
+        };
+        assert!(sample(db, "test", &login, 0, 0, (20, 80))?["xp_rate"].is_null());
+        assert!(sample(db, "test", &login, 59, 59, (20, 95))?["xp_rate"].is_null());
+
+        // Rotating the credential keeps the same installation and measurement window.
+        db.execute(
+            "INSERT INTO installation_rotations(installation,pending_digest,expires) VALUES(1,'rotated',?1)",
+            [start + 120],
+        )?;
+        let rollover = sample(db, "rotated", &login, 60, 60, (21, 15))?;
+        assert_eq!(rollover["xp_rate"], 35.0);
+
+        let relog = sample(db, "rotated", &next_login, 61, 61, (21, 90))?;
+        assert!(relog["xp_rate"].is_null());
+        assert!(relog["level_eta_seconds"].is_null());
+        assert_eq!(sample(db, "rotated", &next_login, 121, 121, (22, 50))?["xp_rate"], 60.0);
+
+        let moved = sample(db, "second", &next_login, 122, 122, (22, 55))?;
+        assert!(moved["xp_rate"].is_null());
+        assert_eq!(sample(db, "second", &next_login, 212, 212, (23, 45))?["xp_rate"], 60.0);
+
+        // Delivery timing can conceal a gap on the phBot clock.
+        let after_gap = sample(db, "second", &next_login, 303, 260, (23, 64))?;
+        assert!(after_gap["xp_rate"].is_null());
+        assert!(after_gap["xp_per_hour"].is_null());
+        Ok(())
+    }).await.unwrap();
+}
+
 async fn next_roster(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
     tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(message) = socket.next().await {

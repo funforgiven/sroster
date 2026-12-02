@@ -710,13 +710,15 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         None
     };
     let previous_state = previous.as_ref().filter(|p| p.account == account);
-    let mut samples = match previous_state.filter(|p| now - p.received <= 90) {
+    let session = report.measurements.get("game_session").and_then(Value::as_str)
+        .filter(|session| crate::social::valid_session(session));
+    let continuous = previous_state.filter(|old| old.game_session.as_deref() == session
+        && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
+    let mut samples = match continuous {
         Some(p) => serde_json::from_str(&p.xp_samples)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid XP history."))?,
         None => Vec::new(),
     };
-    let session = report.measurements.get("game_session").and_then(Value::as_str)
-        .filter(|session| crate::social::valid_session(session));
     let mut measurements = clean_with_instances(report.level, &report.measurements, |item| {
         if account.zip(session).is_some() {
             crate::items::EquipmentInstance::reported(&item["roll_source"])
@@ -761,8 +763,6 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     if let Some(ping) = ping.as_ref() {
         measurements.insert("ping".into(), json!(ping));
     }
-    let continuous = previous_state.filter(|old| old.game_session.as_deref() == session
-        && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
     let same_run = continuous.filter(|_| session.is_some());
     let stop_started = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
         && let Some(previous) = continuous

@@ -3420,6 +3420,12 @@ Overview’s Supplies card now shows PartyStats’ lowest durability from the sa
 
 Written regressions cover the full and fast projections, empty and truncated bags, positive and zero durability, missing code recovery, measured zero and explicit clearing. In the final pass, compare the same Blade inventory sample in PartyStats, Sroster and phBot. Check the open view as supplies change before the next full report, after the fast frame expires, and through HTTP fallback.
 
+#### Roster XP rate after a reconnect — 2026-12-02
+
+The roster now starts a fresh XP/min window after a login, account or installation change, or after a report gap over 90 seconds on either clock. Previously, a quick reconnect could reuse old login samples, and close arrivals could conceal a longer publisher gap. The 60-second minimum, 330-second window and one-level rollover still follow the PartyStats calculation. Credential rotation on the same installation preserves the window. [Roster API](docs/api.md#roster-experience-rate) · [PartyStats regression](../infra/deployments/homelab/cluster/apps/legion-party/tests/test_reports.py)
+
+The written regression covers 59 and 60 seconds, rollover, credential rotation, a quick relog, a second installation, exactly 90 seconds and a 91-second publisher gap masked by faster arrivals. During final verification, compare continuous readings from the current revision with PartyStats and verify that a reconnect leaves XP/min and the fleet mean unavailable until the new window is ready.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
