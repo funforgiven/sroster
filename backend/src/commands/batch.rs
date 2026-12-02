@@ -59,6 +59,7 @@ pub async fn queue(
             "Choose 1–100 distinct characters with a unique request ID for each.",
         ));
     }
+    let measurements = app.live_measurements.clone();
     let receipts = app
         .db(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -67,6 +68,7 @@ pub async fn queue(
                 let parameters = actions::parameters(&batch.action, target.parameters)?;
                 let id = enqueue(
                     &tx,
+                    &measurements,
                     actor,
                     target.character,
                     &batch.action,

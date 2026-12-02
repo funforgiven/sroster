@@ -356,7 +356,7 @@ export function Gameplay({
       {party && canWrite && <NativeTransitionControls members={[character]} actions={["leave_party"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
-      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading, character.trade_loop?.revision])} character={character}
+      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading, character.dead, character.trade_loop?.revision])} character={character}
         disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (

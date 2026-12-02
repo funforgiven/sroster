@@ -7,6 +7,97 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn trade_commands_recheck_live_activity_at_queue_claim_and_dispatch() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {credential}"))
+        } else {
+            request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+        };
+        let response = api.clone().oneshot(request.body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let data = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap() };
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let revision = "b".repeat(64);
+    let report = |at, session: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"game_account_id":17,"level":114,"profile":"Trade","dead":false,
+        "botting":true,"trading":false,"bot_controls":true,"start_trade_controls":true,"stop_trade_controls":true,
+        "trade_loop":{"runs":2,"revision":revision}
+    });
+    let sample = |sequence, values: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at + 1,"values":values
+    });
+    let command = |action: &str, parameters: Value| json!({
+        "action":action,"parameters":parameters,"request_id":uuid::Uuid::new_v4()
+    });
+    let target = json!({"server":"Legion","name":"Blade","game_session":session});
+    let claim = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let start = || command("start_trade", json!({"expected_profile":"Trade","expected_loop_revision":revision}));
+    let stop = || command("stop_trade", json!({}));
+    let queue = "/api/characters/1/commands";
+    let upload = "/v1/telemetry/live";
+    let next = "/v1/commands/next";
+    assert_eq!(send("/v1/report", report(at, &session)).await.0, 204);
+    assert_eq!(send(queue, stop()).await.0, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(queue, stop()).await.0, 409);
+    let (accepted, start_receipt) = send(queue, start()).await;
+    assert_eq!(accepted, 202);
+
+    assert_eq!(send(upload, sample(1, json!({"trading":true}))).await.0, 204);
+    assert_eq!(send(queue, start()).await.0, 409);
+    let (status, claimed) = send(next, claim.clone()).await;
+    assert_eq!(status, 200);
+    assert!(claimed["command"].is_null());
+    let start_id = start_receipt["id"].as_str().unwrap().to_owned();
+    app.db(move |db| {
+        let status: String = db.query_row("SELECT status FROM gameplay_commands WHERE id=?1", [start_id], |r| r.get(0))?;
+        assert_eq!(status, "cancelled");
+        Ok(())
+    }).await.unwrap();
+
+    let (accepted, stop_receipt) = send(queue, stop()).await;
+    assert_eq!(accepted, 202);
+    assert_eq!(send(next, claim.clone()).await.1["command"]["id"], stop_receipt["id"]);
+    assert_eq!(send(upload, sample(2, json!({"trading":false,"dead":true}))).await.0, 204);
+    let authorize = format!("/v1/commands/{}/authorize", stop_receipt["id"].as_str().unwrap());
+    assert_eq!(send(&authorize, target.clone()).await.0, 403);
+    assert_eq!(send(queue, start()).await.0, 409);
+
+    assert_eq!(send(upload, sample(3, json!({"trading":true,"dead":false}))).await.0, 204);
+    let retry = stop();
+    let (accepted, stop_receipt) = send(queue, retry.clone()).await;
+    assert_eq!(accepted, 202);
+    assert_eq!(send(next, claim).await.1["command"]["id"], stop_receipt["id"]);
+    let authorize = format!("/v1/commands/{}/authorize", stop_receipt["id"].as_str().unwrap());
+    assert_eq!(send(&authorize, target).await.0, 204);
+
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(send(queue, stop()).await.0, 409);
+    assert_eq!(send(queue, retry).await, (202, stop_receipt));
+    assert_eq!(send(upload, sample(4, json!({"trading":true}))).await.0, 204);
+    assert_eq!(send("/v1/report", report(at + 1, &session)).await.0, 204);
+    assert_eq!(send(queue, stop()).await.0, 409);
+}
+
+#[tokio::test]
 async fn party_roster_stream_and_http_share_live_members_and_the_scoped_saved_fallback() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::Message;

@@ -9,6 +9,7 @@ pub mod batch;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live_measurements::Measurements,
     roster::{GAME_DISCONNECTED_AT, VISIBLE},
     sharing::permissions,
 };
@@ -192,10 +193,11 @@ pub async fn queue(
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = auth::writer(&app, &headers).await?;
     let parameters = actions::parameters(&req.action, req.parameters)?;
+    let measurements = app.live_measurements.clone();
     let command = app
         .db(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let command = enqueue(&tx, user.id, id, &req.action, req.request_id, &parameters)?;
+            let command = enqueue(&tx, &measurements, user.id, id, &req.action, req.request_id, &parameters)?;
             tx.commit()?;
             Ok(command)
         })
@@ -207,6 +209,7 @@ pub async fn queue(
 // Single and bulk actions use the same checks inside the caller's transaction.
 fn enqueue(
     db: &Connection,
+    measurements: &Measurements,
     actor: i64,
     character: i64,
     action: &str,
@@ -232,7 +235,7 @@ fn enqueue(
         }
         return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
     }
-    if age > 90 || !active || !actions::enabled(action, parameters, &latest)
+    if age > 90 || !active || !control_enabled(db, measurements, character, action, parameters, latest)?
         || !matches_saved_frame(db, action, actor, character, parameters)?
     {
         return Err(ApiError(
@@ -260,6 +263,22 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
     serde_json::from_str(&raw).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })
+}
+
+fn control_enabled(db: &Connection, measurements: &Measurements, character: i64, action: &str,
+    parameters: &Value, mut report: Value,
+) -> Result<bool> {
+    if matches!(action, "start_trade" | "stop_trade")
+        && let Some(fields) = report.as_object_mut()
+        && let Some(sample) = measurements.current_values(db, character)?
+    {
+        for key in ["trading", "dead"] {
+            if let Some(value) = sample.values.get(key).and_then(Value::as_bool) {
+                fields.insert(key.into(), Value::Bool(value));
+            }
+        }
+    }
+    Ok(actions::enabled(action, parameters, &report))
 }
 
 fn matches_saved_frame(db: &Connection, action: &str, actor: i64, character: i64, parameters: &Value) -> Result<bool> {
@@ -334,7 +353,9 @@ fn check_game_session(db: &Connection, character: i64, installation: i64, sessio
     Ok(())
 }
 
-fn can_dispatch(db: &Connection, command: &str, actor: i64, character: i64, action: &str, parameters: &Value) -> Result<bool> {
+fn can_dispatch(db: &Connection, measurements: &Measurements, command: &str, actor: i64, character: i64,
+    action: &str, parameters: &Value,
+) -> Result<bool> {
     let access = command_access(action, parameters);
     let latest = db.query_row(
         &format!("SELECT c.latest FROM sroster_character c
@@ -344,7 +365,8 @@ fn can_dispatch(db: &Connection, command: &str, actor: i64, character: i64, acti
             AND (a.game_session IS NULL OR a.game_session=f.session)"),
         params![actor, character, command], |row| stored_json(row.get(0)?),
     ).optional()?;
-    Ok(latest.is_some_and(|report| actions::enabled(action, parameters, &report))
+    let Some(report) = latest else { return Ok(false) };
+    Ok(control_enabled(db, measurements, character, action, parameters, report)?
         && matches_saved_frame(db, action, actor, character, parameters)?)
 }
 
@@ -360,6 +382,7 @@ pub async fn next(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid gameplay command session."));
     }
     let secrets = app.matching_passwords.clone();
+    let measurements = app.live_measurements.clone();
     let (id, updated, command)=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
@@ -375,7 +398,7 @@ pub async fn next(
             let Some((cmd,action,actor,expires,mut parameters))=row else {tx.commit()?; return Ok((id, updated, Value::Null));};
             updated = true;
             let password_change = matching_password::is_edit(&parameters);
-            if !can_dispatch(&tx, &cmd, actor, id, &action, &parameters)? {
+            if !can_dispatch(&tx, &measurements, &cmd, actor, id, &action, &parameters)? {
                 if password_change { secrets.discard(&cmd); }
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
@@ -434,6 +457,7 @@ pub async fn authorize(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid gameplay command session."));
     }
     let cmd = cmd.to_string();
+    let measurements = app.live_measurements.clone();
     let (id, allowed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation, id) = target(&tx, &hash, &me.server, &me.name)?;
@@ -444,7 +468,7 @@ pub async fn authorize(
                AND g.expires>unixepoch() AND d.game_session=?4 AND d.authorized=0",
             params![cmd, id, installation, game_session], |row| Ok((row.get(0)?, row.get(1)?, stored_json(row.get(2)?)?)),
         ).optional()?.ok_or_else(hidden)?;
-        let mut allowed = can_dispatch(&tx, &cmd, actor, id, &action, &parameters)?;
+        let mut allowed = can_dispatch(&tx, &measurements, &cmd, actor, id, &action, &parameters)?;
         if allowed && action == training_script::ACTION {
             match training_script::source(&tx, actor, id, &parameters) {
                 Ok(_) => {},

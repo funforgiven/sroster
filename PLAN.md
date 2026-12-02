@@ -3536,6 +3536,12 @@ The shared 2D planner draws a ring at the checked walk-on arrival and a diamond 
 
 The written regression distinguishes landings with repeated XY, different heights, different regions, and different script lines. In the final browser pass, compare a replayable and a preview-only crossing in the World, roster and character maps. Verify the distinct marks, keyboard and touch navigation, exact terrain request, a return to the reporter’s floor, localized labels, and a saved route after reload. Include an outdoor landing, an ordinary named gate and a receipt without checked arrival data.
 
+#### Live auto-trade command eligibility — 2026-12-11
+
+Trade → Loop and the command API use the current phBot `trading` and `dead` readings when the live sample is still eligible. The API checks at queue, claim and dispatch authorization. The active profile, loop revision and enabled controls come from the full report. The publisher checks the current phBot state before calling the action. The Start review clears when the live death state changes. [Gameplay commands API](docs/api.md#gameplay-commands) · [phBot botting API](https://plugins.phbot.org/phbot-api/botting)
+
+The written API regression holds one full report while trading starts and stops, then checks the read-only grant, queued Start cancellation, post-claim Stop cancellation, live death, successful dispatch, idempotent replay, expiry and report rollover. In the final pass, use a disposable loop on the Blade. Compare the browser and native state during the gap, try a saved profile or run-order change during review, and observe actual Start and Stop readback in phBot. Compare an older publisher and a disconnected reporter.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
