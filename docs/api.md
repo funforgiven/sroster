@@ -19,7 +19,7 @@ A roster frame with `visibility_updates: true` advertises that the server accept
 
 ### Private view subscriptions
 
-When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Views specify a positive character ID, with a null ID available for the fleet-wide Console Unique feed. The server sends `{"type":"view","view":{...},"data":...}` with the corresponding GET projection on subscription and whenever that visible result changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
+When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Character views take a positive character ID. The fleet-wide Console Unique feed takes a null ID. The two inbox views take only the topic and use the signed-in viewer. The server sends `{"type":"view","view":{...},"data":...}` with the corresponding GET projection on subscription and whenever that visible result changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
 
 When the roster includes `view_topics`, subscribe only to the listed topics. A server that omits this list supports the seven original topics from `containers` through `chat_outgoing`. New views use their HTTP fallback on that server.
 
@@ -34,10 +34,14 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
+| `alert_inbox` | | `/api/alerts` |
+| `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
 | `alchemy_history` | `range` of `24h`, `7d` or `30d` | Change marker for `/api/history?character={id}&kind=alchemy_attempt&range=...` |
 
 Inventory renewal alone and the social response’s wall clock alone do not send a new snapshot. Container changes, source transitions, grant changes and cache expiration still update the stream. The Character page subscribes to full report changes while open and uses the ordinary HTTP read and polling before the subscription is ready or after disconnect. `chat_changed` tells the owner’s open inbox to fetch the scoped ciphertext over HTTP. Writes and radar sampling requests continue to use their CSRF-protected HTTP endpoints.
+
+The gameplay bell and Alerts page share one `alert_inbox` subscription per dashboard connection. Notes reminders use `reminder_inbox`. Both send the unread count and the same latest visible entries as their HTTP reads. Committed native events, reminder delivery and receipt updates refresh the relevant views. The projections recheck character access, and a revoked grant removes the affected entries from an open inbox. A reconnect restores the current snapshot. The browser polls the GET endpoints while the socket is unavailable.
 
 ### Publisher WebSocket
 

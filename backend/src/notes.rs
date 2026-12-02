@@ -187,6 +187,7 @@ pub async fn save(
     Json(edit): Json<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = auth::writer(&app, &headers).await?;
+    let viewer = user.id;
     let mut ids = BTreeSet::new();
     let body_length = edit.body.chars().count();
     if !label(edit.title.trim(), 200)
@@ -237,6 +238,7 @@ pub async fn save(
         tx.commit()?;
         Ok((prior.is_none(),saved))
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::ReminderInbox(Some(viewer)));
     Ok((
         if created {
             StatusCode::CREATED
@@ -280,6 +282,7 @@ pub async fn remove(
     Query(version): Query<Version>,
 ) -> Result<StatusCode> {
     let user = auth::writer(&app, &headers).await?;
+    let viewer = user.id;
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = id.to_string();
@@ -296,5 +299,6 @@ pub async fn remove(
         Ok(())
     })
     .await?;
+    let _ = app.view_changes.send(crate::live::Change::ReminderInbox(Some(viewer)));
     Ok(StatusCode::NO_CONTENT)
 }

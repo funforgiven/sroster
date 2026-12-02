@@ -520,6 +520,131 @@ async fn console_unique_socket_updates_visible_reporters_and_matches_http() {
 }
 
 #[tokio::test]
+async fn live_inboxes_match_http_and_follow_reads_and_character_revocation() {
+    use serde_json::json;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+    use uuid::Uuid;
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next_view(socket: &mut Socket, topic: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(frame["view"], serde_json::json!({"topic":topic}));
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("dashboard socket closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp();
+    let note = Uuid::new_v4().to_string();
+    let reminder = Uuid::new_v4().to_string();
+    let fixture_ids = (note.clone(), reminder.clone());
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'owner-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+            VALUES(2,1,1,1,'[\"death\"]')", [])?;
+        db.execute("INSERT INTO notes VALUES(?1,2,'Private reminder','',0,'[]',1,?2)", params![fixture_ids.0, at])?;
+        db.execute("INSERT INTO note_characters(note,character) VALUES(?1,1)", [&fixture_ids.0])?;
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,armed,armed_after)
+            VALUES(?1,?2,'death',1,1,?3)", params![fixture_ids.0, fixture_ids.1, at])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |path: &str, viewer: &str| {
+        let reply = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let post = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async || {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = socket.next().await.unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        for topic in ["alert_inbox", "reminder_inbox"] {
+            assert!(roster["view_topics"].as_array().unwrap().contains(&json!(topic)));
+        }
+        let request = json!({"type":"subscribe","views":[{"topic":"alert_inbox"},{"topic":"reminder_inbox"}]});
+        socket.send(Message::Text(request.to_string().into())).await.unwrap();
+        assert_eq!(next_view(&mut socket,"alert_inbox").await, json!({"unread":0,"alerts":[]}));
+        assert_eq!(next_view(&mut socket,"reminder_inbox").await, json!({"unread":0,"notifications":[]}));
+        socket
+    };
+    let mut first = open().await;
+    let mut second = open().await;
+    assert_eq!(post("/api/alerts/test", json!({})).await, StatusCode::CREATED);
+    let sample = read("/api/alerts", &friend).await;
+    assert_eq!(sample["alerts"][0]["kind"], "test");
+    assert_eq!(next_view(&mut first,"alert_inbox").await, sample);
+    assert_eq!(next_view(&mut second,"alert_inbox").await, sample);
+    assert_eq!(read("/api/alerts", &owner).await["alerts"], json!([]));
+
+    let event = json!({"at":at,"server":"Legion","name":"Blade",
+        "events":[{"id":Uuid::new_v4(),"at":at,"kind":"death"}]});
+    let upload = api.clone().oneshot(Request::post("/v1/events")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(event.to_string())).unwrap()).await.unwrap();
+    assert_eq!(upload.status(), StatusCode::NO_CONTENT);
+    let alerts = read("/api/alerts", &friend).await;
+    let reminders = read("/api/notifications", &friend).await;
+    assert_eq!((alerts["unread"].as_i64(), reminders["unread"].as_i64()), (Some(2), Some(1)));
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await, alerts);
+        assert_eq!(next_view(socket,"reminder_inbox").await, reminders);
+    }
+    assert_eq!(read("/api/notifications", &owner).await["notifications"], json!([]));
+    assert_eq!(post("/api/alerts/read-all", json!({})).await, StatusCode::NO_CONTENT);
+    assert_eq!(post("/api/notifications/read", json!({"note":note,"id":reminder})).await, StatusCode::NO_CONTENT);
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await["unread"], 0);
+        assert_eq!(next_view(socket,"reminder_inbox").await["unread"], 0);
+    }
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let after = read("/api/alerts", &friend).await;
+    assert_eq!(after["alerts"].as_array().unwrap().len(), 1);
+    assert_eq!(after["alerts"][0]["kind"], "test");
+    for socket in [&mut first, &mut second] {
+        assert_eq!(next_view(socket,"alert_inbox").await, after);
+        assert_eq!(next_view(socket,"reminder_inbox").await, json!({"unread":0,"notifications":[]}));
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn publisher_identity_rotation_order_and_xp_rollover() {
     use serde_json::json;
     let (_tmp, app, token) = fixture().await;

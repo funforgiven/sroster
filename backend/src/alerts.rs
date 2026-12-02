@@ -22,6 +22,7 @@ use crate::{
     db::{ApiError, App, Result},
     history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale, item_acquisition},
     items::DROP_EVENT_KIND,
+    live::Change,
     roster::VISIBLE,
 };
 
@@ -187,11 +188,12 @@ pub async fn save(
 }
 
 /// Run inside the transaction that first accepted the source event.
-pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
+pub fn event(db: &Connection, event: i64, kind: &str) -> Result<bool> {
     let acquired = item_acquisition(kind);
     if !acquired && !KINDS.contains(&kind) {
-        return Ok(());
+        return Ok(false);
     }
+    let mut changed = false;
     if acquired || matches!(kind, "drop" | "rare_drop") {
         let (drop_kind, category, name): (String, Option<String>, Option<String>) = db.query_row(
             &format!("SELECT {DROP_EVENT_KIND},d.category,e.label FROM character_events e
@@ -199,7 +201,7 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
             [event], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         if !acquired {
-            deliver(db, event, &drop_kind, None)?;
+            changed |= deliver(db, event, &drop_kind, None)?;
         }
         let rule = match category.as_deref() {
             Some("weapons") => Some("drop_weapons"),
@@ -209,23 +211,23 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
             _ => None,
         };
         if let Some(rule) = rule {
-            deliver(db, event, rule, None)?;
+            changed |= deliver(db, event, rule, None)?;
         }
         if let Some(label) = name.as_deref().map(normalized_term).filter(|label| !label.is_empty()) {
-            deliver(db, event, ITEM_WATCH, Some(&label))?;
+            changed |= deliver(db, event, ITEM_WATCH, Some(&label))?;
         }
     } else {
-        deliver(db, event, kind, None)?;
+        changed |= deliver(db, event, kind, None)?;
     }
     if kind == "death" {
         let repeated:bool=db.query_row("SELECT (SELECT count(*) FROM character_events d WHERE d.character=e.character
             AND d.account IS e.account AND d.kind='death' AND d.at BETWEEN e.at-1800 AND e.at)>=3 FROM character_events e WHERE id=?1",
             [event],|r|r.get(0))?;
         if repeated {
-            deliver(db, event, "repeated_deaths", None)?;
+            changed |= deliver(db, event, "repeated_deaths", None)?;
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 // The account predicate is also checked when reading or dispatching a receipt.
@@ -248,9 +250,9 @@ const EVENT_RULE_MATCH: &str = "(CASE WHEN ?2='item_watch' THEN
     ELSE EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2) END)
     AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=r.recipient AND m.kind=?2 AND m.character=s.character)";
 
-fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
+fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<bool> {
     // All channels use the same current character scope and explicit shared-alert opt-in.
-    db.execute(&format!("{EVENT_RECIPIENTS}
+    let inserted = db.execute(&format!("{EVENT_RECIPIENTS}
     INSERT INTO gameplay_alerts(recipient,event,kind,at)
     SELECT r.recipient,s.id,?2,s.at FROM recipients r CROSS JOIN source s LEFT JOIN alert_preferences p ON p.player=r.recipient
     WHERE coalesce(p.in_app,1)=1 AND {EVENT_RULE_MATCH}
@@ -260,7 +262,7 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
     discord::enqueue_event(db, event, kind, watch_label)?;
     push::enqueue_event(db, event, kind, watch_label)?;
     telegram::enqueue_event(db, event, kind, watch_label)?;
-    Ok(())
+    Ok(inserted > 0)
 }
 
 fn visible() -> String {
@@ -272,34 +274,41 @@ fn visible() -> String {
 const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event LEFT JOIN sroster_character c ON c.id=e.character";
 
 pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let user = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
-        let tx=db.transaction()?;
-        let scope=visible();
-        let unread:i64=tx.query_row(&format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),[user.id],|r|r.get(0))?;
-        let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        inbox_snapshot(&tx, viewer).map(Json)
+    }).await
+}
+
+pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let scope = visible();
+    let unread: i64 = db.query_row(
+        &format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),
+        [viewer], |row| row.get(0),
+    )?;
+    let mut query = db.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
             p.region,p.x,p.y,p.zone,{} {SOURCES}
             LEFT JOIN map_event_positions p ON p.event=e.id LEFT JOIN stall_sales s ON s.event=e.id AND a.kind='stall_sale'
             WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS))?;
-        let rows=query.query_map([user.id],|r|{
-            let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
-                (Some(region),Some(x),Some(y)) => {
-                    let mut point = json!({"region":region,"x":x,"y":y});
-                    if let Some(zone) = r.get::<_,Option<String>>(12)? {
-                        point["zone"] = json!(zone);
-                    }
-                    Some(point)
+    let rows = query.query_map([viewer], |r| {
+        let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
+            (Some(region), Some(x), Some(y)) => {
+                let mut point = json!({"region":region,"x":x,"y":y});
+                if let Some(zone) = r.get::<_, Option<String>>(12)? {
+                    point["zone"] = json!(zone);
                 }
-                _ => None,
-            };
-            let stall_sale = StallSale::from_row(r, 13)?;
-            Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
-                "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
-                "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
-                "stall_sale":stall_sale.as_ref().map(StallSale::view)}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"unread":unread,"alerts":rows}))
-    }).await?))
+                Some(point)
+            }
+            _ => None,
+        };
+        let stall_sale = StallSale::from_row(r, 13)?;
+        Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
+            "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
+            "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
+            "stall_sale":stall_sale.as_ref().map(StallSale::view)}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"unread":unread,"alerts":rows}))
 }
 
 pub async fn read(
@@ -307,7 +316,7 @@ pub async fn read(
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<StatusCode> {
-    let user = auth::writer(&app, &headers).await?;
+    let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
         let changed = db.execute(
             &format!(
@@ -315,7 +324,7 @@ pub async fn read(
             SELECT a.id {SOURCES} WHERE a.id=?2 AND {})",
                 visible()
             ),
-            params![user.id, id],
+            params![viewer, id],
         )?;
         if changed == 0 {
             return Err(ApiError(StatusCode::NOT_FOUND, "Alert unavailable."));
@@ -323,24 +332,27 @@ pub async fn read(
         Ok(())
     })
     .await?;
+    let _ = app.view_changes.send(Change::AlertInbox(Some(viewer)));
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn read_all(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
-    let player = auth::writer(&app, &headers).await?;
-    app.db(move |db| {
-        db.execute(&format!("UPDATE gameplay_alerts SET read_at=unixepoch() WHERE id IN (
-            SELECT a.id {SOURCES} WHERE {} AND a.read_at IS NULL)", visible()), [player.id])?;
-        Ok(())
+    let viewer = auth::writer(&app, &headers).await?.id;
+    let updated = app.db(move |db| {
+        Ok(db.execute(&format!("UPDATE gameplay_alerts SET read_at=unixepoch() WHERE id IN (
+            SELECT a.id {SOURCES} WHERE {} AND a.read_at IS NULL)", visible()), [viewer])?)
     }).await?;
+    if updated > 0 {
+        let _ = app.view_changes.send(Change::AlertInbox(Some(viewer)));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn test_delivery(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
-    let user = auth::writer(&app, &headers).await?;
+    let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !preferences(&tx, user.id)?.in_app {
+        if !preferences(&tx, viewer)?.in_app {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 "In-app alerts are disabled.",
@@ -348,12 +360,13 @@ pub async fn test_delivery(State(app): State<App>, headers: HeaderMap) -> Result
         }
         tx.execute(
             "INSERT INTO gameplay_alerts(recipient,kind,at) VALUES(?1,'test',unixepoch())",
-            [user.id],
+            [viewer],
         )?;
         tx.commit()?;
         Ok(())
     })
     .await?;
+    let _ = app.view_changes.send(Change::AlertInbox(Some(viewer)));
     Ok(StatusCode::CREATED)
 }
 

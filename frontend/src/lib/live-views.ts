@@ -3,7 +3,9 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
 
-type View = { topic: "console_uniques"; character: number | null } | ({ character: number } & (
+type View = { topic: "alert_inbox" | "reminder_inbox" }
+  | { topic: "console_uniques"; character: number | null }
+  | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
@@ -15,7 +17,7 @@ type View = { topic: "console_uniques"; character: number | null } | ({ characte
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
-  return [view.topic, view.character,
+  return [view.topic, "character" in view ? view.character : null,
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()
         : view.topic === "commands" ? view.receipt?.toLowerCase()
@@ -94,7 +96,8 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
     setReady(null);
     if (!views || !enabled) return;
     const target = JSON.parse(wire) as View;
-    if (target.character !== null && (!Number.isSafeInteger(target.character) || target.character <= 0)) return;
+    if ("character" in target && target.character !== null &&
+        (!Number.isSafeInteger(target.character) || target.character <= 0)) return;
     const query = { queryKey: JSON.parse(cache) as QueryKey, exact: true };
     return views.add(target, (data, connected) => {
       if (!connected) {

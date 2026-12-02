@@ -1,9 +1,9 @@
 use crate::{
-    chat, commands, console, containers,
+    alerts, chat, commands, console, containers,
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, progress, roster, social,
+    map, progress, reminders, roster, social,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -14,12 +14,14 @@ use uuid::Uuid;
 pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
-    "alchemy_summary", "alchemy_history", "character", "console_uniques",
+    "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum View {
+    AlertInbox {},
+    ReminderInbox {},
     Character {
         character: i64,
     },
@@ -73,11 +75,14 @@ pub(crate) enum Change {
     ConsoleUniques(i64),
     OverlayEvent(i64),
     OverlaySettings(i64),
+    AlertInbox(Option<i64>),
+    ReminderInbox(Option<i64>),
 }
 
 impl View {
     pub(super) fn valid(self) -> bool {
         match self {
+            Self::AlertInbox {} | Self::ReminderInbox {} => true,
             Self::ConsoleUniques { character } => character.is_none_or(|id| id > 0),
             Self::Character { character }
             | Self::Containers { character, .. }
@@ -92,8 +97,11 @@ impl View {
         }
     }
 
-    pub(super) fn affected(self, change: Change) -> bool {
+    pub(super) fn affected(self, change: Change, viewer: i64) -> bool {
         match (self, change) {
+            (Self::AlertInbox {}, Change::AlertInbox(recipient)) | (Self::ReminderInbox {}, Change::ReminderInbox(recipient)) => {
+                recipient.is_none_or(|recipient| recipient == viewer)
+            }
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
@@ -127,6 +135,8 @@ impl View {
         viewer: i64,
     ) -> Result<Option<Value>> {
         let result = match self {
+            Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
+            Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::Containers {

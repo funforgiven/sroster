@@ -618,6 +618,12 @@ The Dies reminder can fire from phBot’s character-death callback before the ne
 
 Written regressions cover an earlier buffered death, a transport death, a wrong report anchor, a duplicate callback, a legacy reminder, a normal report transition and revoked read access. During final verification, use a disposable fixture for death and revival within one full-report interval, and compare a naturally observed death with phBot and SROverseer. Check the notification, one-shot delivery and behavior on a legacy publisher.
 
+#### Live gameplay alerts and note reminders — 2026-12-02
+
+The gameplay bell and Alerts page share an authenticated live inbox. Notes notifications use a second subscription under the same browser session. Both send the same authorized records and unread count as their HTTP endpoints. Native event commits, due reminders, note changes and read receipts refresh open views. Grant withdrawal removes the affected entries. The browser falls back to polling until it obtains a socket snapshot. [Dashboard subscription API](docs/api.md#private-view-subscriptions)
+
+The written API regression opens two connections, compares both inboxes with HTTP after a scoped native callback, verifies a personal test alert and propagates read receipts and grant removal. In the final pass, keep a bell popover and Notes notifications open in separate tabs. Check the count, focus, receipt order, locale, owner isolation, a restored connection and an older server that omits the inbox topics.
+
 #### Live OBS sources — 2026-12-02
 
 The anonymous source receives the same overlay projection over a same-origin WebSocket and the bearer-authenticated HTTP read. Drop commits and settings changes wake the relevant open sources. The socket schedules timed card removal from the next expiry, suppresses identical frames, and closes as soon as a recheck finds that the source link was rotated or revoked. The browser restores HTTP polling on connection loss and clears the cached frame on capability rejection. [Stream overlay API](docs/api.md#stream-overlays)

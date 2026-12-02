@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { alertCopy } from "./lib/alert-copy";
 import { api, post } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
 import { shellCopy } from "./lib/shell-copy";
@@ -182,17 +183,19 @@ interface Notification {
   read: boolean;
 }
 export function useNotifications() {
-  const scope = useSession().data?.cache_scope ?? null;
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const queryKey = ["notifications", scope];
+  const live = useLiveView({ topic: "reminder_inbox" }, queryKey, scope !== null);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: ["notifications", scope],
-    enabled: !!scope,
+    queryKey,
+    enabled: scope !== null && !live,
     queryFn: ({ signal }) =>
       api<{ unread: number; notifications: Notification[] }>(
         "/api/notifications",
         { signal },
       ),
-    refetchInterval: 5000,
+    refetchInterval: scope !== null && !live ? 5000 : false,
   });
 }
 export function Notifications({ csrf }: { csrf: string }) {

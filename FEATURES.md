@@ -489,6 +489,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | --- | --- | --- |
 | NOTES-LINK-AUTH | Link includes visible characters beyond the 24-hour roster. Link or filter disappears when grant ends while author’s draft and tasks remain private. | Try other author direct UUID, grant expiry while an editor and note are open, and stale concurrent edit/delete. |
 | NOTES-BELL | Latest 100 visible reminder instances, unread count and idempotent mark-as-read. Time and offline scheduler checks independent of reports. Level ≥ threshold, gold strictly above, native character death or report transition, armed phBot disconnect or >90 seconds without a report, and bot-stop acknowledgement/transition. | Retest each exact threshold and dedupe, preserve fired/read state on unrelated edit, confirm the native and timer causes, and verify restore/restart once-only behavior and outbound mute/privacy. |
+| INBOX-LIVE-ALERTS-AND-REMINDERS | Gameplay bell, Alerts show list, and Notes notifications show the current accessible receipts and unread count. | Keep two tabs open during an accepted native event, a reminder, a read action, grant withdrawal and reconnect. Compare each WebSocket frame with the authenticated GET. | Written · shared HTTP and WebSocket projections with session and character access checks. [Live inbox checks](PLAN.md#live-gameplay-alerts-and-note-reminders--2026-12-02) |
 
 
 ## Alerts and chat

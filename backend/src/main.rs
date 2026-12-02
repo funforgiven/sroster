@@ -188,8 +188,12 @@ async fn clock(app: db::App) {
         {
             eprintln!("Character availability check unavailable.");
         }
-        if app.db(move |db| reminders::tick(db, now)).await.is_err() {
-            eprintln!("Reminder check unavailable.");
+        match app.db(move |db| reminders::tick(db, now)).await {
+            Ok(changed) if changed > 0 => {
+                let _ = app.view_changes.send(live::Change::ReminderInbox(None));
+            }
+            Ok(_) => (),
+            Err(_) => eprintln!("Reminder check unavailable."),
         }
         if app.db(move |db| schedules::tick(db, now)).await.is_err() {
             eprintln!("Schedule check unavailable.");

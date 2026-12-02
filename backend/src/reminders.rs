@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
     roster::{ONLINE_SECONDS, VISIBLE},
 };
 use axum::{
@@ -138,28 +139,26 @@ pub fn report(
     )?;
     Ok(())
 }
-pub fn bot_stopped(db: &Connection, target: i64, now: i64) -> Result<()> {
-    deliver(
+pub fn bot_stopped(db: &Connection, target: i64, now: i64) -> Result<bool> {
+    Ok(deliver(
         db,
         "r.character=?2 AND r.kind='bot_stop'",
         "NULL",
         params![now, target],
-    )?;
-    Ok(())
+    )? > 0)
 }
-pub fn native_event(db: &Connection, target: i64, kind: &str, event_at: i64, now: i64) -> Result<()> {
+pub fn native_event(db: &Connection, target: i64, kind: &str, event_at: i64, now: i64) -> Result<bool> {
     let (reminder, cause) = match kind {
         "game_disconnect" => ("offline", "'game_disconnect'"),
         "death" => ("death", "NULL"),
-        _ => return Ok(()),
+        _ => return Ok(false),
     };
-    deliver(
+    Ok(deliver(
         db,
         "r.character=?2 AND r.kind=?4 AND r.armed=1 AND r.armed_after<=?3",
         cause,
         params![now, target, event_at, reminder],
-    )?;
-    Ok(())
+    )? > 0)
 }
 pub fn tick(db: &Connection, now: i64) -> Result<usize> {
     deliver(
@@ -172,21 +171,29 @@ pub fn tick(db: &Connection, now: i64) -> Result<usize> {
     )
 }
 pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let user = auth::user(&app, &headers).await?;
-    let result=app.db(move|db|{
-        let predicate=format!("r.fired IS NOT NULL AND n.owner=?1 AND (c.id IS NULL OR {VISIBLE})");
-        let from="FROM note_reminders r JOIN notes n ON n.id=r.note LEFT JOIN sroster_character c ON c.id=r.character";
-        let tx=db.transaction()?;
-        let unread:i64=tx.query_row(&format!("SELECT count(*) {from} WHERE {predicate} AND r.read_at IS NULL"),[user.id],|r|r.get(0))?;
-        let mut stmt=tx.prepare(&format!("SELECT n.id,n.title,r.id,r.kind,r.threshold,r.fired,r.read_at,c.name,c.server,r.cause
-            {from} WHERE {predicate} ORDER BY r.fired DESC,r.id LIMIT 100"))?;
-        let rows=stmt.query_map([user.id],|r|Ok(json!({"note":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        inbox_snapshot(&tx, viewer).map(Json)
+    }).await
+}
+
+pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let predicate = format!("r.fired IS NOT NULL AND n.owner=?1 AND (c.id IS NULL OR {VISIBLE})");
+    let from = "FROM note_reminders r JOIN notes n ON n.id=r.note LEFT JOIN sroster_character c ON c.id=r.character";
+    let unread: i64 = db.query_row(
+        &format!("SELECT count(*) {from} WHERE {predicate} AND r.read_at IS NULL"),
+        [viewer], |row| row.get(0),
+    )?;
+    let mut stmt = db.prepare(&format!("SELECT n.id,n.title,r.id,r.kind,r.threshold,r.fired,r.read_at,c.name,c.server,r.cause
+        {from} WHERE {predicate} ORDER BY r.fired DESC,r.id LIMIT 100"))?;
+    let rows = stmt.query_map([viewer], |r| {
+        Ok(json!({"note":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
             "id":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"threshold":r.get::<_,Option<i64>>(4)?,
             "fired":r.get::<_,i64>(5)?,"read":r.get::<_,Option<i64>>(6)?.is_some(),"character":r.get::<_,Option<String>>(7)?,
-            "server":r.get::<_,Option<String>>(8)?,"cause":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"unread":unread,"notifications":rows}))
-    }).await?;
-    Ok(Json(result))
+            "server":r.get::<_,Option<String>>(8)?,"cause":r.get::<_,Option<String>>(9)?}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"unread":unread,"notifications":rows}))
 }
 #[derive(Deserialize)]
 pub struct MarkRead {
@@ -198,15 +205,16 @@ pub async fn mark_read(
     headers: HeaderMap,
     Json(mark): Json<MarkRead>,
 ) -> Result<StatusCode> {
-    let user = auth::writer(&app, &headers).await?;
+    let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move|db|{
         let sql=format!("UPDATE note_reminders AS r SET read_at=coalesce(read_at,unixepoch()) WHERE r.note=?2 AND r.id=?3 AND fired IS NOT NULL
             AND EXISTS(SELECT 1 FROM notes n WHERE n.id=r.note AND n.owner=?1)
             AND (r.character IS NULL OR EXISTS (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {VISIBLE}))");
-        if db.execute(&sql,params![user.id,mark.note.to_string(),mark.id.to_string()])?==0{
+        if db.execute(&sql,params![viewer,mark.note.to_string(),mark.id.to_string()])?==0{
             return Err(ApiError(StatusCode::NOT_FOUND,"Notification unavailable."));
         }
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(Change::ReminderInbox(Some(viewer)));
     Ok(StatusCode::NO_CONTENT)
 }

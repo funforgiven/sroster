@@ -56,15 +56,15 @@ pub async fn upgrade(
             "WebSocket origin rejected.",
         ));
     }
-    auth::user(&app, &headers).await?;
+    let viewer = auth::user(&app, &headers).await?.id;
     Ok(ws
         .max_message_size(2048)
         .max_frame_size(2048)
-        .on_upgrade(move |socket| stream(socket, app, headers))
+        .on_upgrade(move |socket| stream(socket, app, headers, viewer))
         .into_response())
 }
 
-async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
+async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64) {
     let mut changed = app.changes.subscribe();
     let mut view_changes = app.view_changes.subscribe();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
@@ -123,7 +123,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             .filter(|view| match &wake {
                 Wake::Roster { .. } | Wake::AllViews => true,
                 Wake::Expiry => view.expires_between_reports(),
-                Wake::Changed(change) => view.affected(*change),
+                Wake::Changed(change) => view.affected(*change, viewer),
                 Wake::Subscribe(_) => !sent.contains_key(view),
             })
             .collect::<Vec<_>>();

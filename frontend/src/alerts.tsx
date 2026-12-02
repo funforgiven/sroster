@@ -13,6 +13,7 @@ import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
 import { TelegramAlerts } from "./telegram-alerts";
 import { useSession } from "./lib/session";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
@@ -49,11 +50,15 @@ const settingsKey = ["alert-settings"],
   inboxKey = ["game-alerts"];
 
 function useAlerts() {
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const queryKey = [...inboxKey, scope];
+  const live = useLiveView({ topic: "alert_inbox" }, queryKey, scope !== null);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: inboxKey,
-    queryFn: () => api<{ unread: number; alerts: Alert[] }>("/api/alerts"),
-    refetchInterval: 5000,
+    queryKey,
+    queryFn: ({ signal }) => api<{ unread: number; alerts: Alert[] }>("/api/alerts", { signal }),
+    enabled: scope !== null && !live,
+    refetchInterval: scope !== null && !live ? 5000 : false,
   });
 }
 

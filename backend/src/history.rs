@@ -5,6 +5,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     items::DROP_EVENT_KIND,
+    live::Change,
     roster::VISIBLE,
     telemetry::{Previous, installation_hash, label},
 };
@@ -432,7 +433,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    let (character, alchemy_changed, uniques_changed, overlay_changed) = app.db(move |db| {
+    let changes = app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A disconnected character cannot send a fresh roster sample. Only a
         // disconnect may use an older timestamp, still matched to the latest
@@ -449,6 +450,8 @@ pub async fn ingest(
         let mut alchemy_changed = false;
         let mut uniques_changed = false;
         let mut overlay_changed = false;
+        let mut alerts_changed = false;
+        let mut reminders_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
@@ -459,7 +462,7 @@ pub async fn ingest(
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.stall_sale_observation')=1"
                 )?.exists(params![target, installation, account, session])? {
-                    sale.record(&tx, target, account, e.id, e.at)?;
+                    alerts_changed |= sale.record(&tx, target, account, e.id, e.at)?;
                 }
                 continue;
             }
@@ -547,22 +550,22 @@ pub async fn ingest(
                 if let Some(loot) = e.party_loot {
                     loot.record(&tx, id)?;
                 }
-                crate::alerts::event(&tx, id, &e.kind)?;
-                crate::reminders::native_event(&tx, target, &e.kind, e.at, now)?;
+                alerts_changed |= crate::alerts::event(&tx, id, &e.kind)?;
+                reminders_changed |= crate::reminders::native_event(&tx, target, &e.kind, e.at, now)?;
             }
         }
         tx.commit()?;
-        Ok((target, alchemy_changed, uniques_changed, overlay_changed))
+        Ok([
+            alchemy_changed.then_some(Change::Alchemy(target)),
+            uniques_changed.then_some(Change::ConsoleUniques(target)),
+            overlay_changed.then_some(Change::OverlayEvent(target)),
+            alerts_changed.then_some(Change::AlertInbox(None)),
+            reminders_changed.then_some(Change::ReminderInbox(None)),
+        ])
     })
     .await?;
-    if alchemy_changed {
-        let _ = app.view_changes.send(crate::live::Change::Alchemy(character));
-    }
-    if uniques_changed {
-        let _ = app.view_changes.send(crate::live::Change::ConsoleUniques(character));
-    }
-    if overlay_changed {
-        let _ = app.view_changes.send(crate::live::Change::OverlayEvent(character));
+    for change in changes.into_iter().flatten() {
+        let _ = app.view_changes.send(change);
     }
     Ok(StatusCode::NO_CONTENT)
 }

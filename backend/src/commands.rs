@@ -336,7 +336,7 @@ pub async fn ack(
     if result.arrival_observed && !result.success {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Arrival requires successful gameplay readback."));
     }
-    let (id, updated) = app.db(move |db| {
+    let (id, updated, reminders_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (install, id) = target(&tx, &hash, &result.server, &result.name)?;
         let state = if result.success { "done" } else { "failed" };
@@ -352,11 +352,12 @@ pub async fn ack(
         if result.success {
             if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
         }
+        let mut reminders_changed = false;
         match action.as_deref(){
             Some("stop_bot") if result.success => {
                 let same_account:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?1 AND c.account_id IS a.account WHERE a.command=?2)",params![id,cmd],|r|r.get(0))?;
-                if same_account {crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?;}
+                if same_account {reminders_changed = crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?;}
             },
             Some(_) => {},
             None => {
@@ -369,11 +370,14 @@ pub async fn ack(
             }
         }
         tx.commit()?;
-        Ok((id, action.is_some()))
+        Ok((id, action.is_some(), reminders_changed))
     })
     .await?;
     if updated {
         let _ = app.view_changes.send(crate::live::Change::Commands(id));
+    }
+    if reminders_changed {
+        let _ = app.view_changes.send(crate::live::Change::ReminderInbox(None));
     }
     Ok(StatusCode::NO_CONTENT)
 }
