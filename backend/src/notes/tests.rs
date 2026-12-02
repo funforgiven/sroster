@@ -141,6 +141,48 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
 }
 
 #[tokio::test]
+async fn clock_reminders_deliver_each_selected_occurrence_once() {
+    let (_temp, app, writer) = fixture().await;
+    let api = router(app.clone());
+    let note = Uuid::new_v4();
+    let first = chrono::DateTime::parse_from_rfc3339("2035-11-04T01:30:00-04:00").unwrap().timestamp();
+    let second = chrono::DateTime::parse_from_rfc3339("2035-11-04T01:30:00-05:00").unwrap().timestamp();
+    let response = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+        .header("cookie", format!("sroster_session={writer}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"revision":0,"title":"Clock change","reminders":[
+            {"id":Uuid::new_v4(),"kind":"time","threshold":first},
+            {"id":Uuid::new_v4(),"kind":"time","threshold":second}
+        ]}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 201);
+    let inbox = async || {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={writer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
+    };
+    app.db(move |db| {
+        assert_eq!(crate::reminders::tick(db, first - 1)?, 0);
+        assert_eq!(crate::reminders::tick(db, first)?, 1);
+        assert_eq!(crate::reminders::tick(db, second - 1)?, 0);
+        Ok(())
+    }).await.unwrap();
+    let early = inbox().await;
+    assert_eq!(early["unread"], 1);
+    assert_eq!(early["notifications"][0]["threshold"], first);
+    app.db(move |db| {
+        assert_eq!(crate::reminders::tick(db, second)?, 1);
+        assert_eq!(crate::reminders::tick(db, second + 1)?, 0);
+        Ok(())
+    }).await.unwrap();
+    let both = inbox().await;
+    assert_eq!(both["unread"], 2);
+    assert_eq!(both["notifications"][0]["threshold"], second);
+    assert_eq!(both["notifications"][1]["threshold"], first);
+}
+
+#[tokio::test]
 async fn offline_reminders_wait_for_a_new_login_after_a_confirmed_disconnect() {
     let (_temp, app, writer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

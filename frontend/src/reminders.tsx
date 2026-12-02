@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { alertCopy } from "./lib/alert-copy";
@@ -6,6 +6,7 @@ import { api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
+import { formatReminderClock, reminderClockOccurrences } from "./lib/reminder-clock";
 import { resolveReminderTarget } from "./lib/reminder-target";
 import { shellCopy } from "./lib/shell-copy";
 import { useSession } from "./lib/session";
@@ -25,7 +26,7 @@ export interface Reminder {
 type Character = { id: number; name: string; server: string };
 function description(kind: Kind, value: number | null, label: string, locale: Locale) {
   if (kind === "time" && value != null)
-    return new Date(value * 1000).toLocaleString(locale);
+    return formatReminderClock(value, locale);
   if (value != null) return `${label} ${value.toLocaleString(locale)}`;
   return label;
 }
@@ -45,6 +46,8 @@ export function ReminderFields({
   const [target, setTarget] = useState<number>();
   const [clockTarget, setClockTarget] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
+  const clockHelpId = useId();
+  const [clockChoice, setClockChoice] = useState<number>();
   const [time, setTime] = useState(() => {
     const local = new Date(Date.now() + 3_600_000);
     return new Date(local.getTime() - local.getTimezoneOffset() * 60_000)
@@ -52,6 +55,14 @@ export function ReminderFields({
       .slice(0, 16);
   });
   const clock = kind === "time";
+  const occurrences = clock ? reminderClockOccurrences(time) : null;
+  const timestamps = occurrences?.status === "ready" ? occurrences.timestamps : [];
+  const repeated = timestamps.length > 1;
+  const clockAt = repeated ? timestamps.find((at) => at === clockChoice) : timestamps[0];
+  const clockError = occurrences?.status === "skipped" ? t("clockSkipped")
+    : occurrences?.status === "invalid" ? t("clockInvalid") : undefined;
+  const clockHelp = clockError ?? (clockAt !== undefined ? t("clockAt", { time: formatReminderClock(clockAt, locale) })
+    : repeated ? t("clockRepeated") : undefined);
   const selection = resolveReminderTarget(clock ? clockTarget : target, characters, clock);
   const selected = selection.status === "ready" ? selection.character : null;
   const unavailable = selection.status === "unavailable";
@@ -59,14 +70,11 @@ export function ReminderFields({
     // Preserve the default shown for a sole linked character if the links later change.
     if (!clock && target === undefined && selected !== null) setTarget(selected);
   }, [clock, selected, target]);
-  const number =
-    clock
-      ? new Date(time).getTime() / 1000
-      : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
+  const number = clock ? clockAt ?? NaN : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
   const numeric = kind === "level" || kind === "gold";
   const valid = selection.status === "ready" &&
     (clock
-      ? Number.isSafeInteger(number) && number > 0 && number <= 253402300799
+      ? clockAt !== undefined
       : selected !== null &&
         (!numeric ||
           (Number.isSafeInteger(number) &&
@@ -147,8 +155,22 @@ export function ReminderFields({
             <input
               type="datetime-local"
               value={time}
-              onChange={(e) => setTime(e.target.value)}
+              aria-invalid={!!clockError}
+              aria-describedby={clockHelp ? clockHelpId : undefined}
+              onChange={(e) => {
+                setTime(e.target.value);
+                setClockChoice(undefined);
+              }}
             />
+          </label>
+        )}
+        {repeated && (
+          <label>
+            {t("clockOccurrence")}{" "}
+            <select value={clockAt ?? ""} aria-describedby={clockHelpId} onChange={(e) => setClockChoice(Number(e.target.value))}>
+              <option value="" disabled>{t("chooseClockOccurrence")}</option>
+              {timestamps.map((at) => <option key={at} value={at}>{formatReminderClock(at, locale)}</option>)}
+            </select>
           </label>
         )}
         {numeric && selected !== null && (
@@ -173,8 +195,9 @@ export function ReminderFields({
       {!clock && !characters.length ? (
         <p>{t("linkForTrigger")}</p>
       ) : unavailable ? <p role="status">{t("reminderCharacterUnavailable")}</p> : null}
+      {clockHelp && <p id={clockHelpId} role={clockError ? "alert" : "status"} className={clockError ? undefined : "muted"}>{clockHelp}</p>}
       <p className="muted">
-        {t("reminderTiming").replace("{zone}", Intl.DateTimeFormat().resolvedOptions().timeZone)}
+        {t("reminderTiming", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" })}
       </p>
     </fieldset>
   );

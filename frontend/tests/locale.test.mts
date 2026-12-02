@@ -38,6 +38,7 @@ import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/local
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { masteryCopy } from "../src/lib/mastery-copy.ts";
+import { notesCopy } from "../src/lib/notes-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-filter-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
@@ -689,7 +690,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy, combatCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
-    alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy,
+    alertCopy, alertGroupCopy, alertKindCopy, notesCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
     goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy, routeCopy, routeStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {

@@ -678,6 +678,8 @@ A note can include up to 50 `reminders`. Each has a UUID `id`, a `kind`, nullabl
 
 The browser keeps the selected character for an in-progress reminder while linked-character access refreshes. If that target becomes unavailable, Add reminder waits for an eligible character choice. A timed reminder can also explicitly select No character. The server validates the reminder target against the submitted note links and current access when saving.
 
+For a clock reminder, the browser interprets the draft in its current local time zone. A skipped local time is unavailable. When a local time has two occurrences, the author selects the intended UTC offset. The existing `time` threshold is the selected Unix timestamp. Direct API callers resolve their own local input to that timestamp before saving, so the stored deadline stays fixed if the author's browser changes time zones or languages.
+
 | Kind | Condition |
 | --- | --- |
 | `time` | UTC Unix timestamp reached. A character link is optional. |
