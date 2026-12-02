@@ -2,7 +2,7 @@ use crate::{
     activity, admissions, alerts, auth, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange}, item_cards,
-    map, market, notes, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
+    map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
     organization::gallery::Surface,
     schedules, sharing, social, stall_rules,
 };
@@ -23,6 +23,7 @@ pub(super) const TOPICS: &[&str] = &[
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
+    "overlay_preview",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -38,6 +39,7 @@ pub(super) enum View {
     ChatPreferences {},
     BrowserSessions {},
     TrainingSummary {},
+    OverlayPreview {},
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -225,6 +227,7 @@ pub(crate) enum Change {
     OverlayEvent(i64),
     OverlayMeasurements(i64),
     OverlaySettings(i64),
+    OverlayPreviewSamples(i64),
     PublicProfileLink(i64, i64),
     SharingNames,
     LayoutSettings(i64, Surface),
@@ -251,7 +254,7 @@ impl View {
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {}
-            | Self::TrainingSummary {} => true,
+            | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
@@ -306,6 +309,11 @@ impl View {
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
+            (Self::OverlayPreview {}, Change::OverlaySettings(owner) | Change::OverlayPreviewSamples(owner)) => owner == viewer,
+            (Self::OverlayPreview {}, Change::OverlayEvent(id) | Change::OverlayMeasurements(id)) => {
+                previous.and_then(|data| data["selected_characters"].as_array())
+                    .is_some_and(|characters| characters.iter().any(|character| character.as_i64() == Some(id)))
+            }
             (Self::ChatPreferences {}, Change::ChatPreferences(player)) => player == viewer,
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
@@ -411,6 +419,14 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::OverlayPreview {}) {
+            let now = chrono::Utc::now().timestamp();
+            return previous.is_some_and(|data| {
+                data["live_panels"] == true
+                    || ["drop_expires_at", "sample_expires_at"].into_iter()
+                        .any(|field| data[field].as_i64().is_some_and(|at| at <= now))
+            });
+        }
         if matches!(self, Self::CommandReceipts { .. }) {
             return previous.and_then(|data| data["commands"].as_array()).is_some_and(|commands| {
                 commands.iter().any(|row| matches!(row["status"].as_str(), Some("queued" | "dispatched")))
@@ -516,6 +532,7 @@ impl View {
             Self::LayoutSettings { surface } => surface.snapshot(db, viewer),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
+            Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
             Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),

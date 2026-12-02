@@ -23,7 +23,7 @@ export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "gold_preferences"
-  | "chat_preferences" | "browser_sessions" | "training_summary" }
+  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" }
   | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "schedule_run"; schedule: string }

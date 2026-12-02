@@ -542,39 +542,51 @@ async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Snapsho
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (owner, mut settings, view, session) = match viewer {
-            Viewer::Source(hash) => {
-                let (owner, raw, drops_only, started, after_event): (i64, String, bool, i64, i64) = tx.query_row(
-                    "SELECT owner,settings,drops_digest IS ?1,session_at,session_event FROM stream_overlays
-                     WHERE panel_digest=?1 OR drops_digest=?1",
-                    [hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-                )?;
-                let view = if drops_only { View::DropSource } else { View::PanelSource };
-                (owner, decode(&raw)?, view, (started, after_event))
-            }
-            Viewer::Owner(owner) => {
-                let row: Option<(String, i64, i64)> = tx.query_row(
-                    "SELECT settings,session_at,session_event FROM stream_overlays WHERE owner=?1",
-                    [owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                ).optional()?;
-                let (settings, session) = match row {
-                    Some((raw, started, after_event)) => (decode(&raw)?, (started, after_event)),
-                    None => (initial_settings(), (0, 0)),
-                };
-                (owner, settings, View::Preview, session)
-            }
-        };
-        if cards_only {
-            settings.panels = false;
-        }
-        let (mut frame, panel_expiry) = data(&tx, owner, &settings, view, session, art.as_deref(), &measurements)?;
-        if !cards_only && view == View::Preview {
-            samples::include(&tx, owner, &settings, &mut frame)?;
-        }
-        let show_live_panels = view.shows_live_panels(&settings);
-        Ok(Snapshot { owner, characters: settings.characters, show_live_panels, panel_expiry, data: frame })
+        project(&tx, viewer, cards_only, art.as_deref(), &measurements)
     })
     .await
+}
+
+fn project(
+    db: &Connection, viewer: Viewer, cards_only: bool, art: Option<&art::Art>, measurements: &Measurements,
+) -> Result<Snapshot> {
+    let (owner, mut settings, view, session) = match viewer {
+        Viewer::Source(hash) => {
+            let (owner, raw, drops_only, started, after_event): (i64, String, bool, i64, i64) = db.query_row(
+                "SELECT owner,settings,drops_digest IS ?1,session_at,session_event FROM stream_overlays
+                 WHERE panel_digest=?1 OR drops_digest=?1",
+                [hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+            let view = if drops_only { View::DropSource } else { View::PanelSource };
+            (owner, decode(&raw)?, view, (started, after_event))
+        }
+        Viewer::Owner(owner) => {
+            let row: Option<(String, i64, i64)> = db.query_row(
+                "SELECT settings,session_at,session_event FROM stream_overlays WHERE owner=?1",
+                [owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ).optional()?;
+            let (settings, session) = match row {
+                Some((raw, started, after_event)) => (decode(&raw)?, (started, after_event)),
+                None => (initial_settings(), (0, 0)),
+            };
+            (owner, settings, View::Preview, session)
+        }
+    };
+    if cards_only {
+        settings.panels = false;
+    }
+    let (mut frame, panel_expiry) = data(db, owner, &settings, view, session, art, measurements)?;
+    if !cards_only && view == View::Preview {
+        samples::include(db, owner, &settings, &mut frame)?;
+        frame["selected_characters"] = json!(&settings.characters);
+        frame["live_panels"] = json!(panel_expiry.is_some());
+    }
+    let show_live_panels = view.shows_live_panels(&settings);
+    Ok(Snapshot { owner, characters: settings.characters, show_live_panels, panel_expiry, data: frame })
+}
+
+pub(crate) fn preview_snapshot(db: &Connection, app: &App, owner: i64) -> Result<Value> {
+    Ok(project(db, Viewer::Owner(owner), false, app.item_art.as_deref(), &app.live_measurements)?.data)
 }
 
 pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

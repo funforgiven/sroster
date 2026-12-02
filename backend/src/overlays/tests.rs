@@ -207,8 +207,20 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
         assert_eq!(frame["type"], "frame");
         frame["data"].clone()
     }
+    async fn next_preview(socket: &mut Socket, seconds: u64) -> Value {
+        tokio::time::timeout(Duration::from_secs(seconds), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" && frame["view"]["topic"] == "overlay_preview" {
+                    return frame["data"].clone();
+                }
+            }
+            panic!("Preview subscription closed");
+        }).await.unwrap()
+    }
 
-    let (_tmp, app, _) = fixture().await;
+    let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();
     let owner_digest = auth::digest(&owner);
     let credential = format!("sroster_{}", auth::random());
@@ -246,7 +258,8 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
     let panel = token(&source, "panel");
     let drops = token(&source, "drops");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/api/public/stream/live", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    let url = format!("ws://{address}/api/public/stream/live");
     let service = api.clone();
     let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
     let open = async |origin: &str| {
@@ -273,6 +286,27 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
     assert_eq!(empty, response(read(&drops).await).await);
     assert_eq!(empty["panels"], json!([]));
     assert_eq!(empty["drops"], json!([]));
+    assert!(panel_frame.get("selected_characters").is_none());
+
+    let preview_path = "/api/overlay/preview";
+    let read_preview = async || response(manage("GET", preview_path, Value::Null).await).await;
+    let open_preview = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"overlay_preview"}]}"#.into())).await.unwrap();
+        socket
+    };
+    let mut owner_socket = open_preview(&owner).await;
+    let initial_preview = next_preview(&mut owner_socket, 2).await;
+    assert_eq!(initial_preview, read_preview().await);
+    assert_eq!(initial_preview["selected_characters"], json!([1]));
+    assert_eq!(initial_preview["live_panels"], false);
+    let mut friend_socket = open_preview(&friend).await;
+    let friend_preview = next_preview(&mut friend_socket, 2).await;
+    assert_eq!(friend_preview["selected_characters"], json!([]));
+    assert_eq!(friend_preview["panels"], json!([]));
 
     let measure = async |sequence, session: &str, values: Value| {
         api.clone().oneshot(Request::post("/v1/telemetry/live")
@@ -290,17 +324,21 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
     assert_eq!(current["panels"], json!([{"name":"Character 1","alias_number":1,"hp":0,"hp_max":21,
         "mp":13,"mp_max":22,"level":52,"xp":0,"job_level":6,"job_xp":0}]));
     assert_eq!(response(read(&drops).await).await, empty);
-    let owner_preview = response(manage("GET", "/api/overlay/preview", Value::Null).await).await;
+    let owner_preview = next_preview(&mut owner_socket, 2).await;
+    assert_eq!(owner_preview, read_preview().await);
     assert_eq!(owner_preview["panels"], current["panels"]);
+    assert_eq!(owner_preview["live_panels"], true);
     assert_eq!(measure(2, &login, json!({"hp":6,"hp_max":21,"level":52,"xp":8,"max_xp":500,
         "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"job_name":null})).await, StatusCode::NO_CONTENT);
     let after = next_frame(&mut panel_socket, 2).await;
     assert_eq!(after["panels"][0]["xp"], 8);
     assert_eq!(after["panels"][0]["max_xp"], 500);
     assert!(after["panels"][0].get("job_xp").is_none());
+    assert_eq!(next_preview(&mut owner_socket, 2).await["panels"], after["panels"]);
     assert_eq!(measure(1, &login, json!({"hp":0})).await, StatusCode::NO_CONTENT);
     assert_eq!(response(read(&panel).await).await, after);
     assert_eq!(next_frame(&mut panel_socket, 8).await, panel_frame);
+    assert_eq!(next_preview(&mut owner_socket, 3).await, initial_preview);
 
     let at = chrono::Utc::now().timestamp();
     let event = json!({"at":anchor,"server":"Legion","name":"Blade",
@@ -316,8 +354,20 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
     assert_eq!(with_drop, response(read(&drops).await).await);
     assert_eq!(with_drop["drops"][0]["item"], "Native blade");
     assert_eq!(with_drop["drop_expires_at"], at + 5);
+    let preview_drop = next_preview(&mut owner_socket, 2).await;
+    assert_eq!(preview_drop, read_preview().await);
+    assert_eq!(preview_drop["drops"], with_drop["drops"]);
     assert_eq!(publish().await, StatusCode::NO_CONTENT);
     assert_eq!(next_frame(&mut drop_socket, 6).await, empty);
+    assert_eq!(read_preview().await, preview_drop);
+
+    let sample = response(manage("POST", "/api/overlay/preview/samples", json!({"kind":"rare_drop"})).await).await;
+    let with_sample = next_preview(&mut owner_socket, 2).await;
+    assert_eq!(with_sample, read_preview().await);
+    assert_eq!(with_sample["sample_expires_at"], sample["expires_at"]);
+    assert_eq!(with_sample["drops"][1]["sample_kind"], "rare_drop");
+    assert_eq!(response(read(&drops).await).await, empty);
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_preview(&mut friend_socket, 2)).await.is_err());
 
     let replacement = response(manage("POST", "/api/overlay/links", json!({"revision":2})).await).await;
     for socket in [&mut panel_socket, &mut drop_socket] {
