@@ -522,6 +522,85 @@ class PublisherTests(unittest.TestCase):
         plugin.joined_game()
         self.assertIsNone(plugin.party_observation.record)
 
+    def test_native_combat_layout_keeps_hit_kinds_and_damage_slots_separate(self):
+        plugin = self.plugin
+        header = struct.pack("<BHIIIIB", 1, 0x3002, 714, 42, 11, 82, 1)
+        knockdown = struct.pack("<BIIHiii", 0x84, (125 << 8) | 2, 16, 25000, 10, 0, 20)
+        wall_hit = struct.pack("<BIHH", 7, (600 << 8) | 1, 4, 10)
+        payload = b"\x02\x02" + struct.pack("<I", 82) + knockdown + b"\x02" + struct.pack("<I", 83) + wall_hit + b"\x08"
+        cast = plugin.read_combat_cast(plugin.COMBAT_CAST_START, header + payload)
+        self.assertEqual(cast.id, 11)
+        self.assertFalse(cast.cancelled)
+        self.assertEqual(cast.hits, [
+            plugin.CombatHit(82, 4, 125, True), plugin.CombatHit(82, 2, 0, False),
+            plugin.CombatHit(83, 7, 600, False), plugin.CombatHit(83, 8, 0, False),
+        ])
+        self.assertIsNone(plugin.read_combat_cast(plugin.COMBAT_CAST_START, header + payload[:-1]))
+        self.assertIsNone(plugin.read_combat_cast(plugin.COMBAT_CAST_START, header + payload + b"\x00"))
+        self.assertIsNone(plugin.read_combat_cast(plugin.COMBAT_CAST_START, header + payload[:-1] + b"\x09"))
+        moved = header[:-1] + b"\x03" + payload + struct.pack("<Hiii", 25001, 100, 20, 30)
+        self.assertEqual(plugin.read_combat_cast(plugin.COMBAT_CAST_START, moved), cast)
+        cancelled = plugin.read_combat_cast(plugin.COMBAT_CAST_RESOLVE, struct.pack("<BHI", 2, 64, 11))
+        self.assertEqual(cancelled, plugin.CombatCast(11, None, True))
+
+    def test_native_combat_evidence_only_counts_own_correlated_hits_in_the_opt_in_window(self):
+        plugin = self.plugin
+        evidence = plugin.combat_evidence
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        plugin.joined_game()
+        plugin.active_game_frame = (scope, 50)
+        config = {**self.config, "combat_evidence_characters": self.config["characters"]}
+        hit = struct.pack("<BBIBII", 1, 1, 82, 0, (250 << 8) | 1, 0)
+
+        def start(cast, caster=42, hit_data=b""):
+            return struct.pack("<BHIIIIB", 1, 0x3002, 714, caster, cast, 82, bool(hit_data)) + hit_data
+
+        def resolve(cast, hit_data=hit):
+            return struct.pack("<BIIB", 1, cast, 82, 1) + hit_data
+
+        def receive(opcode, data):
+            self.assertTrue(plugin.handle_joymax(opcode, data))
+
+        evidence.tick(self.config, plugin.active_game_frame, 10)
+        self.assertIsNone(evidence.actor)
+        evidence.tick(config, plugin.active_game_frame, 10)
+        self.assertEqual(evidence.actor, 42)
+        with patch.object(plugin.time, "monotonic", return_value=12):
+            receive(plugin.COMBAT_CAST_START, start(1, caster=98, hit_data=hit))
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(1))
+            receive(plugin.COMBAT_CAST_START, start(2, hit_data=hit))
+            receive(plugin.COMBAT_CAST_START, start(2, hit_data=hit))
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(2))
+            receive(plugin.COMBAT_CAST_START, start(3))
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(3))
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(3))
+            receive(plugin.COMBAT_CAST_START, start(4))
+            receive(plugin.COMBAT_CAST_RESOLVE, struct.pack("<BHI", 2, 64, 4))
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(4))
+            receive(plugin.COMBAT_CAST_START, start(5))
+            plugin.teleported()
+            receive(plugin.COMBAT_CAST_RESOLVE, resolve(5))
+            receive(plugin.COMBAT_CAST_START, start(6, hit_data=hit[:-1]))
+        result = dict(instant=1, delayed=1, hits=2, damage=500, unsupported=1, truncated=False)
+        self.assertEqual(evidence.counts, result)
+        with patch.object(plugin.time, "monotonic", return_value=70):
+            receive(plugin.COMBAT_CAST_START, start(7, hit_data=hit))
+            evidence.tick(config, plugin.active_game_frame, 70)
+            evidence.tick(config, plugin.active_game_frame, 71)
+        sample = [line[0][0] for line in plugin.log.call_args_list if json.dumps(result) in line[0][0]]
+        self.assertEqual(len(sample), 1)
+        self.assertNotIn(me["name"], sample[0])
+        self.assertNotIn(self.token, sample[0])
+
+        evidence.tick(config, None, 72)
+        evidence.tick(config, plugin.active_game_frame, 73)
+        self.assertEqual(evidence.actor, 42)
+        changed = {**config, "combat_evidence_characters": [{"server": "Legion", "name": "Another"}]}
+        evidence.tick(changed, plugin.active_game_frame, 74)
+        self.assertIsNone(evidence.actor)
+
     def test_party_packet_vitals_and_partial_snapshots_require_current_member_identity(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)

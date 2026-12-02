@@ -7890,6 +7890,142 @@ class NativePacketReader:
             return raw.decode(encoding if isinstance(encoding, str) and encoding else "ascii")
 
 
+COMBAT_CAST_START, COMBAT_CAST_RESOLVE = 0xB070, 0xB071
+COMBAT_EVIDENCE_SECONDS = 60
+COMBAT_EVIDENCE_CAST_LIMIT = 2048
+CombatHit = namedtuple("CombatHit", "target kind amount fatal")
+CombatCast = namedtuple("CombatCast", "id hits cancelled")
+
+
+def read_combat_cast(opcode, data):
+    """Decode one supported vSRO action result without retaining packet bytes."""
+    reader = NativePacketReader(data, 0)
+    try:
+        result, = reader.unpack("B")
+        if opcode == COMBAT_CAST_RESOLVE and result == 2:
+            _, cast = reader.unpack("HI")
+            if cast and reader.offset == len(data):
+                return CombatCast(cast, None, True)
+            return None
+        if result != 1:
+            return None
+        if opcode == COMBAT_CAST_START:
+            reader.take(10)  # Action kind, skill model and caster UID.
+        elif opcode != COMBAT_CAST_RESOLVE:
+            return None
+        cast, _, flags = reader.unpack("IIB")
+        if not cast or flags not in (0, 1, 2, 3, 8, 9):
+            return None
+        hits = None
+        if flags & 1:
+            hits_per_target, targets = reader.unpack("BB")
+            hits = []
+            for _ in range(targets):
+                target, = reader.unpack("I")
+                if not target:
+                    return None
+                for _ in range(hits_per_target):
+                    raw_kind, = reader.unpack("B")
+                    kind = raw_kind & 0x7F
+                    amount = 0
+                    if kind in (0, 4, 5, 7):
+                        packed, = reader.unpack("I")
+                        amount = packed >> 8
+                        reader.take(18 if kind in (4, 5) else 4)  # Status and optional displacement, or wall vitals.
+                    elif kind not in (2, 6, 8):
+                        return None
+                    hits.append(CombatHit(target, kind, amount, bool(raw_kind & 0x80)))
+        if flags & 0x0A:
+            reader.take(14)  # The caster's move is independent of each hit.
+        if reader.offset == len(data):
+            return CombatCast(cast, hits, False)
+    except (ValueError, struct.error):
+        return None
+
+
+class CombatEvidence:
+    """Bounded, opt-in diagnostics for comparing the native source with phBot."""
+
+    def __init__(self):
+        self.scope = None
+        self.actor = None
+        self.deadline = 0
+        self.motion = None
+        self.casts = {}
+        self.counts = None
+
+    def bind(self, scope, actor, now):
+        self.scope = scope
+        self.actor = actor
+        self.deadline = now + COMBAT_EVIDENCE_SECONDS
+        self.motion = None
+        self.casts.clear()
+        self.counts = dict(instant=0, delayed=0, hits=0, damage=0, unsupported=0, truncated=False)
+
+    def capture(self, scope, motion, opcode, data, now):
+        if scope != self.scope or self.actor is None or now >= self.deadline or not isinstance(data, (bytes, bytearray)):
+            return
+        if self.motion != motion:
+            self.casts.clear()
+            self.motion = motion
+        start = opcode == COMBAT_CAST_START
+        if start:
+            if len(data) < 15 or data[0] != 1 or int.from_bytes(data[7:11], "little") != self.actor:
+                return
+            cast_id = int.from_bytes(data[11:15], "little")
+            if cast_id in self.casts:
+                return
+            if len(self.casts) >= COMBAT_EVIDENCE_CAST_LIMIT:
+                self.counts["truncated"] = True
+                return
+        else:
+            if len(data) < 5 or data[0] not in (1, 2):
+                return
+            offset = 1 if data[0] == 1 else 3
+            if len(data) < offset + 4:
+                return
+            cast_id = int.from_bytes(data[offset:offset + 4], "little")
+            if self.casts.get(cast_id) != "pending":
+                return
+        cast = read_combat_cast(opcode, data)
+        self.casts[cast_id] = "resolved"
+        if cast is None:
+            self.counts["unsupported"] += 1
+        elif start and not cast.cancelled and cast.hits is None:
+            self.casts[cast_id] = "pending"
+        elif cast.hits is not None:
+            self.counts["instant" if start else "delayed"] += 1
+            for hit in cast.hits:
+                if hit.kind in (0, 4, 5) and hit.amount:
+                    self.counts["hits"] += 1
+                    self.counts["damage"] += hit.amount
+
+    def tick(self, config, frame, now):
+        choices = config and config.get("combat_evidence_characters")
+        reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None and choices else None
+        if reporter is None or not selected(config, reporter) or not matches(choices, reporter):
+            self.scope = self.actor = None
+            return
+        scope = (frame[0], game_epoch)
+        if scope != self.scope:
+            me = optional_read("get_character_data")
+            if not isinstance(me, dict):
+                return
+            actor = social_int(me.get("player_id"), 1, 2**32 - 1)
+            account = social_int(me.get("account_id"), 1, 2**63 - 1)
+            if (actor is None or native_pick_locale(me) != VSRO
+                    or (me.get("server"), me.get("name"), account) != frame[0][:3]):
+                return
+            self.bind(scope, actor, now)
+        elif self.actor is not None and now >= self.deadline:
+            self.actor = None
+            self.casts.clear()
+            log("Sroster: " + publisher_text("combat_evidence", PUBLISHER_LOCALE) + " " + json.dumps(self.counts))
+
+
+combat_evidence = CombatEvidence()
+
+
 PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
 PARTY_OBSERVATION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
 PARTY_OPTIONS, PARTY_MEMBER_LIST = 0x01, 0x02
@@ -8909,6 +9045,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE) and frame is not None and combat_evidence.actor is not None:
+        combat_evidence.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if opcode == 0xB04C and town_arrival is not None:
         observe_town_scroll_use(frame, data)
     if opcode in ALCHEMY_INVENTORY_CHANGES:
@@ -14041,6 +14179,7 @@ def event_loop():
             active_config = None
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)
+    combat_evidence.tick(active_config, None if game_loading else active_game_frame, now)
     if game_loading or not active_config:
         return
     try:
@@ -14128,6 +14267,8 @@ PUBLISHER_COPY = {
     "report_diagnostic": ("Report unavailable ({code})", "Rapor kullanılamıyor ({code})",
                           "Bericht nicht verfügbar ({code})", "Informe no disponible ({code})",
                           "Relatório indisponível ({code})"),
+    "combat_evidence": ("Native combat sample", "Oyun içi savaş örneği", "Native Kampfstichprobe",
+                        "Muestra de combate del juego", "Amostra de combate do jogo"),
 }
 
 
