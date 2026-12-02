@@ -19,11 +19,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    future::pending,
     time::Duration,
 };
 use tokio::{
     sync::broadcast::error::RecvError,
-    time::{Instant, MissedTickBehavior, timeout},
+    time::{Instant, MissedTickBehavior, sleep, timeout},
 };
 use views::{MAX_VIEWS, View};
 
@@ -229,4 +230,24 @@ pub(crate) async fn send(socket: &mut WebSocket, message: Message) -> bool {
         timeout(Duration::from_secs(5), socket.send(message)).await,
         Ok(Ok(()))
     )
+}
+
+pub(crate) async fn initial_public_token(socket: &mut WebSocket) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Authorization { token: String }
+
+    let Ok(Some(Ok(Message::Text(text)))) = timeout(Duration::from_secs(5), socket.recv()).await else {
+        return None;
+    };
+    serde_json::from_str::<Authorization>(text.as_str()).ok().map(|request| request.token)
+}
+
+pub(crate) async fn until_unix(at: Option<i64>) {
+    if let Some(at) = at {
+        let remaining = at.saturating_mul(1000).saturating_sub(Utc::now().timestamp_millis());
+        sleep(Duration::from_millis(remaining.max(0) as u64)).await;
+    } else {
+        pending::<()>().await;
+    }
 }

@@ -86,6 +86,7 @@ pub(crate) enum Change {
     ConsoleUniques(i64),
     OverlayEvent(i64),
     OverlaySettings(i64),
+    PublicProfileLink(i64),
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
 }

@@ -548,6 +548,129 @@ async fn public_inventory_uses_current_scoped_bag_and_keeps_the_public_allowlist
 }
 
 #[tokio::test]
+async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
+    use axum::http::StatusCode;
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest, protocol::frame::coding::CloseCode},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next(socket: &mut Socket, seconds: u64) -> Message {
+        tokio::time::timeout(Duration::from_secs(seconds), socket.next())
+            .await.unwrap().unwrap().unwrap()
+    }
+    async fn frame(socket: &mut Socket, seconds: u64) -> Value {
+        let message = next(socket, seconds).await;
+        let value: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        assert_eq!(value["type"], "frame");
+        value["data"].clone()
+    }
+    async fn authorize(socket: &mut Socket, token: &str) {
+        socket.send(Message::Text(json!({"token":token}).to_string().into())).await.unwrap();
+    }
+    async fn rejected(socket: &mut Socket) {
+        assert!(matches!(next(socket, 2).await,
+            Message::Close(Some(close)) if close.code == CloseCode::Policy));
+    }
+
+    let (_tmp, app, _) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_digest = auth::digest(&owner);
+    let installation_digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let owner_request = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}"))
+            .header("x-csrf-token", "csrf").header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let issue = async |label: &str| {
+        let response = owner_request("POST", "/api/characters/1/links", json!({"label":label})).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        (data["id"].as_i64().unwrap(), data["url"].as_str().unwrap().split_once('#').unwrap().1.to_owned())
+    };
+    let profile = async |token: &str| {
+        api.clone().oneshot(Request::get("/api/public/profile")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let publish = async |path: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let login = "a".repeat(32);
+    publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
+        "game_session":login,"game_account_id":42,
+        "inventory":[{"name":"Earlier potion","slot":13,"quantity":6,"model":21}]})).await;
+    let (link, token) = issue("Guest").await;
+    let (_, other_token) = issue("Another guest").await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let connect = async |origin: &str| {
+        let mut request = format!("ws://{address}/api/public/profile/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+        connect_async(request).await
+    };
+    let wrong = connect("https://unrelated.invalid").await.unwrap_err();
+    assert!(matches!(wrong, tokio_tungstenite::tungstenite::Error::Http(response)
+        if response.status() == StatusCode::FORBIDDEN));
+    let (mut invalid, _) = connect(&app.origin).await.unwrap();
+    authorize(&mut invalid, &auth::random()).await;
+    rejected(&mut invalid).await;
+    let (mut stream, _) = connect(&app.origin).await.unwrap();
+    authorize(&mut stream, &token).await;
+    let (mut other, _) = connect(&app.origin).await.unwrap();
+    authorize(&mut other, &other_token).await;
+    let initial = frame(&mut stream, 2).await;
+    assert_eq!(frame(&mut other, 2).await, initial);
+    let fallback = profile(&token).await;
+    assert_eq!(fallback.status(), StatusCode::OK);
+    assert_eq!(initial, serde_json::from_slice::<Value>(&to_bytes(fallback.into_body(), 4096).await.unwrap()).unwrap());
+    assert_eq!(initial["sections"], json!({}));
+
+    let section = format!("/api/links/{link}/sections/inventory");
+    assert_eq!(owner_request("PUT", &section, json!({"included":true})).await.status(), StatusCode::NO_CONTENT);
+    let durable = frame(&mut stream, 2).await;
+    assert_eq!(durable["sections"]["inventory"], json!([{"name":"Earlier potion","slot":13,"quantity":6}]));
+    publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
+        "sequence":1,"carried":{"size":16,"items":[{"name":"Live potion","slot":13,"quantity":4,"model":27}]},
+        "equipment":{"size":13,"items":[{"name":"Private worn item","slot":0,"quantity":1}]}})).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["inventory"],
+        json!([{"name":"Live potion","slot":13,"quantity":4}]));
+    assert!(tokio::time::timeout(Duration::from_millis(150), other.next()).await.is_err());
+    assert_eq!(frame(&mut stream, 8).await, durable);
+
+    assert_eq!(owner_request("PUT", &section, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await, initial);
+    let revoke = format!("/api/links/{link}/revoke");
+    assert_eq!(owner_request("POST", &revoke, json!({})).await.status(), StatusCode::NO_CONTENT);
+    rejected(&mut stream).await;
+    assert_eq!(profile(&token).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(profile(&other_token).await.status(), StatusCode::OK);
+    assert!(tokio::time::timeout(Duration::from_millis(150), other.next()).await.is_err());
+    server.abort();
+}
+
+#[tokio::test]
 async fn a_gameplay_grant_expires_independently_of_overlapping_read_access() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

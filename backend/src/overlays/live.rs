@@ -1,26 +1,19 @@
 use super::{Snapshot, Viewer, snapshot, source_digest};
 use crate::{
     db::{ApiError, App, Result},
-    live::{Change, send},
+    live::{Change, initial_public_token, send, until_unix},
 };
 use axum::{
     extract::{State, WebSocketUpgrade, ws::{CloseFrame, Message, WebSocket, close_code}},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{future::pending, time::Duration};
+use std::time::Duration;
 use tokio::{
     sync::broadcast::{Receiver, error::RecvError},
-    time::{MissedTickBehavior, interval, sleep, timeout},
+    time::{MissedTickBehavior, interval},
 };
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Authorization {
-    token: String,
-}
 
 pub async fn upgrade(
     State(app): State<App>, headers: HeaderMap, ws: WebSocketUpgrade,
@@ -30,14 +23,6 @@ pub async fn upgrade(
     }
     Ok(ws.max_message_size(256).max_frame_size(256)
         .on_upgrade(move |socket| stream(socket, app)).into_response())
-}
-
-async fn authorize(socket: &mut WebSocket) -> Option<String> {
-    let Ok(Some(Ok(Message::Text(text)))) = timeout(Duration::from_secs(5), socket.recv()).await else {
-        return None;
-    };
-    let auth: Authorization = serde_json::from_str(text.as_str()).ok()?;
-    source_digest(&auth.token).ok()
 }
 
 async fn unavailable(socket: &mut WebSocket) {
@@ -59,18 +44,8 @@ async fn relevant_change(changes: &mut Receiver<Change>, owner: i64, characters:
     }
 }
 
-async fn expiry(at: Option<i64>) {
-    match at {
-        Some(at) => {
-            let remaining = at.saturating_mul(1000).saturating_sub(chrono::Utc::now().timestamp_millis());
-            sleep(Duration::from_millis(remaining.max(0) as u64)).await;
-        }
-        None => pending::<()>().await,
-    }
-}
-
 async fn stream(mut socket: WebSocket, app: App) {
-    let Some(digest) = authorize(&mut socket).await else {
+    let Some(digest) = initial_public_token(&mut socket).await.and_then(|token| source_digest(&token).ok()) else {
         unavailable(&mut socket).await;
         return;
     };
@@ -105,7 +80,7 @@ async fn stream(mut socket: WebSocket, app: App) {
         send_heartbeat = loop {
             tokio::select! {
                 _ = heartbeat.tick() => break true,
-                _ = expiry(expires) => break false,
+                _ = until_unix(expires) => break false,
                 result = reports.changed() => {
                     if result.is_err() { return; }
                     break false;

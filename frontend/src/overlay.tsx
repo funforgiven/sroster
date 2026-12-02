@@ -6,7 +6,7 @@ import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, ty
 import { inventoryCopy } from "./lib/inventory-copy";
 import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
 import { overlayCopy } from "./lib/overlay-copy";
-import { publicOptions, publicRead, usePublicToken } from "./lib/public";
+import { publicOptions, publicRead, usePublicStream, usePublicToken } from "./lib/public";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -247,91 +247,28 @@ export function StreamSource() {
   return <LocaleContext.Provider value={locale}><StreamContent /></LocaleContext.Provider>;
 }
 
-const streamKey = (token: string) => ["public-stream", token] as const;
-
-function useStreamConnection(token: string) {
-  const client = useQueryClient();
-  const [liveToken, setLiveToken] = useState("");
-  useEffect(() => {
-    if (!token) return;
-    const query = { queryKey: streamKey(token), exact: true };
-    const endpoint = new URL("/api/public/stream/live", location.href);
-    endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    let active: WebSocket | undefined;
-    let retry: ReturnType<typeof setTimeout>;
-    let delay = 1000;
-    let lastSignal = 0;
-
-    function connect() {
-      let socket: WebSocket;
-      try { socket = new WebSocket(endpoint); } catch { return; }
-      active = socket;
-      lastSignal = Date.now();
-      socket.onopen = () => {
-        if (active === socket) socket.send(JSON.stringify({ token }));
-      };
-      socket.onmessage = ({ data }) => {
-        if (active !== socket) return;
-        let message: { type: "frame"; data: Frame } | { type: "heartbeat" };
-        try { message = JSON.parse(data); } catch { return; }
-        if (message?.type === "heartbeat") {
-          lastSignal = Date.now();
-          return;
-        }
-        if (message?.type !== "frame" || !Array.isArray(message.data?.panels) || !Array.isArray(message.data?.drops)) return;
-        lastSignal = Date.now();
-        delay = 1000;
-        void client.cancelQueries(query);
-        client.setQueryData(query.queryKey, message.data);
-        setLiveToken(token);
-      };
-      socket.onclose = ({ code }) => {
-        if (active !== socket) return;
-        active = undefined;
-        setLiveToken("");
-        if (code === 1008) {
-          void client.resetQueries(query);
-          return;
-        }
-        void client.invalidateQueries(query);
-        retry = setTimeout(connect, delay);
-        delay = Math.min(delay * 2, 15_000);
-      };
-    }
-
-    connect();
-    const watchdog = setInterval(() => {
-      if (active && Date.now() - lastSignal > 35_000) active.close();
-    }, 5000);
-    return () => {
-      clearTimeout(retry);
-      clearInterval(watchdog);
-      const socket = active;
-      active = undefined;
-      socket?.close();
-      setLiveToken("");
-    };
-  }, [client, token]);
-  return token !== "" && liveToken === token;
+const streamKey = "public-stream";
+function validOverlay(frame: Frame) {
+  return Array.isArray(frame?.panels) && Array.isArray(frame.drops);
 }
 
 function StreamContent() {
   const locale = useLocale();
   const t = useCopy(overlayCopy);
   const token = usePublicToken();
-  const live = useStreamConnection(token);
+  const { live, rejected } = usePublicStream(token, streamKey, "/api/public/stream/live", validOverlay);
   const result = useQuery({
-    queryKey: streamKey(token),
-    enabled: !!token && !live,
+    queryKey: [streamKey, token],
+    enabled: !!token && !live && !rejected,
     retry: false,
     gcTime: 0,
-    refetchInterval: live ? false : ({ state }) => refreshAfter(state.data, 3000),
+    refetchInterval: live || rejected ? false : ({ state }) => refreshAfter(state.data, 3000),
     refetchIntervalInBackground: true,
     queryFn: ({ signal }) => publicRead<Frame>("/api/public/stream", token, signal),
   });
   return (
     <div className="stream-page" lang={locale}>
-      {!token || result.isError ? (
+      {!token || rejected || result.isError ? (
         <p className="sr-only" role="status">
           {t("unavailable")}
         </p>

@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 mod all_accounts_tests;
 pub mod received;
 pub(crate) mod permissions;
+pub(crate) mod public_live;
 pub(crate) mod recipients;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
@@ -86,6 +87,7 @@ pub async fn revoke_link(
             AND character_id IN (SELECT id FROM sroster_character WHERE owner_id=?2)",params![id,u.id])?==0{return Err(missing())}
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::PublicProfileLink(id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -125,9 +127,11 @@ pub async fn set_link_section(
             params![id, json!(selected).to_string()],
         )?;
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
+        Ok(())
     })
-    .await
+    .await?;
+    let _ = app.view_changes.send(crate::live::Change::PublicProfileLink(id));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn fields(source: &Value, names: &[&str]) -> Value {
@@ -140,22 +144,23 @@ fn fields(source: &Value, names: &[&str]) -> Value {
     safe
 }
 
-fn public_inventory(db: &Connection, character: i64, fallback: &Value) -> Result<Value> {
+fn public_inventory(db: &Connection, character: i64, fallback: &Value) -> Result<(Value, Option<i64>)> {
     // A durable container can outlast a later report that omitted its bag.
-    let stored: Option<Option<String>> = db.query_row(
-        "SELECT b.contents FROM inventory_display_containers b JOIN sroster_character c
+    let stored: Option<(Option<String>, Option<i64>)> = db.query_row(
+        "SELECT b.contents,CASE WHEN b.live=1 THEN b.at+?2 END
+         FROM inventory_display_containers b JOIN sroster_character c
            ON c.id=b.character AND c.installation_id=b.installation AND c.account_id IS b.account
          WHERE c.id=?1 AND b.kind='carried' AND (b.live=1 OR b.at=c.reported_at)",
-        [character],
-        |row| row.get(0),
+        params![character, crate::containers::live::FRESH_SECONDS],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?;
-    let contents = match stored {
-        None => None,
-        Some(None) => return Ok(Value::Null),
-        Some(Some(raw)) => Some(serde_json::from_str::<Value>(&raw).map_err(|_| missing())?),
+    let (contents, expires) = match stored {
+        None => (None, None),
+        Some((None, expires)) => return Ok((Value::Null, expires)),
+        Some((Some(raw), expires)) => (Some(serde_json::from_str::<Value>(&raw).map_err(|_| missing())?), expires),
     };
     let items = contents.as_ref().map_or(fallback, |contents| &contents["items"]);
-    let Some(items) = items.as_array() else { return Ok(Value::Null) };
+    let Some(items) = items.as_array() else { return Ok((Value::Null, expires)) };
     let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
     let mut rows: Vec<_> = items.iter().filter_map(|item| {
         let slot = item["slot"].as_u64().filter(|slot| slots.contains(slot))?;
@@ -163,36 +168,73 @@ fn public_inventory(db: &Connection, character: i64, fallback: &Value) -> Result
         Some((slot, row))
     }).collect();
     rows.sort_unstable_by_key(|(slot, _)| *slot);
-    Ok(json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()))
+    Ok((json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()), expires))
+}
+
+fn public_digest(token: &str) -> Result<String> {
+    (token.len() == 43 && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        .then(|| auth::digest(token)).ok_or_else(missing)
 }
 
 pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let hash = headers
+    let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
-        .filter(|s| s.len() == 43 && s.is_ascii())
-        .map(auth::digest)
         .ok_or_else(missing)?;
-    Ok(Json(app.db(move|db|{
+    Ok(Json(public_snapshot(&app, public_digest(token)?).await?.data))
+}
+
+struct PublicSnapshot {
+    link: i64,
+    character: i64,
+    next_change: Option<i64>,
+    data: Value,
+}
+
+async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
+    app.db(move |db| {
         let tx = db.transaction()?;
-        let (id,name,server,raw,selected,age):(i64,String,String,String,String,i64)=tx.query_row("SELECT c.id,c.name,c.server,c.latest,l.sections,
-            unixepoch()-unixepoch(c.received_at) FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
-            WHERE l.digest=?1 AND l.revoked_at IS NULL",[hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
-        let source:Value=serde_json::from_str(&raw).map_err(|_|missing())?;
-        let selected:Vec<String>=serde_json::from_str(&selected).map_err(|_|missing())?;
-        let mut sections=json!({});
+        let (link, character, name, server, raw, selected, last_report, now) = tx.query_row(
+            "SELECT l.id,c.id,c.name,c.server,c.latest,l.sections,unixepoch(c.received_at),unixepoch()
+             FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
+             WHERE l.digest=?1 AND l.revoked_at IS NULL",
+            [digest],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?)),
+        )?;
+        let source: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
+        let selected: Vec<String> = serde_json::from_str(&selected).map_err(|_| missing())?;
+        let offline_at = last_report + ONLINE_SECONDS + 1;
+        let mut next_change = None;
+        let mut sections = json!({});
         for section in selected {
-            sections[&section]=match section.as_str(){
-                "equipment"=>fields(&source,&["weapon","shield","durability"]),
-                "location"=>fields(&source,&["zone","x","y"]),
-                "activity"=>{let mut s=fields(&source,&["xp_rate","mobs"]);s["online"]=json!(age<=ONLINE_SECONDS);s},
-                "inventory"=>public_inventory(&tx, id, &source["inventory"])?,
-                _=>continue,
+            sections[&section] = match section.as_str() {
+                "equipment" => fields(&source, &["weapon", "shield", "durability"]),
+                "location" => fields(&source, &["zone", "x", "y"]),
+                "activity" => {
+                    let mut activity = fields(&source, &["xp_rate", "mobs"]);
+                    let online = now < offline_at;
+                    activity["online"] = json!(online);
+                    if online {
+                        next_change = next_change.into_iter().chain([offline_at]).min();
+                    }
+                    activity
+                }
+                "inventory" => {
+                    let (bag, expires) = public_inventory(&tx, character, &source["inventory"])?;
+                    next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
+                    bag
+                }
+                _ => continue,
             };
         }
-        Ok(json!({"character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},"sections":sections}))
-    }).await?))
+        let data = json!({
+            "character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},
+            "sections":sections
+        });
+        Ok(PublicSnapshot { link, character, next_change, data })
+    }).await
 }
 
 pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

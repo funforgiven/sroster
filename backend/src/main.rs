@@ -266,6 +266,7 @@ fn router(state: db::App) -> Router {
             axum::routing::put(sharing::set_link_section),
         )
         .route("/api/public/profile", get(sharing::public_profile))
+        .route("/api/public/profile/live", get(sharing::public_live::upgrade))
         .merge(publisher_routes())
         .route(
             "/api/alerts/settings",

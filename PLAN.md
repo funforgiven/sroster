@@ -2832,6 +2832,12 @@ On each guest refresh, an opted-in Inventory section can read the fresh phBot ca
 
 The written API regression covers two independent links, live and durable precedence, exact report and session, legacy fallback, sorted carried slots, a misfiled equipped item, private fields and containers, expiry, and an account change. In the final pass, compare the same Blade pickup or stock change in the owner view and a signed-out shared Inventory. Verify missing versus empty, section withdrawal and the result after a relog. Measure visible refresh time separately from native observation time.
 
+#### Live public character profiles — 2026-12-02
+
+An open guest profile now receives the same public projection over WebSocket as the bearer-authenticated HTTP read. Owner section edits and revocation wake the stream for that link. Current bag changes wake only matching links that include the bag, and freshness deadlines restore the regular bag or update the activity state even while reports stop. Each frame uses the link’s current section choices and the public allowlist. The browser drops the cached profile on link rejection and falls back to the HTTP read during a transport interruption. The browser and server reuse the OBS source’s bearer message and heartbeat handling. [Public profile API](docs/api.md#sharing)
+
+A written API regression uses two guest links for the same character and checks origin, unknown token, HTTP equivalence, a real fast bag upload, expiry, section withdrawal and revocation while the other guest stays authorized. In the final browser pass, leave both guest profiles open while the owner edits and revokes one. Time removal, verify the second guest and both HTTP reads, cycle socket availability and change the fragment while a fetch is in flight. Repeat revocation with an OBS source because it uses the same browser connection code.
+
 #### Installation reporting status and credential copy — 2026-12-02
 
 Installations now shows the PC’s creation age and the age of its latest accepted report. Status changes from Awaiting first report to Reporting, then Report overdue after the same 90-second threshold as the roster. Revocation takes precedence. Schema v112 initializes each installation's timestamp from its latest retained report. Subsequent accepted reports advance it in the same transaction as the character report and any credential activation. Moving a character to another PC preserves the original installation’s history. [Installation API](docs/api.md#plugin-installations-and-reports)
