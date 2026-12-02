@@ -6842,6 +6842,8 @@ native_vip = NativeVip()
 
 GAME_LOGIN_REPLY = 0xA102
 GAME_PING_TIMEOUT_MS = 1000
+GAME_PING_SAMPLE_SECONDS = PUBLISHER_SNAPSHOT_SECONDS
+GAME_PING_MAX_AGE_SECONDS = 2 * GAME_PING_SAMPLE_SECONDS
 TCP_OWNER_ROW = struct.Struct("<6I")
 
 
@@ -6941,6 +6943,10 @@ class GamePing:
     def __init__(self):
         self.pending = None
         self.target = None
+        self.next_probe = 0
+        self.worker = None
+        self.lock = threading.Lock()
+        self.result = None
 
     def capture_login(self, data):
         self.pending = None
@@ -6958,18 +6964,54 @@ class GamePing:
 
     def joined(self):
         pending, self.pending = self.pending, None
-        self.target = (game_epoch, pending[0]) if pending and time.monotonic() <= pending[1] else None
+        self.set_target((game_epoch, pending[0]) if pending and time.monotonic() <= pending[1] else None)
 
-    def measure(self, config, report, scope):
+    def set_target(self, target):
+        with self.lock:
+            self.target = target
+            self.result = None
+        self.next_probe = 0
+
+    def source(self, config, frame):
         target = self.target
-        if (target is None or target[0] != game_epoch or scope[2] is None
-                or active_game_frame != (scope, report["at"])
-                or not reports_character(config, report, "game_ping_characters")):
+        if not config or frame is None or game_loading or target is None or target[0] != game_epoch:
             return None
+        scope = frame[0]
+        server, name, account = scope[:3]
+        if account is not None and reports_character(config, {"server": server, "name": name}, "game_ping_characters"):
+            return scope, target
+
+    def tick(self, config, frame, now):
+        if now < self.next_probe or (self.worker and self.worker.is_alive()):
+            return
+        source = self.source(config, frame)
+        if source is None:
+            return
+        self.next_probe = now + GAME_PING_SAMPLE_SECONDS
+        self.worker = threading.Thread(target=self.probe, args=(source,), daemon=True)
+        try:
+            self.worker.start()
+        except RuntimeError:
+            self.worker = None
+
+    def probe(self, source):
+        scope, target = source
         millis = windows_game_ping(target[1])
-        if (millis is not None and self.target == target and game_epoch == target[0]
-                and active_game_frame == (scope, report["at"])):
-            return {"ms": millis, "source": "game_host_icmp"}
+        with self.lock:
+            frame = active_game_frame
+            if frame is not None and frame[0] == scope and self.target == target and game_epoch == target[0]:
+                self.result = source, time.monotonic(), millis
+
+    def take(self, config, report, scope):
+        frame = (scope, report["at"])
+        with self.lock:
+            source = self.source(config, frame)
+            if active_game_frame != frame or source is None or self.result is None or self.result[0] != source:
+                return None
+            _, observed, millis = self.result
+            self.result = None
+            if millis is not None and time.monotonic() - observed <= GAME_PING_MAX_AGE_SECONDS:
+                return {"ms": millis, "source": "game_host_icmp"}
 
 
 game_ping = GamePing()
@@ -9918,7 +9960,7 @@ def disconnected():
     chat_capture.reset()
     character_inventory.reset()
     native_vip.reset()
-    game_ping.target = None
+    game_ping.set_target(None)
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
@@ -9947,7 +9989,7 @@ def connected():
     chat_capture.reset()
     character_inventory.reset()
     native_vip.reset()
-    game_ping.target = None
+    game_ping.set_target(None)
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
@@ -10919,7 +10961,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["attack_lure_member_edit"] = True
                 data["attack_nearby_buff_member_edit"] = True
         frames[panel] = (values, revision)
-    ping = game_ping.measure(config, data, scope)
+    ping = game_ping.take(config, data, scope)
     if ping is not None:
         data["ping"] = ping
     asset_source = native_assets.source(data["server"], asset_discovery)
@@ -14766,6 +14808,7 @@ def event_loop():
             premium.reset()
             active_config = None
             outcome = type(exc).__name__
+    game_ping.tick(active_config, active_game_frame, time.monotonic())
     chat_capture.tick(active_config, now)
     combat_evidence.tick(active_config, None if game_loading else active_game_frame, now)
     combat_damage.tick(active_config, None if game_loading else active_game_frame, now)

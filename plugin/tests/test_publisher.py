@@ -4952,28 +4952,79 @@ class PublisherTests(unittest.TestCase):
 
         scope = plugin.event_scope(config, "Legion", "Blade", 17)
         report = {"server": "Legion", "name": "Blade", "at": int(time.time())}
+        probes = []
+
+        class DeferredProbe:
+            def __init__(self, target, args, daemon):
+                self.run = lambda: target(*args)
+                self.started = False
+                self.finished = False
+
+            def start(self):
+                self.started = True
+                probes.append(self)
+
+            def is_alive(self):
+                return self.started and not self.finished
+
+            def finish(self):
+                self.run()
+                self.finished = True
+
         with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
-             patch.object(plugin, "windows_game_ping", return_value=0) as ping:
+             patch.object(plugin, "windows_game_ping", return_value=0) as ping, \
+             patch.object(plugin.threading, "Thread", DeferredProbe):
+            clock = time.monotonic()
+            interval = plugin.GAME_PING_SAMPLE_SECONDS
             plugin.connected()
             self.assertTrue(plugin.handle_joymax(0xA102, packet))
             # Changing from the gateway to the agent can include both callbacks.
             plugin.disconnected()
             plugin.connected()
-            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock)
+            self.assertEqual(probes, [])
             plugin.joined_game()
             plugin.active_game_frame = (scope, report["at"])
-            self.assertIsNone(plugin.game_ping.measure({**self.config, "game_ping_characters": []}, report, scope))
-            self.assertIsNone(plugin.game_ping.measure(config, {**report, "at": report["at"] - 1}, scope))
+            disabled = {**config, "game_ping_characters": []}
+            plugin.game_ping.tick(disabled, plugin.active_game_frame, clock)
+            self.assertEqual(probes, [])
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock)
+            self.assertEqual(len(probes), 1)
+            self.assertIsNone(plugin.game_ping.take(config, report, scope))
             ping.assert_not_called()
-            self.assertEqual(plugin.game_ping.measure(config, report, scope),
+
+            later = {**report, "at": report["at"] + 1}
+            plugin.active_game_frame = (scope, later["at"])
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock + interval)
+            self.assertEqual(len(probes), 1)
+            probes[-1].finish()
+            self.assertIsNone(plugin.game_ping.take(config, report, scope))
+            self.assertIsNone(plugin.game_ping.take(disabled, later, scope))
+            replacement_scope = (*scope[:-1], b"replacement fixture digest")
+            plugin.active_game_frame = (replacement_scope, later["at"])
+            self.assertIsNone(plugin.game_ping.take(config, later, replacement_scope))
+            plugin.active_game_frame = (scope, later["at"])
+            self.assertEqual(plugin.game_ping.take(config, later, scope),
                              {"ms": 0, "source": "game_host_icmp"})
+            self.assertIsNone(plugin.game_ping.take(config, later, scope))
             ping.assert_called_once_with(destination)
+
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock + interval / 2)
+            self.assertEqual(len(probes), 1)
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock + interval)
+            probes[-1].finish()
+            _, observed, _ = plugin.game_ping.result
+            with patch.object(plugin.time, "monotonic", return_value=observed + plugin.GAME_PING_MAX_AGE_SECONDS + 1):
+                self.assertIsNone(plugin.game_ping.take(config, later, scope))
+
             ping.side_effect = lambda _: plugin.disconnected() or 78
-            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
+            plugin.game_ping.tick(config, plugin.active_game_frame, clock + 2 * interval)
+            probes[-1].finish()
+            self.assertIsNone(plugin.game_ping.take(config, later, scope))
             plugin.joined_game()
             plugin.active_game_frame = (scope, report["at"])
-            self.assertIsNone(plugin.game_ping.measure(config, report, scope))
-            self.assertEqual(ping.call_count, 2)
+            self.assertIsNone(plugin.game_ping.take(config, report, scope))
+            self.assertEqual(ping.call_count, 3)
 
     def test_avatar_login_and_inventory_moves_remain_scoped_to_the_observed_character(self):
         plugin = self.plugin
