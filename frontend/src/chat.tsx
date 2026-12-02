@@ -12,33 +12,19 @@ import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { LiveRosterContext } from "./lib/party";
 import {
-  ChatInputError, generateChatKey, importChatKey, openReceivedChat,
-  type ChatKey, type ChatPacket, type ReceivedChat,
+  ChatInputError, generateChatKey, importChatKey, type ChatKey,
 } from "./lib/chat-crypto";
+import { useDecodedChat } from "./lib/chat-decryption";
+import {
+  appendChatPage, updateCharacterChat, type CharacterChatPage, type ChatHistory, type SequencedChatPacket,
+} from "./lib/chat-history";
 import { forgetChatKey, readChatKey, rememberChatKey, watchChatKey } from "./lib/chat-keys";
 
 type Pairing = { revision: number; key_id: string | null; binding: string | null };
-type Envelope = ChatPacket & { sequence: number };
-type Inbox = {
-  pairing: Pairing;
-  messages: Envelope[];
-  next_before: number | null;
-  oldest_sequence: number | null;
-};
+type Inbox = CharacterChatPage & { pairing: Pairing };
 type LocalKey = { binding: string; key: CryptoKey };
 type Draft = Awaited<ReturnType<typeof generateChatKey>> & { revision: number };
 type KeyFeedback = "keySaved" | "keyStorageUnavailable" | "keyOpened" | "keyForgotten" | "keyCopied";
-
-function retained(oldest: number | null, ...pages: Envelope[][]) {
-  if (oldest === null) return [];
-  const unique = new Map<string, Envelope>();
-  for (const page of pages) {
-    for (const packet of page) {
-      if (packet.sequence >= oldest) unique.set(packet.id, packet);
-    }
-  }
-  return [...unique.values()].sort((a, b) => b.sequence - a.sequence);
-}
 
 export default function GameChat({ character, compact = false, filter }: {
   character: string; compact?: boolean; filter?: ChatFilter;
@@ -301,65 +287,60 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
 }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
-  const [earlier, setEarlier] = useState<{ messages: Envelope[]; cursor: number | null } | null>(null);
+  const [loaded, setLoaded] = useState<ChatHistory<SequencedChatPacket> | null>(null);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<Error>();
-  const [view, setView] = useState<{
-    packets: Envelope[]; secret: CryptoKey; rows: (ReceivedChat & { id: string; at: number })[]; invalid: number;
-  } | null>(null);
-
-  const latest = inbox.messages;
-  const oldest = inbox.oldest_sequence;
-  const packets = useMemo(() => retained(oldest, earlier?.messages ?? [], latest), [earlier, latest, oldest]);
+  const request = useRef<{ controller: AbortController; before: number } | null>(null);
+  const history = useMemo(() => updateCharacterChat(inbox, loaded), [inbox, loaded]);
+  const work = useMemo(() => history.messages.map((packet) => ({ packet, binding, key: secret })),
+    [binding, history.messages, secret]);
+  const { rows, opening, invalid } = useDecodedChat(work);
+  useEffect(() => () => request.current?.controller.abort(), []);
   useEffect(() => {
-    setEarlier((before) => before
-      ? { ...before, messages: retained(oldest, before.messages, latest) }
-      : null);
-  }, [latest, oldest]);
-  useEffect(() => {
-    let active = true;
-    void Promise.all(packets.map(async (packet) => {
-      try {
-        return { ...(await openReceivedChat(secret, binding, packet)), id: packet.id, at: packet.at };
-      } catch {
-        return null;
-      }
-    })).then((decoded) => {
-      if (active) {
-        const rows = decoded.filter((row) => row !== null);
-        setView({ packets, secret, rows, invalid: decoded.length - rows.length });
-      }
-    });
-    return () => { active = false; };
-  }, [binding, packets, secret]);
-  const visible = view?.packets === packets && view.secret === secret ? view : null;
-  const cursor = earlier ? earlier.cursor : inbox.next_before;
+    setLoaded((before) => before && updateCharacterChat(inbox, before));
+  }, [inbox]);
+  const cursor = history.before;
   const more = cursor !== null && inbox.oldest_sequence !== null && cursor > inbox.oldest_sequence;
+  useEffect(() => {
+    const pending = request.current;
+    if (pending && (pending.before !== cursor || !more)) {
+      pending.controller.abort();
+      request.current = null;
+      setLoading(false);
+    }
+  }, [cursor, more]);
+
   async function loadMore() {
+    if (!more || cursor === null || request.current) return;
+    const controller = new AbortController();
+    request.current = { controller, before: cursor };
+    // Keep the current head available for live updates while the older page is in flight.
+    setLoaded(history);
     setLoading(true);
     setFailure(undefined);
     try {
-      const page = await api<Inbox>(path + "?before=" + cursor);
-      if (page.pairing.binding !== binding) {
+      const page = await api<Inbox>(`${path}?before=${cursor}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (page.pairing.binding !== binding || page.pairing.key_id !== inbox.pairing.key_id) {
         refresh();
         return;
       }
-      setEarlier((before) => ({
-        messages: retained(oldest, before?.messages ?? [], latest, page.messages),
-        cursor: page.next_before,
-      }));
+      setLoaded((before) => appendChatPage(before, cursor, page));
     } catch (error) {
-      setFailure(error instanceof Error ? error : new Error());
-      refresh();
+      if (!controller.signal.aborted) {
+        setFailure(error instanceof Error ? error : new Error());
+        refresh();
+      }
     } finally {
-      setLoading(false);
+      if (request.current?.controller === controller) request.current = null;
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
   return (
     <div>
-      {visible && visible.invalid > 0 && <p role="status">{t(visible.invalid === 1 ? "oneInvalid" : "manyInvalid", { count: visible.invalid.toLocaleString(locale) })}</p>}
-      {!visible && packets.length > 0 ? <p role="status">{t("decrypting")}</p>
-        : <ChatTimeline rows={visible?.rows ?? []} filter={filter} />}
+      {invalid > 0 && <p role="status">{t(invalid === 1 ? "oneInvalid" : "manyInvalid", { count: invalid.toLocaleString(locale) })}</p>}
+      {opening > 0 && <p role="status">{t("decrypting")}</p>}
+      {(rows.length > 0 || opening === 0) && <ChatTimeline rows={rows} filter={filter} />}
       {more && <Button variant="outline" disabled={loading} onClick={() => void loadMore()}>
         {t(loading ? "loading" : "loadEarlier")}
       </Button>}
