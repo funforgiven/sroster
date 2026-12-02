@@ -1,4 +1,32 @@
 export type ColumnWidthLimits = { min: number; max: number };
+type ColumnTrack = { column: string; width: number };
+
+export function compactRosterWidth(width: number | null): width is number {
+  return width !== null && width > 0 && width <= 760;
+}
+
+export function fitRosterColumns(
+  tracks: readonly ColumnTrack[], required: readonly string[], available: number | null, controls: number,
+): readonly ColumnTrack[] {
+  if (!compactRosterWidth(available)) return tracks;
+  const mandatory = tracks.filter(({ column }) => required.includes(column));
+  const budget = Math.max(0, available - controls);
+  const mandatoryWidth = mandatory.reduce((total, track) => total + track.width, 0);
+  if (mandatoryWidth > budget) {
+    const minimum = Math.min(64, Math.floor(budget / mandatory.length));
+    const flex = (budget - minimum * mandatory.length) / (mandatoryWidth - minimum * mandatory.length);
+    return mandatory.map(({ column, width }) => ({
+      column, width: minimum + Math.floor((width - minimum) * flex),
+    }));
+  }
+  let optional = budget - mandatoryWidth;
+  return tracks.filter(({ column, width }) => {
+    if (required.includes(column)) return true;
+    if (width > optional) return false;
+    optional -= width;
+    return true;
+  });
+}
 
 const defaultWidths: Record<string, number> = {
   character: 164,

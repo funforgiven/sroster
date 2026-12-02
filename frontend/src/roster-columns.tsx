@@ -42,13 +42,14 @@ type Preferences = {
   width_limits?: ColumnWidthLimits;
 };
 
-export function useRosterColumns(csrf: string) {
+export function useRosterColumns(csrf: string, compact: boolean) {
   const client = useQueryClient();
   const session = useSession().data;
   const scope = session?.cache_scope ?? null;
   const key = ["roster-columns", scope];
   const live = useLiveView({ topic: "roster_columns" }, key, scope !== null);
   const editable = scope !== null && !!csrf && !session?.user?.locked;
+  const resizeAvailable = editable && !compact;
   const [preview, setPreview] = useState<{ column: string; width: number; revision: number } | null>(null);
   const query = useQuery({
     queryKey: key,
@@ -75,17 +76,17 @@ export function useRosterColumns(csrf: string) {
   const settings = query.data;
   const savedRevision = settings?.revision;
   useEffect(() => {
-    setPreview((previous) => editable && previous?.revision === savedRevision ? previous : null);
-  }, [editable, savedRevision]);
+    setPreview((previous) => resizeAvailable && previous?.revision === savedRevision ? previous : null);
+  }, [resizeAvailable, savedRevision]);
   const savedWidths = settings?.widths ?? {};
-  const visiblePreview = editable && preview?.revision === savedRevision ? preview : null;
+  const visiblePreview = resizeAvailable && preview?.revision === savedRevision ? preview : null;
   const widths = visiblePreview ? { ...savedWidths, [visiblePreview.column]: visiblePreview.width } : savedWidths;
   function previewWidth(column: string, width: number | null, revision: number) {
     if (width === null) setPreview((previous) => previous?.column === column && previous.revision === revision ? null : previous);
-    else if (editable && !save.isPending && settings?.revision === revision) setPreview({ column, width, revision });
+    else if (resizeAvailable && !save.isPending && settings?.revision === revision) setPreview({ column, width, revision });
   }
   function commitWidth(column: string, width: number | null, revision: number) {
-    if (!editable || save.isPending || !settings?.width_limits || settings.revision !== revision) {
+    if (!resizeAvailable || save.isPending || !settings?.width_limits || settings.revision !== revision) {
       previewWidth(column, null, revision);
       return;
     }
@@ -97,13 +98,15 @@ export function useRosterColumns(csrf: string) {
     setPreview({ column, width: updated[column] ?? defaultColumnWidth(column), revision });
     save.mutate({ revision, visible: settings.visible, widths: updated });
   }
-  return { query, save, editable, widths, previewWidth, commitWidth, previewing: visiblePreview !== null };
+  return { query, save, editable, resizeAvailable, widths, previewWidth, commitWidth, previewing: visiblePreview !== null };
 }
 
 export function ColumnPicker({
   controls,
+  compact,
 }: {
   controls: ReturnType<typeof useRosterColumns>;
+  compact: boolean;
 }) {
   const t = useCopy(rosterTableCopy);
   const locale = useLocale();
@@ -122,6 +125,7 @@ export function ColumnPicker({
         <Popover.Portal>
           <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
             <Popover.Popup className="roster-columns-popup">
+              {compact && <p className="muted">{t("compactColumns")}</p>}
               <fieldset disabled={disabled}>
                 <legend>{t("visible")}</legend>
                 {settings.available.map((key) => {

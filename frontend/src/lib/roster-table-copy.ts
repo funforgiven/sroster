@@ -37,6 +37,13 @@ export const rosterColumnCopy = {
 export const rosterTableCopy = {
   columns: ["Columns", "Sütunlar", "Spalten", "Columnas", "Colunas"],
   visible: ["Visible columns", "Görünen sütunlar", "Sichtbare Spalten", "Columnas visibles", "Colunas visíveis"],
+  compactColumns: [
+    "The roster shows the selected columns that fit here. Widen the panel to resize columns.",
+    "Karakter listesi, seçili sütunlardan bu alana sığanları gösterir. Sütunları boyutlandırmak için paneli genişlet.",
+    "Die Charakterliste zeigt die ausgewählten Spalten, die hier Platz haben. Verbreitere den Bereich, um die Spaltengröße zu ändern.",
+    "La lista muestra las columnas seleccionadas que caben aquí. Amplía el panel para ajustar su ancho.",
+    "A lista mostra as colunas selecionadas que cabem aqui. Amplie o painel para ajustar a largura das colunas.",
+  ],
   restore: ["Restore default columns", "Varsayılan sütunları geri yükle", "Standardspalten wiederherstellen", "Restaurar columnas predeterminadas", "Restaurar colunas padrão"],
   reset: ["Reset column widths", "Sütun genişliklerini sıfırla", "Spaltenbreiten zurücksetzen", "Restablecer ancho de columnas", "Redefinir largura das colunas"],
   reloadColumns: ["Reload columns", "Sütunları yeniden yükle", "Spalten neu laden", "Volver a cargar las columnas", "Recarregar colunas"],

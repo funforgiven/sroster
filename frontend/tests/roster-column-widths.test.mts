@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { latestPreferenceRevision } from "../src/lib/preference-revision.ts";
 import {
   clampColumnWidth,
+  compactRosterWidth,
   defaultColumnWidth,
+  fitRosterColumns,
   keyboardColumnWidth,
   withColumnWidth,
 } from "../src/lib/roster-column-widths.ts";
@@ -29,6 +31,35 @@ test("resetting a single track preserves hidden or unrelated overrides", () => {
   assert.deepEqual(withColumnWidth(saved, "gold", defaultColumnWidth("gold")), { status: 92, camp: 160 });
   assert.deepEqual(withColumnWidth(saved, "camp", 200), { status: 92, gold: 284, camp: 200 });
   assert.deepEqual(saved, { status: 92, gold: 284, camp: 160 });
+});
+
+const required = ["character", "status"];
+const tracks = ["character", "server", "status", "level", "hp", "xp_rate", "camp", "gold"].map((column) => ({
+  column, width: defaultColumnWidth(column),
+}));
+
+test("a narrow roster reserves required columns and fits optional columns in saved order", () => {
+  const columns = (width: number, controls = 44) =>
+    fitRosterColumns(tracks, required, width, controls).map(({ column }) => column);
+  assert.deepEqual(columns(350), ["character", "status"]);
+  assert.deepEqual(columns(408), ["character", "status", "level"]);
+  assert.deepEqual(columns(530), ["character", "server", "status", "level"]);
+  assert.deepEqual(columns(600, 132), ["character", "server", "status", "level"]);
+  assert.equal(compactRosterWidth(760), true);
+  assert.deepEqual(columns(760), ["character", "server", "status", "level", "hp", "xp_rate"]);
+  assert.equal(compactRosterWidth(761), false);
+  assert.strictEqual(fitRosterColumns(tracks, required, 761, 44), tracks);
+  assert.strictEqual(fitRosterColumns(tracks, required, null, 44), tracks);
+});
+
+test("compact arrangements shrink required tracks when saved widths exceed the available space", () => {
+  const saved = [{ column: "status", width: 640 }, { column: "gold", width: 128 }, { column: "character", width: 500 }];
+  const compact = fitRosterColumns(saved, required, 310, 132);
+  assert.deepEqual(compact.map(({ column }) => column), ["status", "character"]);
+  assert.ok(compact.every(({ width }) => width >= 64));
+  assert.ok(compact.reduce((width, track) => width + track.width, 132) <= 310);
+  assert.deepEqual(saved.map(({ width }) => width), [640, 128, 500]);
+  assert.strictEqual(fitRosterColumns(saved, required, 900, 132), saved);
 });
 
 test("a late preference response cannot roll back column widths or visibility", () => {

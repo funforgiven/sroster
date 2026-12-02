@@ -111,9 +111,7 @@ export function PartyView({ csrf }: { csrf: string }) {
               </Suspense>
             ),
             characters: (
-              <section aria-label={t("characters")}>
-                <OrganizedRoster members={members} now={now} csrf={csrf} />
-              </section>
+              <OrganizedRoster members={members} now={now} csrf={csrf} label={t("characters")} />
             ),
             live: (
               <section id="roster-live-panel" className="roster-live-panel" aria-label={t("livePanel")}>

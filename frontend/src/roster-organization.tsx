@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useId, useState } from "react";
 import { GrantForm } from "./management";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -9,7 +9,7 @@ import {
   columnCell,
 } from "./roster-columns";
 import { ColumnResize } from "./roster-column-resize";
-import { defaultColumnWidth } from "./lib/roster-column-widths";
+import { compactRosterWidth, defaultColumnWidth, fitRosterColumns } from "./lib/roster-column-widths";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
@@ -62,37 +62,49 @@ function RosterTable({
   move,
   controls,
   selection,
+  availableWidth,
+  moveDisabled,
 }: {
   members: Character[];
   now: number;
   controls: ReturnType<typeof useRosterColumns>;
   selection?: Selection;
+  availableWidth: number | null;
   move?: (first: number, second: number) => void;
+  moveDisabled?: boolean;
 }) {
   const t = useCopy(rosterTableCopy);
   const locale = useLocale();
   const tableId = useId();
   const settings = controls.query.data;
   const limits = settings?.width_limits;
-  const dimensions = (settings?.visible ?? initialColumns).map((column) => ({
+  const compact = compactRosterWidth(availableWidth);
+  const resizeColumns = controls.resizeAvailable && !!limits;
+  const selectionWidth = selection ? 44 : 0;
+  const moveWidth = move ? (compact ? 88 : 112) : 0;
+  const configured = (settings?.visible ?? initialColumns).map((column) => ({
     column, width: controls.widths[column] ?? defaultColumnWidth(column),
   }));
-  const width = dimensions.reduce((sum, track) => sum + track.width, 0) + (selection ? 44 : 0) + (move ? 112 : 0);
+  const fixedWidth = selectionWidth + moveWidth;
+  const dimensions = fitRosterColumns(configured, settings?.required ?? ["character", "status"], availableWidth, fixedWidth);
+  const width = dimensions.reduce((sum, track) => sum + track.width, fixedWidth);
+  const showServerWithName = compact && configured.some(({ column }) => column === "server")
+    && !dimensions.some(({ column }) => column === "server");
   return (
     <div className="table-scroll">
-      <table id={tableId} className="roster-data-table" style={{ width }}>
+      <table id={tableId} className="roster-data-table" data-compact={compact || undefined} style={{ width: compact ? "100%" : width }}>
         <colgroup>
-          {selection && <col style={{ width: 44 }} />}
+          {selection && <col style={{ width: selectionWidth }} />}
           {dimensions.map(({ column, width }) => <col key={column} style={{ width }} />)}
-          {move && <col style={{ width: 112 }} />}
+          {move && <col style={{ width: moveWidth }} />}
         </colgroup>
         <thead>
           <tr>
             {selection && <th scope="col" aria-label={t("selection")} />}
             {dimensions.map(({ column, width }) => (
-              <th key={column} scope="col" className={controls.editable && limits ? "resizable-column" : undefined}>
+              <th key={column} scope="col" className={resizeColumns ? "resizable-column" : undefined}>
                 {columnTitle(column, locale)}
-                {controls.editable && settings && limits && <ColumnResize
+                {resizeColumns && settings && limits && <ColumnResize
                   label={columnTitle(column, locale)} table={tableId} width={width} limits={limits}
                   revision={settings.revision} disabled={controls.save.isPending}
                   preview={(next, revision) => controls.previewWidth(column, next, revision)}
@@ -116,7 +128,10 @@ function RosterTable({
                 </td>
               )}
               {dimensions.map(({ column }) => (
-                <td key={column}>{columnCell(column, m, now, locale)}</td>
+                <td key={column}>
+                  {columnCell(column, m, now, locale)}
+                  {column === "character" && showServerWithName && <small className="roster-inline-server">{m.server}</small>}
+                </td>
               ))}
               {move && (
                 <td className="move-controls">
@@ -125,9 +140,10 @@ function RosterTable({
                     return (
                       <Button
                         variant="outline"
+                        size={compact ? "icon" : "default"}
                         key={step}
                         aria-label={t(step < 0 ? "up" : "down", { name: m.name })}
-                        disabled={!neighbor}
+                        disabled={moveDisabled || !neighbor}
                         onClick={() => neighbor && move(m.id, neighbor.id)}
                       >
                         {step < 0 ? "↑" : "↓"}
@@ -216,21 +232,38 @@ export function OrganizedRoster({
   members,
   now,
   csrf,
+  label,
 }: {
   members: Character[];
   now: number;
   csrf: string;
+  label: string;
 }) {
   const t = useCopy(rosterTableCopy);
   const locale = useLocale();
   const queries = useQueryClient();
-  const controls = useRosterColumns(csrf);
   const { query: current, key: queryKey, live, scope } = useRosterOrganization();
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
   const [sharing, setSharing] = useState(false);
   const [arranging, setArranging] = useState(false);
   const [editor, setEditor] = useState<{ group: RosterGroup; revision: number } | null>(null);
   const [remove, setRemove] = useState<{ id: string; revision: number } | null>(null);
+  const [tableArea, setTableArea] = useState<HTMLElement | null>(null);
+  const [availableWidth, setAvailableWidth] = useState<number | null>(null);
+  const compact = compactRosterWidth(availableWidth);
+  const controls = useRosterColumns(csrf, compact);
+  useLayoutEffect(() => {
+    if (!tableArea) return;
+    const measure = () => {
+      const width = tableArea.clientWidth - 2; // The table-scroll wrapper has two border pixels.
+      setAvailableWidth(width > 0 ? width : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(tableArea);
+    return () => observer.disconnect();
+  }, [tableArea]);
   const selected = members.filter((m) => picked.has(m.id));
   const allOwned =
     selected.length > 0 && selected.every((m) => m.access === "owner");
@@ -281,15 +314,15 @@ export function OrganizedRoster({
   </Suspense>;
   if (!org)
     return (
-      <>
+      <section aria-label={label} className="roster-tables" ref={setTableArea}>
         {markAction}
         {current.error && <p role="alert"><RequestErrorText error={current.error} /></p>}
-        <RosterTable controls={controls} members={members} now={now} />
-      </>
+        <RosterTable controls={controls} members={members} now={now} availableWidth={availableWidth} />
+      </section>
     );
   const { ordered, groups, ungrouped } = organizeCharacters(members, org);
   function move(first: number, second: number) {
-    if (!org || store.isPending) return;
+    if (!org || editor || store.isPending) return;
     const ranked = new Set(org.order);
     const order = [
       ...org.order,
@@ -317,9 +350,9 @@ export function OrganizedRoster({
       groups: existing ? groups : [...groups, group],
     });
   }
-  const canMove = arranging && !editor && !store.isPending;
+  const moveDisabled = !!editor || store.isPending;
   return (
-    <>
+    <section aria-label={label} className="roster-tables" ref={setTableArea}>
       <div className="row roster-actions">
         <div className="actions">
           <label className="checkbox-option">
@@ -357,7 +390,7 @@ export function OrganizedRoster({
           )}
         </div>
         <div className="actions">
-          <ColumnPicker controls={controls} />
+          <ColumnPicker controls={controls} compact={compact} />
           <Button
             variant="outline"
             size="sm"
@@ -535,8 +568,10 @@ export function OrganizedRoster({
                   controls={controls}
                   members={rows}
                   selection={selection}
+                  availableWidth={availableWidth}
                   now={now}
-                  move={canMove ? move : undefined}
+                  move={arranging ? move : undefined}
+                  moveDisabled={moveDisabled}
                 />
               ) : (
                 <p>{t("noReports")}</p>
@@ -551,11 +586,13 @@ export function OrganizedRoster({
             controls={controls}
             members={ungrouped}
             selection={selection}
+            availableWidth={availableWidth}
             now={now}
-            move={canMove ? move : undefined}
+            move={arranging ? move : undefined}
+            moveDisabled={moveDisabled}
           />
         </>
       )}
-    </>
+    </section>
   );
 }
