@@ -366,6 +366,7 @@ pub(crate) enum TownShopsReading {
 pub struct Scope {
     server: Option<String>,
     focus: Option<i64>,
+    cache_scope: Option<String>,
 }
 
 impl Measurements {
@@ -1036,13 +1037,14 @@ pub async fn get(State(app): State<App>, headers: HeaderMap, Query(scope): Query
 pub async fn upgrade(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(scope): Query<Scope>,
+    Query(mut scope): Query<Scope>,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
     let viewer = auth::user(&app, &headers).await?;
+    viewer.check_cache_scope(scope.cache_scope.take().as_deref().map(str::as_bytes))?;
     validate_scope(&scope)?;
     Ok(ws.max_message_size(1024).max_frame_size(1024)
         .on_upgrade(move |socket| stream(socket, app, viewer, scope)).into_response())

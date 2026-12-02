@@ -17,10 +17,10 @@ export function useCharacterChoices(enabled = true) {
     enabled: active,
     queryFn: async ({ signal }) => {
       try {
-        return await api<CharacterChoices>("/api/character-choices", { signal });
+        return await api<CharacterChoices>("/api/character-choices", { signal, cacheScope: scope });
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
-        return api<CharacterChoices>("/api/notes/characters", { signal });
+        return api<CharacterChoices>("/api/notes/characters", { signal, cacheScope: scope });
       }
     },
     refetchInterval: live ? false : 15000,

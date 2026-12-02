@@ -227,7 +227,7 @@ export function useNotifications() {
     queryFn: ({ signal }) =>
       api<{ unread: number; notifications: Notification[] }>(
         "/api/notifications",
-        { signal },
+        { signal, cacheScope: scope },
       ),
     refetchInterval: scope !== null && !live ? 5000 : false,
   });

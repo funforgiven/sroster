@@ -1,6 +1,6 @@
 import { queryOptions, replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { api, type Character, type Measurement } from "./api.ts";
+import { api, sessionSocketUrl, type Character, type Measurement } from "./api.ts";
 
 export type LivePosition = {
   region: number;
@@ -82,7 +82,7 @@ function focusSearch(focus: number | undefined) {
 export function telemetryFallbackOptions(scope: string | null, focus?: number) {
   return queryOptions({
     queryKey: ["telemetry-fallback", scope, scope ? focus ?? null : null],
-    queryFn: ({ signal }) => api<unknown>(`/api/telemetry${focusSearch(focus)}`, { signal }),
+    queryFn: ({ signal }) => api<unknown>(`/api/telemetry${focusSearch(focus)}`, { signal, cacheScope: scope }),
     enabled: !!scope,
     select: framesById,
     refetchInterval: scope ? 2000 : false,
@@ -111,10 +111,9 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
   const fallback = useQuery(telemetryFallbackOptions(pollingScope, focus));
 
   useEffect(() => {
-    if (!key || !visible) return;
+    if (!scope || !key || !visible) return;
     const activeKey = key;
-    const url = new URL(`/api/telemetry/live${focusSearch(focus)}`, location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = sessionSocketUrl(`/api/telemetry/live${focusSearch(focus)}`, location.href, scope);
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let delay = 500;
@@ -153,7 +152,7 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
       previous?.close();
       setReceived(undefined);
     };
-  }, [key, focus, visible]);
+  }, [key, scope, focus, visible]);
 
   return live ?? (pollingScope && fallback.isSuccess && !fallback.isStale ? fallback.data : empty);
 }

@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient } from "@tanstack/react-query";
 import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
+import { sessionSocketUrl } from "../src/lib/api.ts";
 import { LiveViews } from "../src/lib/live-views.ts";
 import { noteDetailKey, notePageKey, notesKey } from "../src/lib/note-queries.ts";
+
+test("private dashboard recovery sockets keep their expected session and telemetry filters", () => {
+  const dashboard = sessionSocketUrl("/api/live", "https://sroster.example/notes", "active-scope");
+  assert.equal(dashboard.href, "wss://sroster.example/api/live?cache_scope=active-scope");
+  const focused = sessionSocketUrl("/api/telemetry/live?focus=7", "http://localhost:5173/map", "next-scope");
+  assert.equal(focused.href, "ws://localhost:5173/api/telemetry/live?focus=7&cache_scope=next-scope");
+});
 
 test("admission frames and mutation refreshes stay in their signed-in session cache", async () => {
   const client = new QueryClient();

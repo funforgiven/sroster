@@ -448,9 +448,13 @@ test("request error text resolves against the current language and preserves dia
   assert.deepEqual(requestErrorText(new Error("Monster location unavailable."), "tr"),
     { text: "Canavar konumu kullanılamıyor.", locale: "tr" });
   const staleReplacement = "A newer report is required to activate the replacement credential.";
+  const sessionChanged = "The browser session changed. Try again.";
   for (const locale of Object.keys(localeNames) as Locale[]) {
     assert.deepEqual(requestErrorText(staleReplacement, locale), {
       text: copyFor(requestErrorCopy, locale)(staleReplacement), locale,
+    });
+    assert.deepEqual(requestErrorText(Object.assign(new Error(sessionChanged), { status: 409 }), locale), {
+      text: copyFor(requestErrorCopy, locale)(sessionChanged), locale,
     });
   }
   assert.deepEqual(requestErrorText(new Error("Select a character to browse its guild storage."), "es"),

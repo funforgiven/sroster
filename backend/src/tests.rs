@@ -227,6 +227,81 @@ async fn protected_http_routes_and_csrf() {
 }
 
 #[tokio::test]
+async fn browser_recovery_uses_the_session_that_owns_its_cache_scope() {
+    let (_temp, app, previous) = fixture().await;
+    let current = auth::random();
+    let sibling = auth::random();
+    let hashes = [auth::digest(&current), auth::digest(&sibling)];
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES
+            (?1,1,'owner-csrf',unixepoch()+600), (?2,2,'friend-csrf',unixepoch()+600)", hashes)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |path: &str, session: Option<&str>, scope: Option<&str>| {
+        let mut request = Request::get(path);
+        if let Some(session) = session {
+            request = request.header("cookie", format!("sroster_session={session}"));
+        }
+        if let Some(scope) = scope {
+            request = request.header("x-sroster-cache-scope", scope);
+        }
+        let response = api.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let read_scope = async |session: &str| {
+        let (status, body) = read("/api/session", Some(session), None).await;
+        assert_eq!(status, StatusCode::OK);
+        body["cache_scope"].as_str().unwrap().to_owned()
+    };
+    let previous_scope = read_scope(&previous).await;
+    let current_scope = read_scope(&current).await;
+    assert_ne!(previous_scope, current_scope);
+    for path in ["/api/party", "/api/telemetry?focus=1", "/api/notes", "/api/character-choices", "/api/notifications"] {
+        assert_eq!(read(path, Some(&current), Some(&current_scope)).await.0, StatusCode::OK, "{path}");
+        assert_eq!(read(path, Some(&current), Some(&previous_scope)).await, (
+            StatusCode::CONFLICT, serde_json::json!({"error": "The browser session changed. Try again."}),
+        ), "{path}");
+    }
+    assert_eq!(read("/api/party", Some(&sibling), Some(&previous_scope)).await.0, StatusCode::CONFLICT);
+    assert_eq!(read("/api/party", None, Some(&current_scope)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(read("/api/party", Some(&current), None).await.0, StatusCode::OK);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket_api = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, socket_api).await.unwrap() });
+    for (path, array) in [("/api/live", false), ("/api/telemetry/live", true)] {
+        let request = |scope: &str| {
+            let focus = if array { "&focus=1" } else { "" };
+            let mut request = format!("ws://{address}{path}?cache_scope={scope}{focus}")
+                .into_client_request().unwrap();
+            request.headers_mut().insert("origin", app.origin.parse().unwrap());
+            request.headers_mut().insert("cookie", format!("sroster_session={current}").parse().unwrap());
+            request
+        };
+        let mismatch = connect_async(request(&previous_scope)).await.err().expect("old scope rejected");
+        assert!(matches!(mismatch, tokio_tungstenite::tungstenite::Error::Http(response)
+            if response.status() == StatusCode::CONFLICT));
+        let (mut socket, _) = connect_async(request(&current_scope)).await.unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+        let body: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        if array {
+            assert!(body.is_array());
+            assert_eq!(body, read("/api/telemetry?focus=1", Some(&current), Some(&current_scope)).await.1);
+        } else {
+            assert_eq!(body["type"], "roster");
+            assert_eq!(body["data"]["members"][0]["name"], "Blade");
+            assert_eq!(body["data"]["access_revision"],
+                read("/api/party", Some(&current), Some(&current_scope)).await.1["access_revision"]);
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn open_socket_rechecks_grants_and_sessions() {
     let (_tmp, app, token) = fixture().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

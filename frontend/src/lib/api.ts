@@ -160,8 +160,13 @@ export class ApiError extends Error {
 }
 export async function api<T>(
   url: string,
-  options: RequestInit = {},
+  { cacheScope, ...options }: RequestInit & { cacheScope?: string | null } = {},
 ): Promise<T> {
+  if (cacheScope) {
+    const headers = new Headers(options.headers);
+    headers.set("X-Sroster-Cache-Scope", cacheScope);
+    options.headers = headers;
+  }
   let response: Response;
   try {
     response = await fetch(url, {
@@ -187,6 +192,12 @@ export async function api<T>(
     if (options.signal?.aborted) throw error;
     throw new Error("The server response could not be read.", { cause: error });
   }
+}
+export function sessionSocketUrl(path: string, base: string, scope: string) {
+  const url = new URL(path, base);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("cache_scope", scope);
+  return url;
 }
 export function post<T>(url: string, csrf: string, data: unknown = {}, signal?: AbortSignal) {
   return api<T>(url, {

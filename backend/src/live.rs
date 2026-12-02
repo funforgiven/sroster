@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     extract::{
-        State, WebSocketUpgrade,
+        Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, StatusCode, header},
@@ -48,9 +48,15 @@ enum Wake {
     Subscribe(Vec<View>),
 }
 
+#[derive(Deserialize)]
+pub struct DashboardQuery {
+    cache_scope: Option<String>,
+}
+
 pub async fn upgrade(
     State(app): State<App>,
     headers: HeaderMap,
+    Query(query): Query<DashboardQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|h| h.as_bytes()) != Some(app.origin.as_bytes()) {
@@ -59,11 +65,12 @@ pub async fn upgrade(
             "WebSocket origin rejected.",
         ));
     }
-    let viewer = auth::user(&app, &headers).await?.id;
+    let viewer = auth::user(&app, &headers).await?;
+    viewer.check_cache_scope(query.cache_scope.as_deref().map(str::as_bytes))?;
     Ok(ws
         .max_message_size(MAX_DASHBOARD_MESSAGE)
         .max_frame_size(MAX_DASHBOARD_MESSAGE)
-        .on_upgrade(move |socket| stream(socket, app, headers, viewer))
+        .on_upgrade(move |socket| stream(socket, app, headers, viewer.id))
         .into_response())
 }
 

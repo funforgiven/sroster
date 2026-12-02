@@ -374,6 +374,17 @@ impl User {
     pub(crate) fn session_digest(&self) -> &str {
         &self.session
     }
+
+    fn cache_scope(&self) -> String {
+        digest(&format!("browser-cache:{}", self.session_digest()))
+    }
+
+    pub(crate) fn check_cache_scope(&self, expected: Option<&[u8]>) -> Result<()> {
+        if expected.is_some_and(|value| value != self.cache_scope().as_bytes()) {
+            return Err(ApiError(StatusCode::CONFLICT, "The browser session changed. Try again."));
+        }
+        Ok(())
+    }
 }
 
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
@@ -399,6 +410,7 @@ pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     if changed {
         let _ = app.view_changes.send(crate::live::Change::BrowserSessions(user.id));
     }
+    user.check_cache_scope(headers.get("x-sroster-cache-scope").map(HeaderValue::as_bytes))?;
     Ok(user)
 }
 
@@ -433,7 +445,7 @@ pub(crate) async fn csrf_user(app: &App, headers: &HeaderMap) -> Result<User> {
 pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     match user(&app, &headers).await {
         Ok(u) => {
-            let cache_scope = digest(&format!("browser-cache:{}", u.session_digest()));
+            let cache_scope = u.cache_scope();
             Ok(Json(json!({"user":u,"csrf_token":u.csrf,"cache_scope":cache_scope,
                 "item_art":app.item_art.is_some() || app.native_assets.is_some(),
                 "native_asset_discovery":app.native_assets.is_some()})))

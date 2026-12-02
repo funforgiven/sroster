@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Party } from "./api";
+import { sessionSocketUrl, type Party } from "./api";
 import { partyKey } from "./party";
 import { LiveViews } from "./live-views";
 import { watchRosterAccess, watchRosterSocket, type DashboardConnection } from "./roster-connection";
@@ -63,8 +63,7 @@ export function useLiveRoster(scope: string | null) {
     }
     function connect() {
       if (stopped) return;
-      const url = new URL("/api/live", location.href);
-      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const url = sessionSocketUrl("/api/live", location.href, sessionScope);
       visibilitySupported = false;
       viewsSupported = false;
       let current: WebSocket;

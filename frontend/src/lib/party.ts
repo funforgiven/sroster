@@ -21,7 +21,7 @@ export function useParty({ enabled = true, refetchInterval }: {
   }, [measurements]);
   return useQuery({
     queryKey: partyKey(scope),
-    queryFn: ({ signal }) => api<Party>("/api/party", { signal }),
+    queryFn: ({ signal }) => api<Party>("/api/party", { signal, cacheScope: scope }),
     enabled: enabled && !!scope && !!session?.user,
     refetchInterval: live ? false : refetchInterval,
     refetchOnWindowFocus: !live,

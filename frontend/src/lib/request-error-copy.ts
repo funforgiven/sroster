@@ -15,6 +15,7 @@ export const requestErrorCopy = {
   "Sign-in is unavailable.": ["Sign-in is unavailable.", "Oturum açma kullanılamıyor.", "Anmeldung nicht verfügbar.", "No se puede iniciar sesión.", "O login está indisponível."],
   "Sign-in could not be verified.": ["Sign-in could not be verified.", "Oturum açma doğrulanamadı.", "Die Anmeldung konnte nicht bestätigt werden.", "No se pudo verificar el inicio de sesión.", "Não foi possível verificar o login."],
   "Sign in to continue.": ["Sign in to continue.", "Devam etmek için oturum aç.", "Melde dich an, um fortzufahren.", "Inicia sesión para continuar.", "Entre para continuar."],
+  "The browser session changed. Try again.": ["The browser session changed. Try again.", "Tarayıcı oturumu değişti. Tekrar dene.", "Die Browsersitzung hat sich geändert. Versuche es erneut.", "La sesión del navegador cambió. Inténtalo de nuevo.", "A sessão do navegador mudou. Tente novamente."],
   "Unlock this dashboard to make changes.": ["Unlock this dashboard to make changes.", "Değişiklik yapmak için panelin kilidini aç.", "Entsperre das Dashboard, um Änderungen vorzunehmen.", "Desbloquea este panel para hacer cambios.", "Desbloqueie este painel para fazer alterações."],
   "Origin rejected.": ["Origin rejected.", "İstek kaynağı reddedildi.", "Anfrageherkunft abgelehnt.", "Se rechazó el origen de la solicitud.", "A origem da solicitação foi rejeitada."],
   "CSRF token rejected.": ["CSRF token rejected.", "CSRF belirteci reddedildi.", "CSRF-Token abgelehnt.", "Se rechazó el token CSRF.", "O token CSRF foi rejeitado."],

@@ -50,9 +50,9 @@ function writeNote(id: string, csrf: string, method: "PUT" | "PATCH", payload: o
   });
 }
 
-async function readNote(id: string, signal: AbortSignal) {
+async function readNote(id: string, scope: string, signal: AbortSignal) {
   try {
-    return { note: await api<Note>("/api/notes/" + id, { signal }) };
+    return { note: await api<Note>("/api/notes/" + id, { signal, cacheScope: scope }) };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return { note: null };
     throw error;
@@ -99,7 +99,7 @@ export function Notes({ csrf }: { csrf: string }) {
     queryKey: listKey,
     enabled: scope !== null,
     queryFn: ({ signal }) =>
-      api<{ notes: Note[]; next_offset: number | null }>("/api/notes?" + params, { signal }),
+      api<{ notes: Note[]; next_offset: number | null }>("/api/notes?" + params, { signal, cacheScope: scope }),
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
@@ -128,7 +128,7 @@ export function Notes({ csrf }: { csrf: string }) {
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) throw error;
         // The previous create may have succeeded before its response was lost.
-        const saved = await api<Note>("/api/notes/" + id);
+        const saved = await api<Note>("/api/notes/" + id, { cacheScope: scope });
         if (saved.title !== title) throw error;
         return saved;
       }
@@ -377,7 +377,7 @@ function Editor({
     queryKey: noteKey,
     meta: { characterAccess: true },
     enabled: open,
-    queryFn: ({ signal }) => readNote(initial.id, signal),
+    queryFn: ({ signal }) => readNote(initial.id, scope, signal),
     refetchOnMount: "always",
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,

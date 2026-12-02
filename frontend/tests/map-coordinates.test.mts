@@ -70,6 +70,7 @@ test("private telemetry fallback uses the focused endpoint and replaces its whol
     assert.equal(path, "/api/telemetry?focus=7");
     assert.equal(options.credentials, "same-origin");
     assert.equal(options.cache, "no-store");
+    assert.equal(new Headers(options.headers).get("X-Sroster-Cache-Scope"), "viewer");
     return Response.json(rows);
   });
   const options = telemetryFallbackOptions("viewer", 7);
