@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildLineSegments,
+  formatAxisTicks,
   formatCompactAxis,
   formatTimeTick,
   nearestBucketIndex,
   niceScale,
   pickTickIndices,
+  placeAxisTicks,
 } from "../src/lib/chart-scale.ts";
 
 test("niceScale produces readable rounded bounds for flat, positive, integer and diverging series", () => {
@@ -76,4 +78,23 @@ test("tick selection, compact formatting, time ticks and nearest bucket mapping 
   assert.equal(nearestBucketIndex(0, 50, 400, 10), 0);
   assert.equal(nearestBucketIndex(250, 50, 400, 11), 5);
   assert.equal(nearestBucketIndex(999, 50, 400, 10), 9);
+});
+
+test("formatAxisTicks increases compact precision when adjacent ticks would collide", () => {
+  const ticks = [1_400_000_000, 1_420_000_000, 1_440_000_000, 1_460_000_000, 1_480_000_000];
+  const labels = formatAxisTicks(ticks, "en", "number");
+  assert.equal(new Set(labels).size, ticks.length);
+  assert.deepEqual(labels, ["1.4B", "1.42B", "1.44B", "1.46B", "1.48B"]);
+});
+
+test("placeAxisTicks drops intermediate labels that would collide with adjacent ticks", () => {
+  const placed = placeAxisTicks(
+    [0, 1, 2, 3, 4],
+    (i) => 40 + i * 45,
+    (i) => `0${i}:36 AM`,
+  );
+  assert.equal(placed[0].index, 0);
+  assert.equal(placed.at(-1)?.index, 4);
+  assert.ok(placed.length < 5);
+  assert.ok(!placed.some((t) => t.index === 1));
 });
