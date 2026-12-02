@@ -36,7 +36,8 @@ class PublisherTests(unittest.TestCase):
             "get_active_skills": {4: {"name": "Shield"}},
             "get_mastery": {3: {"name": "Fire", "level": 51}},
             "get_monsters": {5: {"name": "Wolf", "x":10, "y":20, "region":-17, "hidden":"omit"}, 6: {"name": "Wolf"}},
-            "get_storage": {"size": 1, "items": [None], "gold": 1000}, "log": None, "start_bot": True, "stop_bot": True,
+            "get_storage": {"size": 1, "items": [{"name": "Stored potion", "quantity": 1}], "gold": 1000},
+            "log": None, "start_bot": True, "stop_bot": True,
         }
         for name, result in fixtures.items():
             setattr(phbot, name, MagicMock(return_value=result))
@@ -3477,7 +3478,7 @@ class PublisherTests(unittest.TestCase):
         def roll_views():
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
-            pet = plugin.collect_containers(me, bag, {}, pets, None, None)["pickup_pet"]
+            pet = plugin.collect_containers(me, bag, None, pets, None, None)["pickup_pet"]
             native.project_rolls(config, me, scope, plugin.VSRO, state.player if state else None, rows, complete=True)
             native.project_pickup_pet_rolls(config, scope, state.pet if state else None, pets, pet)
 
@@ -3548,7 +3549,7 @@ class PublisherTests(unittest.TestCase):
         bag = [None] * 16
         bag[13] = gear
         plugin.get_inventory.return_value = {"items": bag, "size": len(bag)}
-        plugin.get_storage.return_value = None
+        plugin.phBot.get_storage.return_value = None
         guild = {"size": 4, "items": [], "gold": 17}
         native = plugin.character_inventory
         catalog = {731: {**gear, "tid1": 1, "tid2": 6, "max_stack": 1}}
@@ -3568,7 +3569,8 @@ class PublisherTests(unittest.TestCase):
         def views():
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
-            containers = plugin.collect_containers(me, bag, plugin.get_storage(), {}, None, None)
+            storage = native.snapshot_personal_storage(me, plugin.phBot.get_storage())
+            containers = plugin.collect_containers(me, bag, storage, {}, None, None)
             native.project_rolls(self.config, me, scope, plugin.VSRO, state.player, rows, complete=True)
             native.project_chest_rolls(self.config, me, scope, state.chests, containers)
             return rows, containers
@@ -3590,8 +3592,10 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(frames["guild"])
 
             storage_slots = [{}, gear, gear, None]
-            plugin.get_storage.return_value = {"size": 4, "items": storage_slots}
+            plugin.phBot.get_storage.return_value = {"size": 4, "items": [None] * 4}
             receive_chest(0x3047, 0x3049, 0x3048, inventory(4, (1, 5), (2, 9)))
+            self.assertIsNone(views()[1]["storage"])
+            plugin.phBot.get_storage.return_value = {"size": 4, "items": storage_slots}
             self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 5, 2: 9})
             plugin.handle_joymax(0xB034, struct.pack("<BBBBH", 1, 0x01, 1, 2, 1))
             self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 9, 2: 5})
@@ -7763,7 +7767,7 @@ class PublisherTests(unittest.TestCase):
             report = self.plugin.collect(self.plugin.get_character_data(), captured)
         self.assertEqual(captured["equipment"]["items"][0]["slot"], 6)
         self.assertEqual(captured["equipment"]["items"][0]["model"], 4108)
-        self.assertEqual(captured["storage"]["items"], [])
+        self.assertEqual(captured["storage"]["items"], [{"slot": 0, "name": "Stored potion", "quantity": 1}])
         self.assertIsNone(captured["transport"])
         self.assertEqual(captured["pickup_pet"]["items"], [{"slot":1,"name":"Elixir","quantity":3}])
         with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=100) as clock:
@@ -7778,6 +7782,59 @@ class PublisherTests(unittest.TestCase):
             uploads = [call for call in post.call_args_list if call.args[2:3] == ("containers",)]
             self.assertEqual([call.args[1]["containers"] for call in uploads],
                              [captured, {"pickup_pet":None}, changed])
+
+    def test_personal_storage_requires_a_current_visit_to_show_empty_slots_and_zero_balance(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        reader = plugin.phBot.get_storage
+
+        def read(native, reporter=me):
+            reader.return_value = native
+            containers = {}
+            report = plugin.collect(reporter, containers)
+            return containers["storage"], report.get("bank_gold")
+
+        def open_empty(capacity):
+            plugin.handle_joymax(0x3047, bytes(8))
+            plugin.handle_joymax(0x3049, bytes((capacity,)))
+            plugin.handle_joymax(0x3049, b"\0")
+            plugin.handle_joymax(0x3048, b"")
+
+        empty = {"size": 4, "items": [None, {}, None, None], "gold": 0}
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True) as locale:
+            plugin.joined_game()
+            self.assertIsNone(plugin.character_inventory.roll_state)
+            self.assertEqual(read(empty), (None, None))
+            self.assertEqual(read(dict(empty, items=[])), (None, None))
+            # An interrupted or mismatched chest read is not qualifying evidence.
+            plugin.handle_joymax(0x3047, bytes(8))
+            plugin.handle_joymax(0x3049, b"\x04\0")
+            plugin.teleported()
+            plugin.handle_joymax(0x3048, b"")
+            self.assertEqual(read(empty), (None, None))
+            open_empty(5)
+            self.assertEqual(read(empty), (None, None))
+            open_empty(4)
+            self.assertEqual(read(empty), ({"size": 4, "items": []}, 0))
+            self.assertEqual(read(None), (None, None))
+            self.assertEqual(read(dict(empty, items=[])), ({"size": 4, "items": []}, 0))
+            self.assertEqual(read(dict(empty, items=[None])), (None, None))
+            self.assertEqual(read(dict(empty, items=[None, {"model": 5}, None, None])), (None, None))
+            self.assertEqual(read(empty, dict(me, account_id=18)), (None, None))
+            self.assertEqual(read(empty), (None, None))
+
+            # A populated API read can establish the visit without a packet mapping.
+            locale.return_value = 18
+            open_empty(4)
+            self.assertEqual(read(empty), (None, None))
+            full = dict(empty, items=[None, {"name": "Native potion", "quantity": 2}, None, None], gold=7)
+            contents, balance = read(full)
+            self.assertEqual(contents["items"], [{"slot": 1, "name": "Native potion", "quantity": 2}])
+            self.assertEqual(balance, 7)
+            self.assertEqual(read(empty), ({"size": 4, "items": []}, 0))
+            plugin.disconnected()
+            plugin.joined_game()
+            self.assertEqual(read(empty), (None, None))
             self.assertTrue(all(call.kwargs["expected_credential"] == hashlib.sha256(self.token.encode()).digest()
                                 for call in uploads))
 

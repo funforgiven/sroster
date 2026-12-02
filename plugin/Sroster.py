@@ -66,7 +66,6 @@ from phBot import (
     get_monsters,
     get_party,
     get_profile,
-    get_storage,
     get_training_area,
     get_zone_name,
     log,
@@ -2088,7 +2087,7 @@ def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     return {
         "equipment": equipment_snapshot(slots, catalog),
         "job_pouch": native_container(job_pouch, allow_empty=True, catalog=catalog),
-        "storage": native_container(storage, catalog=catalog),
+        "storage": storage,
         "guild": guild_container(me, optional_read("get_guild_storage"), catalog),
         "pickup_pet": native_container(by_type.get("pick"), catalog=catalog),
         "transport": native_container(by_type.get("transport"), catalog=catalog),
@@ -3962,9 +3961,10 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         capacity = bag.get("size") or len(slots)
         data["inventory"] = carried_items(slots, capacity, catalog)
         data.update(carried_supplies(slots, capacity))
-    storage = get_storage() or {}
-    if storage.get("size") and storage.get("items"):
-        data["bank_gold"] = storage.get("gold")
+    native_storage = optional_read("get_storage")
+    storage = character_inventory.snapshot_personal_storage(me, native_storage, catalog)
+    if storage is not None and (balance := social_int(native_storage.get("gold"), 0, 2**53 - 1)) is not None:
+        data["bank_gold"] = balance
     if containers is not None:
         pets = optional_read("get_pets") if native_pets is UNREAD_PETS else native_pets
         job_pouch = optional_read("get_job_pouch")
@@ -5307,6 +5307,7 @@ class CharacterInventory:
         self.roll_publisher = None
         self.roll_scope = None
         self.chest_blocks = {}
+        self.observed_storage = None
 
     def capture_login(self, opcode, data):
         if opcode == CHARACTER_DATA_BEGIN:
@@ -5494,10 +5495,40 @@ class CharacterInventory:
                 self.roll_state = state._replace(pet=observed._replace(slots=kept))
             self.add_roll_sources(updates)
 
-    def chest_target(self, me, kind):
+    @staticmethod
+    def storage_target(me):
+        server = me.get("server")
+        name = me.get("name")
         account = social_int(me.get("account_id"), 1, 2**63 - 1)
-        reporter = (me.get("server"), me.get("name"), account)
-        if (me.get("model") != self.model or not all(reporter)
+        if valid_label(server) and valid_label(name) and account is not None:
+            return game_epoch, server, name, account
+
+    def snapshot_personal_storage(self, me, native, catalog=None):
+        target = self.storage_target(me)
+        if self.observed_storage is not None and self.observed_storage[0] != target:
+            self.observed_storage = None
+        contents = native_container(native, allow_empty=True, catalog=catalog)
+        if contents is None:
+            return None
+        slots = native["items"]
+        occupied = sum(not empty_inventory_slot(item) for item in slots)
+        if len(contents["items"]) != occupied:
+            return None
+        capacity = contents["size"]
+        if occupied:
+            if target is not None:
+                self.observed_storage = target, capacity
+            return contents
+        # phBot may also return a sized, empty array before storage has been opened.
+        if self.observed_storage == (target, capacity) and (not slots or len(slots) == capacity):
+            return contents
+
+    def chest_target(self, me, kind):
+        target = self.storage_target(me)
+        if target is None:
+            return None
+        reporter = target[1:]
+        if (me.get("model") != self.model
                 or (self.roll_scope is not None and reporter != self.roll_scope[:3])):
             return None
         guild = social_label(me.get("guild")) if kind == "guild" else None
@@ -5521,7 +5552,7 @@ class CharacterInventory:
                 chests.pop(kind, None)
                 continue
             contents = containers.get(kind)
-            if contents is None and chest.empty:
+            if kind == "guild" and contents is None and chest.empty:
                 # phBot can use an empty list for a visited, completely empty chest.
                 native = self.read_native_chest(kind)
                 if isinstance(native, dict) and native.get("size") == chest.capacity and native.get("items") == []:
@@ -5551,22 +5582,26 @@ class CharacterInventory:
                 kind: chest._replace(opened=False) for kind, chest in state.chests.items()
             })
 
-    def capture_chest_roll_frame(self, opcode, data):
-        state = self.roll_state
-        epoch = self.epoch
-        if state is None or epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
-            return
+    def chest_frame_target(self, me, kind):
+        if kind == "storage":
+            return self.storage_target(me) if native_pick_locale(me) == VSRO else None
+        if self.roll_state is not None and self.epoch == game_epoch:
+            return self.chest_target(me, kind)
+
+    def capture_chest_frame(self, opcode, data):
         kind, phase = CHEST_DATA_OPCODES[opcode]
+        if not isinstance(data, (bytes, bytearray)):
+            self.chest_blocks.pop(kind, None)
+            return
         now = time.monotonic()
         if phase == "begin":
             self.close_chests()
             state = self.roll_state
-            if state is None:
-                return
-            if kind in state.chests:
+            if state is not None and kind in state.chests:
                 self.roll_state = state._replace(chests={key: chest for key, chest in state.chests.items() if key != kind})
-            target = self.chest_target(optional_read("get_character_data") or {}, kind)
-            if target is not None and len(data) == 8 and epoch == game_epoch and self.roll_state is not None:
+            me = optional_read("get_character_data") or {}
+            target = self.chest_frame_target(me, kind)
+            if target is not None and len(data) == 8:
                 self.chest_blocks[kind] = ChestDataBlock(target, bytearray(), now + CHEST_FRAME_SECONDS)
             return
         block = self.chest_blocks.get(kind)
@@ -5578,11 +5613,21 @@ class CharacterInventory:
         self.chest_blocks.pop(kind, None)
         if phase != "end" or data or now > block.deadline:
             return
-        if self.chest_target(optional_read("get_character_data") or {}, kind) != block.target:
+        me = optional_read("get_character_data") or {}
+        if self.chest_frame_target(me, kind) != block.target:
             return
+        epoch = game_epoch
+        state = self.roll_state
         parsed = read_inventory_rolls(block.data, 0, 1)
-        if parsed is not None and parsed[0] == len(block.data) and self.roll_state is state:
-            chest = ChestInventoryRolls(block.target, block.data[0], parsed[1], block.data[1] == 0, True)
+        if parsed is None or parsed[0] != len(block.data) or epoch != game_epoch:
+            return
+        capacity, count = block.data[:2]
+        if kind == "storage":
+            # A populated native frame can arrive before phBot replaces its old slot list.
+            self.observed_storage = (block.target, capacity) if count == 0 else None
+        if (state is not None and self.roll_state is state and self.epoch == epoch
+                and (target := self.chest_target(me, kind)) is not None):
+            chest = ChestInventoryRolls(target, capacity, parsed[1], count == 0, True)
             self.roll_state = state._replace(chests={**state.chests, kind: chest})
 
     def chest_move(self, data, player, chests):
@@ -7821,7 +7866,7 @@ def handle_joymax(opcode, data):
     if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
         character_inventory.capture_pet_roll_frame(opcode, data)
     if opcode in CHEST_DATA_OPCODES:
-        character_inventory.capture_chest_roll_frame(opcode, data)
+        character_inventory.capture_chest_frame(opcode, data)
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
