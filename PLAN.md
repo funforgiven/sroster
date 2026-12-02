@@ -3982,6 +3982,12 @@ An opened private tooltip and its picture editor now read the same exact item-ca
 
 Written cases cover native model and code matching, localized unknown names, a same-name replacement over the API and socket, and previous regressions for expiry and access loss. In final verification, hold the Inventory, Items or Stall table refresh while the Blade’s item changes. Compare the tooltip with phBot and its generated PNG, verify both picture options and ownership, then replace or remove the slot and withdraw the friend grant in a separate session. Check popup closure, keyboard focus, touch and HTTP fallback. Compare issued picture links to their frozen content separately.
 
+#### Private PNG render and access checks — 2026-12-02
+
+The authenticated preview and download recheck the current card fingerprint and the browser’s permission after rendering. The written regression changes the item, withdraws the friend grant, and revokes the browser session during rendering in independent cases. The preview surfaces stale or denied reads immediately and retains bounded retries for transient failures. Its stale-preview status and request errors use the selected language.
+
+In the final pass, pause a private PNG render, change the item or revoke access from a second session and confirm the pending request returns the expected rejection and no image. With access restored, compare the refreshed preview, downloaded PNG and clipboard image in both themes. Switch languages while the picture editor is open and verify the theme and character-name choice persist, the updated captions render, and the previously issued picture stays frozen. [Private card and picture API](docs/api.md#private-inventory-containers)
+
 #### Recover command and admission boundaries — 2026-12-02
 
 Restore cancels queued gameplay and claims that still needed native authorization. It keeps command IDs, schedule associations and completed outcomes. Authorized or legacy dispatches without outcomes expire as unconfirmed for reconciliation. `snapshot.py check-access` also detects old approvals, newer admission-review requirements, ignored characters and lost deletion cutoffs or session boundaries. It reports counts and leaves both inputs read-only. A restored ignore or a later cutoff can already cover the current restriction. [Recovery contract](README.md#back-up-and-restore-the-local-database)

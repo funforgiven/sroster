@@ -7,6 +7,40 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn private_png_rejects_a_change_between_card_read_and_render_completion() {
+    use super::{Target, read, render_current_picture};
+    use crate::db::ApiError;
+    use axum::http::{HeaderMap, StatusCode, header};
+
+    for (during_draw, expected_status) in [
+        (r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Blade","model":19,"plus":7}]}' WHERE id=1"#,
+            StatusCode::CONFLICT),
+        ("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", StatusCode::NOT_FOUND),
+        ("DELETE FROM web_sessions WHERE player=2", StatusCode::UNAUTHORIZED),
+    ] {
+        let (_tmp, app, viewer) = fixture().await;
+        app.db(|db| {
+            db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Blade","model":19,"plus":6}]}' WHERE id=1"#, [])?;
+            Ok(())
+        }).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, format!("sroster_session={viewer}").parse().unwrap());
+        let target: Target = (1, "carried".to_owned(), 13);
+        let card = read(&app, &headers, target.clone()).await.unwrap();
+        let app = &app;
+        let result = render_current_picture(app, &headers, target, &card.fingerprint, |initial| async move {
+            assert_eq!(initial.item.plus, Some(6));
+            app.db(move |db| {
+                assert_eq!(db.execute(during_draw, [])?, 1);
+                Ok(())
+            }).await?;
+            Ok(vec![1, 2, 3])
+        }).await;
+        assert!(matches!(result, Err(ApiError(status, _)) if status == expected_status), "{during_draw}");
+    }
+}
+
+#[tokio::test]
 async fn open_item_picture_details_follow_live_slots_expiry_and_access() {
     use crate::auth;
     use futures_util::{SinkExt, StreamExt};

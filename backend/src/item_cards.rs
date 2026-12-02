@@ -198,27 +198,56 @@ pub async fn picture(
     Query(options): Query<Picture>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let card = read(&app, &headers, target).await?;
-    if card.fingerprint != options.expected {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "This item changed. Reopen its picture.",
-        ));
-    }
-    let locale = options.locale.unwrap_or(Locale::En);
-    let icon = icon(&app, &card, false).await;
-    let png = tokio::task::spawn_blocking(move || {
-        render::png(
-            &card.item,
-            options.show_name.then_some(card.character.as_str()),
-            options.theme,
-            locale,
-            icon.as_deref(),
-        )
+    let Picture {
+        theme,
+        show_name,
+        expected,
+        locale,
+    } = options;
+    let locale = locale.unwrap_or(Locale::En);
+    let app = &app;
+    let png = render_current_picture(app, &headers, target, &expected, |card| async move {
+        let icon = icon(app, &card, false).await;
+        tokio::task::spawn_blocking(move || {
+            render::png(
+                &card.item,
+                show_name.then_some(card.character.as_str()),
+                theme,
+                locale,
+                icon.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| render::unavailable())?
     })
-    .await
-    .map_err(|_| render::unavailable())??;
+    .await?;
     Ok(png_response(png, locale))
+}
+
+async fn render_current_picture<F>(
+    app: &App,
+    headers: &HeaderMap,
+    target: Target,
+    expected: &str,
+    draw: impl FnOnce(Card) -> F,
+) -> Result<Vec<u8>>
+where
+    F: std::future::Future<Output = Result<Vec<u8>>>,
+{
+    let check = || async {
+        let card = read(app, headers, target.clone()).await?;
+        if card.fingerprint != expected {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "This item changed. Reopen its picture.",
+            ));
+        }
+        Ok(card)
+    };
+    let png = draw(check().await?).await?;
+    // A grant, session, or slot can change while the icon and PNG are prepared.
+    check().await?;
+    Ok(png)
 }
 
 fn png_response(png: Vec<u8>, locale: Locale) -> Response {
