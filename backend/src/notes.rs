@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 const BODY_LIMIT: usize = 5000;
 const LEGACY_BODY_LIMIT: usize = 16000;
+const PAGE_SIZE: u32 = 50;
 
 #[cfg(test)]
 mod tests;
@@ -166,13 +167,23 @@ pub(crate) fn list_snapshot(db: &Connection, viewer: i64, filter: &Filter) -> Re
             skip -= 1;
             continue;
         }
-        if notes.len() == 50 {
-            next = Some(filter.offset + 50);
+        if notes.len() == PAGE_SIZE as usize {
+            next = Some(filter.offset + PAGE_SIZE);
             break;
         }
         notes.push(value);
     }
-    Ok(json!({"notes":notes,"next_offset":next}))
+    let mut page = json!({"notes":notes,"next_offset":next});
+    if filter.offset > 0 {
+        let previous = if notes.is_empty() {
+            let matches = filter.offset - skip;
+            matches.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE
+        } else {
+            filter.offset.saturating_sub(PAGE_SIZE)
+        };
+        page["previous_offset"] = json!(previous);
+    }
+    Ok(page)
 }
 
 fn conflict() -> ApiError {

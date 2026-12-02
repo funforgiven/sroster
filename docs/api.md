@@ -696,7 +696,7 @@ Personal notes belong to the signed-in player. Linking a character adds context 
 
 | Method | Route | Contract |
 | --- | --- | --- |
-| GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Supply a positive character ID or `character=none` for notes without currently visible character links. Returns up to 50 notes, newest change first, with `next_offset`. |
+| GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Supply a positive character ID or `character=none` for notes without currently visible character links. Returns up to 50 notes, newest change first, with `next_offset`. A positive offset also returns `previous_offset`. |
 | GET | `/api/notes/characters` | Lists currently accessible character IDs, names and servers, including characters whose last report is older than 24 hours. Use this list for note links and character filters. |
 | GET | `/api/notes/{uuid}` | Read the author's note including revision, title, body, done, tasks and currently visible character links. |
 | PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Only `revision` and `title` are needed for quick creation. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
@@ -708,6 +708,8 @@ Titles accept up to 200 characters, body text up to 5000 and individual to-dos u
 The browser caches note pages and editor revisions under the opaque `cache_scope` from `GET /api/session`. Each signed-in browser session has its own cache scope. The cookie session still establishes the author for every API request.
 
 The authenticated dashboard socket accepts `note_list` with `filter: {q,done,character,offset}`, `note_detail` with `note` set to a UUID, and `note_characters` without arguments. The list uses the same search, filters, pagination, and projection as `GET /api/notes`. Omit `done` and `character` or send null for their unfiltered states. The detail frame wraps the same private note as `{"note":{...}}` and sends `{"note":null}` for a missing, deleted or other player's note. The equivalent HTTP detail read returns 404 for those cases. The character topic sends the same link choices as `GET /api/notes/characters`. Note writes, reminder delivery and access changes refresh the relevant views. A reminder can fire without changing the note's revision. The browser retains an open draft across remote revisions and deletions. HTTP reads and polling supply the same views when the socket is unavailable.
+
+On a populated later page, `previous_offset` points to the preceding page. If the requested offset is beyond the current matches, `notes` is empty, `next_offset` is null and `previous_offset` points to the last populated page for that author and those filters, or zero if no notes match. The browser follows this offset for a confirmed empty later page and keeps its current search and status. If the selected character grant ends, the existing access reset returns to Every character on the first page.
 
 ### Note reminders and notifications
 

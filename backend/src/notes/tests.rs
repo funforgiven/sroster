@@ -1,6 +1,7 @@
 use crate::{auth, db::App, live::Change, router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::{Method, Request}};
 use futures_util::{SinkExt, StreamExt};
+use rusqlite::params;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
@@ -32,7 +33,7 @@ async fn note_views(socket: &mut Socket) -> (Value, Value) {
     }).await.unwrap()
 }
 
-async fn subscribe(app: &App, address: std::net::SocketAddr, session: &str, note: Uuid) -> Socket {
+async fn subscribe(app: &App, address: std::net::SocketAddr, session: &str, note: Uuid, list_filter: Value) -> Socket {
     let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
     request.headers_mut().insert("origin", app.origin.parse().unwrap());
     request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
@@ -41,7 +42,7 @@ async fn subscribe(app: &App, address: std::net::SocketAddr, session: &str, note
     let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
     assert_eq!(roster["type"], "roster");
     let request = json!({"type":"subscribe","views":[
-        {"topic":"note_list","filter":{"q":"shield","done":false,"offset":0}},
+        {"topic":"note_list","filter":list_filter},
         {"topic":"note_detail","note":note},
         {"topic":"note_characters"}
     ]});
@@ -68,9 +69,10 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
     let id = Uuid::new_v4();
     let detail_path = format!("/api/notes/{id}");
     let list_path = "/api/notes?q=shield&done=false&offset=0";
+    let filter = json!({"q":"shield","done":false,"offset":0});
     let empty_page = json!({"notes":[],"next_offset":null});
     let absent = json!({"note":null});
-    let mut editor = subscribe(&app, address, &reader, id).await;
+    let mut editor = subscribe(&app, address, &reader, id, filter.clone()).await;
     assert_eq!(note_views(&mut editor).await, (empty_page.clone(), absent.clone()));
     let call = async |session: &str, method: Method, path: &str, body: Value| {
         let response = api.clone().oneshot(Request::builder().method(method).uri(path)
@@ -98,7 +100,7 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
     assert_ne!(writer_scope, reader_scope);
     assert_ne!(reader_scope, other_scope);
     assert_eq!(call(&writer, Method::GET, list_path, Value::Null).await.1, page);
-    let mut other_editor = subscribe(&app, address, &other, id).await;
+    let mut other_editor = subscribe(&app, address, &other, id, filter).await;
     assert_eq!(note_views(&mut other_editor).await, (empty_page.clone(), absent.clone()));
     assert_eq!(call(&other, Method::GET, list_path, Value::Null).await.1, empty_page);
     assert_eq!(call(&other, Method::GET, &detail_path, Value::Null).await.0, 404);
@@ -145,6 +147,95 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
     assert_eq!(call(&reader, Method::GET, &detail_path, Value::Null).await.0, 404);
     let inbox = call(&reader, Method::GET, "/api/notifications", Value::Null).await;
     assert_eq!(inbox.1, json!({"unread":0,"notifications":[]}));
+    server.abort();
+}
+
+#[tokio::test]
+async fn filtered_note_pages_recover_after_another_session_changes_the_last_match() {
+    let (_temp, app, writer) = fixture().await;
+    let reader = auth::random();
+    let reader_digest = auth::digest(&reader);
+    let last = Uuid::from_u128(1);
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("INSERT INTO web_sessions VALUES(?1,2,'reader-csrf',unixepoch()+600)", [reader_digest])?;
+        for index in 0..=100 {
+            let id = Uuid::from_u128(index as u128 + 1).to_string();
+            let title = if index % 3 == 0 { "Shield repair" } else { "Equipment repair" };
+            let body = if index % 3 == 1 { "Check SHIELD durability" } else { "" };
+            let todos = if index % 3 == 2 {
+                json!([{"id":Uuid::new_v4(),"text":"Buy shield supplies","done":false}])
+            } else {
+                json!([])
+            };
+            tx.execute("INSERT INTO notes VALUES(?1,2,?2,?3,0,?4,1,?5)",
+                params![id, title, body, todos.to_string(), index])?;
+            tx.execute("INSERT INTO note_characters VALUES(?1,1)", [&id])?;
+        }
+        let excluded = [
+            (1, "Shield repair", false, true),
+            (2, "Shield repair", true, true),
+            (2, "Sword repair", false, true),
+            (2, "Shield repair", false, false),
+        ];
+        for (owner, title, done, linked) in excluded {
+            let id = Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO notes VALUES(?1,?2,?3,'',?4,'[]',1,1000)", params![id, owner, title, done])?;
+            if linked {
+                tx.execute("INSERT INTO note_characters VALUES(?1,1)", [&id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let filter = json!({"q":"shield","done":false,"character":"1","offset":100});
+    let mut browser = subscribe(&app, address, &reader, last, filter).await;
+    let read = async |offset: u32| {
+        let response = api.clone().oneshot(Request::get(format!(
+            "/api/notes?q=shield&done=false&character=1&offset={offset}"
+        ))
+            .header("cookie", format!("sroster_session={reader}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
+    };
+    let (page, detail) = note_views(&mut browser).await;
+    assert_eq!(page, read(100).await);
+    assert_eq!(page["notes"], json!([detail["note"]]));
+    assert_eq!(page["notes"][0]["id"], last.to_string());
+    assert_eq!(page["previous_offset"], 50);
+    assert_eq!(read(200).await, json!({"notes":[],"next_offset":null,"previous_offset":100}));
+
+    let response = api.clone().oneshot(Request::patch(format!("/api/notes/{last}"))
+        .header("cookie", format!("sroster_session={writer}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"revision":1,"done":true}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let (page, detail) = note_views(&mut browser).await;
+    assert_eq!(detail["note"]["done"], true);
+    assert_eq!(page, json!({"notes":[],"next_offset":null,"previous_offset":50}));
+    assert_eq!(page, read(100).await);
+    let recovered = read(50).await;
+    assert_eq!(recovered["notes"].as_array().unwrap().len(), 50);
+    assert_eq!(recovered["previous_offset"], 0);
+    assert_eq!(recovered["next_offset"], Value::Null);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let (page, detail) = note_views(&mut browser).await;
+    assert_eq!(detail["note"]["characters"], json!([]));
+    assert_eq!(page, json!({"notes":[],"next_offset":null,"previous_offset":0}));
+    assert_eq!(page, read(100).await);
+    assert_eq!(read(0).await, json!({"notes":[],"next_offset":null}));
     server.abort();
 }
 

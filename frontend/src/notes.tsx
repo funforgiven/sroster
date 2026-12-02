@@ -9,6 +9,7 @@ import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
 import { noteDetailKey, notePageKey, notesKey } from "./lib/note-queries";
+import { currentPageResult, previousPageOffset } from "./lib/offset-pagination";
 import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 
@@ -28,6 +29,7 @@ type Note = {
   reminders: Reminder[];
 };
 type Draft = Omit<Note, "characters" | "updated"> & { characters: number[] };
+type NotePage = { notes: Note[]; next_offset: number | null; previous_offset?: number };
 
 function editable(n: Note): Draft {
   return {
@@ -99,10 +101,18 @@ export function Notes({ csrf }: { csrf: string }) {
     queryKey: listKey,
     enabled: scope !== null,
     queryFn: ({ signal }) =>
-      api<{ notes: Note[]; next_offset: number | null }>("/api/notes?" + params, { signal, cacheScope: scope }),
+      api<NotePage>("/api/notes?" + params, { signal, cacheScope: scope }),
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
+  const page = currentPageResult(list, live);
+  const previousOffset = previousPageOffset(activeOffset, undefined, page?.previous_offset);
+  const recovering = previousOffset !== null && page?.notes.length === 0 && !list.isError;
+  useEffect(() => {
+    if (recovering && previousOffset !== null && !list.isFetching) {
+      setOffset((current) => current === activeOffset ? previousOffset : current);
+    }
+  }, [activeOffset, list.isFetching, previousOffset, recovering]);
 
   function openNote(note: Note, trigger: HTMLElement | null) {
     origin.current = trigger;
@@ -149,7 +159,6 @@ export function Notes({ csrf }: { csrf: string }) {
     onSettled: () => queries.invalidateQueries({ queryKey: notesKey(scope) }),
     onSuccess: (note) => {
       if (status && String(note.done) !== status) {
-        if (offset > 0 && list.data?.notes.length === 1) setOffset(Math.max(0, offset - 50));
         composer.current?.focus();
       }
     },
@@ -219,7 +228,7 @@ export function Notes({ csrf }: { csrf: string }) {
               <Button
                 key={value}
                 type="button"
-                variant={status === value ? "default" : "outline"}
+                variant="ghost"
                 aria-pressed={status === value}
                 onClick={() => {
                   setStatus(value);
@@ -234,11 +243,11 @@ export function Notes({ csrf }: { csrf: string }) {
       {complete.error && <p role="alert"><RequestErrorText error={complete.error} /></p>}
       {list.isError ? (
         <p role="alert"><RequestErrorText error={list.error} /></p>
-      ) : list.isPending ? (
+      ) : !page || recovering ? (
         <p role="status">{t("loading")}</p>
-      ) : list.data.notes.length ? (
+      ) : page.notes.length ? (
         <ul className="card-grid">
-          {list.data.notes.map((note) => {
+          {page.notes.map((note) => {
             const doneTasks = note.todos.filter((task) => task.done).length;
             return (
               <li className="panel note-card" key={note.id}>
@@ -299,15 +308,15 @@ export function Notes({ csrf }: { csrf: string }) {
           })}
         </ul>
       ) : (
-        <p>{t(filtered || activeOffset ? "noMatching" : "noOpen")}</p>
+        <p role="status">{t(filtered ? "noMatching" : "noOpen")}</p>
       )}
-      {(activeOffset > 0 || list.data?.next_offset != null) && (
+      {(previousOffset !== null || page?.next_offset != null) && (
         <nav className="actions" aria-label={t("pages")}>
-          <Button variant="outline" disabled={!activeOffset}
-            onClick={() => setOffset(Math.max(0, activeOffset - 50))}>{t("previous")}</Button>
-          <Button variant="outline" disabled={list.data?.next_offset == null}
+          <Button variant="outline" disabled={previousOffset === null}
+            onClick={() => { if (previousOffset !== null) setOffset(previousOffset); }}>{t("previous")}</Button>
+          <Button variant="outline" disabled={page?.next_offset == null}
             onClick={() => {
-              if (list.data?.next_offset != null) setOffset(list.data.next_offset);
+              if (page?.next_offset != null) setOffset(page.next_offset);
             }}>{t("next")}</Button>
         </nav>
       )}
@@ -327,7 +336,6 @@ export function Notes({ csrf }: { csrf: string }) {
           onFinish={(note) => {
             if (!note || (status && String(note.done) !== status)) {
               origin.current = composer.current;
-              if (offset > 0 && list.data?.notes.length === 1) setOffset(Math.max(0, offset - 50));
             }
             return closeEditor();
           }}
