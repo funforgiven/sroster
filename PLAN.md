@@ -3426,6 +3426,12 @@ The roster now starts a fresh XP/min window after a login, account or installati
 
 The written regression covers 59 and 60 seconds, rollover, credential rotation, a quick relog, a second installation, exactly 90 seconds and a 91-second publisher gap masked by faster arrivals. During final verification, compare continuous readings from the current revision with PartyStats and verify that a reconnect leaves XP/min and the fleet mean unavailable until the new window is ready.
 
+#### Repeated-death alerts with delayed events — 2026-12-02
+
+A late phBot death callback can now complete a 30-minute window ending at an already-recorded death. Sroster orders the window by observation time and event ID and applies it to the same character and game account. The repeated-death alert uses the ending event’s time and position. The in-app inbox and outbound queues share that source and keep their existing delivery rules. [Alerts API](docs/api.md#in-app-gameplay-alerts) · [phBot death event](https://plugins.phbot.org/phbot-api/events)
+
+The written fixture delivers the middle death last and checks the exact 30-minute boundary, a previous-account death, a transport death, a replay and one further death. It checks the source event in all four channels. In final verification, compare ordinary and delayed sequences with the same opted-in recipient and verify that retries and grant withdrawal preserve the expected delivery behavior.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

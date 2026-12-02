@@ -219,15 +219,30 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<bool> {
     } else {
         changed |= deliver(db, event, kind, None)?;
     }
-    if kind == "death" {
-        let repeated:bool=db.query_row("SELECT (SELECT count(*) FROM character_events d WHERE d.character=e.character
-            AND d.account IS e.account AND d.kind='death' AND d.at BETWEEN e.at-1800 AND e.at)>=3 FROM character_events e WHERE id=?1",
-            [event],|r|r.get(0))?;
-        if repeated {
-            changed |= deliver(db, event, "repeated_deaths", None)?;
-        }
+    if kind == "death" && let Some(source) = repeated_death_source(db, event)? {
+        changed |= deliver(db, source, "repeated_deaths", None)?;
     }
     Ok(changed)
+}
+
+fn repeated_death_source(db: &Connection, event: i64) -> Result<Option<i64>> {
+    // A late death can complete a window ending at a death already in History.
+    Ok(db.query_row(
+        "SELECT candidate.id FROM character_events new_death
+         JOIN character_events candidate ON candidate.character=new_death.character
+            AND candidate.account IS new_death.account AND candidate.kind='death'
+            AND candidate.at BETWEEN new_death.at AND new_death.at+1800
+            AND (candidate.at,candidate.id)>=(new_death.at,new_death.id)
+         WHERE new_death.id=?1 AND EXISTS (
+            SELECT 1 FROM character_events prior WHERE prior.character=candidate.character
+                AND prior.account IS candidate.account AND prior.kind='death'
+                AND prior.at BETWEEN candidate.at-1800 AND candidate.at
+                AND (prior.at,prior.id)<=(candidate.at,candidate.id)
+            LIMIT 1 OFFSET 2
+         ) ORDER BY candidate.at,candidate.id LIMIT 1",
+        [event],
+        |row| row.get(0),
+    ).optional()?)
 }
 
 // The account predicate is also checked when reading or dispatching a receipt.

@@ -7,6 +7,61 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn a_late_native_death_completes_the_same_window_for_every_channel() {
+    let (_temp, app, _) = fixture().await;
+    app.db(|db| {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(10,'Legion',10,1),(11,'Legion',11,1);
+             UPDATE sroster_character SET account_id=10 WHERE id=1;
+             INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+                VALUES(2,1,1,1,'[\"repeated_deaths\"]');
+             INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+             INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                VALUES('phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());
+             INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                VALUES(2,1,123456,X'11',X'22','[\"repeated_deaths\"]');",
+        )?;
+        let newest = chrono::Utc::now().timestamp() - 10;
+        let record = |key: &str, at: i64, account: i64, kind: &str| -> Result<i64> {
+            let id = tx.query_row(
+                "INSERT INTO character_events(character,account,event_key,at,kind)
+                 VALUES(1,?1,?2,?3,?4) RETURNING id",
+                params![account, key, at, kind],
+                |row| row.get(0),
+            )?;
+            event(&tx, id, kind)?;
+            Ok(id)
+        };
+        record("first", newest - 1800, 10, "death")?;
+        record("other account", newest - 40, 11, "death")?;
+        record("transport", newest - 20, 10, "transport_death")?;
+        let third = record("newest", newest, 10, "death")?;
+        assert_eq!(inbox_snapshot(&tx, 2)?["unread"], 0);
+
+        let late = record("late middle", newest - 900, 10, "death")?;
+        event(&tx, late, "death")?;
+        record("another", newest + 1, 10, "death")?;
+        let inbox = inbox_snapshot(&tx, 2)?;
+        assert_eq!(inbox["unread"], 1);
+        assert_eq!(inbox["alerts"][0]["at"], newest);
+        for (table, recipient) in [
+            ("gameplay_alerts", "recipient=2"),
+            ("discord_alert_deliveries", "recipient=2"),
+            ("push_alert_deliveries", "device='phone'"),
+            ("telegram_alert_deliveries", "recipient=2"),
+        ] {
+            let events = tx.prepare(&format!("SELECT event FROM {table} WHERE {recipient} AND kind='repeated_deaths'"))?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(events, [third], "{table}");
+        }
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn vip_delivery_requires_the_same_active_period_and_read_grant() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
