@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Share2, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from "react";
 import { api, ApiError } from "./lib/api";
+import { equipmentSlotItemLabel } from "./lib/equipment-slot-copy";
 import { equipmentRange, equipmentStatCopy, equipmentStatKeys, formattedEquipmentInstance } from "./lib/equipment-stats";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
@@ -118,9 +119,7 @@ export function ItemCard({
   artCharacter,
   publicIconUrl,
   publicIconIdentity,
-  children,
-  triggerClassName,
-  ariaLabel,
+  slotLabel,
   onContextMenu,
   footer,
   iconSize = 24,
@@ -131,9 +130,7 @@ export function ItemCard({
   artCharacter?: number;
   publicIconUrl?: string;
   publicIconIdentity?: string;
-  children?: ReactNode;
-  triggerClassName?: string;
-  ariaLabel?: string;
+  slotLabel?: string;
   onContextMenu?: MouseEventHandler<HTMLButtonElement>;
   footer?: ReactNode;
   iconSize?: number;
@@ -156,21 +153,38 @@ export function ItemCard({
       loading="lazy" decoding="async" onError={() => setFailedPublicIcon(publicIconUrl)} />;
   }
 
+  function slotIcon() {
+    if (character !== undefined) return <ItemIcon item={item} character={character} size={44} fallback />;
+    const icon = publicIcon(44);
+    const glyph = typeof name === "string" ? Array.from(name.trim())[0] : undefined;
+    return <span className="sro-icon-frame">
+      {icon ?? <span className="sro-slot-glyph" aria-hidden="true">{glyph ?? "?"}</span>}
+    </span>;
+  }
+
   return (
     <Popover.Root
       open={open}
       onOpenChange={(nextOpen) => setView((previous) => nextOpen ? previous ?? { selection, item, picture: false } : null)}
     >
       <Popover.Trigger
-        className={triggerClassName ?? "item-name"}
+        className={slotLabel ? "sro-slot sro-slot-filled" : "item-name"}
         data-rare={rare || undefined}
-        aria-label={ariaLabel}
+        aria-label={slotLabel ? equipmentSlotItemLabel(slotLabel, item, locale) : undefined}
         onContextMenu={onContextMenu}
         openOnHover
         delay={110}
         closeDelay={120}
       >
-        {children ?? <>
+        {slotLabel ? <>
+          {slotIcon()}
+          {item.plus != null && item.plus > 0 && (
+            <span className="sro-slot-plus" aria-hidden="true">+{item.plus.toLocaleString(locale)}</span>
+          )}
+          {item.quantity != null && item.quantity > 1 && (
+            <span className="sro-slot-qty" aria-hidden="true">{item.quantity.toLocaleString(locale)}</span>
+          )}
+        </> : <>
           {character !== undefined && item.model != null ? <ItemIcon item={item} character={character} size={iconSize} />
             : publicIcon(iconSize)}
           <span className="item-name-text">{label ?? name}</span>

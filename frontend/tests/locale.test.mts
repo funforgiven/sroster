@@ -722,6 +722,29 @@ test("public character copy describes just the public fields and preserves nativ
   assert.equal(publicFactValue("mobs", [{ name: "Mangyang" }], "de"), null);
 });
 
+test("shared gear uses translated layouts, slot details and distinct empty states", () => {
+  const expected = {
+    en: ["Inventory layout", "Grid", "List", "Slot 45"],
+    tr: ["Envanter düzeni", "Izgara", "Liste", "Yuva 45"],
+    de: ["Inventaransicht", "Raster", "Liste", "Platz 45"],
+    es: ["Vista del inventario", "Cuadrícula", "Lista", "Espacio 45"],
+    "pt-BR": ["Visualização do inventário", "Grade", "Lista", "Espaço 45"],
+  } satisfies Record<Locale, string[]>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const inventory = copyFor(inventoryCopy, locale);
+    const slot = copyFor(equipmentSlotCopy, locale);
+    const profile = copyFor(publicLinkCopy, locale);
+    const slotLabel = slot("slot", { number: (45).toLocaleString(locale) });
+    assert.deepEqual([inventory("inventoryLayout"), inventory("grid"), inventory("list"), slotLabel], expected[locale]);
+    const name = "İpek Kılıcı {item}";
+    const description = equipmentSlotItemLabel(slotLabel, { name, plus: 7, quantity: 12345 }, locale);
+    assert.ok(description.startsWith(`${slotLabel}: ${name}`));
+    assert.ok(description.includes((12345).toLocaleString(locale)));
+    assert.notEqual(inventory("bagEmpty"), inventory("bagUnavailable"));
+    assert.notEqual(profile("wornEmpty"), profile("emptySection"));
+  }
+});
+
 test("installation phases and rotation deadlines follow the viewer's language", () => {
   for (const dictionary of [installationCopy, installationStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {

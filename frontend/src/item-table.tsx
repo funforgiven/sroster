@@ -53,7 +53,7 @@ export default function ItemTable({
                 open(origin);
               }
             })}>
-              <td>{slotName?.(i.slot) ?? i.slot}</td>
+              <td>{slotName?.(i.slot) ?? i.slot.toLocaleString(locale, { useGrouping: false })}</td>
               <td>
                 {renderItem ? renderItem(i) : <ItemCard
                   item={i}

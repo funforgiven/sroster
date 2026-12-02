@@ -1,13 +1,18 @@
+import { useState } from "react";
+import { LayoutGrid, List } from "lucide-react";
+import { Button } from "./components/ui/button";
 import type { Item } from "./lib/api";
 import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
 import { useItemArtUrl } from "./lib/item-art";
+import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { usePublicToken, usePublicView } from "./lib/public";
 import {
   publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy,
 } from "./lib/public-character-copy";
-import { Inventory, ItemTable } from "./measurements";
+import { ItemTable } from "./measurements";
 import { ItemCard } from "./item-card";
+import { EquipmentPaperdoll, SlotGrid } from "./inventory-grid";
 
 type PublicItem = Pick<Item, "slot" | "name" | "quantity" | "plus" | "durability"> & { icon?: string };
 type PublicProfile = {
@@ -25,10 +30,63 @@ function validProfile(frame: PublicProfile) {
     && frame.sections != null && typeof frame.sections === "object" && !Array.isArray(frame.sections);
 }
 
-function SharedItem({ item, token }: { item: PublicItem; token: string }) {
+function SharedItem({ item, token, slotLabel }: { item: PublicItem; token: string; slotLabel?: string }) {
   const icon = typeof item.icon === "string" && /^[a-f0-9]{64}$/.test(item.icon) ? item.icon : undefined;
   const url = useItemArtUrl(icon ? "/api/public/profile/icons/" + icon : null, token);
-  return <ItemCard item={item} publicIconIdentity={icon} publicIconUrl={url} />;
+  return <ItemCard item={item} slotLabel={slotLabel} publicIconIdentity={icon} publicIconUrl={url} />;
+}
+
+function SharedGear({ sections, token }: { sections: PublicProfile["sections"]; token: string }) {
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const locale = useLocale();
+  const t = useCopy(publicLinkCopy);
+  const inventory = useCopy(inventoryCopy);
+  const sectionLabel = useCopy(publicSectionCopy);
+  const slotLabel = useCopy(equipmentSlotCopy);
+  const hasItems = Boolean(sections.inventory?.length || sections.worn?.length);
+  const renderItem = (item: PublicItem) => <SharedItem item={item} token={token} />;
+  const renderSlotItem = (item: PublicItem, label: string) => <SharedItem item={item} token={token} slotLabel={label} />;
+  const wornSlotLabel = (number: number) => {
+    const slot = wornSlots.find((entry) => entry.slot === number);
+    return slot ? slotLabel(slot.label) : slotLabel("slot", { number: number.toLocaleString(locale) });
+  };
+
+  return (
+    <div className="shared-gear stack">
+      {hasItems && <div className="actions">
+        <div className="segmented" role="group" aria-label={inventory("inventoryLayout")}>
+          <Button type="button" size="sm" variant="ghost" aria-pressed={layout === "grid"} onClick={() => setLayout("grid")}>
+            <LayoutGrid aria-hidden="true" />{inventory("grid")}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" aria-pressed={layout === "list"} onClick={() => setLayout("list")}>
+            <List aria-hidden="true" />{inventory("list")}
+          </Button>
+        </div>
+      </div>}
+      <div className={layout === "grid" ? "columns" : "stack"}>
+        {(["inventory", "worn"] as const).map((section) => {
+          if (!(section in sections)) return null;
+          const items = sections[section];
+          const worn = section === "worn";
+          const label = sectionLabel(section);
+          let content;
+          if (!items?.length) {
+            content = <p>{worn ? t(items ? "wornEmpty" : "emptySection") : inventory(items ? "bagEmpty" : "bagUnavailable")}</p>;
+          } else if (layout === "list") {
+            content = <ItemTable items={items} label={label} renderItem={renderItem} slotName={worn ? wornSlotLabel : undefined} />;
+          } else if (worn) {
+            content = <EquipmentPaperdoll equipment={items} renderSlotItem={renderSlotItem} />;
+          } else {
+            content = <SlotGrid kind="carried" items={items} size={null} renderSlotItem={renderSlotItem} />;
+          }
+          return <section key={section} className="panel stack">
+            <h2>{label}</h2>
+            <div className={layout === "grid" && items?.length ? "shared-gear-grid" : undefined}>{content}</div>
+          </section>;
+        })}
+      </div>
+    </div>
+  );
 }
 
 export function SharedCharacter() {
@@ -37,12 +95,10 @@ export function SharedCharacter() {
   const t = useCopy(publicLinkCopy);
   const sectionLabel = useCopy(publicSectionCopy);
   const factLabel = useCopy(publicFactCopy);
-  const slotLabel = useCopy(equipmentSlotCopy);
   const query = usePublicView(token, profileKey, "/api/public/profile", validProfile, 10000);
   if (!token || query.data === null || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
   const { character, sections } = query.data;
-  const renderItem = (item: Item) => <SharedItem item={item} token={token} />;
   const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
     .filter((section) => sections[section] != null);
   return (
@@ -80,14 +136,7 @@ export function SharedCharacter() {
           );
         })}
       </div>}
-      {"worn" in sections && <section className="panel">
-        <h2>{sectionLabel("worn")}</h2>
-        {sections.worn?.length ? <ItemTable items={sections.worn} label={sectionLabel("worn")} renderItem={renderItem} slotName={(number) => {
-          const slot = wornSlots.find((entry) => entry.slot === number);
-          return slot ? slotLabel(slot.label) : slotLabel("slot", { number: number.toLocaleString(locale) });
-        }} /> : <p>{t(sections.worn ? "wornEmpty" : "emptySection")}</p>}
-      </section>}
-      {"inventory" in sections && <Inventory items={sections.inventory} renderItem={renderItem} />}
+      {("inventory" in sections || "worn" in sections) && <SharedGear key={token} sections={sections} token={token} />}
     </div>
   );
 }

@@ -2707,9 +2707,11 @@ body:has(.stream-page) {
   width: 1rem;
   height: 1rem;
 }
-.sro-inventory-workspace {
+:is(.sro-inventory-workspace, .shared-gear) {
   --sro-slot: 3.5rem;
   --sro-icon: 2.75rem;
+}
+.sro-inventory-workspace {
   display: grid;
   grid-template-columns: auto minmax(18rem, 1fr);
   gap: 1.25rem;
@@ -2727,6 +2729,17 @@ body:has(.stream-page) {
   gap: 1.5rem;
   margin: 0;
   padding: 1.25rem;
+}
+.shared-gear > .columns {
+  margin: 0;
+}
+.shared-gear-grid {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.shared-gear-grid > * {
+  max-width: 100%;
 }
 .sro-bag-frame {
   display: grid;
@@ -2950,13 +2963,13 @@ body:has(.stream-page) {
   font-weight: 400;
 }
 @media (max-width: 1200px) {
-  .sro-inventory-workspace {
+  :is(.sro-inventory-workspace, .shared-gear) {
     --sro-slot: 3.1rem;
     --sro-icon: 2.45rem;
   }
 }
 @container (max-width: 980px) {
-  .sro-inventory-workspace {
+  :is(.sro-inventory-workspace, .shared-gear) {
     --sro-slot: 3.1rem;
     --sro-icon: 2.45rem;
   }
@@ -2967,7 +2980,7 @@ body:has(.stream-page) {
   }
 }
 @media (max-width: 520px) {
-  .sro-inventory-workspace {
+  :is(.sro-inventory-workspace, .shared-gear) {
     --sro-slot: 2.55rem;
     --sro-icon: 2rem;
   }
