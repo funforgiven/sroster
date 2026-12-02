@@ -1,11 +1,17 @@
-"""Create a consistent local SQLite backup or restore one to a new path."""
+"""Back up, restore, and compare access in local Sroster SQLite databases."""
 
 import argparse
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
+
+
+def open_readonly(path):
+    return sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=15)
 
 
 def verify(db):
@@ -30,7 +36,7 @@ def snapshot(source, destination, restore):
     with tempfile.TemporaryDirectory(prefix=".sroster-snapshot-", dir=destination.parent) as folder:
         temporary = Path(folder) / "snapshot.sqlite3"
         temporary.touch(mode=0o600, exist_ok=False)
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15)) as origin, closing(sqlite3.connect(temporary)) as db:
+        with closing(open_readonly(source)) as origin, closing(sqlite3.connect(temporary)) as db:
             origin.backup(db, pages=256, sleep=0.05)
             tables = verify(db)
             db.execute("PRAGMA journal_mode=DELETE")
@@ -81,14 +87,88 @@ def snapshot(source, destination, restore):
             os.close(directory)
 
 
+def access_labels(value):
+    if value is None:
+        return None
+    entries = json.loads(value)
+    if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
+        raise ValueError("Sroster access settings contain an invalid list")
+    return frozenset(entries)
+
+
+def access_state(path, now):
+    with closing(open_readonly(path)) as db:
+        db.execute("BEGIN")
+        tables = verify(db)
+        grant_columns = {column[1] for column in db.execute("PRAGMA table_info(sroster_friendgrant)")}
+        if not grant_columns or not {"sroster_gameaccount", "sroster_publiclink", "sroster_installation"}.issubset(tables):
+            raise ValueError("Database is missing the Sroster access tables")
+
+        has_pins = "dashboard_pins" in tables
+        pin = "pin.encoded" if has_pins else "NULL"
+        pin_join = "LEFT JOIN dashboard_pins pin ON pin.player=p.id" if has_pins else ""
+        has_expirations = "friend_grant_expirations" in tables
+        expiry = "e.expires_at" if has_expirations else "NULL"
+        expiry_join = "LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id" if has_expirations else ""
+        all_accounts = "g.all_accounts_owner" if "all_accounts_owner" in grant_columns else "NULL"
+        permissions = "g.permissions" if "permissions" in grant_columns else "'[]'"
+
+        return {
+            "sign-in profiles": set(db.execute(f"""
+                SELECT p.id,p.issuer,p.subject,p.friend_code,{pin}
+                FROM sroster_player p {pin_join}
+            """)),
+            "Silkroad accounts": set(db.execute("SELECT id,owner_id,server,number FROM sroster_gameaccount")),
+            "character bindings": set(db.execute("""
+                SELECT id,owner_id,server,name,account_id,installation_id FROM sroster_character
+            """)),
+            "installation credentials": set(db.execute("""
+                SELECT id,owner_id,credential_digest FROM sroster_installation WHERE revoked_at IS NULL
+            """)),
+            "friend grants": {(*row[:-1], access_labels(row[-1])) for row in db.execute(f"""
+                SELECT g.grantee_id,g.character_id,g.account_id,{all_accounts},g.access,{expiry},{permissions}
+                FROM sroster_friendgrant g {expiry_join}
+                WHERE {expiry} IS NULL OR {expiry}>?1
+            """, (now,))},
+            "public character links": {(*row[:-1], access_labels(row[-1])) for row in db.execute("""
+                SELECT character_id,digest,sections FROM sroster_publiclink WHERE revoked_at IS NULL
+            """)},
+            "published layouts": set(db.execute("SELECT id,owner,visibility FROM layout_gallery")) if "layout_gallery" in tables else set(),
+        }
+
+
+def check_access(candidate, current):
+    if candidate.samefile(current):
+        raise ValueError("Provide a restored database and a separate current access source")
+    now = int(time.time())
+    restored = access_state(candidate, now)
+    current_access = access_state(current, now)
+    differences = []
+    for category, rows in restored.items():
+        if count := len(rows - current_access[category]):
+            differences.append(f"{category} ({count})")
+    if differences:
+        raise ValueError("Restored access needs review for " + ", ".join(differences) + ".")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("backup", "restore"))
-    parser.add_argument("source", type=Path)
-    parser.add_argument("destination", type=Path)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("backup", "restore"):
+        command = commands.add_parser(action)
+        command.add_argument("source", type=Path)
+        command.add_argument("destination", type=Path)
+    access = commands.add_parser("check-access", help="Compare a restored database with newer authoritative access state")
+    access.add_argument("candidate", type=Path)
+    access.add_argument("current", type=Path)
     args = parser.parse_args()
     try:
-        snapshot(args.source, args.destination, args.action == "restore")
+        if args.action == "check-access":
+            check_access(args.candidate, args.current)
+        else:
+            snapshot(args.source, args.destination, args.action == "restore")
     except (OSError, ValueError, sqlite3.Error) as exc:
+        if args.action == "check-access":
+            parser.exit(1, f"{exc}\n")
         parser.exit(1, f"Snapshot failed: {exc}\n")
     print("Verified " + args.action + " complete.")

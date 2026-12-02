@@ -4,16 +4,18 @@ import sqlite3
 import tempfile
 import unittest
 
-from snapshot import snapshot
+from snapshot import check_access, snapshot
+
+
+SCHEMA = Path(__file__).resolve().parents[1] / "src/schema.sql"
 
 
 class SnapshotTest(unittest.TestCase):
     def test_restore_invalidates_sessions_and_pending_dispatch(self):
-        schema = Path(__file__).resolve().parents[1] / "src/schema.sql"
         with tempfile.TemporaryDirectory() as tmp:
             source, backup, restored = (Path(tmp) / name for name in ("live", "backup", "restored"))
             with closing(sqlite3.connect(source)) as live:
-                live.executescript(schema.read_text())
+                live.executescript(SCHEMA.read_text())
                 live.executescript("""
                     PRAGMA foreign_keys=ON;
                     INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
@@ -103,3 +105,76 @@ class SnapshotTest(unittest.TestCase):
                 snapshot(backup, restored, restore=True)
             with self.assertRaises(FileNotFoundError):
                 snapshot(Path(tmp) / "absent", Path(tmp) / "new", restore=False)
+
+    def test_access_check_compares_active_scopes_without_republishing_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            current, candidate = (Path(tmp) / name for name in ("current", "candidate"))
+            with closing(sqlite3.connect(current)) as db:
+                db.executescript(SCHEMA.read_text())
+                db.executescript("""
+                    PRAGMA foreign_keys=ON;
+                    INSERT INTO sroster_player VALUES(1,'fixture-issuer','owner-subject','Owner','owner-code'),
+                        (2,'fixture-issuer','friend-subject','Friend','friend-code'),
+                        (3,'fixture-issuer','removed-subject','Removed','removed-code'),
+                        (4,'fixture-issuer','expired-subject','Earlier friend','earlier-code');
+                    INSERT INTO sroster_installation VALUES(1,'pc','old-credential',CURRENT_TIMESTAMP,NULL,1),
+                        (2,'second pc','revoked-credential',CURRENT_TIMESTAMP,NULL,1);
+                    INSERT INTO sroster_gameaccount VALUES(11,'Test server',91,1),(12,'Test server',92,1);
+                    INSERT INTO sroster_character VALUES(10,'Test server','Fixture Blade',0,CURRENT_TIMESTAMP,'{}','[]',1,1,11);
+                    INSERT INTO sroster_friendgrant(id,access,character_id,grantee_id,account_id,all_accounts_owner,permissions) VALUES
+                        (11,'play',10,2,NULL,NULL,'["run_bot","training_area"]'),
+                        (12,'read',NULL,2,11,NULL,'[]'),
+                        (13,'read',NULL,2,NULL,1,'[]'),
+                        (14,'read',10,4,NULL,NULL,'[]');
+                    INSERT INTO friend_grant_expirations VALUES(13,unixepoch()+3600),(14,unixepoch()-30);
+                    INSERT INTO sroster_publiclink VALUES(16,'revoked-link','Fixture','["equipment"]',CURRENT_TIMESTAMP,NULL,10),
+                        (17,'narrowed-link','Fixture','["equipment","location"]',CURRENT_TIMESTAMP,NULL,10),
+                        (18,'basic-link','Fixture','[]',CURRENT_TIMESTAMP,NULL,10);
+                    INSERT INTO layout_gallery(id,owner,surface,device,source,title,author,visibility,board,created)
+                        VALUES('board',1,'roster','computer','source-layout','Published Fixture','Owner','public','{}',unixepoch());
+                """)
+            snapshot(current, candidate, restore=True)
+
+            with closing(sqlite3.connect(current)) as db:
+                db.executescript("""
+                    UPDATE sroster_friendgrant SET permissions='["training_area","run_bot"]' WHERE id=11;
+                    DELETE FROM sroster_friendgrant WHERE id=14;
+                    DELETE FROM friend_grant_expirations WHERE grant_id=14;
+                    UPDATE sroster_publiclink SET sections='["location","equipment"]' WHERE id=17;
+                    INSERT INTO sroster_player VALUES(5,'fixture-issuer','new-subject','New','new-code');
+                    INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',10,5);
+                """)
+            check_access(candidate, current)
+
+            with closing(sqlite3.connect(current)) as db:
+                db.executescript("""
+                    PRAGMA foreign_keys=ON;
+                    INSERT INTO dashboard_pins(player,encoded) VALUES(1,'replacement-pin');
+                    DELETE FROM sroster_player WHERE id=3;
+                    DELETE FROM sroster_gameaccount WHERE id=12;
+                    UPDATE sroster_character SET account_id=NULL WHERE id=10;
+                    UPDATE sroster_installation SET credential_digest='new-credential' WHERE id=1;
+                    UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=2;
+                    UPDATE sroster_friendgrant SET permissions='["training_area"]' WHERE id=11;
+                    DELETE FROM sroster_friendgrant WHERE id=12;
+                    UPDATE friend_grant_expirations SET expires_at=expires_at-60 WHERE grant_id=13;
+                    UPDATE sroster_publiclink SET revoked_at=CURRENT_TIMESTAMP WHERE id=16;
+                    UPDATE sroster_publiclink SET sections='["equipment"]' WHERE id=17;
+                    UPDATE sroster_publiclink SET sections=NULL WHERE id=18;
+                    UPDATE layout_gallery SET visibility='link' WHERE id='board';
+                """)
+
+            with self.assertRaises(ValueError) as discrepancy:
+                check_access(candidate, current)
+            self.assertEqual(str(discrepancy.exception), "Restored access needs review for sign-in profiles (2), "
+                "Silkroad accounts (1), character bindings (1), installation credentials (2), friend grants (3), "
+                "public character links (3), published layouts (1).")
+            with closing(sqlite3.connect(candidate)) as db:
+                self.assertEqual(db.execute("SELECT account_id FROM sroster_character WHERE id=10").fetchone(), (11,))
+                self.assertEqual(db.execute("SELECT count(*) FROM sroster_publiclink WHERE revoked_at IS NULL").fetchone(), (3,))
+                self.assertEqual(db.execute("SELECT permissions FROM sroster_friendgrant WHERE id=11").fetchone(),
+                    ('["run_bot","training_area"]',))
+            with closing(sqlite3.connect(current)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM sroster_publiclink WHERE revoked_at IS NULL").fetchone(), (2,))
+            with self.assertRaisesRegex(ValueError, "separate current access source"):
+                check_access(current, current)
