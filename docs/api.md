@@ -524,7 +524,7 @@ A note can include up to 50 `reminders`. Each has a UUID `id`, a `kind`, nullabl
 | `gold` | The next accepted full report or eligible live observation from the linked character has carried gold strictly greater than the threshold. |
 | `death` | phBot reports the linked character's death after arming, or a full report records an alive-to-dead transition. |
 | `offline` | The linked character has been seen online and either phBot reports a game disconnect that occurred after arming or more than 90 seconds pass since the last accepted report. |
-| `bot_stop` | The target acknowledges a Sroster stop command or reports a running-to-stopped transition. |
+| `bot_stop` | The target acknowledges a Sroster stop command or a scoped live or full report observes a running-to-stopped transition. |
 
 The server checks time and offline conditions every five seconds, including after restart. Delivery and notification reads recheck access to the linked character. An unchanged reminder fires once. Editing unrelated note text preserves its delivery and read state. The active plugin confirms Sroster-issued stops. Native stops from other controls need independent telemetry verification.
 
@@ -533,6 +533,8 @@ Level and gold use the current publisher's `get_character_data()` observations f
 The note and notification responses include a nullable `cause`. For `offline`, `game_disconnect` identifies the publisher’s native phBot `disconnected()` event and `report_timeout` identifies the missing-report timer. Whichever delivery is recorded first determines the cause. Both conditions require an active installation. Native events must match the publisher’s current report and reach the reminder’s arming cutoff on the publisher’s clock, at one-second resolution. Earlier deliveries retain a null cause. Pending reminders created before the cutoff was stored can still time out and become eligible for native dispatch after their next accepted report. [phBot events](https://plugins.phbot.org/phbot-api/events)
 
 The death reminder uses the `death` event from phBot’s character death callback and the same report and arming checks. It can fire during a death and revival between full reports. Existing death reminders without an event cutoff acquire one on the next accepted report. Report transitions continue to work for these reminders and for publishers that omit the callback. A callback and a later report can deliver a pending reminder only once. [phBot events](https://plugins.phbot.org/phbot-api/events)
+
+The bot-stop reminder uses the publisher's native `botting` Boolean and the same arming, timestamp and sequence checks as live level and gold reminders. It requires a transition from a known running sample to an explicit stopped sample in the same linked report and login. The full report supplies the starting state until the first live sample. An unknown intervening state leaves the live transition unqualified. On the next continuous full report, a fresh preceding live reading can establish the prior state for the full-report fallback. A command acknowledgement and either observation path share the one-shot receipt.
 
 `GET /api/notifications` returns the unread count and the latest 100 visible reminders. An entry contains the note ID and title, reminder ID and kind, threshold, character and server (when linked), firing time, cause and read flag. `POST /api/notifications/read` takes the note and reminder UUIDs in `{"note":"…","id":"…"}`. Marking a visible entry read more than once is idempotent.
 

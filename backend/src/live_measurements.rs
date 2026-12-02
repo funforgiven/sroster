@@ -3,7 +3,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
-    reminders::LiveThresholds,
+    reminders::LiveReading,
     roster::{ONLINE_SECONDS, VISIBLE},
     social::{AcademyFrame, GuildFrame, PartyMember, PlayersFrame, TaxiFrame, party_region_locale, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -151,6 +151,7 @@ struct Sample {
     reporter: Reporter,
     at: i64,
     observed_at: Option<i64>,
+    botting_observation: Option<(i64, bool)>,
     sequence: u64,
     teleport: u64,
     received: Instant,
@@ -208,6 +209,7 @@ impl Sample {
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.observed_at = None;
+            self.botting_observation = None;
             self.point = None;
             self.map_observer = None;
             self.party = None;
@@ -310,6 +312,13 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
+    pub(crate) fn botting_at_or_before(&self, db: &Connection, id: i64, at: i64) -> Result<Option<bool>> {
+        self.current(db, id, |sample| {
+            let (observed, botting) = sample.botting_observation?;
+            (observed <= at).then_some(botting)
+        })
+    }
+
     pub(crate) fn current_values(&self, db: &Connection, id: i64) -> Result<Option<(Map<String, Value>, Instant)>> {
         self.current(db, id, |sample| Some((sample.values.clone(), sample.received + MAX_AGE)))
     }
@@ -343,10 +352,10 @@ impl Measurements {
 
     #[cfg(test)]
     fn record(&self, id: i64, sample: Sample) -> Changes {
-        self.record_with(id, sample, || Ok(false)).unwrap()
+        self.record_with(id, sample, |_| Ok(false)).unwrap()
     }
 
-    fn record_with(&self, id: i64, mut sample: Sample, accept: impl FnOnce() -> Result<bool>) -> Result<Changes> {
+    fn record_with(&self, id: i64, mut sample: Sample, accept: impl FnOnce(Option<&Sample>) -> Result<bool>) -> Result<Changes> {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -356,7 +365,7 @@ impl Measurements {
         }) {
             return Ok(Changes::default());
         }
-        let reminders = accept()?;
+        let reminders = accept(previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter))?;
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
@@ -491,22 +500,25 @@ struct ReportObservation {
     account: Option<i64>,
     guild: Option<String>,
     received_at: i64,
+    botting: Option<bool>,
 }
 
 fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
     let (character, installation, account) = upload.target.resolve(db, hash)?;
     let observation = db.query_row(
-        "SELECT f.guild,unixepoch(c.received_at) FROM social_frames f
+        "SELECT f.guild,unixepoch(c.received_at),
+                CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END
+         FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
          AND (?5 IS NULL OR c.latest->>'game_locale'=?5)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
-        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?)),
     ).optional()?;
-    let Some((guild, received_at)) = observation else {
+    let Some((guild, received_at, botting)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
-    Ok(ReportObservation { character, installation, account, guild, received_at })
+    Ok(ReportObservation { character, installation, account, guild, received_at, botting })
 }
 
 pub async fn ingest(
@@ -554,9 +566,10 @@ pub async fn ingest(
                 && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
         });
         let publisher_now = upload.target.at + (received_at - binding.received_at).max(0);
-        let threshold = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs())
-            .and_then(|at| LiveThresholds::from_sample(at, &values));
-        let pending = match &threshold {
+        let reminder_at = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs());
+        let botting_observation = reminder_at.zip(values.get("botting").and_then(Value::as_bool));
+        let reading = reminder_at.and_then(|at| LiveReading::from_sample(at, &values));
+        let pending = match &reading {
             Some(reading) => reading.has_pending(&tx, id)?,
             None => false,
         };
@@ -584,14 +597,20 @@ pub async fn ingest(
         let changes = measurements.record_with(id, Sample {
             reporter: Reporter { installation: binding.installation, account: binding.account,
                 session: upload.game_session, credential: hash },
-            at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
+            at: upload.target.at, observed_at, botting_observation, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, map_observer: upload.map_observer,
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
             guild, academy, quests, players, values,
-        }, || {
-            let delivered = match threshold.filter(|_| pending && received.elapsed() < MAX_AGE) {
-                Some(reading) => reading.deliver(&tx, id, received_at)?,
+        }, |previous| {
+            let previous_botting = match previous {
+                Some(previous) => previous.botting_observation
+                    .filter(|(prior, _)| reminder_at.is_some_and(|at| *prior <= at))
+                    .map(|(_, botting)| botting),
+                None => binding.botting,
+            };
+            let delivered = match reading.filter(|_| pending && received.elapsed() < MAX_AGE) {
+                Some(reading) => reading.deliver(&tx, id, received_at, previous_botting)?,
                 None => false,
             };
             tx.commit()?;

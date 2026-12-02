@@ -3168,6 +3168,12 @@ The reference reminder editor says already-reached thresholds fire on the next u
 
 Written cases cover inclusive level, strict gold, a missing or unqualified timestamp, a repeated sequence, incorrect session, grant withdrawal and restoration, the inbox change signal, and an accepted full-report fallback. In final verification, hold the heartbeat while the Blade reaches a level threshold or briefly exceeds a gold threshold. Compare native values, the signed-in reference and Sroster's live inbox, including a read-only friend. Reconnect and verify the same reminder receipt remains single. Check older pending definitions, a stale report, and optional push, Discord and Telegram delivery independently.
 
+#### Live bot-stop reminders — 2026-12-02
+
+Notes now uses the same native `botting` observation as Statistics to trigger a pending Bot stops reminder. Two ordered observations can establish a stop between heartbeats in the same login. A fresh, explicit transition must occur after arming, and the note author must retain character access at delivery. The next continuous full report checks the last fresh live state before evaluating its fallback. A repeat stopped state leaves newly armed reminders pending. Successful Sroster stop acknowledgements still use the same one-shot receipt. [Reminder API](docs/api.md#note-reminders-and-notifications)
+
+Written cases cover idle repeats, missing state, same-second sequence replay, an observed stop, a new reminder while already stopped, the next heartbeat, a new login and full-report fallback. In final verification, watch the note inbox while a disposable reporter stops and restarts between full reports. Repeat with a scoped read-only recipient, a withdrawn grant and a Sroster Stop command. Compare the note receipt and the separate Alerts behavior for an uncommanded stop.
+
 #### Live recent events on Character Overview — 2026-12-02
 
 The existing Last drops and Last deaths cards now use one private event snapshot over HTTP and the dashboard WebSocket. Each keeps the five newest qualifying observations from the last 24 hours. It preserves the journal’s native rarity classification, party loot receipts, observation-time order and scoped event visibility. A late upload can update a card in place. The oldest displayed observation sets the next expiry, including while the reporter is idle. Repeated uploads leave an unchanged snapshot quiet, and access loss clears the open view. [Recent events API](docs/api.md#character-history)

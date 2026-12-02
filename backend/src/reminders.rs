@@ -76,7 +76,7 @@ pub fn sync(
                 |r| r.get(0),
             )
             .optional()?;
-        let armed_after = online_at.filter(|_| matches!(def.kind.as_str(), "offline" | "death" | "level" | "gold"));
+        let armed_after = online_at.filter(|_| def.kind != "time");
         // Edits with an unchanged definition preserve a prior one-shot delivery.
         db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after)
             VALUES (?1,?2,?3,?4,?5,?6,?7)
@@ -116,20 +116,23 @@ fn deliver(
     Ok(db.execute(&sql, parameters)?)
 }
 
-pub(crate) struct LiveThresholds {
+pub(crate) struct LiveReading {
     at: i64,
     level: Option<i64>,
     gold: Option<i64>,
+    reports_stopped: bool,
 }
 
-impl LiveThresholds {
+impl LiveReading {
     const MATCH: &str = "r.character=?2 AND r.armed_after<?3
-        AND ((r.kind='level' AND ?4>=r.threshold) OR (r.kind='gold' AND ?5>r.threshold))";
+        AND ((r.kind='level' AND ?4>=r.threshold) OR (r.kind='gold' AND ?5>r.threshold)
+             OR (r.kind='bot_stop' AND ?6))";
 
     pub(crate) fn from_sample(at: i64, values: &Map<String, Value>) -> Option<Self> {
         let level = values.get("level").and_then(Value::as_i64);
         let gold = values.get("gold").and_then(Value::as_i64);
-        (level.is_some() || gold.is_some()).then_some(Self { at, level, gold })
+        let reports_stopped = values.get("botting").and_then(Value::as_bool) == Some(false);
+        (level.is_some() || gold.is_some() || reports_stopped).then_some(Self { at, level, gold, reports_stopped })
     }
 
     pub(crate) fn has_pending(&self, db: &Connection, target: i64) -> Result<bool> {
@@ -138,11 +141,15 @@ impl LiveThresholds {
             JOIN sroster_character c ON c.id=r.character
             JOIN note_characters nc ON nc.note=n.id AND nc.character=c.id
             WHERE r.fired IS NULL AND {} AND {visible}", Self::MATCH))?
-            .exists(params![1, target, self.at, self.level, self.gold])?)
+            .exists(params![1, target, self.at, self.level, self.gold, self.reports_stopped])?)
     }
 
-    pub(crate) fn deliver(&self, db: &Connection, target: i64, now: i64) -> Result<bool> {
-        Ok(deliver(db, Self::MATCH, "NULL", params![now, target, self.at, self.level, self.gold])? > 0)
+    pub(crate) fn deliver(&self, db: &Connection, target: i64, now: i64, was_botting: Option<bool>) -> Result<bool> {
+        let stopped = self.reports_stopped && was_botting == Some(true);
+        if !stopped && self.level.is_none() && self.gold.is_none() {
+            return Ok(false);
+        }
+        Ok(deliver(db, Self::MATCH, "NULL", params![now, target, self.at, self.level, self.gold, stopped])? > 0)
     }
 }
 
@@ -156,7 +163,7 @@ pub fn report(
 ) -> Result<()> {
     db.execute(
         "UPDATE note_reminders SET armed=1,armed_after=(SELECT reported_at FROM sroster_character WHERE id=?1)
-         WHERE character=?1 AND kind IN ('offline','death','level','gold')
+         WHERE character=?1 AND kind!='time'
          AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
         [target],
     )?;
@@ -165,7 +172,8 @@ pub fn report(
     deliver(
         db,
         "r.character=?2 AND ((r.kind='level' AND ?3>=r.threshold) OR (r.kind='gold' AND ?4>r.threshold)
-         OR (r.kind='death' AND ?5) OR (r.kind='bot_stop' AND ?6))",
+         OR (r.kind='death' AND ?5) OR (r.kind='bot_stop' AND ?6 AND r.armed_after<=(
+            SELECT reported_at FROM sroster_character WHERE id=?2)))",
         "NULL",
         params![now, target, values["level"].as_i64(), values["gold"].as_i64(), died, stopped],
     )?;

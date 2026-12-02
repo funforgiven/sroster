@@ -625,7 +625,7 @@ enum ReportOutcome {
 
 #[cfg(test)]
 pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<bool> {
-    match persist_report(db, token_hash, report, now)? {
+    match persist_report(db, token_hash, report, now, None)? {
         ReportOutcome::Duplicate => Ok(false),
         ReportOutcome::Accepted => Ok(true),
         ReportOutcome::RejectedAdmission { rejection, .. } => {
@@ -634,7 +634,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     }
 }
 
-fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<ReportOutcome> {
+fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: i64,
+    live: Option<&crate::live_measurements::Measurements>,
+) -> Result<ReportOutcome> {
     if report.version != 1
         || report.at.abs_diff(now) > REPORT_CLOCK_SKEW as u64
         || !(1..=255).contains(&report.level)
@@ -647,23 +649,25 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
     let (install, owner) = (publisher.id, publisher.owner);
-    let previous = tx.query_row(
+    let stored = tx.query_row(
         "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest,installation_id,
-         (SELECT f.session FROM social_frames f WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id)
+         (SELECT f.session FROM social_frames f WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id),c.id
          FROM sroster_character c
          WHERE owner_id=?1 AND server=?2 AND name=?3",
         params![owner,report.server,report.name], |r| {
             let raw:String=r.get(4)?;
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
-            Ok(Previous{installation:r.get(5)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
+            Ok((r.get::<_,i64>(7)?, Previous{installation:r.get(5)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
                 dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),botting_since:latest["botting_since"].as_i64(),
                 tracing:latest["tracing"].as_bool(),
                 bank_gold:latest["bank_gold"].as_i64(),
                 guild:latest["guild"].as_str().map(str::to_owned),
                 game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
-                ..Previous::measured(r.get(0)?,&latest)})
+                ..Previous::measured(r.get(0)?,&latest)}))
         }
     ).optional()?;
+    let previous_id = stored.as_ref().map(|(id, _)| *id);
+    let previous = stored.map(|(_, previous)| previous);
     if previous.is_none()
         && let Some(rejection) = crate::admissions::check_new(&tx, &publisher, &report, now)?
     {
@@ -743,8 +747,18 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     if let Some(ping) = ping.as_ref() {
         measurements.insert("ping".into(), json!(ping));
     }
-    let same_run = previous_state.filter(|old| session.is_some() && old.game_session.as_deref() == session
+    let continuous = previous_state.filter(|old| old.game_session.as_deref() == session
         && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
+    let same_run = continuous.filter(|_| session.is_some());
+    let was_botting = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
+        && let Some(previous) = continuous
+    {
+        let live_botting = match live.zip(previous_id).filter(|_| same_run.is_some()) {
+            Some((live, id)) => live.botting_at_or_before(&tx, id, report.at)?,
+            None => None,
+        };
+        live_botting.or(previous.botting) == Some(true)
+    } else { false };
     if session.is_some() {
         let since = same_run.and_then(|old| old.overview_since).unwrap_or(report.at);
         measurements.insert("overview_since".into(), json!(since));
@@ -857,7 +871,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         now,
         &measurements,
         previous_state.is_some_and(|p| p.dead == Some(false)),
-        previous_state.is_some_and(|p| p.botting == Some(true)),
+        was_botting,
     )?;
     publisher.accept(&tx, &token_hash, now)?;
     tx.commit()?;
@@ -926,7 +940,8 @@ pub async fn ingest(
         }
         _ => bad(),
     })?;
-    match app.db(move |db| persist_report(db, hash, report, Utc::now().timestamp())).await? {
+    let live = app.live_measurements.clone();
+    match app.db(move |db| persist_report(db, hash, report, Utc::now().timestamp(), Some(&live))).await? {
         ReportOutcome::Duplicate => {}
         ReportOutcome::Accepted => app.notify(),
         ReportOutcome::RejectedAdmission { owner, rejection } => {

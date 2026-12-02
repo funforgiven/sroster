@@ -28,7 +28,8 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let measurements = Measurements::default();
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
     let sample = |sequence, received| Sample {
-        reporter: reporter(), at: 25, observed_at: Some(26), sequence, teleport: 0, received, received_at: 27,
+        reporter: reporter(), at: 25, observed_at: Some(26), botting_observation: None,
+        sequence, teleport: 0, received, received_at: 27,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(Vec::new()),
@@ -194,6 +195,83 @@ async fn live_threshold_reminders_require_a_new_scoped_sample_and_deliver_once()
     let receipts = inbox().await;
     assert_eq!(receipts["unread"], 3);
     assert!(receipts["notifications"].as_array().unwrap().iter().any(|entry| entry["id"] == later_level));
+}
+
+#[tokio::test]
+async fn bot_stop_reminders_follow_the_last_live_state_across_full_reports() {
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let report_at = chrono::Utc::now().timestamp() - 20;
+    let session = "c".repeat(32);
+    let bound_session = session.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch'),
+            latest=json_set(latest,'$.botting',json('true')) WHERE id=1", [report_at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&bound_session))?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let save = async || {
+        let note = uuid::Uuid::new_v4().to_string();
+        let reminder = uuid::Uuid::new_v4();
+        let response = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"revision":0,"title":"Run stopped","characters":[1],"reminders":[
+                {"id":reminder,"kind":"bot_stop","character":1}
+            ]}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 201);
+        app.db(move |db| Ok(db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1", [note],
+            |row| row.get::<_, i64>(0))?)).await.unwrap()
+    };
+    let push = async |path: &str, body: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let live = async |sequence, observed_at, native_state: Value| {
+        push("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":report_at,"game_session":session,
+            "sequence":sequence,"teleport":0,"observed_at":observed_at,"values":{"level":114,"botting":native_state}})).await;
+    };
+    let full = async |at, botting, game_session: &str| {
+        push("/v1/report", json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":at,
+            "game_session":game_session,"botting":botting})).await;
+    };
+    let unread = async || {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap()["unread"].as_i64().unwrap()
+    };
+
+    let armed_at = save().await;
+    live(1, armed_at, json!(false)).await;
+    live(2, armed_at + 1, json!(false)).await;
+    live(3, armed_at + 1, json!(true)).await;
+    live(4, armed_at + 1, Value::Null).await;
+    live(5, armed_at + 1, json!(false)).await;
+    assert_eq!(unread().await, 0);
+    live(6, armed_at + 1, json!(true)).await;
+    live(6, armed_at + 2, json!(false)).await;
+    assert_eq!(unread().await, 0);
+    live(7, armed_at + 2, json!(false)).await;
+    live(8, armed_at + 2, json!(false)).await;
+    assert_eq!(unread().await, 1);
+
+    let after_stop = save().await.max(armed_at + 2);
+    full(after_stop + 1, false, &session).await;
+    assert_eq!(unread().await, 1);
+    full(after_stop + 2, true, &session).await;
+    let new_login = "e".repeat(32);
+    full(after_stop + 3, false, &new_login).await;
+    assert_eq!(unread().await, 1);
+    full(after_stop + 4, true, &new_login).await;
+    full(after_stop + 5, false, &new_login).await;
+    assert_eq!(unread().await, 2);
 }
 
 #[tokio::test]
@@ -422,7 +500,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
     let sample = |sequence, party, hp: Option<u8>| Sample {
         reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
-        at, observed_at: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
+        at, observed_at: None, botting_observation: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: None,
         party: Some(serde_json::from_value(party).unwrap()),
