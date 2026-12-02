@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    native_labels,
     roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     sharing::permissions,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
@@ -15,7 +16,6 @@ use crate::{
 
 pub(crate) mod rules;
 const MAX_QUESTS: usize = 8192;
-const TRSRO_LOCALE: i64 = 56;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -122,7 +122,7 @@ impl Catalog {
     }
 
     fn search_locale(&self) -> Option<&'static str> {
-        (self.game_locale == Some(TRSRO_LOCALE)).then_some("tr")
+        native_labels::search_locale(self.game_locale)
     }
 }
 
@@ -196,21 +196,12 @@ fn targets_label(targets: &[Target]) -> String {
         .collect::<Vec<_>>().join(", ").to_lowercase()
 }
 
-fn lower_label(label: &str, turkish: bool) -> String {
-    if turkish && label.contains(['I', 'İ']) {
-        // Preserve the two Turkish case pairs, including a decomposed capital dotted I.
-        label.replace("I\u{0307}", "i").replace('I', "ı").replace('İ', "i").to_lowercase()
-    } else {
-        label.to_lowercase()
-    }
-}
-
 fn matches(quest: &Quest, term: &str, label_term: &str, turkish: bool) -> bool {
-    term.is_empty() || lower_label(&quest.name, turkish).contains(label_term)
+    term.is_empty() || native_labels::lower_label(&quest.name, turkish).contains(label_term)
         || quest.code.to_lowercase().contains(term) || quest.id.to_string().contains(term)
         || quest.npcs.iter().chain(&quest.monsters).any(|target| {
             target.code.to_lowercase().contains(term)
-                || target.name.as_deref().is_some_and(|name| lower_label(name, turkish).contains(label_term))
+                || target.name.as_deref().is_some_and(|name| native_labels::lower_label(name, turkish).contains(label_term))
         })
 }
 
@@ -252,7 +243,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             quests.retain(|quest| active.contains(&(quest.id, quest.code.as_str())));
         }
         let turkish = catalog.search_locale().is_some();
-        let label_term = lower_label(&term, turkish);
+        let label_term = native_labels::lower_label(&term, turkish);
         let term = term.to_lowercase();
         quests.retain(|quest| {
             filter.quest_id.is_none_or(|id| quest.id == id) && matches(quest, &term, &label_term, turkish)

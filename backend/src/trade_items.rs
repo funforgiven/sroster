@@ -96,16 +96,19 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     if term.chars().count() > 255 || term.chars().any(char::is_control) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid trade item search."));
     }
-    let term = term.to_lowercase();
+    let term = term.to_owned();
     app.db(move |db| {
         let frame = Catalog::TradeItems.read(db, viewer, id, true)?;
         let status = frame.status();
+        let search_locale = crate::native_labels::search_locale(frame.game_locale);
         let Some(raw) = frame.raw else {
-            return Ok(Json(json!({"status":status,"at":null,"revision":frame.revision,"fresh":false,"editable":false,"items":null})));
+            return Ok(Json(json!({"status":status,"at":null,"revision":frame.revision,"fresh":false,"editable":false,
+                "items":null,"search_locale":search_locale})));
         };
+        let search = crate::native_labels::Search::new(&term, frame.game_locale);
         let mut items = decode(&raw)?;
-        items.retain(|item| term.is_empty() || item.id.to_string().contains(&term)
-            || [item.name.as_deref(), item.code.as_deref()].into_iter().flatten().any(|label| label.to_lowercase().contains(&term)));
+        items.retain(|item| search.matches(item.name.as_deref(), item.code.as_deref())
+            || item.id.to_string().contains(&term));
         match filter.sort.unwrap_or_default() {
             Sort::Id => (),
             Sort::Name => items.sort_by_cached_key(|item| (item.name.as_deref().unwrap_or_default().to_lowercase(), item.id)),
@@ -114,7 +117,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }
         if filter.descending == Some(true) { items.reverse(); }
         Ok(Json(json!({"status":status,"at":frame.at,"revision":frame.revision,"fresh":frame.fresh,
-            "editable":frame.editable,"items":items})))
+            "editable":frame.editable,"items":items,"search_locale":search_locale})))
     }).await
 }
 

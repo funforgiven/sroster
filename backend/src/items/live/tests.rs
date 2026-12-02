@@ -19,6 +19,64 @@ async fn frame(socket: &mut Socket, seconds: u64) -> Value {
 }
 
 #[tokio::test]
+async fn search_uses_each_reporters_native_casing_for_all_words() {
+    let (_tmp, app, viewer) = fixture().await;
+    let label = "IŞIK I\u{0307}NCİ";
+    app.db(move |db| {
+        let bag = json!({"game_locale":56,"inventory":[{"slot":13,"name":label,"quantity":2}]});
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [bag.to_string()])?;
+        let legacy = json!({"inventory":[{"slot":13,"name":"IŞIK İNCİ","quantity":5}]});
+        db.execute("INSERT INTO sroster_character
+            (id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Second','Another server',1,1,CURRENT_TIMESTAMP,unixepoch(),?1,'[]')", [legacy.to_string()])?;
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        db.execute("INSERT INTO inventory_containers(character,kind,installation,account,at,contents)
+            VALUES(1,'storage',1,NULL,unixepoch(),?1)",
+            [json!({"size":1,"items":[{"slot":0,"name":label,"quantity":3}]}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/items?{query}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let query = "q=inci%20%C4%B1%C5%9F%C4%B1k";
+    let localized = read(query).await;
+    assert_eq!(localized["places"], 2);
+    assert_eq!(localized["quantity_total"], "5");
+    for row in localized["items"].as_array().unwrap() {
+        assert_eq!(row["character_id"], 1);
+        assert_eq!(row["item"]["name"], label);
+    }
+    let neutral = read("q=i%C5%9Fik").await;
+    assert_eq!(neutral["places"], 1);
+    assert_eq!(neutral["items"][0]["character_id"], 2);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/items/live?{query}").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    assert_eq!(frame(&mut socket, 3).await, localized);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.game_locale') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let changed = frame(&mut socket, 3).await;
+    assert_eq!(changed, read(query).await);
+    assert_eq!(changed["places"], 0);
+    assert_eq!(read("q=i%C5%9Fik").await["places"], 3);
+    server.abort();
+}
+
+#[tokio::test]
 async fn search_stream_preserves_filters_page_totals_and_revocation() {
     let (_tmp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

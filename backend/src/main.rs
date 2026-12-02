@@ -31,6 +31,7 @@ mod live_measurements;
 mod locale;
 mod map;
 mod native_assets;
+mod native_labels;
 mod market;
 mod notes;
 mod onboarding;

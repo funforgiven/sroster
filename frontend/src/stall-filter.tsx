@@ -20,6 +20,7 @@ type Snapshot = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null; fresh: boolean; editable: boolean; revision: string | null; total: number; rows: Rule[];
   categories: Category[]; previous_offset: number | null; next_offset: number | null;
+  search_locale?: "tr" | null;
 };
 type Selection = { scope: string; rows: Map<number, Rule>; anchor?: number };
 
@@ -55,7 +56,8 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
   const page = !request.error && request.data && updates.matches(request.data) ? request.data : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
     && page.revision === character.stall_rules_revision && updates.editable ? page.revision : null;
-  const scope = revision === null ? null : JSON.stringify([revision, path]);
+  const searchLocale = page?.search_locale ?? null;
+  const scope = revision === null ? null : JSON.stringify([revision, path, searchLocale]);
   const active = selection?.scope === scope ? selection : null;
   const edit = draft?.scope === scope ? draft : null;
   const selected = active?.rows.size ?? 0;
@@ -76,11 +78,11 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
     setSelectionStatus({ scope, controller });
     const rangeQuery = range ? `&range_start=${range.start}&range_end=${range.end}` : "";
     try {
-      const result = await api<{ revision: string; rows: Rule[] }>(`${path}&selection=true${rangeQuery}`, {
+      const result = await api<{ revision: string; rows: Rule[]; search_locale?: "tr" | null }>(`${path}&selection=true${rangeQuery}`, {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (result.revision !== revision) {
+      if (result.revision !== revision || (result.search_locale ?? null) !== searchLocale) {
         setSelectionStatus({ scope, controller, error: "changed" });
         return;
       }

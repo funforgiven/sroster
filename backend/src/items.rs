@@ -296,6 +296,7 @@ pub async fn search(
 #[derive(Clone)]
 struct SearchFilter {
     words: Vec<String>,
+    turkish_words: Vec<String>,
     source: String,
     offset: usize,
 }
@@ -312,29 +313,31 @@ impl SearchFilter {
             return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
         }
         let words = input.q.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        Ok(Self { words, source, offset: input.offset })
+        let turkish_words = crate::native_labels::lower_label(&input.q, true).split_whitespace().map(str::to_owned).collect();
+        Ok(Self { words, turkish_words, source, offset: input.offset })
     }
 }
 
 fn search_snapshot(db: &Connection, viewer: i64, filter: &SearchFilter) -> Result<Value> {
     let sql = format!("WITH visible AS (
-        SELECT c.id,c.server,c.name,c.installation_id,c.account_id FROM sroster_character c WHERE {VISIBLE}
+        SELECT c.id,c.server,c.name,c.installation_id,c.account_id,c.latest->>'game_locale' AS game_locale
+        FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
-        SELECT c.id,c.server,c.name,'carried' AS source,bag.at,bag.items
+        SELECT c.id,c.server,c.name,'carried' AS source,bag.at,bag.items,c.game_locale
         FROM visible c JOIN current_carried_inventory bag ON bag.character=c.id
         WHERE ?2 IN ('all','carried','on_character')
         UNION ALL
-        SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
+        SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items'),c.game_locale
         FROM visible c JOIN inventory_display_containers s ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
         WHERE s.kind!='carried' AND (?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_equipment','job_pouch','avatar','pickup_pet','transport')))
     ), slots AS (
-        SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item FROM containers c,json_each(c.items) j
+        SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item,c.game_locale FROM containers c,json_each(c.items) j
         UNION ALL
         SELECT c.id,c.server,c.name,'stall',s.at,
-               {}
+               {},c.game_locale
         FROM visible c JOIN character_stalls s ON s.character=c.id AND s.account IS c.account_id AND s.installation=c.installation_id
         JOIN stall_items i ON i.character=s.character WHERE ?2 IN ('all','stall') AND s.open=1
-    ) SELECT id,server,name,source,at,item FROM slots
+    ) SELECT id,server,name,source,at,item,game_locale FROM slots
       ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)", crate::market::private_item());
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params![viewer, filter.source])?;
@@ -346,8 +349,12 @@ fn search_snapshot(db: &Connection, viewer: i64, filter: &SearchFilter) -> Resul
         let raw: String = row.get(5)?;
         let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
         let Some(name) = item["name"].as_str() else { continue };
-        let name = name.to_lowercase();
-        if !filter.words.iter().all(|word| name.contains(word.as_str())) {
+        let turkish = crate::native_labels::search_locale(row.get(6)?).is_some();
+        let words = if turkish { &filter.turkish_words } else { &filter.words };
+        if !words.is_empty() && {
+            let name = crate::native_labels::lower_label(name, turkish);
+            !words.iter().all(|word| name.contains(word.as_str()))
+        } {
             continue;
         }
         if places >= filter.offset && items.len() < PAGE_SIZE {

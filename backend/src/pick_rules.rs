@@ -151,6 +151,7 @@ struct Catalog {
     grouped: bool,
     bulk: bool,
     source: Option<String>,
+    game_locale: Option<i64>,
 }
 
 impl Catalog {
@@ -181,7 +182,7 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
             CASE WHEN {edit_scope} AND c.latest->>'pick_rules_edit'=1 THEN c.latest->>'profile' END,
             coalesce(c.latest->>'pick_rules_ez'=1 AND i.id IS NOT NULL AND {allowed_source},0),
             coalesce(c.latest->>'pick_rules_bulk_edit'=1,0),
-            CASE WHEN i.id IS NOT NULL THEN c.latest->>'pick_rules_source' END
+            CASE WHEN i.id IS NOT NULL THEN c.latest->>'pick_rules_source' END,c.latest->>'game_locale'
          FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
          LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
              AND f.revision=c.latest->>'pick_rules_revision' AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
@@ -189,7 +190,8 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
         let fresh: bool = row.get(3)?;
         let edit_profile: Option<String> = row.get(4)?;
         Ok(Catalog { revision: row.get(0)?, at: row.get(1)?, raw: row.get(2)?, fresh,
-            edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)? })
+            edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)?,
+            game_locale: row.get(8)? })
     })?)
 }
 
@@ -201,7 +203,8 @@ pub(crate) fn marker(db: &Connection, viewer: i64, character: i64) -> Result<Val
     };
     Ok(json!({"status":catalog.status(),"ez_status":catalog.ez_status(),"revision":catalog.revision,
         "source":catalog.source,"fresh":catalog.fresh,"editable":catalog.edit_profile.is_some(),
-        "edit_profile":catalog.edit_profile,"selection_limit":catalog.selection_limit(),"sound_version":sound_version}))
+        "edit_profile":catalog.edit_profile,"selection_limit":catalog.selection_limit(),"sound_version":sound_version,
+        "search_locale":crate::native_labels::search_locale(catalog.game_locale)}))
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -451,19 +454,21 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     }
     let numeric = !term.is_empty() && term.bytes().all(|byte| byte.is_ascii_digit());
     let model = term.parse::<u32>().ok();
-    let term = term.to_lowercase();
+    let term = term.to_owned();
     app.db(move |db| {
         let tx = db.transaction()?;
         let catalog = current_catalog(&tx, viewer, id, true)?;
         let selection_limit = catalog.selection_limit();
         let status = catalog.status();
-        let Catalog { revision: expected, at, raw, fresh, edit_profile, grouped, source, .. } = catalog;
+        let Catalog { revision: expected, at, raw, fresh, edit_profile, grouped, source, game_locale, .. } = catalog;
+        let search_locale = crate::native_labels::search_locale(game_locale);
         if selection && selection_limit.is_none() {
             return Err(ApiError(StatusCode::CONFLICT, "Item selection requires a current editable catalog."));
         }
         let Some(raw) = raw else {
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,"source":source,
-                "edit_profile":null,"selection_limit":null,"sound_choices":null,"facets":null,"total":0,"rows":[],"next_offset":null})));
+                "edit_profile":null,"selection_limit":null,"sound_choices":null,"facets":null,"total":0,"rows":[],"next_offset":null,
+                "search_locale":search_locale})));
         };
         if filter.ez_group.is_some() && !grouped {
             return Err(ApiError(StatusCode::CONFLICT, "EZ item groups are unavailable."));
@@ -471,6 +476,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         if filter.category.is_some_and(|category| !facets::supported(category, filter.subcategory, grouped)) {
             return Err(ApiError(StatusCode::CONFLICT, "Native item categories are unavailable from the current publisher."));
         }
+        let search = crate::native_labels::Search::new(&term, game_locale);
         let mut rows = decode_rows(&raw)?;
         let options = (!selection).then(|| facets::options(&rows, grouped));
         rows.retain(|row| {
@@ -480,8 +486,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                 && if numeric {
                     model == Some(row.id)
                 } else {
-                    term.is_empty() || [row.name.as_deref(), row.code.as_deref()].into_iter().flatten()
-                        .any(|value| value.to_lowercase().contains(&term))
+                    search.matches(row.name.as_deref(), row.code.as_deref())
                 }
         });
         filter.sort.unwrap_or_default().apply(&mut rows, filter.descending == Some(true));
@@ -500,7 +505,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             if selected.len() > selection_limit {
                 return Err(ApiError(StatusCode::CONFLICT, "The selection exceeds the publisher's current edit limit."));
             }
-            return Ok(Json(json!({"revision":expected,"rows":selected})));
+            return Ok(Json(json!({"revision":expected,"rows":selected,"search_locale":search_locale})));
         }
         let total = rows.len();
         let next_offset = (offset + limit < total).then_some(offset + limit);
@@ -511,7 +516,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"source":source,"total":total,
             "edit_profile":edit_profile,"selection_limit":selection_limit,"sound_choices":sound_choices,"facets":options,
-            "rows":page,"next_offset":next_offset})))
+            "rows":page,"next_offset":next_offset,"search_locale":search_locale})))
     }).await
 }
 

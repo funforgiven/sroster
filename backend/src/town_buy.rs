@@ -116,29 +116,30 @@ pub async fn get(
     }
     let numeric = !term.is_empty() && term.bytes().all(|byte| byte.is_ascii_digit());
     let model = term.parse::<u32>().ok();
-    let term = term.to_lowercase();
+    let term = term.to_owned();
     app.db(move |db| {
         let frame = Catalog::TownBuy.read(db, viewer, id, true)?;
         let status = frame.status();
+        let search_locale = crate::native_labels::search_locale(frame.game_locale);
         let Some(items) = frame.raw else {
             return Ok(Json(json!({"status":status,"revision":frame.revision,"at":null,"fresh":false,
-                "editable":false,"total":0,"items":[],"next_offset":null})));
+                "editable":false,"total":0,"items":[],"next_offset":null,"search_locale":search_locale})));
         };
+        let search = crate::native_labels::Search::new(&term, frame.game_locale);
         let mut items = decode_items(&items)?;
         items.retain(|item| {
             filter.enabled.is_none_or(|enabled| item.enabled == Some(enabled))
                 && if numeric {
                     model == Some(item.id)
                 } else {
-                    term.is_empty() || [item.name.as_deref(), item.code.as_deref()].into_iter().flatten()
-                        .any(|value| value.to_lowercase().contains(&term))
+                    search.matches(item.name.as_deref(), item.code.as_deref())
                 }
         });
         let total = items.len();
         let next_offset = (offset + limit < total).then_some(offset + limit);
         let page: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
         Ok(Json(json!({"status":status,"revision":frame.revision,"at":frame.at,"fresh":frame.fresh,
-            "editable":frame.editable,"total":total,"items":page,"next_offset":next_offset})))
+            "editable":frame.editable,"total":total,"items":page,"next_offset":next_offset,"search_locale":search_locale})))
     }).await
 }
 

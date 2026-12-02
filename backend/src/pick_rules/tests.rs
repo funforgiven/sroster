@@ -52,7 +52,7 @@ async fn pick_rule_marker_tracks_committed_catalog_and_scoped_edit_eligibility()
         "pick_rules_source":source,"pick_rules_revision":revision,"pick_rules_ez":true,"pick_rules_edit":true,
         "pick_rules_sound_edit":true});
     let frame = |time, source: &str, revision: &str, choices: Value| json!({"server":"Legion","name":"Blade","at":time,
-        "source":source,"revision":revision,"rows":[{"id":17,"name":"Blade","ez_group":"weapons","has_sound":false,
+        "source":source,"revision":revision,"rows":[{"id":17,"name":"I\u{0307}NCİ IŞIK","code":"ITEM_FIXTURE_I","ez_group":"weapons","has_sound":false,
         "pick":false,"pet_pick":false,"sell":false,"store":false,"store_guild":false}],
         "sound_catalog":{"profile":"Hunt","choices":choices}});
     assert_eq!(publish("/v1/report", report(at, "personal", &personal)).await, 204);
@@ -97,8 +97,21 @@ async fn pick_rule_marker_tracks_committed_catalog_and_scoped_edit_eligibility()
     assert_ne!(changed["sound_version"], ready["sound_version"]);
     assert_eq!(read("").await["sound_choices"], json!([]));
 
-    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
-        {"id":uuid::Uuid::new_v4(),"at":at+1,"kind":"game_disconnect","disconnect_session":session}
+    let mut localized_report = report(at + 1, "personal", &personal);
+    localized_report["game_locale"] = json!(56);
+    assert_eq!(publish("/v1/report", localized_report).await, 204);
+    let localized = next_marker(&mut socket).await;
+    assert_eq!(localized["revision"], ready["revision"]);
+    assert_eq!(localized["search_locale"], "tr");
+    let selection = read("?q=inci&selection=true").await;
+    assert_eq!(selection["search_locale"], "tr");
+    assert_eq!(selection["rows"][0]["name"], "I\u{0307}NCİ IŞIK");
+    assert_eq!(read("?q=%C4%B1%C5%9F%C4%B1k").await["rows"][0]["id"], 17);
+    assert_eq!(read("?q=i%C5%9Fik").await["rows"], json!([]));
+    assert_eq!(read("?q=item_fixture_i").await["rows"][0]["id"], 17);
+
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+1,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+2,"kind":"game_disconnect","disconnect_session":session}
     ]})).await, 204);
     let stale = next_marker(&mut socket).await;
     assert_eq!(stale["status"], "ready");

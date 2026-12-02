@@ -116,15 +116,6 @@ impl Rule {
             _ => Category::Other,
         }
     }
-
-    fn matches(&self, term: &str, category: Option<Category>) -> bool {
-        category.is_none_or(|category| self.category() == category)
-            && (term.is_empty() || match term.parse::<u32>() {
-                Ok(id) => id == self.id,
-                Err(_) => [self.name.as_deref(), self.code.as_deref()].into_iter().flatten()
-                    .any(|value| value.to_lowercase().contains(term)),
-            })
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -248,20 +239,25 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid stall filter search or offset."));
     }
-    let term = term.to_lowercase();
+    let model = term.parse::<u32>().ok();
+    let term = term.to_owned();
     app.db(move |db| {
         let frame = Catalog::StallRules.read(db, viewer, id, true)?;
         if selection && !frame.editable {
             return Err(ApiError(StatusCode::CONFLICT, "Stall rule selection requires a current editable catalog."));
         }
         let status = frame.status();
+        let search_locale = crate::native_labels::search_locale(frame.game_locale);
         let Some(raw) = frame.raw else {
             return Ok(Json(json!({"status":status,"at":null,"revision":frame.revision,"fresh":false,
-                "editable":false,"categories":[],"total":0,"rows":[],"previous_offset":null,"next_offset":null})));
+                "editable":false,"categories":[],"total":0,"rows":[],"previous_offset":null,"next_offset":null,
+                "search_locale":search_locale})));
         };
         let mut rows = decode(&raw)?;
         let categories: BTreeSet<_> = rows.iter().map(Rule::category).collect();
-        rows.retain(|row| row.matches(&term, filter.category));
+        let search = crate::native_labels::Search::new(&term, frame.game_locale);
+        rows.retain(|row| filter.category.is_none_or(|category| row.category() == category)
+            && model.map_or_else(|| search.matches(row.name.as_deref(), row.code.as_deref()), |id| id == row.id));
         match filter.sort.unwrap_or_default() {
             Sort::Id => (),
             Sort::Name => rows.sort_by_cached_key(|row| {
@@ -283,14 +279,15 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                 &rows[start.min(end)..=start.max(end)]
             } else { &rows };
             let rows: Vec<_> = rows.iter().filter(|row| row.selectable()).collect();
-            return Ok(Json(json!({"revision":frame.revision,"rows":rows})));
+            return Ok(Json(json!({"revision":frame.revision,"rows":rows,"search_locale":search_locale})));
         }
         let total = rows.len();
         let previous_offset = (offset > 0).then_some(offset.saturating_sub(PAGE_SIZE));
         let next_offset = (offset + PAGE_SIZE < total).then_some(offset + PAGE_SIZE);
         let rows: Vec<_> = rows.into_iter().skip(offset).take(PAGE_SIZE).collect();
         Ok(Json(json!({"status":status,"at":frame.at,"revision":frame.revision,"fresh":frame.fresh,"editable":frame.editable,
-            "categories":categories,"total":total,"rows":rows,"previous_offset":previous_offset,"next_offset":next_offset})))
+            "categories":categories,"total":total,"rows":rows,"previous_offset":previous_offset,"next_offset":next_offset,
+            "search_locale":search_locale})))
     }).await
 }
 

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{
     db::Result,
+    native_labels,
     roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     sharing::permissions,
 };
@@ -22,6 +23,7 @@ pub(crate) struct Frame {
     pub raw: Option<String>,
     pub fresh: bool,
     pub editable: bool,
+    pub game_locale: Option<i64>,
 }
 
 impl Frame {
@@ -43,7 +45,7 @@ impl Catalog {
         let edit_scope = permissions::write_scope(&[permission]);
         Ok(db.query_row(&format!("SELECT i.id IS NOT NULL, c.latest->>'{revision_key}', f.at, {rows},
             f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL,
-            {edit_scope} AND coalesce(c.latest->>'{edit_key}',0)
+            {edit_scope} AND coalesce(c.latest->>'{edit_key}',0),c.latest->>'game_locale'
           FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
           LEFT JOIN {table} f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
             AND f.revision=c.latest->>'{revision_key}'
@@ -52,13 +54,14 @@ impl Catalog {
             let revision: Option<String> = row.get(1)?;
             let fresh: bool = row.get(4)?;
             Ok(Frame { revision: revision.filter(|_| active), at: row.get(2)?, raw: row.get(3)?, fresh,
-                editable: fresh && row.get::<_, bool>(5)? })
+                editable: fresh && row.get::<_, bool>(5)?, game_locale: row.get(6)? })
         })?)
     }
 
     pub(crate) fn marker(self, db: &Connection, viewer: i64, character: i64) -> Result<Value> {
         let frame = self.read(db, viewer, character, false)?;
-        Ok(json!({"status":frame.status(),"revision":frame.revision,"fresh":frame.fresh,"editable":frame.editable}))
+        Ok(json!({"status":frame.status(),"revision":frame.revision,"fresh":frame.fresh,"editable":frame.editable,
+            "search_locale":native_labels::search_locale(frame.game_locale)}))
     }
 }
 

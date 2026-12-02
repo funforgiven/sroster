@@ -49,6 +49,7 @@ type Page = {
   fresh: boolean;
   revision: string | null;
   source: PickRuleSource | null;
+  search_locale?: "tr" | null;
   edit_profile: string | null;
   selection_limit: number | null;
   facets: Facets | null;
@@ -152,7 +153,8 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     ? page.edit_profile : null;
   const editRevision = editProfile !== null ? page?.revision ?? null : null;
   const selectionLimit = editRevision === null ? 0 : page?.selection_limit ?? 100;
-  const scope = editRevision === null ? null : JSON.stringify([path, editRevision, editProfile, source]);
+  const searchLocale = page?.search_locale ?? null;
+  const scope = editRevision === null ? null : JSON.stringify([path, editRevision, editProfile, source, searchLocale]);
   const draftEdit = editing?.scope === scope ? editing : null;
   const selected = draftEdit ? [...draftEdit.rows.values()] : [];
   const status = selectionStatus?.scope === scope ? selectionStatus : null;
@@ -238,11 +240,11 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     setSelectionStatus({ scope, controller });
     const rangeQuery = range ? `&range_start=${range.start}&range_end=${range.end}` : "";
     try {
-      const result = await api<{ revision: string; rows: PickRule[] }>(`${path}&selection=true${rangeQuery}`, {
+      const result = await api<{ revision: string; rows: PickRule[]; search_locale?: "tr" | null }>(`${path}&selection=true${rangeQuery}`, {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (result.revision !== editRevision) {
+      if (result.revision !== editRevision || (result.search_locale ?? null) !== searchLocale) {
         setSelectionStatus({ scope, error: "changed" });
         return;
       }
