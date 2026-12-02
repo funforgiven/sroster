@@ -1063,5 +1063,6 @@ pub async fn ingest(
         ("x-sroster-live-combat", "1"),
         ("x-sroster-live-combat-archive", "1"),
         ("x-sroster-live-combat-hit-metrics", "1"),
+        ("x-sroster-live-combat-target", "1"),
     ]))
 }

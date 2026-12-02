@@ -4808,6 +4808,7 @@ class ReportCapabilities(SimpleNamespace):
             combat=response.getheader("X-Sroster-Live-Combat") == "1",
             combat_archive=response.getheader("X-Sroster-Live-Combat-Archive") == "1",
             combat_hit_metrics=response.getheader("X-Sroster-Live-Combat-Hit-Metrics") == "1",
+            combat_target=response.getheader("X-Sroster-Live-Combat-Target") == "1",
             town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
             storage=response.getheader("X-Sroster-Live-Storage") == "1",
@@ -7971,6 +7972,9 @@ class NativePacketReader:
 
 
 COMBAT_CAST_START, COMBAT_CAST_RESOLVE = 0xB070, 0xB071
+COMBAT_SELECT_RESULT = 0xB045
+NO_MONSTER_SELECTION = (0, 0)
+MAX_COMBAT_HP = 2**53 - 1
 COMBAT_EVIDENCE_SECONDS = 60
 COMBAT_EVIDENCE_CAST_LIMIT = 2048
 COMBAT_EVIDENCE_ENCOUNTER_LIMIT = 64
@@ -8041,6 +8045,7 @@ class CombatEvidence:
         self.counts = None
         self.encounters = []
         self.visible_encounters = {}
+        self.selected_monster = None
         self.despawn_group = None
         self.unmatched_hits = 0
         self.omitted_hits = 0
@@ -8060,6 +8065,7 @@ class CombatEvidence:
         self.hit_metrics = dict(highest_hit=0, critical_hits=0, blocked_attacks=0)
         self.encounters.clear()
         self.visible_encounters.clear()
+        self.selected_monster = None
         self.despawn_group = None
         self.unmatched_hits = 0
         self.omitted_hits = 0
@@ -8071,7 +8077,7 @@ class CombatEvidence:
     def current(self, scope, now):
         return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
 
-    def snapshot(self, scope, *, include_hit_metrics=False):
+    def snapshot(self, scope, *, include_hit_metrics=False, include_target=False):
         if scope != self.scope or self.actor is None:
             return None
         encounters = [row.copy() for row in self.encounters]
@@ -8080,7 +8086,56 @@ class CombatEvidence:
                    "omitted_hits": omitted, "encounters": encounters}
         if include_hit_metrics:
             reading["hit_metrics"] = self.hit_metrics.copy()
+        if include_target and (target := self.target_snapshot()) is not None:
+            reading["target"] = target
         return reading
+
+    def capture_selection(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
+        if opcode == NPC_CLOSE_RESULT:
+            if data[:1] == b"\x01":
+                self.selected_monster = NO_MONSTER_SELECTION
+            return
+        self.selected_monster = None
+        if data[:1] != b"\x01" or len(data) < 5:
+            return
+        uid, = struct.unpack_from("<I", data, 1)
+        if uid == 0:
+            self.selected_monster = NO_MONSTER_SELECTION
+            return
+        monsters = optional_read("get_monsters")
+        if isinstance(monsters, dict):
+            monster = monsters.get(uid)
+            if monster is None:
+                self.selected_monster = NO_MONSTER_SELECTION
+            elif isinstance(monster, dict) and (model := social_int(monster.get("model"), 1, 2**32 - 1)) is not None:
+                self.selected_monster = uid, model
+
+    def target_snapshot(self):
+        selection = self.selected_monster
+        if selection is None:
+            return None
+        if selection == NO_MONSTER_SELECTION:
+            return {"state": "none"}
+        uid, model = selection
+        monsters = optional_read("get_monsters")
+        if not isinstance(monsters, dict):
+            return None
+        monster = monsters.get(uid)
+        native_model = social_int(monster.get("model"), 1, 2**32 - 1) if isinstance(monster, dict) else None
+        if monster is None or (native_model is not None and native_model != model):
+            self.selected_monster = NO_MONSTER_SELECTION
+            return {"state": "none"}
+        if native_model is None:
+            return None
+        hp = social_int(monster.get("hp"), 0, MAX_COMBAT_HP)
+        maximum = social_int(monster.get("max_hp"), 1, MAX_COMBAT_HP)
+        if hp is not None and maximum is not None and hp > maximum:
+            hp = None
+        return {"state": "monster", "model": model, "name": social_label(monster.get("name")),
+                "hp": hp, "max_hp": maximum}
 
     def seal(self, encounter, outcome, end_ms):
         if encounter["outcome"] is not None:
@@ -8091,6 +8146,8 @@ class CombatEvidence:
             self.pending_encounters[self.archive_sequence] = encounter.copy()
 
     def end_encounter(self, uid, outcome, now):
+        if self.selected_monster is not None and self.selected_monster[0] == uid:
+            self.selected_monster = NO_MONSTER_SELECTION
         encounter = self.visible_encounters.pop(uid, None)
         if encounter is not None:
             self.seal(encounter, outcome, round((now - self.started) * 1000))
@@ -8103,6 +8160,7 @@ class CombatEvidence:
         if self.motion != motion:
             self.casts.clear()
             self.end_visible("scene_changed", now)
+            self.selected_monster = None
             self.despawn_group = None
             self.motion = motion
 
@@ -8223,12 +8281,14 @@ class CombatEvidence:
         if self.publish and frame is None and choices:
             self.end_visible("login_changed", now)
             self.actor = self.despawn_group = None
+            self.selected_monster = None
             self.casts.clear()
             return
         reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None and choices else None
         if (reporter is None or not selected(config, reporter) or not matches(choices, reporter)
                 or self.publish and not reports_character(config, reporter, "live_measurement_characters")):
             self.scope = self.actor = None
+            self.selected_monster = None
             return
         scope = (frame[0], game_epoch)
         if scope != self.scope or self.publish and self.actor is None:
@@ -8245,6 +8305,7 @@ class CombatEvidence:
                 self.end_visible("login_changed", now)
                 self.casts.clear()
                 self.despawn_group = None
+                self.selected_monster = None
                 self.scope, self.actor = scope, actor
             else:
                 self.bind(scope, actor, now)
@@ -8271,6 +8332,7 @@ class CombatPublisher:
         self.frame = None
         self.archive_frame = None
         self.hit_metrics_frame = None
+        self.target_frame = None
         self.worker = None
         self.last = None
         self.next_refresh = 0
@@ -8283,7 +8345,8 @@ class CombatPublisher:
                 or now < self.retry_after or (self.worker and self.worker.is_alive())):
             return
         scope, at = frame
-        reading = combat_damage.snapshot((scope, game_epoch), include_hit_metrics=frame == self.hit_metrics_frame)
+        reading = combat_damage.snapshot((scope, game_epoch), include_hit_metrics=frame == self.hit_metrics_frame,
+                                         include_target=frame == self.target_frame)
         if reading is None:
             return
         session = game_session_id(game_epoch)
@@ -9347,6 +9410,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
+        combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
                                         ENTITY_GROUP_BEGIN, ENTITY_GROUP_DATA, ENTITY_GROUP_END):
         for capture in (combat_evidence, combat_damage):
@@ -10827,6 +10892,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                       and getattr(capabilities, "combat_archive", False) and data.get("combat_run") else None)
     combat_publisher.hit_metrics_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
                                           and getattr(capabilities, "combat_hit_metrics", False) else None)
+    combat_publisher.target_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                     and getattr(capabilities, "combat_target", False) else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,

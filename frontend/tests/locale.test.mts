@@ -13,7 +13,7 @@ import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushC
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
-import { combatCopy, combatModelLabel } from "../src/lib/combat-copy.ts";
+import { combatCopy, combatModelLabel, combatTargetHealth } from "../src/lib/combat-copy.ts";
 import { commerceCopy } from "../src/lib/commerce-copy.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { travelDescription } from "../src/lib/commands.ts";
@@ -737,6 +737,11 @@ test("combat tables localize native encounter outcomes and preserve model identi
     assert.notEqual(t("monsterTotals"), t("encounterViews"));
     assert.notEqual(t("noMonsterTotals"), t("noCompletedEncounters"));
     assert.equal(new Set([t("highestHit"), t("criticalHits"), t("blockedAttacks"), t("hits"), t("directDamage")]).size, 5);
+    assert.equal(combatTargetHealth(null, 2_000, locale), t("targetHpUnavailable"));
+    assert.equal(combatTargetHealth(0, null, locale), t("targetHpOnly", { current: (0).toLocaleString(locale) }));
+    assert.equal(combatTargetHealth(1_200, 2_000, locale), t("targetHp", {
+      current: (1_200).toLocaleString(locale), max: (2_000).toLocaleString(locale),
+    }));
     for (const outcome of outcomes) {
       assert.ok(Object.hasOwn(combatCopy, outcome), outcome);
       assert.notEqual(t(outcome as keyof typeof combatCopy), t("observed"));

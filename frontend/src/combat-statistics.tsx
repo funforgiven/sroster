@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
-import { combatCopy, combatModelLabel } from "./lib/combat-copy";
+import { combatCopy, combatModelLabel, combatTargetHealth } from "./lib/combat-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -26,9 +26,13 @@ type CombatSnapshot = {
   reading: {
     hits: number; damage: number; unmatched_hits: number; omitted_hits: number; encounters: Encounter[];
     hit_metrics?: { highest_hit: number; critical_hits: number; blocked_attacks: number };
+    target?: TargetObservation;
   } | null;
   archive?: ArchivePosition | null;
 };
+
+type TargetObservation = { state: "none" }
+  | { state: "monster"; model: number; name: string | null; hp: number | null; max_hp: number | null };
 
 type ArchivePosition = { run: string; head: number | null; recent?: Encounter[] };
 type ArchiveSelection = { run: string; kind: "encounters" | "monsters"; pages: number[] };
@@ -79,6 +83,22 @@ function MonsterTable({ rows }: { rows: MonsterTotal[] }) {
       </table>
     </div>
   </div>;
+}
+
+function SelectedMonster({ target }: { target: TargetObservation }) {
+  const locale = useLocale();
+  const t = useCopy(combatCopy);
+  if (target.state === "none") return <p className="muted">{t("noSelectedMonster")}</p>;
+  const { name, model, hp, max_hp } = target;
+  const health = combatTargetHealth(hp, max_hp, locale);
+  return <section className="panel stack">
+    <h2 className="card-label">{t("selectedMonster")}</h2>
+    <strong>{combatModelLabel(name, model, locale)}</strong>
+    {hp !== null && max_hp !== null ? <div className="stat-meter" data-kind="hp">
+      <span className="stat-meter-fill" style={{ width: `${100 * hp / max_hp}%` }} aria-hidden="true" />
+      <span className="stat-meter-text">{health}</span>
+    </div> : <div className="muted">{health}</div>}
+  </section>;
 }
 
 function CompletedCombat({ character, scope, archive, selection, onPage }: {
@@ -167,6 +187,7 @@ export default function CombatStatistics({ character }: { character: Character }
         <dt className="kpi-label">{t(key)}</dt><dd className="kpi-value">{numbers.format(value)}</dd>
       </div>)}
     </dl>
+    {reading.target && <SelectedMonster target={reading.target} />}
     {archive && <div className="segmented" role="group" aria-label={t("encounterViews")}>
       <Button type="button" variant="ghost" aria-pressed={!history}
         onClick={() => setSelection(null)}>{t("recent")}</Button>

@@ -32,6 +32,11 @@ export const combatCopy = {
   highestHit: ["Highest hit", "Tek isabette en yüksek hasar", "Höchster Trefferschaden", "Mayor daño de un impacto", "Maior dano em um acerto"],
   criticalHits: ["Critical hits", "Kritik isabetler", "Kritische Treffer", "Impactos críticos", "Acertos críticos"],
   blockedAttacks: ["Attacks blocked by targets", "Hedeflerin engellediği saldırılar", "Von Zielen geblockte Angriffe", "Ataques bloqueados por los objetivos", "Ataques bloqueados pelos alvos"],
+  selectedMonster: ["Selected monster", "Seçili canavar", "Ausgewähltes Monster", "Monstruo seleccionado", "Monstro selecionado"],
+  noSelectedMonster: ["No selected monster in view.", "Görüş alanında seçili canavar yok.", "Kein ausgewähltes Monster in Sicht.", "No hay ningún monstruo seleccionado a la vista.", "Nenhum monstro selecionado à vista."],
+  targetHp: ["HP {current} / {max}", "Can {current} / {max}", "LP {current} / {max}", "PV {current} / {max}", "PV {current} / {max}"],
+  targetHpOnly: ["HP {current}", "Can {current}", "LP {current}", "PV {current}", "PV {current}"],
+  targetHpUnavailable: ["Current HP unavailable.", "Mevcut can değeri kullanılamıyor.", "Aktuelle LP nicht verfügbar.", "Los PV actuales no están disponibles.", "Os PV atuais estão indisponíveis."],
   damage: ["Damage", "Hasar", "Schaden", "Daño", "Dano"],
   hitSpan: ["Time between first and last hit", "İlk ve son isabet arasındaki süre", "Zeit zwischen erstem und letztem Treffer", "Tiempo entre el primer y el último impacto", "Tempo entre o primeiro e o último acerto"],
   state: ["State", "Durum", "Status", "Estado", "Estado"],
@@ -46,4 +51,11 @@ export const combatCopy = {
 
 export function combatModelLabel(name: string | null, model: number, locale: Locale) {
   return name ?? copyFor(combatCopy, locale)("monsterModel", { model: String(model) });
+}
+
+export function combatTargetHealth(hp: number | null, max: number | null, locale: Locale) {
+  const t = copyFor(combatCopy, locale);
+  if (hp === null) return t("targetHpUnavailable");
+  const current = hp.toLocaleString(locale);
+  return max === null ? t("targetHpOnly", { current }) : t("targetHp", { current, max: max.toLocaleString(locale) });
 }

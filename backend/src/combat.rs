@@ -75,6 +75,31 @@ impl HitMetrics {
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum TargetObservation {
+    None,
+    Monster {
+        model: u32,
+        name: Option<String>,
+        hp: Option<u64>,
+        max_hp: Option<u64>,
+    },
+}
+
+impl TargetObservation {
+    fn valid(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Monster { model, name, hp, max_hp } => *model > 0
+                && name.as_deref().is_none_or(|name| label(name, 120) && name.trim() == name)
+                && hp.is_none_or(|hp| hp <= MAX_VALUE)
+                && max_hp.is_none_or(|max| (1..=MAX_VALUE).contains(&max))
+                && hp.zip(*max_hp).is_none_or(|(hp, max)| hp <= max),
+        }
+    }
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Reading {
     hits: u64,
@@ -84,6 +109,8 @@ struct Reading {
     encounters: Vec<Encounter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hit_metrics: Option<HitMetrics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<TargetObservation>,
 }
 
 impl Reading {
@@ -92,6 +119,7 @@ impl Reading {
             || (self.hits == 0 && self.damage != 0) || self.encounters.len() > ENCOUNTER_LIMIT
             || self.unmatched_hits > self.hits || self.omitted_hits > self.hits
             || self.hit_metrics.as_ref().is_some_and(|stats| !stats.valid(self.hits, self.damage))
+            || self.target.as_ref().is_some_and(|target| !target.valid())
         {
             return false;
         }
@@ -521,7 +549,8 @@ mod tests {
         request.headers_mut().insert("authorization", format!("Bearer {credential}").parse().unwrap());
         let (mut publisher, _) = connect_async(request).await.unwrap();
         let update = json!({"hits":3,"damage":1025,"unmatched_hits":1,"omitted_hits":0,
-            "encounters":observed["encounters"],"hit_metrics":{"highest_hit":450,"critical_hits":2,"blocked_attacks":1}});
+            "encounters":observed["encounters"],"hit_metrics":{"highest_hit":450,"critical_hits":2,"blocked_attacks":1},
+            "target":{"state":"monster","model":1933,"name":"Native monster","hp":480,"max_hp":900}});
         let message = json!({"kind":"combat","payload":sample(at + 1, &session, 5, update.clone())});
         publisher.send(Message::Text(message.to_string().into())).await.unwrap();
         let ack = tokio::time::timeout(Duration::from_secs(2), publisher.next()).await.unwrap().unwrap().unwrap();
@@ -530,9 +559,18 @@ mod tests {
         assert_eq!(read(true).await.1["reading"], update);
         let mut another_block = update.clone();
         another_block["hit_metrics"]["blocked_attacks"] = json!(2);
+        another_block["target"]["hp"] = json!(0);
         assert_eq!(post(upload, sample(at + 1, &session, 6, another_block.clone())).await, 204);
         assert_eq!(frame().await["reading"], another_block);
         assert_eq!(read(true).await.1["reading"], another_block);
+        let mut bad_target = update.clone();
+        bad_target["target"]["hp"] = json!(901);
+        assert_eq!(post(upload, sample(at + 1, &session, 7, bad_target)).await, 400);
+        let mut cleared = another_block;
+        cleared["target"] = json!({"state":"none"});
+        assert_eq!(post(upload, sample(at + 1, &session, 7, cleared.clone())).await, 204);
+        assert_eq!(frame().await["reading"], cleared);
+        assert_eq!(read(true).await.1["reading"], cleared);
         app.combat.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
         assert!(read(true).await.1["reading"].is_null());
         assert_eq!(frame().await, read(true).await.1);

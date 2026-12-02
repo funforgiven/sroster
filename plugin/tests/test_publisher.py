@@ -77,6 +77,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Combat": "1",
             "X-Sroster-Live-Combat-Archive": "1",
             "X-Sroster-Live-Combat-Hit-Metrics": "1",
+            "X-Sroster-Live-Combat-Target": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
@@ -87,7 +88,7 @@ class PublisherTests(unittest.TestCase):
                                                                     condition_functions=True, condition_job_suit=True,
                                                                     training_script_assignments=True, quest_objectives=True,
                                                                     console_script_teleport=True, combat=True, combat_archive=True,
-                                                                    combat_hit_metrics=True))
+                                                                    combat_hit_metrics=True, combat_target=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -767,6 +768,72 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(reading["encounters"][0]["outcome"])
             capture.tick(dict(config, live_measurement_characters=[]), plugin.active_game_frame, 14)
             self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
+
+    def test_combat_target_matches_the_confirmed_native_selection_and_current_vitals(self):
+        plugin = self.plugin
+        capture = plugin.combat_damage
+        publisher = plugin.combat_publisher
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        config = dict(self.config, combat_damage_characters=self.config["characters"])
+        monsters = {82: {"model": 1933, "name": "Native monster", "hp": 850, "max_hp": 900},
+                    83: {"model": 1933, "name": "Native monster", "hp": 480, "max_hp": 900}}
+        plugin.get_monsters.return_value = monsters
+        plugin.joined_game()
+        frame = scope, 50
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = publisher.frame = frame
+        capture.tick(config, frame, 10)
+
+        def reading():
+            return capture.snapshot((scope, plugin.game_epoch), include_target=True)
+
+        def select(uid):
+            self.assertTrue(plugin.handle_joymax(0xB045, struct.pack("<BIB", 1, uid, 0)))
+
+        with patch.object(plugin.time, "monotonic", return_value=11):
+            self.assertNotIn("target", reading())
+            select(82)
+            expected = {"state": "monster", "model": 1933, "name": "Native monster", "hp": 850, "max_hp": 900}
+            self.assertEqual(reading()["target"], expected)
+            monsters[82]["hp"] = 0
+            self.assertEqual(reading()["target"]["hp"], 0)
+            select(83)
+            self.assertEqual(reading()["target"], dict(expected, hp=480))
+            monsters[83]["hp"] = 1000
+            self.assertIsNone(reading()["target"]["hp"])
+            monsters[83]["hp"] = 480
+            plugin.get_monsters.return_value = None
+            self.assertNotIn("target", reading())
+            plugin.get_monsters.return_value = monsters
+            self.assertEqual(reading()["target"]["hp"], 480)
+
+            with patch.object(plugin.threading, "Thread") as thread:
+                thread.return_value.is_alive.return_value = False
+                publisher.tick(config, 11)
+                self.assertNotIn("target", thread.call_args.kwargs["args"][1]["reading"])
+                publisher.target_frame = frame
+                publisher.tick(config, 11.5)
+                self.assertEqual(thread.call_args.kwargs["args"][1]["reading"]["target"], dict(expected, hp=480))
+
+            plugin.handle_joymax(0x3016, struct.pack("<I", 83))
+            self.assertEqual(reading()["target"], {"state": "none"})
+            self.assertEqual(reading()["target"], {"state": "none"})  # Same UID in the phBot cache cannot revive it.
+            select(82)
+            plugin.handle_joymax(0xB04B, b"\x01")
+            self.assertEqual(reading()["target"], {"state": "none"})
+            select(99)
+            self.assertEqual(reading()["target"], {"state": "none"})
+            plugin.handle_joymax(0xB045, b"\x01")
+            self.assertNotIn("target", reading())
+            select(82)
+            plugin.teleported()
+            self.assertNotIn("target", reading())
+            select(82)
+            plugin.joined_game()
+            capture.tick(config, None, 12)
+            capture.tick(config, (scope, 51), 13)
+            self.assertNotIn("target", reading())
 
     def test_combat_archive_keeps_evicted_encounters_until_the_matching_run_is_acknowledged(self):
         plugin = self.plugin
