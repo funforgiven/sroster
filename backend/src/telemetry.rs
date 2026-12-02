@@ -181,6 +181,13 @@ fn clean_with_instances(
             out.insert(key.into(), json!(value));
         }
     }
+    if let Some(model) = input
+        .get("model")
+        .and_then(Value::as_u64)
+        .filter(|id| (1..=u32::MAX as u64).contains(id))
+    {
+        out.insert("model".into(), json!(model));
+    }
     for key in ["region", "camp_region"] {
         if let Some(region) = input
             .get(key)

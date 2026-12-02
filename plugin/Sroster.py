@@ -3867,6 +3867,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
             "y",
             "z",
             "gold",
+            "model",
             "job_level",
             "job_name",
             "job_type",

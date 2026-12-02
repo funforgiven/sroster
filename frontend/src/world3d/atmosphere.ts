@@ -51,6 +51,7 @@ export class AtmosphereSystem {
   readonly group = new THREE.Group();
   readonly sunLight: THREE.DirectionalLight;
   readonly rimLight: THREE.DirectionalLight;
+  readonly caveHeroFill: THREE.PointLight;
   readonly hemiLight: THREE.HemisphereLight;
   readonly ambientLight: THREE.AmbientLight;
   readonly sunDirection = new THREE.Vector3(0.55, 0.72, -0.42).normalize();
@@ -97,6 +98,12 @@ export class AtmosphereSystem {
     this.rimLight = new THREE.DirectionalLight(0x9dc7ff, 0.0);
     this.rimLight.position.set(-40, 28, 36);
     scene.add(this.rimLight);
+
+    // Subtle warm local character fill in large dark cave chambers so Degree-12 armor & faces
+    // stay readable away from perimeter wall torches, matching the Silkroad client's dynamic light.
+    this.caveHeroFill = new THREE.PointLight(0xffe7c2, 0, 24, 1.15);
+    this.caveHeroFill.visible = false;
+    scene.add(this.caveHeroFill);
 
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -318,19 +325,24 @@ export class AtmosphereSystem {
         );
       }
       const litByTorches = Boolean(hasCaveLights && settings.light_effect);
-      this.sunLight.color.setHex(0xffbe7b);
-      this.sunLight.intensity = litByTorches ? 0.48 : settings.light_effect ? 0.95 : 0.65;
+      this.sunLight.color.setHex(0xffc98a);
+      this.sunLight.intensity = litByTorches ? 0.62 : settings.light_effect ? 0.95 : 0.65;
       this.sunLight.position.set(focusCenter.x + 12, focusCenter.y + 34, focusCenter.z + 10);
       this.sunLight.target.position.copy(focusCenter);
-      this.hemiLight.color.setHex(litByTorches ? 0x8b6f4e : 0x6d5848);
-      this.hemiLight.groundColor.setHex(0x231b15);
-      this.hemiLight.intensity = litByTorches ? 0.52 : settings.light_effect ? 0.75 : 0.95;
-      this.ambientLight.intensity = litByTorches ? 0.28 : settings.light_effect ? 0.35 : 0.75;
-      this.rimLight.intensity = settings.finer_character_lighting ? 0.55 : 0;
+      this.hemiLight.color.setHex(litByTorches ? 0x9b7e5c : 0x6d5848);
+      this.hemiLight.groundColor.setHex(0x2b2119);
+      this.hemiLight.intensity = litByTorches ? 0.62 : settings.light_effect ? 0.78 : 0.95;
+      this.ambientLight.intensity = litByTorches ? 0.34 : settings.light_effect ? 0.38 : 0.75;
+      this.rimLight.intensity = settings.finer_character_lighting ? 0.62 : 0;
+      this.caveHeroFill.visible = settings.light_effect;
+      this.caveHeroFill.intensity = settings.light_effect ? (litByTorches ? 1.45 : 1.1) : 0;
+      this.caveHeroFill.position.set(focusCenter.x, focusCenter.y + 3.6, focusCenter.z);
       this.valleyMistMat.opacity = settings.mist_in_valleys ? 0.14 : 0;
       this.valleyMistMat.color.copy(fogColor);
       this.valleyMistMesh.position.y = focusCenter.y - 0.8;
     } else {
+      this.caveHeroFill.visible = false;
+      this.caveHeroFill.intensity = 0;
       this.skyMesh.visible = true;
       this.cloudMesh.visible = true;
       this.stars.visible = dayFactor < 0.7;
@@ -451,6 +463,6 @@ export class AtmosphereSystem {
     this.valleyMistMesh.geometry.dispose();
     this.valleyMistMat.dispose();
     for (const tex of this.flareTextures) tex.dispose();
-    this.scene.remove(this.group, this.sunLight, this.sunLight.target, this.rimLight, this.hemiLight, this.ambientLight);
+    this.scene.remove(this.group, this.sunLight, this.sunLight.target, this.rimLight, this.caveHeroFill, this.hemiLight, this.ambientLight);
   }
 }
