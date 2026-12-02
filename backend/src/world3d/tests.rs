@@ -742,3 +742,270 @@ async fn static_assets_with_native_extensions_and_neighbor_outdoor_consent() {
     assert_eq!(tex_res.status(), StatusCode::OK);
     assert_eq!(tex_res.headers().get("content-type").unwrap(), "image/png");
 }
+
+#[tokio::test]
+async fn bulk_gzip_results_and_transitive_extras_and_live_combat_telemetry() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let (tmp, mut app, viewer) = fixture().await;
+    app.world3d = World3d::for_test(None, Some(tmp.path().join("world3d.sqlite3")));
+    let now = chrono::Utc::now().timestamp();
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let build = "a".repeat(64);
+    let build_db = build.clone();
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+            rusqlite::params![digest],
+        )?;
+        db.execute(
+            "UPDATE sroster_character SET reported_at=?1, received_at=datetime(?1,'unixepoch'), latest=?2 WHERE id=1",
+            rusqlite::params![
+                now,
+                json!({
+                    "level": 126,
+                    "region": 32769,
+                    "x": 120.0,
+                    "y": -80.0,
+                    "native_asset_build": build_db,
+                    "sp": 420000,
+                    "gold": 123456789
+                })
+                .to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let api = router(app.clone());
+    // 1. Grant consent and queue catalog/defaults
+    let (st, _) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/api/characters/1/3d/consent")
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .header("x-csrf-token", "fixture-csrf")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"region": 32769}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, want) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/api/characters/1/3d/assets/want")
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .header("x-csrf-token", "fixture-csrf")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"region": 32769, "assets": [{"kind": "catalog", "key": "defaults"}]}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(want["assets"][0]["status"], "pending");
+
+    // 2. Publisher claims job
+    let (st, work) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/v1/3d/assets/next")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"server": "Legion", "name": "Blade", "at": now}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let lease_id = work[0]["id"].as_str().unwrap().to_string();
+
+    // 3. Publisher sends gzip-compressed bulk result + transitive PNG extra in ONE call
+    let png_1x1 = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+    let defaults_b64 = STANDARD.encode(json!({"format": "sroster-world3d-defaults", "version": 2}).to_string());
+    let payload = json!({
+        "server": "Legion",
+        "name": "Blade",
+        "at": now,
+        "results": [{"id": lease_id, "data_base64": defaults_b64}],
+        "extras": [
+            {"kind": "texture", "key": "interface/playerminiinfo/pmi_window.ddj", "data_base64": STANDARD.encode(&png_1x1)},
+            {"kind": "region", "key": "region-0x61a8", "data_base64": defaults_b64}
+        ]
+    });
+    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+    gz.write_all(payload.to_string().as_bytes()).unwrap();
+    let compressed = gz.finish().unwrap();
+
+    let (st, summary) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/v1/3d/assets/results")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .header("content-encoding", "gzip")
+                    .body(Body::from(compressed))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(summary["stored"], 1);
+    assert_eq!(summary["extras"], 1); // Region extra skipped, PNG extra cached!
+
+    // 4. Both the requested catalog AND the transitive extra texture are immediately ready!
+    let (st, cat) = json_body(
+        api.clone()
+            .oneshot(
+                Request::get("/api/characters/1/3d/assets/blob/catalog/defaults")
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cat["version"], 2);
+
+    let tex_resp = api
+        .clone()
+        .oneshot(
+            Request::get("/api/characters/1/3d/assets/blob/texture/interface/playerminiinfo/pmi_window.ddj")
+                .header("cookie", format!("sroster_session={viewer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tex_resp.status(), StatusCode::OK);
+    assert_eq!(tex_resp.headers().get("content-type").unwrap(), "image/png");
+
+    // 5. Live combat damage, berserk, SP, and party MP round-trip through live frames
+    let (st, _) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/api/characters/1/3d/live")
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .header("x-csrf-token", "fixture-csrf")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, claim) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/v1/3d/live/next")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"server": "Legion", "name": "Blade", "at": now}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let claim_id = claim["claim"].as_i64().unwrap();
+    let (st, _) = json_body(
+        api.clone()
+            .oneshot(
+                Request::post("/v1/3d/frame")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "server": "Legion",
+                            "name": "Blade",
+                            "at": now,
+                            "claim": claim_id,
+                            "scene": {
+                                "region": 32769,
+                                "x": 120.0,
+                                "y": -80.0,
+                                "sp": 512000,
+                                "berserk": 5,
+                                "gold": 999999,
+                                "active_skill": 256,
+                                "party": [{
+                                    "uid": 99,
+                                    "name": "RooftrollenB",
+                                    "region": 32769,
+                                    "x": 122.0,
+                                    "y": -81.0,
+                                    "hp": 100.0,
+                                    "hp_max": 100.0,
+                                    "mp": 80.0,
+                                    "mp_max": 100.0,
+                                    "active_skill": 8100
+                                }],
+                                "effects": [{
+                                    "id": "hit-1-256",
+                                    "at": now,
+                                    "skill_id": 256,
+                                    "name": "Soul Cut Blade",
+                                    "kind": "hit",
+                                    "element": "fire",
+                                    "source_x": 120.0,
+                                    "source_y": -80.0,
+                                    "target_x": 124.0,
+                                    "target_y": -82.0,
+                                    "damage": 13702,
+                                    "critical": true
+                                }]
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    let (st, scene) = json_body(
+        api.clone()
+            .oneshot(
+                Request::get("/api/characters/1/3d/scene")
+                    .header("cookie", format!("sroster_session={viewer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(scene["character"]["sp"], 512000);
+    assert_eq!(scene["character"]["berserk"], 5);
+    assert_eq!(scene["character"]["gold"], 999999);
+    assert_eq!(scene["character"]["active_skill"], 256);
+    assert_eq!(scene["party"][0]["mp"], 80.0);
+    assert_eq!(scene["party"][0]["active_skill"], 8100);
+    assert_eq!(scene["effects"][0]["damage"], 13702);
+    assert_eq!(scene["effects"][0]["critical"], true);
+}

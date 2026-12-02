@@ -2661,6 +2661,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "flate2",
  "futures-util",
  "openidconnect",
  "rand 0.8.8",

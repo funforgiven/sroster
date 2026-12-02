@@ -200,13 +200,13 @@ class PublisherTests(unittest.TestCase):
         jobs = [{"id": str(i), "build": "a" * 64, "kind": "mesh", "key": "a" * 176 + ".bms"}
                 for i in range(32)]
         live_claim = {"claim": 1234}
-        response.read.side_effect = [json.dumps(live_claim).encode(), json.dumps(jobs).encode(), b"x" * 32769]
+        response.read.side_effect = [json.dumps(live_claim).encode(), json.dumps(jobs).encode(), b"x" * 65537]
         with patch.object(self.plugin, "publisher_client", return_value=opener):
             self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/live/next"), live_claim)
             self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next"), jobs)
             with self.assertRaisesRegex(ValueError, "Unexpected publisher response"):
                 self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
-        self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 32769, 32769])
+        self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 65537, 65537])
 
     def test_normal_report_interval_preserves_legacy_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds

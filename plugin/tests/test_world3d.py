@@ -124,6 +124,31 @@ class World3dPluginTests(unittest.TestCase):
         self.assertEqual(snap["effects"][0]["source_uid"], 777)
         self.assertEqual(snap["effects"][0]["target_uid"], 50)
 
+    def test_world3d_damage_numbers_party_mp_berserk_and_sp(self):
+        import struct
+
+        self.me["player_id"] = 777
+        self.me["sp"] = 480000
+        self.me["berserk"] = 4
+        self.me["gold"] = 55000000
+        self.phbot.get_party.return_value = {
+            2: {"name": "RooftrollenB", "player_id": 8149133, "level": 126, "hp_percent": 9, "mp_percent": 7, "x": 6406, "y": 1102, "region": 25038}
+        }
+        self.phbot.get_skill = MagicMock(return_value={"name": "Soul Cut Blade", "servername": "SKILL_CH_SWORD_SMASH_A"})
+        # 0xB070 with instant hit: action_flag=1, hit_count=1, target_count=1, target_uid=50, hit_flag=0x02(crit), damage=13702, effect=0
+        pkt = struct.pack("<BBBIIIIBBBIBII", 1, 2, 0, 256, 777, 1001, 50, 1, 1, 1, 50, 0x02, 13702, 0)
+        self.plugin.world3d_combat.capture(0xB070, pkt)
+
+        snap = self.plugin.world3d_snapshot(self.cfg, self.me)
+        self.assertEqual(snap["sp"], 480000)
+        self.assertEqual(snap["berserk"], 4)
+        self.assertEqual(snap["gold"], 55000000)
+        self.assertEqual(snap["active_skill"], 256)
+        self.assertEqual(snap["party"][0]["mp"], 70.0)
+        self.assertEqual(snap["party"][0]["mp_max"], 100.0)
+        self.assertEqual(snap["effects"][0]["damage"], 13702)
+        self.assertTrue(snap["effects"][0]["critical"])
+
     def test_walk_to_requires_stopped_bot_and_bounds_distance(self):
         cmd = {
             "action": "walk_to",

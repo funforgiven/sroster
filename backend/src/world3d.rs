@@ -14,11 +14,13 @@ use std::{
 };
 
 use rusqlite::Connection;
+use tokio::sync::Notify;
 
 pub(crate) struct World3d {
     pub(crate) static_root: Option<PathBuf>,
     pub(crate) cache_path: Option<PathBuf>,
     pub(crate) pending: Mutex<VecDeque<assets::PendingAsset>>,
+    pub(crate) asset_demand: Notify,
 }
 
 impl World3d {
@@ -27,6 +29,7 @@ impl World3d {
             static_root: None,
             cache_path: None,
             pending: Mutex::new(VecDeque::new()),
+            asset_demand: Notify::new(),
         }
     }
 
@@ -49,6 +52,7 @@ impl World3d {
             static_root,
             cache_path,
             pending: Mutex::new(VecDeque::new()),
+            asset_demand: Notify::new(),
         }))
     }
 
@@ -62,6 +66,7 @@ impl World3d {
             static_root,
             cache_path,
             pending: Mutex::new(VecDeque::new()),
+            asset_demand: Notify::new(),
         })
     }
 }

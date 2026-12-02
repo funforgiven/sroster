@@ -25,6 +25,7 @@ SOFTWARE.
 """
 
 import base64
+import gzip
 import hashlib
 import ipaddress
 import json
@@ -4813,7 +4814,7 @@ class ReportCapabilities(SimpleNamespace):
         )
 
 
-def post(config, data, route="report", expected_credential=None):
+def post(config, data, route="report", expected_credential=None, *, query=""):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
     if (url.scheme != "https" or not url.hostname or url.username is not None
@@ -4823,6 +4824,8 @@ def post(config, data, route="report", expected_credential=None):
         if not url.path.endswith("/v1/report"):
             raise ValueError("Expected a versioned publisher endpoint")
         endpoint = endpoint[:-len("report")] + route
+        if query:
+            endpoint += "?" + query
     token = (CONFIG.parent / config["token_file"]).read_text(encoding="ascii").strip()
     if not re.fullmatch(r"sroster_[A-Za-z0-9_-]{43}", token):
         raise ValueError("Invalid installation credential")
@@ -4970,18 +4973,30 @@ def post(config, data, route="report", expected_credential=None):
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
-    req = request.Request(endpoint, body,
-        headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
-    with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3, "3d/assets/result": 20}.get(route, 8)) as response:
+    req_headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+    wire_body = body
+    if route == "3d/assets/results" and len(body) > 1024:
+        wire_body = gzip.compress(body, compresslevel=1)
+        req_headers["Content-Encoding"] = "gzip"
+    req = request.Request(endpoint, wire_body, headers=req_headers, method="POST")
+    timeout = {
+        "telemetry/live": 2,
+        "telemetry/console": 2,
+        "social": 3,
+        "3d/assets/result": 20,
+        "3d/assets/results": 45,
+    }.get(route, 8)
+    with client.open(req, timeout=timeout) as response:
         if response.status == 204:
             if route == "report":
                 return ReportCapabilities.from_response(response)
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
-                                                "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
+                                                "native-assets/next", "map/radar/next", "3d/live/next",
+                                                "3d/assets/next", "3d/assets/results"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
             limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024,
-                     "3d/assets/next": 32 * 1024}.get(route, 4096)
+                     "3d/assets/next": 64 * 1024, "3d/assets/results": 4096}.get(route, 4096)
             raw = response.read(limit + 1)
             if len(raw) <= limit:
                 return json.loads(raw)
@@ -10044,6 +10059,69 @@ class NativeAssetSupply:
         self.confirmed = None
         self.worker = None
         self.next_poll = 0
+        self.world3d_worker = None
+        self.next_world3d_poll = 0
+        self._daemon = None
+        self._daemon_key = None
+        self._daemon_lock = threading.Lock()
+
+    def _close_daemon(self):
+        proc = self._daemon
+        self._daemon = None
+        self._daemon_key = None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+    def _query_daemon(self, request_obj, runtime, script):
+        """Query persistent native_asset_worker --daemon keeping PK2 archives warm across batches."""
+        try:
+            key = (str(runtime), str(script), script.stat().st_mtime_ns)
+        except OSError:
+            return None
+        with self._daemon_lock:
+            if self._daemon is None or self._daemon.poll() is not None or self._daemon_key != key:
+                self._close_daemon()
+                try:
+                    self._daemon = subprocess.Popen(
+                        [str(runtime), str(script), "--daemon"],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    self._daemon_key = key
+                except OSError:
+                    self._daemon = None
+                    self._daemon_key = None
+                    return None
+            proc = self._daemon
+            try:
+                line = (json.dumps(request_obj, separators=(",", ":")) + "\n").encode("utf-8")
+                proc.stdin.write(line)
+                proc.stdin.flush()
+                raw = proc.stdout.readline()
+                if not raw:
+                    self._close_daemon()
+                    return None
+                reply = json.loads(raw)
+                if reply.get("ok"):
+                    return reply.get("data")
+                return None
+            except (OSError, ValueError):
+                self._close_daemon()
+                return None
 
     def source(self, server, discovery):
         if discovery is None:
@@ -10066,25 +10144,38 @@ class NativeAssetSupply:
         if not confirmed or not frame or (frame[0], epoch) != confirmed[0]:
             return
         now = time.monotonic()
-        if now < self.next_poll or self.worker and self.worker.is_alive():
-            return
-        self.next_poll = now + 5
-        self.worker = threading.Thread(target=self.transfer, args=(confirmed,), daemon=True)
-        self.worker.start()
+        if now >= self.next_poll and (self.worker is None or not self.worker.is_alive()):
+            self.next_poll = now + 5
+            self.worker = threading.Thread(target=self.transfer, args=(confirmed,), daemon=True)
+            self.worker.start()
+        if now >= self.next_world3d_poll and (self.world3d_worker is None or not self.world3d_worker.is_alive()):
+            self.next_world3d_poll = now + 5
+            self.world3d_worker = threading.Thread(target=self.transfer_world3d, args=(confirmed,), daemon=True)
+            self.world3d_worker.start()
+
+    def matching_source(self, confirmed):
+        session, _, _, _, local = confirmed
+        current = self.confirmed
+        if current and current[0] == session and current[4][0]["build"] == local[0]["build"]:
+            return current
+        return None
 
     def transfer(self, confirmed):
-        session, config, envelope, installation, local = confirmed
+        current = self.matching_source(confirmed)
+        if current is None:
+            return
+        _, config, envelope, installation, local = current
         source, runtime, script = local
         try:
             jobs = post(config, envelope, "native-assets/next", installation)
-            if jobs:
+            if jobs and self.matching_source(confirmed) is not None:
                 payload = payload_bytes({"source": source, "jobs": jobs})
                 command = subprocess.run([str(runtime), str(script)], input=payload, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, timeout=70, check=True,
                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 for result in json.loads(command.stdout):
-                    current = self.confirmed
-                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
+                    current = self.matching_source(confirmed)
+                    if current is None:
                         break
                     try:
                         post(current[1], dict(current[2], **result), "native-assets/result", current[3])
@@ -10092,28 +10183,83 @@ class NativeAssetSupply:
                         exc.close()
                         if exc.code != 409:
                             break
-            jobs3d = post(config, envelope, "3d/assets/next", installation)
-            if jobs3d:
-                payload3d = payload_bytes({"mode": "world3d", "source": source, "jobs": jobs3d})
-                command3d = subprocess.run([str(runtime), str(script)], input=payload3d, stdout=subprocess.PIPE,
-                                           stderr=subprocess.DEVNULL, timeout=70, check=True,
-                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                for result in json.loads(command3d.stdout):
-                    current = self.confirmed
-                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
-                        break
-                    try:
-                        post(current[1], dict(current[2], **result), "3d/assets/result", current[3])
-                    except error.HTTPError as exc:
-                        exc.close()
-                        if exc.code != 409:
-                            break
-                # Drain queued cold-start 3D asset batches promptly while work remains.
-                self.next_poll = min(self.next_poll, time.monotonic() + 0.5)
         except (OSError, ValueError, subprocess.SubprocessError):
             # Archive paths and transport errors can contain private data. The
             # API leases expire and another report can pick up remaining work.
             return
+
+    def transfer_world3d(self, confirmed):
+        try:
+            # Long-poll on the first claim so browser demand wakes the publisher in <5ms,
+            # then drain all remaining queued batches back-to-back without sleeping.
+            if self._transfer_world3d_batch(confirmed, query="wait=4"):
+                while self._transfer_world3d_batch(confirmed, query=""):
+                    pass
+                self.next_world3d_poll = min(self.next_world3d_poll, time.monotonic() + 0.15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return
+
+    def _transfer_world3d_batch(self, confirmed, *, query=""):
+        current = self.matching_source(confirmed)
+        if current is None:
+            return False
+        _, config, envelope, installation, local = current
+        source, runtime, script = local
+        jobs3d = post(config, envelope, "3d/assets/next", installation, query=query)
+        if not jobs3d or self.matching_source(confirmed) is None:
+            return False
+        batch = self._query_daemon(
+            {"mode": "world3d", "source": source, "jobs": jobs3d, "include_extras": True},
+            runtime,
+            script,
+        )
+        if isinstance(batch, dict) and "results" in batch:
+            results3d = batch.get("results") or []
+            extras3d = batch.get("extras") or []
+        else:
+            payload3d = payload_bytes({"mode": "world3d", "source": source, "jobs": jobs3d, "include_extras": True})
+            command3d = subprocess.run(
+                [str(runtime), str(script)], input=payload3d, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=70, check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            decoded = json.loads(command3d.stdout)
+            if isinstance(decoded, dict) and "results" in decoded:
+                results3d = decoded.get("results") or []
+                extras3d = decoded.get("extras") or []
+            else:
+                results3d = decoded if isinstance(decoded, list) else []
+                extras3d = []
+
+        current = self.matching_source(confirmed)
+        if current is None or not results3d:
+            return False
+        bulk_ok = False
+        try:
+            post(
+                current[1],
+                dict(current[2], results=results3d, extras=extras3d),
+                "3d/assets/results",
+                current[3],
+            )
+            bulk_ok = True
+        except error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            if code not in (404, 405):
+                bulk_ok = True
+        if not bulk_ok:
+            for result in results3d:
+                current = self.matching_source(confirmed)
+                if current is None:
+                    return False
+                try:
+                    post(current[1], dict(current[2], **result), "3d/assets/result", current[3])
+                except error.HTTPError as exc:
+                    exc.close()
+                    if exc.code != 409:
+                        return False
+        return True
 
 
 native_assets = NativeAssetSupply()
@@ -11205,20 +11351,62 @@ def _world3d_skill_element(name, servername=""):
 
 
 class World3dCombatObserver:
-    """Passive, bounded vSRO combat, buff-start, target, and heading observer for live 3D scenes."""
+    """Passive, bounded vSRO combat, damage, buff-start, target, and heading observer for live 3D scenes."""
 
     def __init__(self):
         self.reset()
 
     def reset(self):
-        self.raw_events = deque(maxlen=24)
+        self.raw_events = deque(maxlen=36)
         self.selected_uid = None
         self.buff_started = {}
+        self.entity_buffs = {}
+        self.cast_meta = {}
+        self.last_cast_by_uid = {}
+        self.entity_motion = {}
         self.last_self_pos = None
         self.heading = 0.0
         self.moving = False
         self.skill_cache = {}
         self.event_seq = 0
+
+    @staticmethod
+    def _parse_vsro_hits(buf, offset):
+        """Parse bounded vSRO action hit records starting at the hit-count byte; returns [(target_uid, dmg, crit, blocked)]."""
+        hits = []
+        if offset + 2 > len(buf):
+            return hits
+        hit_count = buf[offset]
+        target_count = buf[offset + 1]
+        if not (1 <= hit_count <= 8 and 1 <= target_count <= 8):
+            return hits
+        pos = offset + 2
+        for _ in range(target_count):
+            if pos + 4 > len(buf):
+                break
+            t_uid = int.from_bytes(buf[pos:pos + 4], "little")
+            pos += 4
+            for _ in range(hit_count):
+                if pos >= len(buf):
+                    break
+                hflag = buf[pos]
+                pos += 1
+                if hflag == 0x04 or hflag == 0x20:
+                    # Knockback / miss / dodge without damage payload
+                    continue
+                if pos + 4 > len(buf):
+                    break
+                raw_dmg = int.from_bytes(buf[pos:pos + 4], "little")
+                pos += 4
+                # In vSRO, damage is stored in bits 0..27; crit flag can appear in hflag (0x02) or upper bits
+                dmg = raw_dmg & 0x0FFFFFFF
+                crit = bool(hflag & 0x02)
+                blocked = bool(hflag & 0x01)
+                if pos + 4 <= len(buf):
+                    pos += 4  # effect flags u32
+                if 0 < dmg < 10_000_000:
+                    hits.append((t_uid, dmg, crit, blocked))
+        return hits
 
     def capture(self, opcode, data):
         if not isinstance(data, (bytes, bytearray)):
@@ -11234,8 +11422,44 @@ class World3dCombatObserver:
                 cast_id = int.from_bytes(data[11:15], "little")
                 target_uid = int.from_bytes(data[15:19], "little")
                 if skill_id > 0:
+                    if len(self.cast_meta) >= 128:
+                        self.cast_meta.clear()
+                    if cast_id > 0:
+                        self.cast_meta[cast_id] = (skill_id, caster_uid, target_uid, now)
+                    if caster_uid > 0:
+                        if len(self.last_cast_by_uid) >= 128:
+                            self.last_cast_by_uid.clear()
+                        self.last_cast_by_uid[caster_uid] = (skill_id, now)
+                    damage = None
+                    crit = None
+                    blocked = None
+                    if len(data) >= 26 and data[19] == 1:
+                        parsed_hits = self._parse_vsro_hits(data, 20)
+                        if parsed_hits:
+                            t_uid, dmg, is_crit, is_blk = parsed_hits[0]
+                            if target_uid == 0 and t_uid > 0:
+                                target_uid = t_uid
+                            damage = dmg
+                            crit = is_crit
+                            blocked = is_blk
                     self.event_seq += 1
-                    self.raw_events.append((now, self.event_seq, cast_id, skill_id, caster_uid, target_uid, "skill"))
+                    self.raw_events.append((now, self.event_seq, cast_id, skill_id, caster_uid, target_uid, "skill", damage, crit, blocked))
+            elif opcode == 0xB071 and len(data) >= 10 and data[0] == 1:
+                cast_id = int.from_bytes(data[1:5], "little")
+                meta = self.cast_meta.get(cast_id)
+                if meta is not None:
+                    skill_id, caster_uid, default_target, _ = meta
+                    parsed_hits = self._parse_vsro_hits(data, 9) if len(data) >= 16 else []
+                    if parsed_hits:
+                        for t_uid, dmg, is_crit, is_blk in parsed_hits[:4]:
+                            self.event_seq += 1
+                            self.raw_events.append((now, self.event_seq, cast_id, skill_id, caster_uid, t_uid or default_target, "hit", dmg, is_crit, is_blk))
+            elif opcode == 0xB021 and len(data) >= 5:
+                uid = int.from_bytes(data[0:4], "little")
+                if uid > 0:
+                    prev = self.entity_motion.get(uid)
+                    if prev is not None:
+                        self.entity_motion[uid] = (prev[0], prev[1], prev[2], True, now)
             elif opcode == 0xB0BD and len(data) >= 12:
                 target_uid = int.from_bytes(data[0:4], "little")
                 skill_id = int.from_bytes(data[4:8], "little")
@@ -11243,13 +11467,64 @@ class World3dCombatObserver:
                     if len(self.buff_started) >= 128:
                         self.buff_started.clear()
                     self.buff_started[skill_id] = now
+                    if target_uid > 0:
+                        if len(self.entity_buffs) >= 64:
+                            self.entity_buffs.clear()
+                        eb = self.entity_buffs.setdefault(target_uid, {})
+                        if len(eb) < 24:
+                            eb[skill_id] = now
                     self.event_seq += 1
-                    self.raw_events.append((now, self.event_seq, 0, skill_id, target_uid, target_uid, "buff"))
+                    self.raw_events.append((now, self.event_seq, 0, skill_id, target_uid, target_uid, "buff", None, None, None))
             elif opcode == 0xB072 and len(data) >= 6 and data[0] == 1:
                 skill_id = int.from_bytes(data[2:6], "little")
                 self.buff_started.pop(skill_id, None)
+                for eb in self.entity_buffs.values():
+                    eb.pop(skill_id, None)
         except (IndexError, ValueError, TypeError):
             pass
+
+    def observe_entity(self, uid, x, y, now):
+        """Track heading and moving state for any nearby entity across frames."""
+        if not (isinstance(uid, int) and uid > 0 and isinstance(x, (int, float)) and isinstance(y, (int, float))):
+            return None, False
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None, False
+        prev = self.entity_motion.get(uid)
+        heading = prev[2] if prev is not None else 0.0
+        moving = False
+        if prev is not None:
+            px, py, phead, pmov, pat = prev
+            dx, dy = float(x) - px, float(y) - py
+            dist = math.hypot(dx, dy)
+            dt = max(0.05, now - pat)
+            if 0.08 < dist < 80.0:
+                heading = round(math.atan2(dx, dy), 4)
+                moving = (dist / dt) > 0.2
+            elif pmov and (now - pat) < 1.2:
+                moving = True
+        if len(self.entity_motion) >= 256 and uid not in self.entity_motion:
+            self.entity_motion.clear()
+        self.entity_motion[uid] = (float(x), float(y), heading, moving, now)
+        return heading, moving
+
+    def recent_active_skill(self, uid, now):
+        rec = self.last_cast_by_uid.get(uid)
+        if rec is not None and (now - rec[1]) <= 2.2:
+            return rec[0]
+        return None
+
+    def observed_buffs_for(self, uid, now):
+        eb = self.entity_buffs.get(uid)
+        if not eb:
+            return []
+        out = []
+        for sid, started in list(eb.items()):
+            if now - started > 600.0:
+                eb.pop(sid, None)
+                continue
+            name, element = self._skill_info(sid)
+            out.append({"id": int(sid), "name": name, "element": element})
+        return out[:24]
 
     def observe_self(self, x, y, now):
         if not (isinstance(x, (int, float)) and isinstance(y, (int, float)) and math.isfinite(x) and math.isfinite(y)):
@@ -11290,7 +11565,8 @@ class World3dCombatObserver:
     def recent_effects(self, entity_coords, now):
         out = []
         cutoff = now - 6.0
-        for ev_at, seq, cast_id, skill_id, caster_uid, target_uid, kind in list(self.raw_events):
+        for ev in list(self.raw_events):
+            ev_at, seq, cast_id, skill_id, caster_uid, target_uid, kind, damage, crit, blocked = ev
             if ev_at < cutoff:
                 continue
             src = entity_coords.get(caster_uid)
@@ -11315,8 +11591,14 @@ class World3dCombatObserver:
                 entry["target_x"] = float(tgt[0])
                 entry["target_y"] = float(tgt[1])
                 entry["target_z"] = float(tgt[2]) if tgt[2] is not None else None
+            if isinstance(damage, int) and damage > 0:
+                entry["damage"] = damage
+            if crit is True:
+                entry["critical"] = True
+            if blocked is True:
+                entry["blocked"] = True
             out.append(entry)
-        return out[-24:]
+        return out[-32:]
 
 
 world3d_combat = World3dCombatObserver()
@@ -11380,6 +11662,8 @@ def world3d_snapshot(config, me):
     sy = pos.get("y", me.get("y"))
     sz = pos.get("z", me.get("z"))
     heading, moving = world3d_combat.observe_self(sx, sy, now)
+    self_uid = me.get("player_id")
+    berserk_raw = me.get("berserk") if isinstance(me.get("berserk"), int) else me.get("zerk")
     scene = {
         "x": sx,
         "y": sy,
@@ -11388,6 +11672,10 @@ def world3d_snapshot(config, me):
         "heading": heading,
         "moving": moving,
         "model": me.get("model") if isinstance(me.get("model"), int) and me["model"] > 0 else None,
+        "sp": int(me["sp"]) if isinstance(me.get("sp"), int) and me["sp"] >= 0 else None,
+        "berserk": max(0, min(5, int(berserk_raw))) if isinstance(berserk_raw, int) else None,
+        "gold": int(me["gold"]) if isinstance(me.get("gold"), int) and me["gold"] >= 0 else None,
+        "active_skill": world3d_combat.recent_active_skill(self_uid, now) if isinstance(self_uid, int) and self_uid > 0 else None,
         "buffs": [],
         "party": [],
         "players": [],
@@ -11399,7 +11687,6 @@ def world3d_snapshot(config, me):
     }
 
     entity_coords = {}
-    self_uid = me.get("player_id")
     if isinstance(self_uid, int) and self_uid > 0 and isinstance(sx, (int, float)) and isinstance(sy, (int, float)):
         entity_coords[self_uid] = (float(sx), float(sy), float(sz) if isinstance(sz, (int, float)) else None)
 
@@ -11522,6 +11809,25 @@ def world3d_snapshot(config, me):
                         scaled = float(hp_pct) * 10.0 if hp_pct <= 10 else float(hp_pct)
                         entry.setdefault("hp", scaled)
                         entry.setdefault("hp_max", 100.0)
+                    mp_pct = raw_pt.get("mp_percent")
+                    if isinstance(mp_pct, (int, float)) and 0 <= mp_pct <= 100:
+                        scaled_mp = float(mp_pct) * 10.0 if mp_pct <= 10 else float(mp_pct)
+                        entry.setdefault("mp", scaled_mp)
+                        entry.setdefault("mp_max", 100.0)
+            uid_val = entry.get("uid")
+            if isinstance(uid_val, int) and uid_val > 0:
+                e_head, e_mov = world3d_combat.observe_entity(uid_val, entry["x"], entry["y"], now)
+                if e_head is not None:
+                    entry["heading"] = e_head
+                if e_mov:
+                    entry["moving"] = True
+                active_sk = world3d_combat.recent_active_skill(uid_val, now)
+                if active_sk is not None:
+                    entry["active_skill"] = active_sk
+                if key in ("party", "players"):
+                    obs_buffs = world3d_combat.observed_buffs_for(uid_val, now)
+                    if obs_buffs:
+                        entry["buffs"] = obs_buffs
             scene[key].append(entry)
 
     # Resolve currently selected target when observed via 0xB045.
@@ -11611,12 +11917,14 @@ class World3dLivePublisher:
         self.next_poll = 0
         self.worker = None
         self.pending = queue.Queue(maxsize=1)
+        self.last_claim_monotonic = 0.0
 
     def poll(self, config, target, session):
         try:
             response = post(config, target, "3d/live/next", expected_credential=session[0][-1])
             claim = response.get("claim")
             if type(claim) is int and claim > 0:
+                self.last_claim_monotonic = time.monotonic()
                 self.pending.put_nowait((config, target, session, claim))
         except error.HTTPError as exc:
             exc.close()

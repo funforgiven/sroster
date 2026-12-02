@@ -608,6 +608,8 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/3d/assets/next", post(world3d::assets::publisher_next))
         .route("/v1/3d/assets/result", post(world3d::assets::publisher_result)
             .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)))
+        .route("/v1/3d/assets/results", post(world3d::assets::publisher_results)
+            .layer(axum::extract::DefaultBodyLimit::max(28 * 1024 * 1024)))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/chat/send/next", post(chat::outgoing::next))

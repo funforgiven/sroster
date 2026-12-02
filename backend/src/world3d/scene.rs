@@ -91,6 +91,12 @@ pub struct SkillEffectEvent {
     pub target_y: Option<f64>,
     #[serde(default)]
     pub target_z: Option<f64>,
+    #[serde(default)]
+    pub damage: Option<u32>,
+    #[serde(default)]
+    pub critical: Option<bool>,
+    #[serde(default)]
+    pub blocked: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -117,6 +123,10 @@ pub struct LiveEntity {
     #[serde(default)]
     pub hp_max: Option<f64>,
     #[serde(default)]
+    pub mp: Option<f64>,
+    #[serde(default)]
+    pub mp_max: Option<f64>,
+    #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
     pub race: Option<String>,
@@ -124,6 +134,8 @@ pub struct LiveEntity {
     pub gender: Option<String>,
     #[serde(default)]
     pub last_skill: Option<String>,
+    #[serde(default)]
+    pub active_skill: Option<u32>,
     #[serde(default)]
     pub weapon_hint: Option<String>,
     #[serde(default)]
@@ -168,6 +180,10 @@ pub struct LiveScenePayload {
     pub model: Option<u32>,
     pub race: Option<String>,
     pub gender: Option<String>,
+    pub sp: Option<u64>,
+    pub berserk: Option<u8>,
+    pub gold: Option<u64>,
+    pub active_skill: Option<u32>,
     pub buffs: Vec<BuffObservation>,
     pub target: Option<TargetObservation>,
     pub players: Vec<LiveEntity>,
@@ -204,6 +220,8 @@ fn valid_entity(e: &LiveEntity) -> bool {
         && e.heading.is_none_or(|h| h.is_finite() && h.abs() <= 100.0)
         && e.hp.is_none_or(|v| v.is_finite() && v >= 0.0 && v <= 1e12)
         && e.hp_max.is_none_or(|v| v.is_finite() && v >= 0.0 && v <= 1e12)
+        && e.mp.is_none_or(|v| v.is_finite() && v >= 0.0 && v <= 1e12)
+        && e.mp_max.is_none_or(|v| v.is_finite() && v >= 0.0 && v <= 1e12)
         && e.kind.as_deref().is_none_or(|k| label(k, 40))
         && e.race.as_deref().is_none_or(|r| matches!(r, "chinese" | "european"))
         && e.gender.as_deref().is_none_or(|g| matches!(g, "male" | "female"))
@@ -251,6 +269,7 @@ fn validate_payload(p: &LiveScenePayload) -> Result<()> {
         && p.speed.is_none_or(|s| s.is_finite() && (0.0..=500.0).contains(&s))
         && p.race.as_deref().is_none_or(|r| matches!(r, "chinese" | "european"))
         && p.gender.as_deref().is_none_or(|g| matches!(g, "male" | "female"))
+        && p.berserk.is_none_or(|b| b <= 5)
         && p.buffs.len() <= 64
         && p.buffs.iter().all(valid_buff)
         && p.target.as_ref().is_none_or(|t| {
@@ -646,10 +665,13 @@ pub async fn get(
                         level: None,
                         hp: None,
                         hp_max: None,
+                        mp: None,
+                        mp_max: None,
                         kind: Some("party".into()),
                         race: None,
                         gender: None,
                         last_skill: None,
+                        active_skill: None,
                         weapon_hint: None,
                         hostility: Some("party".into()),
                         moving: None,
@@ -755,10 +777,13 @@ pub async fn get(
                         level: None,
                         hp: None,
                         hp_max: None,
+                        mp: None,
+                        mp_max: None,
                         kind: Some("player".into()),
                         race: None,
                         gender: None,
                         last_skill: None,
+                        active_skill: None,
                         weapon_hint: None,
                         hostility: Some("neutral".into()),
                         moving: None,
@@ -968,6 +993,10 @@ pub async fn get(
                 "xp": xp,
                 "max_xp": max_xp,
                 "xp_percent": xp_percent,
+                "sp": live_data.as_ref().and_then(|d| d.sp).or_else(|| latest["sp"].as_u64()),
+                "berserk": live_data.as_ref().and_then(|d| d.berserk).or_else(|| latest["berserk"].as_u64().and_then(|v| u8::try_from(v.min(5)).ok())),
+                "gold": live_data.as_ref().and_then(|d| d.gold).or_else(|| latest["gold"].as_u64()),
+                "active_skill": live_data.as_ref().and_then(|d| d.active_skill),
                 "region": region,
                 "x": x,
                 "y": y,
@@ -1034,6 +1063,16 @@ fn project_actor(
                 peq.first().and_then(|e| e["code"].as_str()),
             )
         });
+        let merged_buffs: Vec<Value> = if !entity.buffs.is_empty() {
+            entity.buffs.iter().map(|b| json!(b)).collect()
+        } else if let Some(arr) = platest.get("buffs").and_then(Value::as_array) {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|b| json!({"name": b}))
+                .collect()
+        } else {
+            Vec::new()
+        };
         json!({
             "uid": entity.uid,
             "character_id": pid,
@@ -1047,18 +1086,21 @@ fn project_actor(
             "heading": entity.heading.unwrap_or(0.0),
             "hp": entity.hp.or_else(|| platest["hp"].as_f64()),
             "hp_max": entity.hp_max.or_else(|| platest["hp_max"].as_f64()),
+            "mp": entity.mp.or_else(|| platest["mp"].as_f64()),
+            "mp_max": entity.mp_max.or_else(|| platest["mp_max"].as_f64()),
             "model": entity.model.or_else(|| platest["model"].as_u64().and_then(|v| u32::try_from(v).ok())),
             "race": race,
             "gender": entity.gender.as_deref().or_else(|| platest["gender"].as_str()),
             "weapon": platest.get("weapon").cloned().unwrap_or(Value::Null),
             "shield": platest.get("shield").cloned().unwrap_or(Value::Null),
+            "active_skill": entity.active_skill,
             "hostility": entity.hostility.as_deref().unwrap_or(if is_party { "party" } else { "friendly" }),
             "moving": entity.moving.unwrap_or(false),
             "estimated": entity.estimated.unwrap_or(false),
             "stall": entity.stall.unwrap_or(false),
             "appearance": "real",
             "equipment": peq,
-            "buffs": entity.buffs,
+            "buffs": merged_buffs,
         })
     } else {
         // Unshared player: approximate appearance inferred solely from race & last observed skill/weapon.
@@ -1078,11 +1120,14 @@ fn project_actor(
             "heading": entity.heading.unwrap_or(0.0),
             "hp": entity.hp,
             "hp_max": entity.hp_max,
+            "mp": entity.mp,
+            "mp_max": entity.mp_max,
             "model": entity.model,
             "race": race,
             "gender": entity.gender,
             "weapon_hint": entity.weapon_hint,
             "last_skill": entity.last_skill,
+            "active_skill": entity.active_skill,
             "hostility": entity.hostility.as_deref().unwrap_or(if is_party { "party" } else { "neutral" }),
             "moving": entity.moving.unwrap_or(false),
             "estimated": entity.estimated.unwrap_or(false),
