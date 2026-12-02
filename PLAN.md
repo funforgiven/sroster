@@ -3668,6 +3668,12 @@ Account subscribes to the authenticated browser-session list while the panel is 
 
 Written cases cover matching HTTP and socket results, two distinct current-browser markers, a device change delivered to open browsers, account isolation and connection closure on revocation. In final verification, repeat with dedicated ZITADEL identities, verify replacement sign-in and natural expiry, interrupt and restore the socket, and verify individual and collective sign-out while Account is open in each browser.
 
+#### Live layout gallery and shared previews — 2026-12-02
+
+Open gallery lists and direct previews now receive changed results over WebSocket. Both use the HTTP projections and preserve the selected filters and pagination. Source edits, likes, adoptions and changed visibility refresh the open views. A link-only entry leaves the public listing while its address continues to work. Withdrawal clears the preview, and a session that ends loses personalized flags. [Layout gallery API](docs/api.md#layout-gallery)
+
+Written cases cover publication while a guest list is open, HTTP agreement, member-only flags, refreshed counts and board visibility, a session ending, public-to-link visibility, withdrawal and reconnect. During final verification, check the Most liked and Most used order after a second publication changes rank, stop using and replace an active adoption, withdraw from a different browser, and repeat with the socket unavailable.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

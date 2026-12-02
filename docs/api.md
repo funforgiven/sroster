@@ -1170,6 +1170,8 @@ An unknown personal layout returns 404. A changed revision returns 409. A Simple
 
 A publication includes `id`, `surface`, `device`, `title`, `author`, `visibility`, `board`, `revision`, `created` (Unix seconds), `likes`, `uses`, `mine`, `liked` and `in_use`. Counts represent current likes and active adoptions. The last three booleans are personalized for an authenticated viewer and false for a guest. The board is the selected device's `blocks`, plus `grid` for a roster layout or an Overview layout in Advanced mode. It contains card kinds, geometry, visibility and Overview tile choices. The public response excludes character projections, identity attributes and personal layout IDs.
 
+Upgrade `GET /api/layout-gallery/live` with the browse filters to stream changed pages. Upgrade `GET /api/layout-gallery/publication/live?id={id}` to stream a single address. Both use the same results as HTTP and require the configured browser Origin. The direct socket sends `null` for a missing or withdrawn entry. A visibility change removes link-only entries from browse results and preserves their direct addresses. The service rechecks an existing browser session and falls back to the guest projection if it ends. Send `{"type":"heartbeat"}` for an echo. The browser retains the 30-second HTTP fallback when a stream is unavailable.
+
 | Request | Behavior |
 | --- | --- |
 | `GET /api/layout-gallery/mine` | Lists the current account's publications, including each private source layout ID and current revision. |

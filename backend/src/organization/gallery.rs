@@ -11,6 +11,8 @@ use uuid::Uuid;
 use super::{layouts, overviews};
 use crate::{auth, db::{ApiError, App, Result}, live::Change, telemetry::label};
 
+pub(crate) mod live;
+
 const PAGE_SIZE: i64 = 24;
 
 #[derive(Clone, Copy, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -72,11 +74,11 @@ impl Visibility {
     }
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Sort { #[default] Liked, Newest, Used }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Browse { surface: Surface, device: Option<Device>, sort: Sort, offset: u32 }
 
@@ -175,18 +177,20 @@ async fn optional_viewer(app: &App, headers: &HeaderMap) -> Result<Option<i64>> 
     }
 }
 
+fn browse_snapshot(db: &Connection, viewer: Option<i64>, filter: &Browse) -> Result<Value> {
+    let order = match filter.sort { Sort::Liked => "likes DESC,", Sort::Used => "uses DESC,", Sort::Newest => "" };
+    let mut query = db.prepare(&format!("{CARDS} WHERE g.visibility='public' AND g.surface=?2
+        AND (?3 IS NULL OR g.device=?3) ORDER BY {order} g.created DESC,g.id LIMIT ?4 OFFSET ?5"))?;
+    let mut entries = query.query_map(params![viewer, filter.surface.key(), filter.device.map(Device::key),
+        PAGE_SIZE+1, i64::from(filter.offset)], card)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = (entries.len() as i64 > PAGE_SIZE).then(|| u64::from(filter.offset) + PAGE_SIZE as u64);
+    entries.truncate(PAGE_SIZE as usize);
+    Ok(json!({"entries":entries,"next_offset":next}))
+}
+
 pub async fn browse(State(app): State<App>, headers: HeaderMap, Query(filter): Query<Browse>) -> Result<Json<Value>> {
     let viewer = optional_viewer(&app, &headers).await?;
-    let order = match filter.sort { Sort::Liked => "likes DESC,", Sort::Used => "uses DESC,", Sort::Newest => "" };
-    app.db(move |db| {
-        let mut query = db.prepare(&format!("{CARDS} WHERE g.visibility='public' AND g.surface=?2
-            AND (?3 IS NULL OR g.device=?3) ORDER BY {order} g.created DESC,g.id LIMIT ?4 OFFSET ?5"))?;
-        let mut entries = query.query_map(params![viewer, filter.surface.key(), filter.device.map(Device::key),
-            PAGE_SIZE+1, i64::from(filter.offset)], card)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let next = (entries.len() as i64 > PAGE_SIZE).then(|| u64::from(filter.offset) + PAGE_SIZE as u64);
-        entries.truncate(PAGE_SIZE as usize);
-        Ok(Json(json!({"entries":entries,"next_offset":next})))
-    }).await
+    app.db(move |db| browse_snapshot(db, viewer, &filter).map(Json)).await
 }
 
 pub async fn detail(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -222,7 +226,7 @@ pub async fn preview(State(app): State<App>, headers: HeaderMap, Query(input): Q
 
 pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Json<Publish>) -> Result<(StatusCode, Json<Value>)> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
+    let value = app.db(move |db| {
         let (title, author) = public_labels(&input.title, &input.author)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let board = input.surface.board(&tx, viewer, input.source, input.device)?.ok_or_else(hidden)?.to_string();
@@ -236,8 +240,10 @@ pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Js
         if inserted == 0 { return Err(conflict()); }
         let value = read_card(&tx, Some(viewer), &id)?;
         tx.commit()?;
-        Ok((StatusCode::CREATED, value))
-    }).await
+        Ok(value)
+    }).await?;
+    let _ = app.view_changes.send(Change::LayoutGallery);
+    Ok((StatusCode::CREATED, value))
 }
 
 pub async fn edit(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, Json(edit): Json<Edit>) -> Result<Json<Value>> {
@@ -272,19 +278,21 @@ pub async fn withdraw(State(app): State<App>, Path(id): Path<Uuid>, headers: Hea
 
 pub async fn like(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, Json(change): Json<Like>) -> Result<Json<Value>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
+    let (value, changed) = app.db(move |db| {
         let id = id.to_string();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if change.liked {
+        let changed = if change.liked {
             tx.execute("INSERT OR IGNORE INTO layout_gallery_likes(publication,player)
-                SELECT id,?2 FROM layout_gallery WHERE id=?1", params![id,viewer])?;
+                SELECT id,?2 FROM layout_gallery WHERE id=?1", params![id,viewer])?
         } else {
-            tx.execute("DELETE FROM layout_gallery_likes WHERE publication=?1 AND player=?2", params![id,viewer])?;
-        }
+            tx.execute("DELETE FROM layout_gallery_likes WHERE publication=?1 AND player=?2", params![id,viewer])?
+        };
         let value = read_card(&tx, Some(viewer), &id)?;
         tx.commit()?;
-        Ok(value)
-    }).await
+        Ok((value, changed != 0))
+    }).await?;
+    if changed { let _ = app.view_changes.send(Change::LayoutGallery); }
+    Ok(value)
 }
 
 pub async fn adopt(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -305,7 +313,10 @@ pub async fn adopt(State(app): State<App>, Path(id): Path<Uuid>, headers: Header
         tx.commit()?;
         Ok((value, (changed != 0).then_some(surface)))
     }).await?;
-    if let Some(surface) = affected { let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface)); }
+    if let Some(surface) = affected {
+        let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface));
+        let _ = app.view_changes.send(Change::LayoutGallery);
+    }
     Ok(value)
 }
 
@@ -317,14 +328,15 @@ pub async fn stop_using(State(app): State<App>, Path(id): Path<Uuid>, headers: H
     ).optional()?)).await?;
     if let Some(surface) = surface {
         let _ = app.view_changes.send(Change::LayoutSettings(viewer, Surface::stored(&surface)));
+        let _ = app.view_changes.send(Change::LayoutGallery);
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) fn clear_use(db: &Connection, viewer: i64, surface: Surface, device: Device) -> Result<()> {
-    db.execute("DELETE FROM layout_gallery_uses WHERE player=?1 AND surface=?2 AND device=?3",
+pub(super) fn clear_use(db: &Connection, viewer: i64, surface: Surface, device: Device) -> Result<bool> {
+    let changed = db.execute("DELETE FROM layout_gallery_uses WHERE player=?1 AND surface=?2 AND device=?3",
         params![viewer,surface.key(),device.key()])?;
-    Ok(())
+    Ok(changed != 0)
 }
 
 pub(super) fn adoptions(db: &Connection, viewer: i64, surface: Surface) -> Result<Value> {
@@ -367,8 +379,9 @@ pub(super) fn refresh_sources(db: &Connection, owner: i64, surface: Surface,
     Ok(changed)
 }
 
-pub(super) fn notify_save(app: &App, viewer: i64, surface: Surface, publications: Vec<Uuid>) {
+pub(super) fn notify_save(app: &App, viewer: i64, surface: Surface, publications: Vec<Uuid>, removed_use: bool) {
     let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface));
+    if removed_use { let _ = app.view_changes.send(Change::LayoutGallery); }
     for id in publications {
         let _ = app.view_changes.send(Change::LayoutPublication(id));
     }

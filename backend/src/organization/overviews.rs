@@ -362,7 +362,7 @@ pub(crate) async fn preview(
 
 pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings): Json<Settings>) -> Result<Json<Value>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    let (response, publications) = app.db(move |db| {
+    let (response, publications, removed_use) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = load(&tx, viewer)?;
         if old.revision != settings.revision {
@@ -377,17 +377,18 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
         }
         settings.revision = settings.revision.checked_add(1).ok_or_else(invalid)?;
         store(&tx, viewer, &settings)?;
+        let mut removed_use = false;
         for device in [Device::Computer, Device::Phone] {
             if old.defaults.get(device) != settings.defaults.get(device) {
-                gallery::clear_use(&tx, viewer, Surface::Overview, device)?;
+                removed_use |= gallery::clear_use(&tx, viewer, Surface::Overview, device)?;
             }
         }
         let publications = gallery::refresh_sources(&tx, viewer, Surface::Overview, |source, device| settings.publication_board(source, device))?;
         let response = response(&tx, viewer, &settings)?;
         tx.commit()?;
-        Ok((response, publications))
+        Ok((response, publications, removed_use))
     }).await?;
-    gallery::notify_save(&app, viewer, Surface::Overview, publications);
+    gallery::notify_save(&app, viewer, Surface::Overview, publications, removed_use);
     Ok(Json(response))
 }
 

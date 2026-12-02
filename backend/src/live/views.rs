@@ -227,6 +227,7 @@ pub(crate) enum Change {
     SharingNames,
     LayoutSettings(i64, Surface),
     LayoutPublication(Uuid),
+    LayoutGallery,
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),

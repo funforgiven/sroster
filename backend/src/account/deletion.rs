@@ -60,6 +60,7 @@ pub async fn remove(
         Ok(())
     }).await?;
     app.notify();
+    let _ = app.view_changes.send(crate::live::Change::LayoutGallery);
     Ok(auth::deletion::deleted(&app))
 }
 

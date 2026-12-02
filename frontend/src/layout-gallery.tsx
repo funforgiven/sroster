@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
-import { api } from "./lib/api";
+import { api, ApiError } from "./lib/api";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import {
   galleryPath, useGalleryChange,
   type GallerySearch, type Publication,
@@ -14,6 +15,18 @@ import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
+
+type GalleryPage = { entries: Publication[]; next_offset: number | null };
+const galleryKey = "layout-gallery";
+const unavailable = new ApiError(404, "Layout publication unavailable.");
+
+function isGalleryPage(data: GalleryPage | null) {
+  return Array.isArray(data?.entries);
+}
+
+function isPublication(data: Publication | null) {
+  return data === null || (typeof data?.id === "string" && Array.isArray(data.board?.blocks));
+}
 
 function useGalleryOrigin(scope: string | null | undefined) {
   const state = useLocation({ select: (location) => location.state.layoutGalleryOrigin });
@@ -98,10 +111,14 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
   const offset = search.offset ?? 0;
   const filters = new URLSearchParams({ surface, sort, offset: String(offset) });
   if (search.device) filters.set("device", search.device);
+  const input = filters.toString();
+  const live = useFilteredLiveRead({ path: `${galleryPath}/live`, namespace: galleryKey,
+    scope, query: input, enabled: !session.isPending, valid: isGalleryPage, heartbeat: true });
   const query = useQuery({
-    queryKey: ["layout-gallery", scope, surface, search.device, sort, offset],
-    queryFn: () => api<{ entries: Publication[]; next_offset: number | null }>(`${galleryPath}?${filters}`),
-    enabled: !session.isPending, refetchInterval: 30000,
+    queryKey: [galleryKey, scope, input],
+    queryFn: ({ signal }) => api<GalleryPage>(`${galleryPath}?${input}`, { signal }),
+    enabled: ({ state }) => !session.isPending && (!live || state.data === undefined),
+    refetchInterval: live ? false : 30000,
   });
   return <div className="stack">
     {origin && <GalleryReturnLink origin={origin} />}
@@ -152,10 +169,21 @@ export function PublishedLayout({ id, search }: { id: string; search: GallerySea
   const session = useSession();
   const scope = session.data?.cache_scope ?? "guest";
   const origin = useGalleryOrigin(session.data?.cache_scope);
+  const input = new URLSearchParams({ id }).toString();
+  const live = useFilteredLiveRead({ path: `${galleryPath}/publication/live`, namespace: galleryKey,
+    scope, query: input, enabled: !session.isPending, valid: isPublication, heartbeat: true });
   const query = useQuery({
-    queryKey: ["layout-gallery", scope, "publication", id],
-    queryFn: () => api<Publication>(`${galleryPath}/${encodeURIComponent(id)}`),
-    enabled: !session.isPending, refetchInterval: 30000,
+    queryKey: [galleryKey, scope, input],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<Publication>(`${galleryPath}/${encodeURIComponent(id)}`, { signal });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    enabled: ({ state }) => !session.isPending && (!live || state.data === undefined),
+    refetchInterval: live ? false : 30000,
   });
   return <div className="stack gallery-detail">
     <div className="actions">
@@ -163,7 +191,8 @@ export function PublishedLayout({ id, search }: { id: string; search: GallerySea
         state={{ layoutGalleryOrigin: origin }}>{t("allLayouts")}</Link>
       {origin && <GalleryReturnLink origin={origin} />}
     </div>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">{t("loadingOne")}</p>
+    {query.error || query.data === null ? <p role="alert"><RequestErrorText error={query.error ?? unavailable} /></p>
+      : !query.data ? <p role="status">{t("loadingOne")}</p>
       : <GalleryCard key={id} layout={query.data} detail search={search} />}
     {!session.data?.user && query.data && <p><a href="/auth/login">{t("signInGallery")}</a></p>}
   </div>;

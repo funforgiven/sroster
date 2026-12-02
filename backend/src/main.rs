@@ -368,6 +368,8 @@ fn router(state: db::App) -> Router {
         .route("/api/preferences/overview-layouts/placement-preview", post(organization::overviews::preview))
         .route("/api/preferences/chat", get(chat::preferences::get).put(chat::preferences::save))
         .route("/api/layout-gallery", get(organization::gallery::browse).post(organization::gallery::publish))
+        .route("/api/layout-gallery/live", get(organization::gallery::live::browse))
+        .route("/api/layout-gallery/publication/live", get(organization::gallery::live::publication))
         .route("/api/layout-gallery/mine", get(organization::gallery::mine))
         .route("/api/layout-gallery/preview", get(organization::gallery::preview))
         .route("/api/layout-gallery/{id}", get(organization::gallery::detail)

@@ -277,7 +277,7 @@ pub async fn save(
     Json(mut edit): Json<Settings>,
 ) -> Result<Json<Value>> {
     let player = auth::writer(&app, &headers).await?.id;
-    let (response, publications) = app.db(move |db| {
+    let (response, publications, removed_use) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read(&tx, player)?;
         if old.revision != edit.revision {
@@ -289,17 +289,18 @@ pub async fn save(
         edit.validate(&old)?;
         edit.revision = old.revision.checked_add(1).ok_or_else(invalid)?;
         store(&tx, player, &edit)?;
+        let mut removed_use = false;
         for device in [Device::Computer, Device::Phone] {
             if old.device_defaults().device(device) != edit.device_defaults().device(device) {
-                gallery::clear_use(&tx, player, Surface::Roster, device)?;
+                removed_use |= gallery::clear_use(&tx, player, Surface::Roster, device)?;
             }
         }
         let publications = gallery::refresh_sources(&tx, player, Surface::Roster, |source, device| edit.publication_board(source, device))?;
         let response = edit.response(&tx, player)?;
         tx.commit()?;
-        Ok((response, publications))
+        Ok((response, publications, removed_use))
     }).await?;
-    gallery::notify_save(&app, player, Surface::Roster, publications);
+    gallery::notify_save(&app, player, Surface::Roster, publications, removed_use);
     Ok(Json(response))
 }
 
