@@ -1,6 +1,6 @@
 import { characterCopy } from "./character-copy.ts";
 import { containerCopy, inventoryCopy } from "./inventory-copy.ts";
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 import { profileEditorCopy } from "./profile-editor-copy.ts";
 import { profileFieldCopy } from "./profile-field-copy.ts";
 
@@ -15,6 +15,7 @@ export const activityCopy = {
   fellow: profileFieldCopy.Fellow,
   unknown: ["Unidentified", "Tanımlanamayan", "Unbekannt", "Sin identificar", "Não identificado"],
   unnamedPet: ["Unnamed pet", "Adsız evcil hayvan", "Unbenannter Begleiter", "Mascota sin nombre", "Mascote sem nome"],
+  petModel: ["Model {name}", "Modeli {name}", "Modell {name}", "Modelo {name}", "Modelo {name}"],
   petAndTransport: ["Pet and transport", "Evcil hayvan ve binek", "Begleiter und Transport", "Mascota y transporte", "Mascote e transporte"],
   notSummoned: ["Not summoned", "Çağrılmadı", "Nicht gerufen", "Sin invocar", "Não invocado"],
   unavailable: profileEditorCopy.unavailable,
@@ -35,3 +36,12 @@ export const activityCopy = {
   awaitingInventory: inventoryCopy.bagUnavailable,
   missingInventory: inventoryCopy.containerUnavailable,
 } satisfies Record<string, Translation>;
+
+export function petLabels(pet: { name: string | null; model_name?: string | null; code: string | null }, locale: Locale) {
+  const t = copyFor(activityCopy, locale);
+  const { name, model_name: modelName, code } = pet;
+  return {
+    name: name || modelName || code || t("unnamedPet"),
+    model: name && modelName && name !== modelName ? t("petModel", { name: modelName }) : null,
+  };
+}

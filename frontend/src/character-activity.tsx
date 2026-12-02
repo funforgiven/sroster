@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { activityCopy } from "./lib/activity-copy";
+import { activityCopy, petLabels } from "./lib/activity-copy";
 import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import type { NativeSearchLocale } from "./lib/native-labels";
@@ -37,6 +37,7 @@ type Pet = {
   name: string | null;
   code: string | null;
   model: number | null;
+  model_name?: string;
   hp: number | null;
   hp_max: number | null;
   level: number | null;
@@ -268,7 +269,6 @@ export function CharacterPets(props: CharacterPetsProps) {
   const pets = result.error ? null : result.data?.observations?.pets;
   const visible = matchingPets(pets, group.kinds);
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
-  const petName = (pet: Pet) => pet.name || pet.code || t("unnamedPet");
 
   if (props.compact) return <section className="panel">
     <h2 className="card-label">{t("petAndTransport")}</h2>
@@ -276,7 +276,8 @@ export function CharacterPets(props: CharacterPetsProps) {
     <dl>{petGroups.slice(0, 4).map((category) => {
       const summons = matchingPets(pets, category.kinds);
       const stock = category.inventory && !inventory.error ? inventory.data?.containers[category.inventory]?.contents : null;
-      const state = summons ? (summons.map(petName).join(", ") || t("notSummoned")) : t("unavailable");
+      const names = summons?.map((pet) => petLabels(pet, locale).name);
+      const state = names?.length ? new Intl.ListFormat(locale).format(names) : t(names ? "notSummoned" : "unavailable");
       return <div key={category.label}><dt>{t(category.label)}</dt>
         <dd>{state}{stock && <> · {t("slots", {
           used: stock.items.length.toLocaleString(locale), total: display(stock.size, locale),
@@ -293,15 +294,19 @@ export function CharacterPets(props: CharacterPetsProps) {
       {group.label === "fellow" && <p className="muted">{t("fellowClientless")}</p>}
       {!result.error && result.data?.at != null && (visible == null ? <p>{t("noPetReport")}</p>
         : visible.length === 0 ? <p>{t(group.empty)}</p>
-        : <ul className="divided-list">{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${pet.name || pet.code || ""}:${index}`}>
-          <strong>{petName(pet)}</strong>
-          {pet.level != null && <> · {t("level", { level: pet.level.toLocaleString(locale) })}</>}
-          {pet.hp != null && <> · {t("health", {
-            value: pet.hp_max == null ? display(pet.hp, locale) : `${display(pet.hp, locale)} / ${display(pet.hp_max, locale)}`,
-          })}</>}
-          {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
-            && <> · {t(pet.mounted ? "mounted" : "dismounted")}</>}
-        </li>)}</ul>)}
+        : <ul className="divided-list">{visible.map((pet, index) => {
+          const labels = petLabels(pet, locale);
+          return <li key={`${pet.kind}:${pet.model ?? ""}:${pet.name || pet.code || ""}:${index}`}>
+            <strong dir="auto">{labels.name}</strong>
+            {labels.model && <small className="muted"> · {labels.model}</small>}
+            {pet.level != null && <> · {t("level", { level: pet.level.toLocaleString(locale) })}</>}
+            {pet.hp != null && <> · {t("health", {
+              value: pet.hp_max == null ? display(pet.hp, locale) : `${display(pet.hp, locale)} / ${display(pet.hp_max, locale)}`,
+            })}</>}
+            {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
+              && <> · {t(pet.mounted ? "mounted" : "dismounted")}</>}
+          </li>;
+        })}</ul>)}
     </section>
   );
 

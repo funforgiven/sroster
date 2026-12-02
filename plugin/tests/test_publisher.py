@@ -1534,14 +1534,20 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
         publisher = plugin.LiveMeasurementPublisher()
-        horse = {"type": "horse", "model": 831, "name": "Native horse", "hp": 60, "hp_max": 100,
+        horse = {"type": "horse", "model": 831, "name": "Native horse", "servername": "COS_HORSE_TEST", "hp": 60, "hp_max": 100,
                  "mounted": False, "items": [None]}
         with patch.object(plugin.phBot, "get_pets", return_value={67001: horse}, create=True) as read, \
+             patch.object(plugin.phBot, "get_monster", return_value={
+                 "servername": "COS_HORSE_TEST", "name": "Yağız at", "hp": 900, "level": 10,
+             }, create=True) as model_read, \
              patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             initial = thread.call_args.kwargs["args"][1]
             self.assertEqual(initial["pets"]["rows"][0]["hp"], 60)
+            self.assertEqual(initial["pets"]["rows"][0]["name"], "Native horse")
+            self.assertEqual(initial["pet_model_names"], [{"model": 831, "code": "COS_HORSE_TEST", "name": "Yağız at"}])
+            self.assertEqual(plugin.collect(me, {}, native_pets={67001: horse})["pet_model_names"], initial["pet_model_names"])
             self.assertFalse(initial["pets"]["rows"][0]["mounted"])
             self.assertNotIn("67001", json.dumps(initial["pets"]))
             self.assertNotIn("items", initial["pets"]["rows"][0])
@@ -1556,10 +1562,32 @@ class PublisherTests(unittest.TestCase):
             read.return_value = {}
             publisher.tick(self.config, 3)
             self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": []})
+            self.assertNotIn("pet_model_names", thread.call_args.kwargs["args"][1])
             read.return_value = None
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": None})
             self.assertEqual(read.call_count, 4)
+            model_read.assert_called_once_with(831)
+
+    def test_pet_model_names_require_the_native_code_and_stay_with_the_game_scope(self):
+        plugin = self.plugin
+        owned = {"type": "pick", "model": 831, "servername": "COS_P_TEST"}
+        models = {831: {"servername": "COS_P_TEST", "name": "Sessiz maymun"},
+                  832: {"servername": "COS_OTHER", "name": "Wrong model name"},
+                  833: {"servername": "COS_P_UNTRANSLATED", "name": "COS_P_UNTRANSLATED"}}
+        reading = plugin.pet_observations({
+            1: owned, 2: owned, 3: dict(owned, model=832), 4: dict(owned, servername=None),
+            5: dict(owned, model=833, servername="COS_P_UNTRANSLATED"),
+        })
+        with patch.object(plugin.phBot, "get_monster", create=True, side_effect=models.get):
+            expected = [{"model": 831, "code": "COS_P_TEST", "name": "Sessiz maymun"}]
+            self.assertEqual(plugin.pet_model_names(reading, "Legion", 22), expected)
+            self.assertTrue(all(row["name"] is None for row in reading))
+            models[831]["name"] = "Native monkey"
+            self.assertEqual(plugin.pet_model_names(reading, "Legion", 22), expected)
+            self.assertEqual(plugin.pet_model_names(reading, "Legion", 56)[0]["name"], "Native monkey")
+            models[831]["name"] = "Other realm monkey"
+            self.assertEqual(plugin.pet_model_names(reading, "Another server", 56)[0]["name"], "Other realm monkey")
 
     def test_live_guild_only_transmits_changes_or_renewals_after_capability_negotiation(self):
         plugin = self.plugin
@@ -10547,7 +10575,8 @@ class PublisherTests(unittest.TestCase):
     def test_large_quest_reports_preserve_the_normal_publisher_heartbeat(self):
         report = self.plugin.collect(self.plugin.get_character_data())
         report["activity"] = {"quests": [{"id": i, "name": "旅" * 200, "npcs": []} for i in range(1, 129)],
-                              "pets": [{"kind": "pick"}]}
+                              "pets": [{"kind": "pick", "model": 831, "code": "COS_P_TEST"}]}
+        report["pet_model_names"] = [{"model": 831, "code": "COS_P_TEST", "name": "Sessiz maymun"}]
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value.status = 204
         with patch.object(self.plugin.request, "build_opener", return_value=opener):
@@ -10556,7 +10585,8 @@ class PublisherTests(unittest.TestCase):
         self.assertLessEqual(len(body), 65536)
         payload = json.loads(body)
         self.assertEqual(payload["name"], report["name"])
-        self.assertEqual(payload["activity"], {"quests": None, "pets": [{"kind": "pick"}]})
+        self.assertEqual(payload["activity"], {"quests": None, "pets": report["activity"]["pets"]})
+        self.assertNotIn("pet_model_names", payload)
 
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={

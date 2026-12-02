@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
-import { activityCopy } from "../src/lib/activity-copy.ts";
+import { activityCopy, petLabels } from "../src/lib/activity-copy.ts";
 import { appearanceDraftUpdate, type AppearanceDraft } from "../src/lib/appearance-draft.ts";
 import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
@@ -259,6 +259,20 @@ test("quest and pet copy keeps native names, IDs and values available in every l
   assert.equal(copyFor(questCopy, "es")("selectQuest", { name: "Lost Soldier", id: "5750" }), "Seleccionar Lost Soldier (5750)");
   assert.equal(copyFor(questCopy, "de")("range", { from: "1.001", to: "1.050", total: "1.202" }), "1.001–1.050 von 1.202");
   assert.equal(copyFor(activityCopy, "pt-BR")("slots", { used: "2", total: "28" }), "2 / 28 espaços");
+});
+
+test("pet model labels preserve the separate native instance name in all five languages", () => {
+  const model = "Sessiz Maymun $& {name}";
+  const named = { name: "Aster 교", code: "COS_P_TEST", model_name: model };
+  const modelLabels = { en: `Model ${model}`, tr: `Modeli ${model}`, de: `Modell ${model}`,
+    es: `Modelo ${model}`, "pt-BR": `Modelo ${model}` } satisfies Record<Locale, string>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    assert.deepEqual(petLabels(named, locale), { name: named.name, model: modelLabels[locale] });
+    assert.deepEqual(petLabels({ ...named, name: null }, locale), { name: model, model: null });
+    assert.deepEqual(petLabels({ ...named, name: model }, locale), { name: model, model: null });
+    assert.deepEqual(petLabels({ name: null, code: named.code }, locale), { name: named.code, model: null });
+    assert.equal(petLabels({ name: null, code: null }, locale).name, copyFor(activityCopy, locale)("unnamedPet"));
+  }
 });
 
 test("mastery automation labels preserve native spell names and use full review messages", () => {

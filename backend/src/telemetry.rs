@@ -893,7 +893,8 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     if let Some((ping, account)) = ping.zip(account) {
         ping.record(&tx, target, account, report.at)?;
     }
-    crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
+    crate::activity::save(&tx, target, report.at, report.measurements.get("activity"),
+        report.measurements.get("pet_model_names"))?;
     crate::console::native_log::record(&tx, target, owner, install, account, report.at,
         report.measurements.get("native_log"))?;
     crate::history::record_report(

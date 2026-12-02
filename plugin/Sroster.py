@@ -2515,6 +2515,19 @@ def pet_observations(native):
     return sorted(rows, key=lambda pet: (pet["kind"], pet["model"] or 0, pet["name"] or "")) if rows or not native else None
 
 
+def pet_model_names(pets, server, locale):
+    scope = server, locale, game_epoch
+    keys = {(pet["model"], pet["code"]) for pet in pets or () if pet["model"] is not None and pet["code"] is not None}
+    names = []
+    for model, code in sorted(keys):
+        record = native_model_record(scope, "get_monster", model)
+        if isinstance(record, dict) and record.get("servername") == code:
+            name = social_label(record.get("name"))
+            if name is not None and name != code:
+                names.append({"model": model, "code": code, "name": name})
+    return names
+
+
 AUTO_MASTERY_FIELDS = {"gap": "Gap", "masteries": "Mastery", "skills": "Skill"}
 MASTERY_KEY = os.urandom(32)
 mastery_catalog_cache = None
@@ -4522,8 +4535,11 @@ def collect(me, containers=None, nearby=None, *, training_area=None, native_pets
         if goods:
             data["job_goods"] = goods
         quest_npcs = npcs if nearby is not None else optional_read("get_npcs")
+        pet_rows = pet_observations(pets)
         data["activity"] = {"quests": quest_observations(optional_read("get_quests"), quest_npcs, me["server"]),
-                            "pets": pet_observations(pets)}
+                            "pets": pet_rows}
+        if names := pet_model_names(pet_rows, me["server"], locale):
+            data["pet_model_names"] = names
         shops = town_shops(npcs, me, npc_goods)
         if shops is not None:
             data["activity"]["town_shops"] = shops
@@ -4856,6 +4872,9 @@ def post(config, data, route="report", expected_credential=None):
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
     body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "pet_model_names" in data:
+        data = {key: value for key, value in data.items() if key != "pet_model_names"}
+        body = payload_bytes(data)
     if route == "training" and len(body) > 256 * 1024 and "standalone_builder" in data:
         body = payload_bytes({key: value for key, value in data.items() if key != "standalone_builder"})
     if route == "training" and len(body) > 256 * 1024 and "standalone" in data:
@@ -4872,7 +4891,8 @@ def post(config, data, route="report", expected_credential=None):
         if len(body) > 262144:
             body = payload_bytes({key: value for key, value in data.items() if key != "details"})
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
+        optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests",
+                           "players", "pet_model_names")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
         if len(body) > 32 * 1024 and "trace_targets" in core.get("values", {}):
@@ -4882,7 +4902,7 @@ def post(config, data, route="report", expected_credential=None):
             core["values"] = values
             body = payload_bytes(core)
         for field in optional_fields:
-            if field in data:
+            if field in data and (field != "pet_model_names" or "pets" in core):
                 value = data[field]
                 candidate = payload_bytes({**core, field: value})
                 if field == "town_shops" and len(candidate) > 32 * 1024:
@@ -11506,6 +11526,7 @@ class LiveMeasurementPublisher:
         self.nearby_objects = None
         self.map_observer = None
         self.pets = None
+        self.pet_model_names = []
         self.taxi = None
         self.guild = None
         self.guild_frame = None
@@ -11596,12 +11617,13 @@ class LiveMeasurementPublisher:
             party = optional_read("get_party")
             pets = optional_read("get_pets")
             self.pets = pet_observations(pets)
+            locale = native_pick_locale(me)
+            self.pet_model_names = pet_model_names(self.pets, me["server"], locale)
             self.taxi = taxi_passengers(optional_read("get_taxi"))
             npcs = optional_read("get_npcs") if position is not None or self.quests_frame == confirmed else None
             if self.quests_frame == confirmed:
                 self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs, me["server"],
                                                          objectives=self.quest_objectives_frame == confirmed)}
-            locale = native_pick_locale(me)
             pet_deaths.observe(confirmed, pets, locale, now)
             if self.academy_frame == confirmed:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
@@ -11691,7 +11713,8 @@ class LiveMeasurementPublisher:
                 and self.nearby is None and self.town_shops_frame != confirmed):
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
-                    self.party, self.party_members, self.nearby, self.nearby_objects, self.map_observer, self.pets, self.taxi)
+                    self.party, self.party_members, self.nearby, self.nearby_objects, self.map_observer,
+                    self.pets, self.pet_model_names, self.taxi)
         guild_identity = confirmed, session, self.guild
         send_guild = (self.guild_frame == confirmed and self.guild is not None
                       and (self.sent_guild != guild_identity or now >= self.next_guild_refresh))
@@ -11716,6 +11739,8 @@ class LiveMeasurementPublisher:
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
                 "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()),
                 "values": values, "pets": {"rows": self.pets}, "taxi": {"rows": self.taxi}}
+        if self.pet_model_names:
+            body["pet_model_names"] = self.pet_model_names
         if send_guild:
             self.sent_guild = guild_identity
             self.next_guild_refresh = now + 3

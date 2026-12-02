@@ -68,6 +68,8 @@ struct Pet {
     name: Option<String>,
     code: Option<String>,
     model: Option<NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_name: Option<String>,
     hp: Option<u32>,
     hp_max: Option<NonZeroU32>,
     level: Option<u8>,
@@ -85,6 +87,12 @@ impl PetFrame {
         valid_pets(self.rows.as_deref())
     }
 
+    pub(crate) fn attach_model_names(&mut self, value: Option<&Value>) {
+        if let Some(rows) = self.rows.as_mut() {
+            attach_pet_model_names(rows, value);
+        }
+    }
+
     pub(crate) fn job_transport_present(&self) -> Option<bool> {
         self.rows.as_deref().and_then(transport_present)
     }
@@ -92,9 +100,34 @@ impl PetFrame {
 
 fn valid_pets(rows: Option<&[Pet]>) -> bool {
     rows.is_none_or(|rows| rows.len() <= 16 && rows.iter().all(|pet| {
-        optional_label(&pet.name) && optional_label(&pet.code) && pet.level != Some(0)
+        // Publisher rows carry the instance observations. Model labels are attached separately.
+        optional_label(&pet.name) && optional_label(&pet.code) && pet.model_name.is_none() && pet.level != Some(0)
             && pet.hp.zip(pet.hp_max).is_none_or(|(hp, max)| hp <= max.get())
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PetModelName {
+    model: NonZeroU32,
+    code: String,
+    name: String,
+}
+
+fn attach_pet_model_names(pets: &mut [Pet], value: Option<&Value>) {
+    let Some(names) = value.filter(|value| value.as_array().is_some_and(|rows| rows.len() <= 16))
+        .and_then(|value| serde_json::from_value::<Vec<PetModelName>>(value.clone()).ok()) else { return; };
+    let mut labels = BTreeMap::new();
+    for row in &names {
+        if !label(&row.code, 120) || !label(&row.name, 120) || row.name == row.code
+            || labels.insert((row.model, row.code.as_str()), row.name.as_str()).is_some() {
+            return;
+        }
+    }
+    for pet in pets {
+        pet.model_name = pet.model.zip(pet.code.as_deref())
+            .and_then(|key| labels.get(&key).map(|name| (*name).to_owned()));
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -292,9 +325,12 @@ impl Observation {
 
 // Activity describes the same game as the accepted character report. Clearing
 // it on omission also covers older publishers and a change of native account.
-pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Value>) -> Result<()> {
+pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Value>, model_names: Option<&Value>) -> Result<()> {
     let snapshot = value.and_then(|raw| serde_json::from_value::<Observation>(raw.clone()).ok());
     if let Some(mut snapshot) = snapshot.filter(Observation::valid) {
+        if let Some(pets) = snapshot.pets.as_mut() {
+            attach_pet_model_names(pets, model_names);
+        }
         // Objective counters belong to the leased native read and expire with it.
         for quest in snapshot.quests.iter_mut().flatten() {
             quest.objectives = None;

@@ -56,6 +56,7 @@ pub struct Upload {
     nearby: Option<NearbyActors>,
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
+    pet_model_names: Option<Value>,
     taxi: Option<TaxiFrame>,
     guild: Option<GuildFrame>,
     academy: Option<AcademyFrame>,
@@ -839,6 +840,9 @@ pub async fn ingest(
         || upload.players.as_ref().is_some_and(|players| !players.valid(&upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
+    }
+    if let Some(pets) = upload.pets.as_mut() {
+        pets.attach_model_names(upload.pet_model_names.as_ref());
     }
     let measurements = app.live_measurements.clone();
     let (id, changes) = app.db(move |db| {

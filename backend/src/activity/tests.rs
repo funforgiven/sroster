@@ -358,14 +358,19 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     let report = |at, session: &str, account| json!({"server":"Legion","name":"Blade","version":1,"level":114,
         "at":at,"game_account_id":account,"game_session":session,"activity":{
             "quests":[{"id":5,"name":"Native quest","npcs":[]}],
-            "pets":[{"kind":"horse","model":6,"name":"Native horse","mounted":false}]
+            "pets":[{"kind":"horse","model":6,"code":"COS_TEST_HORSE","name":"Native horse","mounted":false}]
         }});
-    assert_eq!(send("/v1/report", report(at, &session, 17)).await, 204);
+    let mut full = report(at, &session, 17);
+    full["pet_model_names"] = json!([{ "model":6,"code":"COS_TEST_HORSE","name":"Yağız at" },
+        { "model":6,"code":"COS_OTHER_HORSE","name":"Other horse" }]);
+    assert_eq!(send("/v1/report", full).await, 204);
     let regular = "/api/characters/1/activity";
     let pets = "/api/characters/1/activity?pets_only=true";
     let fallback = read(pets).await.1;
     assert!(fallback["observations"]["quests"].is_null());
     assert_eq!(fallback["observations"]["pets"][0]["kind"], "horse");
+    assert_eq!(fallback["observations"]["pets"][0]["name"], "Native horse");
+    assert_eq!(fallback["observations"]["pets"][0]["model_name"], "Yağız at");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -394,13 +399,17 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     let frame_data = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
         "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,"pets":{"rows":rows}});
     assert_eq!(send(path, frame_data(1, json!([{"kind":"horse","hp":101,"hp_max":100}]))).await, 400);
-    let live = frame_data(2, json!([{"kind":"horse","model":6,"hp":0,"hp_max":100,"mounted":true}]));
+    let rows = json!([{"kind":"horse","model":6,"code":"COS_TEST_HORSE","hp":0,"hp_max":100,"mounted":true}]);
+    let mut live = frame_data(2, rows.clone());
+    live["pet_model_names"] = json!([{ "model":6,"code":"COS_TEST_HORSE","name":"Yağız at" }]);
     assert_eq!(send(path, live).await, 204);
     let current = frame().await;
     assert_eq!(current["pets_live"], true);
     assert_eq!(current["at"], at + 1);
     assert_eq!(current["observations"]["pets"][0]["hp"], 0);
     assert_eq!(current["observations"]["pets"][0]["mounted"], true);
+    assert_eq!(current["observations"]["pets"][0]["model_name"], "Yağız at");
+    assert!(current["observations"]["pets"][0]["name"].is_null());
     assert_eq!(current, read(pets).await.1);
     let other_activity = read(regular).await.1;
     assert_eq!(other_activity["observations"]["quests"][0]["name"], "Native quest");
@@ -409,17 +418,24 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
 
     assert_eq!(send(path, frame_data(1, json!([]))).await, 204);
     assert_eq!(read(pets).await.1, current);
-    assert_eq!(send(path, frame_data(3, Value::Null)).await, 204);
+    let mut duplicate = frame_data(3, rows);
+    duplicate["pet_model_names"] = json!([{ "model":6,"code":"COS_TEST_HORSE","name":"Yağız at" },
+        { "model":6,"code":"COS_TEST_HORSE","name":"Conflicting label" }]);
+    assert_eq!(send(path, duplicate).await, 204);
+    let conflicting = frame().await;
+    assert!(conflicting["observations"]["pets"][0].get("model_name").is_none());
+    assert_eq!(conflicting["observations"]["pets"][0]["hp"], 0);
+    assert_eq!(send(path, frame_data(4, Value::Null)).await, 204);
     assert!(frame().await["observations"]["pets"].is_null());
-    assert_eq!(send(path, frame_data(4, json!([]))).await, 204);
+    assert_eq!(send(path, frame_data(5, json!([]))).await, 204);
     assert_eq!(frame().await["observations"]["pets"], json!([]));
 
-    let mut older_publisher = frame_data(5, Value::Null);
+    let mut older_publisher = frame_data(6, Value::Null);
     older_publisher.as_object_mut().unwrap().remove("pets");
     older_publisher["values"] = json!({"hp":100});
     assert_eq!(send(path, older_publisher).await, 204);
     assert_eq!(frame().await, fallback);
-    assert_eq!(send(path, frame_data(6, json!([]))).await, 204);
+    assert_eq!(send(path, frame_data(7, json!([]))).await, 204);
     assert_eq!(frame().await["observations"]["pets"], json!([]));
 
     assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
@@ -443,7 +459,8 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     assert_eq!(rejoined["at"], at + 2);
     assert_eq!(rejoined["fresh"], true);
     assert_eq!(rejoined["observations"]["pets"][0]["kind"], "horse");
-    assert_eq!(send(path, frame_data(7, json!([]))).await, 409);
+    assert!(rejoined["observations"]["pets"][0].get("model_name").is_none());
+    assert_eq!(send(path, frame_data(8, json!([]))).await, 409);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert!(frame().await.is_null());
