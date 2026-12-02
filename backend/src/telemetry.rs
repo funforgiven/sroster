@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
+    alerts::presence,
     auth,
     db::{ApiError, App, Result},
 };
@@ -750,15 +751,21 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     let continuous = previous_state.filter(|old| old.game_session.as_deref() == session
         && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
     let same_run = continuous.filter(|_| session.is_some());
-    let was_botting = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
+    let stop_started = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
         && let Some(previous) = continuous
+        && let Some(id) = previous_id
     {
-        let live_botting = match live.zip(previous_id).filter(|_| same_run.is_some()) {
-            Some((live, id)) => live.botting_at_or_before(&tx, id, report.at)?,
+        let live_botting = match live.filter(|_| same_run.is_some()) {
+            Some(live) => live.botting_at_or_before(&tx, id, report.at)?,
             None => None,
         };
-        live_botting.or(previous.botting) == Some(true)
-    } else { false };
+        let last_stop = presence::last_live_stop(&tx, id, previous.at)?;
+        match live_botting {
+            Some(sample) => (sample.running && last_stop.is_none_or(|sequence| sample.sequence > sequence))
+                .then_some(sample.received_at),
+            None => (previous.botting == Some(true) && last_stop.is_none()).then_some(previous.received),
+        }
+    } else { None };
     if session.is_some() {
         let since = same_run.and_then(|old| old.overview_since).unwrap_or(report.at);
         measurements.insert("overview_since".into(), json!(since));
@@ -841,16 +848,13 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         crate::gold::sample(&tx, target, account, report.at, balance)?;
     }
     crate::progress::hourly(&tx, target, account, report.at)?;
-    crate::alerts::presence::report(
-        &tx,
-        target,
-        install,
-        account,
-        report.at,
-        now,
-        previous_state,
-        measurements["botting"].as_bool(),
-    )?;
+    presence::report(&tx, target, now)?;
+    if let Some(prior_received) = stop_started {
+        presence::Stop {
+            character: target, installation: install, account, session,
+            observed_at: report.at, prior_received, received_at: now,
+        }.full_report(&tx)?;
+    }
     crate::alerts::no_progress::report(
         &tx,
         crate::alerts::no_progress::Observation {
@@ -871,7 +875,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         now,
         &measurements,
         previous_state.is_some_and(|p| p.dead == Some(false)),
-        was_botting,
+        stop_started.is_some(),
     )?;
     publisher.accept(&tx, &token_hash, now)?;
     tx.commit()?;

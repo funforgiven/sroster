@@ -1,5 +1,6 @@
 use crate::{
     activity::{PetFrame, QuestFrame},
+    alerts::presence,
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
@@ -263,6 +264,19 @@ struct Changes {
     players: bool,
     overlay_panels: bool,
     reminders: bool,
+    observed_stop: bool,
+}
+
+#[derive(Default)]
+struct DeliveryChanges {
+    reminders: bool,
+    observed_stop: bool,
+}
+
+pub(crate) struct BottingSample {
+    pub(crate) running: bool,
+    pub(crate) sequence: u64,
+    pub(crate) received_at: i64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -312,10 +326,10 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
-    pub(crate) fn botting_at_or_before(&self, db: &Connection, id: i64, at: i64) -> Result<Option<bool>> {
+    pub(crate) fn botting_at_or_before(&self, db: &Connection, id: i64, at: i64) -> Result<Option<BottingSample>> {
         self.current(db, id, |sample| {
-            let (observed, botting) = sample.botting_observation?;
-            (observed <= at).then_some(botting)
+            let (observed, running) = sample.botting_observation?;
+            (observed <= at).then_some(BottingSample { running, sequence: sample.sequence, received_at: sample.received_at })
         })
     }
 
@@ -352,10 +366,12 @@ impl Measurements {
 
     #[cfg(test)]
     fn record(&self, id: i64, sample: Sample) -> Changes {
-        self.record_with(id, sample, |_| Ok(false)).unwrap()
+        self.record_with(id, sample, |_, _| Ok(DeliveryChanges::default())).unwrap()
     }
 
-    fn record_with(&self, id: i64, mut sample: Sample, accept: impl FnOnce(Option<&Sample>) -> Result<bool>) -> Result<Changes> {
+    fn record_with(&self, id: i64, mut sample: Sample,
+        accept: impl FnOnce(&Sample, Option<&Sample>) -> Result<DeliveryChanges>,
+    ) -> Result<Changes> {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -365,7 +381,7 @@ impl Measurements {
         }) {
             return Ok(Changes::default());
         }
-        let reminders = accept(previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter))?;
+        let deliveries = accept(&sample, previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter))?;
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
@@ -400,7 +416,8 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels, reminders })
+            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels,
+            reminders: deliveries.reminders, observed_stop: deliveries.observed_stop })
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -573,8 +590,8 @@ pub async fn ingest(
             Some(reading) => reading.has_pending(&tx, id)?,
             None => false,
         };
-        if pending {
-            // Reserve the write only for a matching reminder, then recheck the anchor.
+        if pending || botting_observation.is_some_and(|(_, running)| !running) {
+            // Reserve the write before accepting an observation that can deliver a receipt.
             tx.commit()?;
             tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if report_observation(&tx, &upload, &hash)? != binding {
@@ -602,19 +619,35 @@ pub async fn ingest(
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
             guild, academy, quests, players, values,
-        }, |previous| {
-            let previous_botting = match previous {
+        }, |sample, previous| {
+            let fresh = received.elapsed() < MAX_AGE;
+            let mut previous_botting = match previous {
                 Some(previous) => previous.botting_observation
                     .filter(|(prior, _)| reminder_at.is_some_and(|at| *prior <= at))
                     .map(|(_, botting)| botting),
                 None => binding.botting,
             };
-            let delivered = match reading.filter(|_| pending && received.elapsed() < MAX_AGE) {
+            let mut observed_stop = false;
+            if let Some((at, false)) = botting_observation.filter(|_| fresh && previous_botting == Some(true)) {
+                let last_stop = presence::last_live_stop(&tx, id, sample.at)?;
+                if last_stop.is_some_and(|sequence| previous.is_none_or(|sample| sample.sequence <= sequence)) {
+                    previous_botting = Some(false);
+                } else {
+                    let prior_received = previous.map_or(binding.received_at, |sample| {
+                        sample.received_at.saturating_sub(MAX_AGE.as_secs() as i64).max(binding.received_at)
+                    });
+                    observed_stop = presence::Stop {
+                        character: id, installation: binding.installation, account: binding.account,
+                        session: Some(&sample.reporter.session), observed_at: at, prior_received, received_at,
+                    }.live_sample(&tx, sample.at, sample.sequence)?;
+                }
+            }
+            let reminders = match reading.filter(|_| pending && fresh) {
                 Some(reading) => reading.deliver(&tx, id, received_at, previous_botting)?,
                 None => false,
             };
             tx.commit()?;
-            Ok(delivered)
+            Ok(DeliveryChanges { reminders, observed_stop })
         })?;
         Ok((id, changes))
     }).await?;
@@ -652,6 +685,10 @@ pub async fn ingest(
     }
     if changes.reminders {
         let _ = app.view_changes.send(crate::live::Change::ReminderInbox(None));
+    }
+    if changes.observed_stop {
+        let _ = app.view_changes.send(crate::live::Change::HistoryEvents(id));
+        let _ = app.view_changes.send(crate::live::Change::AlertInbox(None));
     }
     Ok(StatusCode::NO_CONTENT)
 }

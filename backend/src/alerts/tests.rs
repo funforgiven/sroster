@@ -312,11 +312,14 @@ async fn event_alerts_require_enabled_rules_and_current_access() {
 
 #[tokio::test]
 async fn presence_alerts_rearm_on_reports_and_exclude_sroster_stops_and_revoked_installations() {
-    use crate::telemetry::Previous;
     let (_tmp, app, _) = fixture().await;
     app.db(|db|{
-        let previous = |at:i64|Previous{installation:Some(1),at,received:at,botting:Some(true),..Default::default()};
-        presence::report(db,1,1,None,120,120,Some(&previous(100)),Some(false))?;
+        let stop = |prior_received, observed_at| presence::Stop {
+            character: 1, installation: 1, account: None, session: None,
+            observed_at, prior_received, received_at: observed_at,
+        };
+        presence::report(db, 1, 120)?;
+        assert!(stop(100, 120).full_report(db)?);
         presence::tick(db,210)?;
         let count=|db:&Connection,kind:&str|db.query_row("SELECT count(*) FROM gameplay_alerts WHERE kind=?1",[kind],|r|r.get::<_,i64>(0));
         assert_eq!(count(db,"observed_bot_stop")?,1); assert_eq!(count(db,"offline")?,0);
@@ -324,10 +327,11 @@ async fn presence_alerts_rearm_on_reports_and_exclude_sroster_stops_and_revoked_
         assert_eq!(count(db,"offline")?,1);
         db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,completed,expires)
             VALUES ('x','y',1,1,1,'stop_bot','done',290,300,350)",[])?;
-        presence::report(db,1,1,None,310,310,Some(&previous(290)),Some(false))?;
+        presence::report(db, 1, 310)?;
+        assert!(!stop(290, 310).full_report(db)?);
         assert_eq!(count(db,"observed_bot_stop")?,1);
         presence::tick(db,401)?;assert_eq!(count(db,"offline")?,2);
-        presence::report(db,1,1,None,445,445,Some(&previous(310)),Some(false))?;
+        presence::report(db, 1, 445)?;
         assert_eq!(count(db,"observed_bot_stop")?,1);
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP",[])?;
         presence::tick(db,536)?;assert_eq!(count(db,"offline")?,2);

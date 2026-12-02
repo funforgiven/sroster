@@ -275,6 +275,83 @@ async fn bot_stop_reminders_follow_the_last_live_state_across_full_reports() {
 }
 
 #[tokio::test]
+async fn uncommanded_stops_reach_alerts_before_the_heartbeat_and_survive_replay() {
+    let (temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let anchor = chrono::Utc::now().timestamp() - 2;
+    let session = "c".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [anchor - 1])?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+            VALUES(2,1,1,1,'[\"observed_bot_stop\"]')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let send = async |app: &App, path: &str, body: Value| {
+        let response = router(app.clone()).oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let full = async |app: &App, at, botting, game_session: &str| {
+        send(app, "/v1/report", json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at,
+            "game_account_id":17,"game_session":game_session,"botting":botting})).await;
+    };
+    let live = async |app: &App, at, sequence, botting: bool| {
+        send(app, "/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+            "observed_at":at+1,"sequence":sequence,"teleport":0,"values":{"botting":botting}})).await;
+    };
+    let count = async |app: &App| {
+        let response = router(app.clone()).oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap()["unread"]
+            .as_i64().unwrap()
+    };
+
+    full(&app, anchor, true, &session).await;
+    let mut changes = app.view_changes.subscribe();
+    live(&app, anchor, 1, false).await;
+    let updates: Vec<_> = std::iter::from_fn(|| changes.try_recv().ok()).collect();
+    assert!(updates.iter().any(|change| matches!(change, crate::live::Change::AlertInbox(None))));
+    assert!(updates.iter().any(|change| matches!(change, crate::live::Change::HistoryEvents(1))));
+    assert_eq!(count(&app).await, 1);
+    live(&app, anchor, 1, false).await;
+    live(&app, anchor, 2, false).await;
+    live(&app, anchor, 3, true).await;
+    live(&app, anchor, 4, false).await;
+    assert_eq!(count(&app).await, 2);
+
+    let reopened = App::new(temp.path().join("test.db"), "http://localhost:8000".into()).await.unwrap();
+    live(&reopened, anchor, 3, true).await;
+    live(&reopened, anchor, 5, false).await;
+    assert_eq!(count(&reopened).await, 2);
+    let current = App::new(temp.path().join("test.db"), "http://localhost:8000".into()).await.unwrap();
+    full(&current, anchor + 2, false, &session).await;
+    assert_eq!(count(&current).await, 2);
+
+    full(&current, anchor + 3, true, &session).await;
+    let dispatch_session = session.clone();
+    current.db(move |db| {
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('stop','stop',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+30)", [])?;
+        db.execute("INSERT INTO command_dispatch(command,game_session,authorized) VALUES('stop',?1,1)", [dispatch_session])?;
+        Ok(())
+    }).await.unwrap();
+    live(&current, anchor + 3, 6, false).await;
+    assert_eq!(count(&current).await, 2);
+    full(&current, anchor + 4, true, &session).await;
+    let next_session = "e".repeat(32);
+    full(&current, anchor + 5, false, &next_session).await;
+    assert_eq!(count(&current).await, 2);
+    full(&current, anchor + 6, true, &next_session).await;
+    full(&current, anchor + 7, false, &next_session).await;
+    assert_eq!(count(&current).await, 3);
+}
+
+#[tokio::test]
 async fn live_positions_require_the_current_report_session_and_character_grant() {
     let (_temp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

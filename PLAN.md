@@ -3174,6 +3174,12 @@ Notes now uses the same native `botting` observation as Statistics to trigger a 
 
 Written cases cover idle repeats, missing state, same-second sequence replay, an observed stop, a new reminder while already stopped, the next heartbeat, a new login and full-report fallback. In final verification, watch the note inbox while a disposable reporter stops and restarts between full reports. Repeat with a scoped read-only recipient, a withdrawn grant and a Sroster Stop command. Compare the note receipt and the separate Alerts behavior for an uncommanded stop.
 
+#### Live uncommanded-stop alerts — 2026-12-02
+
+The reference’s Bot stopped on its own rule excludes stops issued through the dashboard. Sroster now applies that rule to the same timestamped native `botting` observations used by Notes. A confirmed transition can publish History and the inbox before the heartbeat. A completed or still-dispatched Stop for the matching character, installation, account and available login scope suppresses the uncommanded event. The event's stored report anchor and sequence block replay and a repeated fallback from the next full report, including after a cold receiver start. A newer observed running state can qualify a separate stop within the same heartbeat. [Uncommanded-stop API](docs/api.md#in-app-gameplay-alerts)
+
+Written cases cover a stop before the heartbeat, two stops with the same displayed timestamp, retry, replay and restart, a still-dispatched Stop, full-report fallback, and a different login. In final verification, compare a stop and restart between reports with an acknowledged dashboard Stop on the Blade. Time the History, inbox and authorized outbound receipts, include a granted recipient and a withdrawn grant, and restore the prior running state. Compare missing state, suppressed command timing and the reference’s reset behavior.
+
 #### Live recent events on Character Overview — 2026-12-02
 
 The existing Last drops and Last deaths cards now use one private event snapshot over HTTP and the dashboard WebSocket. Each keeps the five newest qualifying observations from the last 24 hours. It preserves the journal’s native rarity classification, party loot receipts, observation-time order and scoped event visibility. A late upload can update a card in place. The oldest displayed observation sets the next expiry, including while the reporter is idle. Repeated uploads leave an unchanged snapshot quiet, and access loss clears the open view. [Recent events API](docs/api.md#character-history)
