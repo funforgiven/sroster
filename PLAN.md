@@ -1220,6 +1220,12 @@ Alerts now follows the signed-in player’s general rules and group mutes on the
 
 The written API regression compares the live snapshots with GET after creating, muting, renaming and removing a group and after disabling a general rule. It covers an idempotent mute, a stale general edit, an unrelated account and a reconnect. During final browser verification, expand a group through a roster link, type a watch term without saving it, then edit the rules in a second owner session. Check that the focused group, its controls and the watch-term draft follow their respective changes. Repeat with the socket interrupted and confirm a membership move still applies the existing delivery rules.
 
+#### Withdraw queued alerts when saving general rules — 2026-12-02
+
+A settings save that disables a gameplay rule or shared alerts, or removes an acquisition’s last matching watch term, cancels affected queued deliveries for the player across Push, Discord and Telegram before the save commits. The watch-term check uses the same Unicode and whitespace normalization as delivery. Restoring the preferences allows future alerts. Already-claimed deliveries can still record their provider outcome. [Gameplay alerts API](docs/api.md#in-app-gameplay-alerts)
+
+The written API regression queues gameplay alerts for owned and shared reporters in all three transports. It disables and restores the rules before dispatch, checks that an item matching a remaining term stays queued, and preserves another recipient’s queue, notes, tests, previous outcomes and the in-app inbox. During final verification, hold a disposable provider’s queued deliveries while changing rules in two open Alerts views. Compare cancellation and the next eligible receipt for each transport.
+
 #### Saved Berserk and Devil’s Spirit conditions — 2026-12-01
 
 The Blade’s saved `LegionOvernight` profile on Gorgonzola exposed 15 `Berserk` fields and 14 `Devil's Spirit` fields in a read of field names and types. Both attacking counts were Int32 and the other fields were Boolean. The signed-in reference showed separate switch and count controls, with no bounds exposed in the inputs. Sroster now projects and edits those 29 fields through the existing Protection schema and reviewed profile handoff. This brings the catalog to 121 fields. The API uses the saved integer type to cap nonnegative counts. [Field catalog](backend/src/protection-fields.json) · [Protection API](docs/api.md#saved-protection-settings) · [phBot Protection guide](https://guide.phbot.org/phbot/protection#monster)

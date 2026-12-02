@@ -1,6 +1,6 @@
-use super::{ITEM_WATCH, normalized_term, preferences, quiet};
+use super::{ITEM_WATCH, Preferences, normalized_term, preferences, quiet};
 use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub(super) struct Source {
     pub(super) player: i64,
@@ -22,6 +22,47 @@ pub(super) enum Content {
         amount: Option<i64>,
         stall_sale: Option<StallSale>,
     },
+}
+
+fn follows_watch_list(rules: &Preferences, label: Option<&str>) -> bool {
+    label.map(normalized_term).is_some_and(|label| {
+        rules.watch_terms.as_deref().unwrap_or_default().iter()
+            .any(|term| !term.is_empty() && label.contains(term.as_str()))
+    })
+}
+
+pub(super) fn cancel_withdrawn_rules(tx: &Transaction<'_>, player: i64, rules: &Preferences) -> Result<()> {
+    for (table, recipient) in [
+        ("discord_alert_deliveries", "q.recipient=?1"),
+        ("push_alert_deliveries", "q.device IN (SELECT id FROM push_devices WHERE player=?1)"),
+        ("telegram_alert_deliveries", "q.recipient=?1"),
+    ] {
+        let mut query = tx.prepare(&format!(
+            "SELECT q.id,q.kind,e.label,c.owner_id FROM {table} q
+             JOIN character_events e ON e.id=q.event JOIN sroster_character c ON c.id=e.character
+             WHERE {recipient} AND q.state='queued'",
+        ))?;
+        let mut withdrawn = Vec::new();
+        for row in query.query_map([player], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?,
+        )))? {
+            let (id, kind, label, owner) = row?;
+            let enabled = if kind == ITEM_WATCH {
+                follows_watch_list(rules, label.as_deref())
+            } else {
+                rules.kinds.contains(&kind)
+            };
+            if !enabled || (owner != player && !rules.shared) {
+                withdrawn.push(id);
+            }
+        }
+        let mut update = tx.prepare(&format!("UPDATE {table} SET state='cancelled' WHERE id=?1 AND state='queued'"))?;
+        for id in withdrawn {
+            update.execute([id])?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content>> {
@@ -70,12 +111,8 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                     stall_sale: StallSale::from_row(r, 5)?,
                 }, r.get::<_, Option<String>>(4)?)),
             ).optional()?;
-            Ok(matched.filter(|(_, label)| {
-                kind != ITEM_WATCH || label.as_deref().map(normalized_term).is_some_and(|label| {
-                    rules.watch_terms.as_deref().unwrap_or_default().iter()
-                        .any(|term| !term.is_empty() && label.contains(term.as_str()))
-                })
-            }).map(|(content, _)| content))
+            Ok(matched.filter(|(_, label)| kind != ITEM_WATCH || follows_watch_list(&rules, label.as_deref()))
+                .map(|(content, _)| content))
         }
     }
 }
@@ -130,5 +167,103 @@ mod tests {
                 assert_ne!(label(kind, locale), fallback, "{kind} ({})", locale.tag());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn withdrawing_general_rules_cancels_pending_sends_without_replaying_them() {
+        use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        let (_temp, app, recipient) = crate::tests::fixture().await;
+        let queues = [
+            ("discord_alert_deliveries", "recipient=2", "recipient=1", "recipient,revision", "2,1"),
+            ("push_alert_deliveries", "device='recipient'", "device='other'", "device", "'recipient'"),
+            ("telegram_alert_deliveries", "recipient=2", "recipient=1", "recipient,revision", "2,1"),
+        ];
+        app.db(move |db| {
+            db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+                    VALUES(2,'Second PC','second',CURRENT_TIMESTAMP,2);
+                INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                    VALUES(2,'Owned reporter','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+                INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'01'),(2,1,1,X'02');
+                INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                    VALUES('other',1,'other-endpoint','other-browser','fixture',X'01','vapid','First device',unixepoch()),
+                          ('recipient',2,'endpoint','browser','fixture',X'02','vapid','Second device',unixepoch());
+                INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                    VALUES(1,1,10,X'01',X'02','[\"death\"]'),
+                          (2,1,10,X'03',X'04','[\"death\",\"unique\",\"item_watch\",\"reminder\"]');
+                INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms)
+                    VALUES(2,1,1,1,'[\"death\",\"unique\"]','[\"élixir\",\"élixir potion\",\"astral\"]');
+                INSERT INTO notes VALUES('note',2,'Note','Body',0,'[]',1,1);
+                INSERT INTO note_reminders(note,id,kind,threshold) VALUES('note','reminder','time',1);
+                UPDATE note_reminders SET fired=unixepoch() WHERE note='note';")?;
+
+            for (character, key, kind, label) in [
+                (1, "shared-death", "death", None),
+                (1, "shared-unique", "unique", None),
+                (2, "owned-death", "death", None),
+                (2, "owned-unique", "unique", None),
+                (2, "still-watched", "item_pickup", Some("ÉLIXIR  Potion")),
+                (2, "removed-watch", "item_pickup", Some("Astral Token")),
+                (2, "already-sent", "death", None),
+                (2, "already-claimed", "death", None),
+            ] {
+                let id = db.query_row("INSERT INTO character_events(character,at,event_key,kind,label)
+                    VALUES(?1,unixepoch(),?2,?3,?4) RETURNING id", params![character,key,kind,label], |row| row.get(0))?;
+                super::super::event(db, id, kind)?;
+            }
+            for (table, scope, _, target, values) in queues {
+                db.execute(&format!("INSERT INTO {table}({target},kind,occurred_at,created,due)
+                    VALUES({values},'test',unixepoch(),unixepoch(),unixepoch())"), [])?;
+                assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table} WHERE {scope} AND state='queued'"),
+                    [], |row| row.get::<_, i64>(0))?, 10);
+                for (key, state) in [("already-sent", "sent"), ("already-claimed", "sending")] {
+                    db.execute(&format!("UPDATE {table} SET state=?1 WHERE {scope} AND event=(
+                        SELECT id FROM character_events WHERE event_key=?2)"), params![state,key])?;
+                }
+            }
+            Ok(())
+        }).await.unwrap();
+
+        let api = crate::router(app.clone());
+        let save = async |revision, shared, kinds: &[&str], watch: &[&str]| {
+            api.clone().oneshot(Request::put("/api/alerts/settings")
+                .header("cookie", format!("sroster_session={recipient}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(json!({"revision":revision,"in_app":true,"shared":shared,
+                    "kinds":kinds,"watch_terms":watch}).to_string())).unwrap()).await.unwrap().status()
+        };
+        assert_eq!(save(1, false, &["unique"], &[" ÉLIXIR   potion "]).await, StatusCode::OK);
+        assert_eq!(save(1, false, &[], &[]).await, StatusCode::CONFLICT);
+        assert_eq!(save(2, true, &["death", "unique"], &["élixir", "astral"]).await, StatusCode::OK);
+
+        app.db(move |db| {
+            let new_event = db.query_row("INSERT INTO character_events(character,at,event_key,kind)
+                VALUES(2,unixepoch(),'new-death','death') RETURNING id", [], |row| row.get(0))?;
+            super::super::event(db, new_event, "death")?;
+            for (table, scope, other, _, _) in queues {
+                let mut state = db.prepare(&format!("SELECT state FROM {table} WHERE {scope}
+                    AND event=(SELECT id FROM character_events WHERE event_key=?1)"))?;
+                for (key, expected) in [
+                    ("shared-death", "cancelled"), ("owned-death", "cancelled"),
+                    ("shared-unique", "cancelled"), ("owned-unique", "queued"),
+                    ("still-watched", "queued"), ("removed-watch", "cancelled"),
+                    ("already-sent", "sent"), ("already-claimed", "sending"), ("new-death", "queued"),
+                ] {
+                    assert_eq!(state.query_row([key], |row| row.get::<_, String>(0))?, expected, "{table} {key}");
+                }
+                let untouched: i64 = db.query_row(&format!("SELECT count(*) FROM {table}
+                    WHERE state='queued' AND (({scope} AND kind IN ('test','reminder')) OR ({other} AND kind='death'))"),
+                    [], |row| row.get(0))?;
+                assert_eq!(untouched, 3, "{table}");
+            }
+            Ok(())
+        }).await.unwrap();
+        let inbox = api.oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={recipient}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(inbox.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&to_bytes(inbox.into_body(), 16_384).await.unwrap()).unwrap();
+        assert_eq!(body["alerts"].as_array().unwrap().len(), 9);
     }
 }

@@ -181,9 +181,13 @@ pub async fn save(
     prefs.watch_terms = prefs.watch_terms.take().map(normalize_watch_terms).transpose()?;
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous=preferences(&tx,player)?;
-        if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
-        prefs.revision+=1;
+        let previous = preferences(&tx, player)?;
+        if previous.revision != prefs.revision {
+            return Err(ApiError(StatusCode::CONFLICT, "Alert settings changed in another session."));
+        }
+        let delivery_changed = prefs.shared != previous.shared || prefs.kinds != previous.kinds
+            || prefs.watch_terms.as_ref().is_some_and(|terms| Some(terms) != previous.watch_terms.as_ref());
+        prefs.revision += 1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
         prefs.watch_terms = prefs.watch_terms.or(previous.watch_terms);
         tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms) VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -191,7 +195,11 @@ pub async fn save(
                 kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms",
             params![player,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
                 json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
-        tx.commit()?;Ok(prefs)
+        if delivery_changed {
+            delivery::cancel_withdrawn_rules(&tx, player, &prefs)?;
+        }
+        tx.commit()?;
+        Ok(prefs)
     }).await?;
     let _ = app.view_changes.send(Change::AlertSettings(player));
     Ok(Json(options(saved)))
