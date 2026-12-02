@@ -18,6 +18,7 @@ pub(crate) mod live;
 mod counts;
 
 const PUBLISHED_KINDS: &[&str] = &[
+    "carried",
     "equipment",
     "job_pouch",
     "pickup_pet",

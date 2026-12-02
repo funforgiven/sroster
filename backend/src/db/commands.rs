@@ -267,12 +267,14 @@ mod tests {
             db.execute_batch("ALTER TABLE training_frames DROP COLUMN area_revision;
                 INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES('previous-training','req-28',1,1,1,'set_training','done',0,60);
-                INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]');").unwrap();
+                INSERT INTO training_frames(character,installation,account,profile,at,settings,revision,areas)
+                VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]');").unwrap();
         }
         if version == 36 {
             db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES('previous-training-area','req-30',1,1,1,'edit_training_area','done',0,60);
-                INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','revision');").unwrap();
+                INSERT INTO training_frames(character,installation,account,profile,at,settings,revision,areas,area_revision)
+                VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','revision');").unwrap();
         }
         if version >= 37 {
             db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)

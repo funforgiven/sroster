@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 139;
+const SCHEMA_VERSION: i64 = 140;
 
 #[derive(Clone)]
 pub struct App {
@@ -82,6 +82,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     )?.exists([])?;
     if legacy_stall_prices {
         tx.execute_batch("ALTER TABLE stall_items RENAME TO stall_items_legacy")?;
+    }
+    let legacy_consignment = version < 140 && tx.prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='consignment_frames'
+            AND sql LIKE '%report_at >= observed_at%'",
+    )?.exists([])?;
+    if legacy_consignment {
+        tx.execute_batch("ALTER TABLE consignment_frames RENAME TO prior_consignment_frames")?;
     }
     let new_gold_samples = !tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
@@ -172,7 +179,17 @@ fn initialize(db: &mut Connection) -> Result<()> {
             ALTER TABLE stall_sales ADD COLUMN sale_session TEXT;
             ALTER TABLE stall_sales ADD COLUMN balance_from_at INTEGER CHECK(balance_from_at>0);")?;
     }
-    if !tx.prepare("SELECT 1 FROM pragma_table_info('consignment_frames') WHERE name='revision'")?.exists([])? {
+    if legacy_consignment {
+        let revisioned = tx.prepare(
+            "SELECT 1 FROM pragma_table_info('prior_consignment_frames') WHERE name='revision'",
+        )?.exists([])?;
+        let revision = if revisioned { "revision,has_list" } else { "0,1" };
+        tx.execute_batch(&format!("INSERT INTO consignment_frames
+            (character,installation,account,session,observed_at,report_at,items,revision,has_list)
+            SELECT character,installation,account,session,observed_at,report_at,items,{revision}
+            FROM prior_consignment_frames;
+            DROP TABLE prior_consignment_frames;"))?;
+    } else if !tx.prepare("SELECT 1 FROM pragma_table_info('consignment_frames') WHERE name='revision'")?.exists([])? {
         tx.execute_batch("ALTER TABLE consignment_frames ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0);
             ALTER TABLE consignment_frames ADD COLUMN has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1));")?;
     }
@@ -746,7 +763,8 @@ mod tests {
     fn version_130_preserves_bound_logins_and_adds_unknown_disconnect_state() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
-        db.execute_batch("ALTER TABLE social_frames DROP COLUMN game_disconnected_at;
+        db.execute_batch("DROP TRIGGER capture_command_account;
+            ALTER TABLE social_frames DROP COLUMN game_disconnected_at;
             INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_character VALUES(1,'Legion','Blade',40,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
@@ -936,7 +954,11 @@ mod tests {
     #[test]
     fn version_118_preserves_the_confirmed_consignment_list() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("schema.sql")).unwrap();
+        let old = include_str!("schema.sql").replace(
+            "report_at INTEGER NOT NULL CHECK(report_at > 0)",
+            "report_at INTEGER NOT NULL CHECK(report_at >= observed_at)",
+        );
+        db.execute_batch(&old).unwrap();
         db.execute_batch("ALTER TABLE consignment_frames DROP COLUMN revision;
             ALTER TABLE consignment_frames DROP COLUMN has_list;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
@@ -949,6 +971,7 @@ mod tests {
         initialize(&mut db).unwrap();
         assert!(db.prepare("SELECT 1 FROM consignment_frames WHERE character=1 AND report_at=12 AND observed_at=11
             AND revision=0 AND has_list=1 AND items->> '$[0].price'='25'").unwrap().exists([]).unwrap());
+        db.execute("UPDATE consignment_frames SET revision=1,observed_at=13 WHERE character=1", []).unwrap();
         assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
