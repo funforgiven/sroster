@@ -92,9 +92,13 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const itemType = useCopy(historyItemCopy);
   if (view === "Deaths")
     return <td>
-      <div className="actions">
+      <div className="list-row list-row-center">
         <span>{t("died")}{event.label && <> · {event.label}</>}</span>
-        {event.has_death_recap && <DeathRecapDialog event={event.id} character={event.character} />}
+        {event.has_death_recap && (
+          <div className="actions">
+            <DeathRecapDialog event={event.id} character={event.character} />
+          </div>
+        )}
       </div>
     </td>;
   if (view === "Levels")
@@ -399,7 +403,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </label>}
           {deaths ? <div className="segmented" role="group" aria-label={t("period")}>
             {ranges.map(([value, label]) => (
-              <Button key={value} type="button" variant={range === value ? "default" : "outline"}
+              <Button key={value} type="button" variant="ghost"
                 aria-pressed={range === value} onClick={() => {
                   setRange(value);
                   setPages([]);

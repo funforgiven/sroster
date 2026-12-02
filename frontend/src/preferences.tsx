@@ -126,8 +126,8 @@ function AppearanceSettings() {
                 ] as const).map(([style, description]) => (
                   <label className="checkbox-option" key={style}>
                     <input type="radio" name="character-page" checked={value.character_page === style}
-                      onChange={() => edit({ character_page: style })} />{" "}
-                    <strong>{t(style)}</strong> · {t(description)}
+                      onChange={() => edit({ character_page: style })} />
+                    <span><strong>{t(style)}</strong> · {t(description)}</span>
                   </label>
                 ))}
               </div>

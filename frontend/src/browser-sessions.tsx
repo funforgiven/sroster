@@ -54,7 +54,7 @@ export function BrowserSessions() {
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       <ul className="divided-list" aria-label={t("signedInBrowsers")}>
         {sessions.map((s) => (
-          <li className="row" key={s.id}>
+          <li className="list-row list-row-center" key={s.id}>
             <div>
               <strong lang={s.device ? "en" : undefined}>{s.device ?? t("unknownBrowser")}</strong>
               {s.current && ` · ${t("currentBrowser")}`}
@@ -66,13 +66,16 @@ export function BrowserSessions() {
               </small>
             </div>
             {!s.current && (
-              <Button
-                variant="outline"
-                disabled={disabled}
-                onClick={() => end.mutate(s.id)}
-              >
-                {t("signOutSession")}
-              </Button>
+              <div className="actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => end.mutate(s.id)}
+                >
+                  {t("signOutSession")}
+                </Button>
+              </div>
             )}
           </li>
         ))}

@@ -241,12 +241,12 @@ function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDevic
         <Button type="submit" variant="outline" disabled={disabled}>{t("rename")}</Button>
       </form>
       <div className="segmented" role="group" aria-label={t("device")}>
-        {devices.map((value) => <Button key={value} variant="outline" aria-pressed={device === value}
+        {devices.map((value) => <Button key={value} variant="ghost" aria-pressed={device === value}
           onClick={() => onDeviceChange(value)}>{sharedText(value)}</Button>)}
       </div>
       <div className="segmented" role="group" aria-label={t("mode")}>
         {(["simple", "advanced"] as const).map((mode) => <Button key={mode}
-          variant={grid.mode === mode ? "default" : "outline"} aria-pressed={grid.mode === mode}
+          variant="ghost" aria-pressed={grid.mode === mode}
           disabled={disabled} onClick={() => updateGrid({ ...grid, mode })}>
           {t(mode)}
         </Button>)}
@@ -341,7 +341,7 @@ function TodayGoldValue({ id }: { id: number }) {
   return today.isError ? t("valueGone") : goldAmount(today.data?.change, locale);
 }
 
-const defaultLeftCards = new Set<Card>(["map", "pace", "drops", "deaths"]);
+const defaultLeftCards = new Set<Card>(["map", "pace", "drops", "deaths", "party", "stall", "pets"]);
 
 function vitalProgress(kind: TileKind, character: Character): { vital: "hp" | "mp" | "xp"; percent: number } | null {
   if (kind === "hp_vitals" && typeof character.hp === "number" && typeof character.hp_max === "number" && character.hp_max > 0) {

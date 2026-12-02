@@ -134,7 +134,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
     <div className="filter-bar" aria-label={t("filters")} role="group">
       <div className="segmented" role="group" aria-label={t("page")}>
         {(["overview", "roster"] as const).map((value) => (
-          <Button key={value} type="button" variant={surface === value ? "default" : "outline"}
+          <Button key={value} type="button" variant="ghost"
             aria-pressed={surface === value}
             onClick={() => select({ ...search, surface: value, offset: undefined })}>{t(value)}</Button>
         ))}
@@ -142,7 +142,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
       <span className="filter-divider" aria-hidden="true" />
       <div className="segmented" role="group" aria-label={t("screen")}>
         {([undefined, "computer", "phone"] as const).map((value) => (
-          <Button key={value ?? "any"} type="button" variant={search.device === value ? "default" : "outline"}
+          <Button key={value ?? "any"} type="button" variant="ghost"
             aria-pressed={search.device === value}
             onClick={() => select({ ...search, device: value, offset: undefined })}>{t(value ?? "anyScreen")}</Button>
         ))}
@@ -150,7 +150,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
       <span className="filter-divider" aria-hidden="true" />
       <div className="segmented" role="group" aria-label={t("sort")}>
         {(["liked", "newest", "used"] as const).map((value) => (
-          <Button key={value} type="button" variant={sort === value ? "default" : "outline"}
+          <Button key={value} type="button" variant="ghost"
             aria-pressed={sort === value}
             onClick={() => select({ ...search, sort: value, offset: undefined })}>{t(value)}</Button>
         ))}

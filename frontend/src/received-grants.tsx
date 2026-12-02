@@ -49,7 +49,7 @@ export default function ReceivedGrants() {
       ) : query.data.grants.length === 0 ? (
         <p>{t("noReceived")}</p>
       ) : (
-        <ul>
+        <ul className="divided-list">
           {query.data.grants.map((grant) => (
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}

@@ -24,7 +24,7 @@ export default function CharacterParty({ reportedCount, canEditAttack, ...gamepl
   return <>
     <div className="segmented" role="group" aria-label={t("partyViews")}>
       {views.map((name) => (
-        <Button key={name} type="button" variant={view === name ? "default" : "outline"}
+        <Button key={name} type="button" variant="ghost"
           aria-pressed={view === name} onClick={() => setView(name)}>{name === "Forgotten World"
             ? profileFieldLabel(name, locale) : t(viewLabels[name])}</Button>
       ))}

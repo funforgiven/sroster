@@ -83,14 +83,23 @@ export default function Admissions({ csrf }: { csrf: string }) {
           {review.characters.length === 0 ? (
             <p>{t("empty")}</p>
           ) : (
-            <ul>
+            <ul className="divided-list">
               {review.characters.map((c) => (
-                <li key={c.id}>
-                  <strong>
-                    {c.server} · {c.name}
-                  </strong>{" "}
-                  · {c.installation_active ? c.installation : t("revoked", { name: c.installation })}
-                  {" · "}{t(c.state)}
+                <li key={c.id} className="list-row list-row-center">
+                  <div>
+                    <div className="actions">
+                      <strong>
+                        {c.server} · {c.name}
+                      </strong>
+                      <span
+                        className="badge"
+                        data-tone={c.state === "approved" ? "ok" : c.state === "pending" ? "warn" : undefined}
+                      >
+                        {t(c.state)}
+                      </span>
+                    </div>
+                    <small>{c.installation_active ? c.installation : t("revoked", { name: c.installation })}</small>
+                  </div>
                   <div className="actions">
                     {c.state === "pending" && c.installation_active && (
                       <Button

@@ -125,7 +125,7 @@ function IssuedInstallationCredential({ token, hide }: { token: string; hide: ()
   </div>;
 }
 
-function Rotation({
+function InstallationRow({
   installation,
   csrf,
   canWrite,
@@ -140,6 +140,7 @@ function Rotation({
 }) {
   const locale = useLocale();
   const t = useCopy(installationCopy);
+  const statusLabel = useCopy(installationStatusCopy);
   const client = useQueryClient();
   const path = `/api/installations/${installation.id}/rotation`;
   const issue = useWrite<{ token: string; expires: number; rotation_id?: string }>(path, csrf, refresh, 0);
@@ -159,38 +160,66 @@ function Rotation({
       }
     },
   });
+  const status = installation.revoked_at !== null ? "revoked" : installation.status ?? "unavailable";
+  const rotationPending = installation.rotation_expires !== null && installation.rotation_expires > now;
+  const created = new Date(installation.created_at * 1000);
   return (
-    <div>
-      {installation.rotation_expires !== null && installation.rotation_expires > now ? (
-        <>
+    <div className="installation-item">
+      <div className="list-row">
+        <div>
+          <div className="actions">
+            <strong>{installation.name}</strong>
+            <span className="badge"
+              data-tone={status === "revoked" ? "danger" : status === "reporting" ? "ok" : "warn"} data-dot>
+              {statusLabel(status)}
+            </span>
+          </div>
+          <small>
+            <time dateTime={created.toISOString()} title={created.toLocaleString(locale)}>
+              {t("created", { time: relativeAge(installation.created_at, now, locale) })}
+            </time>
+            {!rotationPending && installation.rotated_at != null && (
+              <>{" · "}{t("rotated", { time: new Date(installation.rotated_at * 1000).toLocaleString(locale) })}</>
+            )}
+          </small>
+        </div>
+        {installation.revoked_at === null && (
+          <div className="actions">
+            {rotationPending ? (
+              <Button
+                variant="outline"
+                disabled={!canWrite || cancel.isPending}
+                onClick={() => cancel.mutate(installation.rotation_id)}
+              >
+                {t("cancelRotation")}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                disabled={!canWrite || issue.isPending}
+                onClick={() => issue.mutate({})}
+              >
+                {t("rotate")}
+              </Button>
+            )}
+            <Revoke
+              path={`/api/installations/${installation.id}/revoke`}
+              csrf={csrf}
+              refresh={refresh}
+              disabled={!canWrite}
+              label={t("revoke")}
+            />
+          </div>
+        )}
+      </div>
+      {installation.revoked_at === null && rotationPending && (
+        <div className="installation-pending">
           <p>
-            {t("pending", { time: new Date(installation.rotation_expires * 1000).toLocaleTimeString(locale) })}
+            {t("pending", { time: new Date(installation.rotation_expires! * 1000).toLocaleTimeString(locale) })}
           </p>
           {canWrite && pending &&
             <IssuedInstallationCredential key={pending.rotation_id ?? pending.expires} token={pending.token} hide={issue.reset} />}
-          <Button
-            variant="outline"
-            disabled={!canWrite || cancel.isPending}
-            onClick={() => cancel.mutate(installation.rotation_id)}
-          >
-            {t("cancelRotation")}
-          </Button>
-        </>
-      ) : (
-        <>
-          {installation.rotated_at && (
-            <small>
-              {t("rotated", { time: new Date(installation.rotated_at * 1000).toLocaleString(locale) })}
-            </small>
-          )}
-          <Button
-            variant="outline"
-            disabled={!canWrite || issue.isPending}
-            onClick={() => issue.mutate({})}
-          >
-            {t("rotate")}
-          </Button>
-        </>
+        </div>
       )}
       {(issue.error || cancel.error) && (
         <p role="alert"><RequestErrorText error={(issue.error || cancel.error)} /></p>
@@ -211,7 +240,6 @@ function InstallationSettings({ csrf, scope, canWrite }: {
 }) {
   const locale = useLocale();
   const t = useCopy(installationCopy);
-  const statusLabel = useCopy(installationStatusCopy);
   const key = ["installations", scope];
   const live = useLiveView({ topic: "installations" }, key, scope !== null);
   const list = useQuery({
@@ -250,12 +278,6 @@ function InstallationSettings({ csrf, scope, canWrite }: {
     installation.id === issue.data?.id && installation.revoked_at === null && installation.rotated_at == null);
   const elapsed = Math.max(0, Math.floor((clock - list.dataUpdatedAt) / 1000));
   const now = list.data?.now === undefined ? Math.floor(clock / 1000) : list.data.now + elapsed;
-  function installationTime(timestamp: number) {
-    const date = new Date(timestamp * 1000);
-    return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
-      {t("created", { time: relativeAge(timestamp, now, locale) })}
-    </time>;
-  }
   return (
     <>
       <div className="page-header" lang={locale}>
@@ -279,35 +301,16 @@ function InstallationSettings({ csrf, scope, canWrite }: {
               <p>{t("empty")}</p>
             ) : (
               <div className="divided-list">
-                {installations.map((installation) => {
-                  const status = installation.revoked_at !== null ? "revoked" : installation.status ?? "unavailable";
-                  return (
-                    <div className="row" key={installation.id}>
-                      <div>
-                        <div className="actions">
-                          <strong>{installation.name}</strong>
-                          <span className="badge"
-                            data-tone={status === "revoked" ? "danger" : status === "reporting" ? "ok" : "warn"} data-dot>
-                            {statusLabel(status)}
-                          </span>
-                        </div>
-                        <small>{installationTime(installation.created_at)}</small>
-                      </div>
-                      {installation.revoked_at === null && (
-                        <div className="actions">
-                          <Rotation installation={installation} csrf={csrf} canWrite={canWrite} refresh={key} now={now} />
-                          <Revoke
-                            path={`/api/installations/${installation.id}/revoke`}
-                            csrf={csrf}
-                            refresh={key}
-                            disabled={!canWrite}
-                            label={t("revoke")}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {installations.map((installation) => (
+                  <InstallationRow
+                    key={installation.id}
+                    installation={installation}
+                    csrf={csrf}
+                    canWrite={canWrite}
+                    refresh={key}
+                    now={now}
+                  />
+                ))}
               </div>
             )}
           </section>
@@ -509,32 +512,36 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
         <PictureLinks character={id} csrf={csrf} />
       </Suspense>
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
-      {data?.links.map((l) => (
-        <div key={l.id} className="row">
-          <p>
-            <strong>{l.label}</strong>{" · "}
-            {new Intl.ListFormat(locale).format([t("profile"), ...l.sections.filter(isPublicSection).map((section) => sectionLabel(section))])}
-            {l.revoked_at !== null && ` · ${t("revoked")}`}
-          </p>
-          {l.revoked_at === null && (
-            <>
-              <LinkSections
-                link={l}
-                sections={available}
-                csrf={csrf}
-                refresh={key}
-              />
-              <Revoke
-                path={`/api/links/${l.id}/revoke`}
-                csrf={csrf}
-                refresh={key}
-                label={t("revoke")}
-                disabled={!canWrite}
-              />
-            </>
-          )}
+      {!!data?.links.length && (
+        <div className="divided-list">
+          {data.links.map((l) => (
+            <div key={l.id} className="list-row">
+              <p>
+                <strong>{l.label}</strong>{" · "}
+                {new Intl.ListFormat(locale).format([t("profile"), ...l.sections.filter(isPublicSection).map((section) => sectionLabel(section))])}
+                {l.revoked_at !== null && ` · ${t("revoked")}`}
+              </p>
+              {l.revoked_at === null && (
+                <div className="actions">
+                  <LinkSections
+                    link={l}
+                    sections={available}
+                    csrf={csrf}
+                    refresh={key}
+                  />
+                  <Revoke
+                    path={`/api/links/${l.id}/revoke`}
+                    csrf={csrf}
+                    refresh={key}
+                    label={t("revoke")}
+                    disabled={!canWrite}
+                  />
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       <form onSubmit={create} className="stack">
         <label>
           {t("label")} <input name="label" type="text" required maxLength={80} />
@@ -542,9 +549,11 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
         <fieldset>
           <legend>{t("include")}</legend>
           <p>{t("profileHelp")}</p>
-          {available.map((section) => (
-            <PublicSectionChoice key={section} section={section} name="sections" value={section} />
-          ))}
+          <div className="public-link-sections">
+            {available.map((section) => (
+              <PublicSectionChoice key={section} section={section} name="sections" value={section} />
+            ))}
+          </div>
         </fieldset>
         <Button type="submit" disabled={!canWrite || issue.isPending || !list.data || list.isError}>
           {t("create")}

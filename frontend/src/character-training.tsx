@@ -103,6 +103,11 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
             {sample.at !== null && ` · ${t("sampled", { time: new Date(sample.at * 1000).toLocaleString(locale) })}`}</small>}
         </div>
         {capturePosition.error && <p role="alert"><RequestErrorText error={capturePosition.error} /></p>}
+        {edit && edit.area === null && (
+          <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
+            current={editable && edit.profile === profile && edit.revision === revision}
+            onClose={() => setEdit(null)} />
+        )}
         {areas == null ? <section className="panel empty"><p>{t("unavailable")}</p></section>
           : !areas.length ? <section className="panel empty"><p>{t("empty")}</p></section>
           : <div className="stack" role="list" aria-label={t("title")}>
@@ -110,8 +115,12 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
               const choice = activation?.get(area.name);
               const isSelected = area.name === selectedArea?.name;
               const isActive = area.name === character.camp;
+              const editingHere = edit?.area?.name === area.name;
+              const pickingMonsterHere = monsterTarget?.area.name === area.name;
+              const enablingHere = enableArea?.area === area.name;
+              const managingHere = manage?.area.name === area.name;
               return (
-                <section className="panel training-area-card" data-selected={isSelected || undefined} key={area.name} role="listitem">
+                <section className="panel training-area-card stack" data-selected={isSelected || undefined} key={area.name} role="listitem">
                   <div className="row">
                     <div className="actions">
                       <Button type="button" size="sm" variant={isSelected ? "secondary" : "ghost"}
@@ -124,19 +133,6 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                       {!isActive && <span className="badge">{t(area.enabled ? "enabled" : "disabled")}</span>}
                       {area.has_script === true && <span className="badge" data-tone="primary">{t("Script")}</span>}
                     </div>
-                    <TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
-                      enable={choice ? () => setEnableArea(choice) : choice}
-                      onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
-                      onCurrent={editable && area.radius_based && livePosition
-                        ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
-                      onChooseMonster={editable && area.radius_based
-                        ? () => setMonsterTarget({ area, profile, revision }) : undefined}
-                      onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
-                      onScript={scriptWritable && area.has_script != null
-                        ? (origin) => {
-                          scriptOpener.current = origin;
-                          setScriptTarget({ profile, camp: area.name });
-                        } : undefined} />
                   </div>
                   <div className="training-area-meta">
                     <span>{t("compactRadius")} <strong>{coordinate(area.radius)}</strong></span>
@@ -144,6 +140,56 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                     <span>{t("region")} <strong>{area.region ?? "—"}</strong></span>
                     <span>{t("position")} <strong>{[area.x, area.y].map(coordinate).join(", ")}</strong></span>
                   </div>
+                  <TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
+                    enable={choice ? () => setEnableArea(choice) : choice}
+                    onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
+                    onCurrent={editable && area.radius_based && livePosition
+                      ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
+                    onChooseMonster={editable && area.radius_based
+                      ? () => setMonsterTarget({ area, profile, revision }) : undefined}
+                    onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
+                    onScript={scriptWritable && area.has_script != null
+                      ? (origin) => {
+                        scriptOpener.current = origin;
+                        setScriptTarget({ profile, camp: area.name });
+                      } : undefined} />
+                  {pickingMonsterHere && monsterTarget && canWrite && (
+                    <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
+                      current={editable && monsterTarget.profile === profile && monsterTarget.revision === revision && !save.blocked}
+                      onPick={(target) => { setEdit(target); setMonsterTarget(null); }} onClose={() => setMonsterTarget(null)} />
+                  )}
+                  {editingHere && edit && (
+                    <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
+                      current={editable && edit.profile === profile && edit.revision === revision}
+                      onClose={() => setEdit(null)} />
+                  )}
+                  {enablingHere && enableArea && canWrite && (
+                    <div className="stack" role="region" aria-label={t("reviewEnable")}>
+                      <h3>{t("enableName", { name: enableArea.area })}</h3>
+                      <p>{t("target", { name: character.name, server: character.server, profile: profileLabel(enableArea.expected_profile, locale) })}</p>
+                      {!enableReady && <p role="status">{t("staleArea")}</p>}
+                      <div className="actions">
+                        <Button type="button" disabled={!enableReady} onClick={() => {
+                          if (!enableReady) return;
+                          save.submit({ action: "set_training_area", request_id: crypto.randomUUID(), parameters: enableArea });
+                          setEnableArea(null);
+                        }}>{t("confirmEnable")}</Button>
+                        <Button type="button" variant="outline" autoFocus onClick={() => setEnableArea(null)}>{t("cancel")}</Button>
+                      </div>
+                    </div>
+                  )}
+                  {managingHere && canWrite && !query.error && manage && (
+                    <ReviewAreaManagement target={manage} areas={areas ?? []} character={character}
+                      current={editable && manage.profile === profile && manage.revision === revision && !save.blocked
+                        && !!managedArea?.management && !managedArea.management.unresolved_reference
+                        && (manage.operation !== "delete" || canDelete(managedArea))}
+                      submit={(changes) => {
+                        save.submit({ action: "edit_training_area", request_id: crypto.randomUUID(), parameters: {
+                          profile: manage.profile, expected_revision: manage.revision, changes,
+                        } });
+                        setManage(null);
+                      }} cancel={() => setManage(null)} />
+                  )}
                 </section>
               );
             })}
@@ -159,35 +205,6 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
           area={selectedArea.name} />}
       </div>
     </div>}
-    {monsterTarget && canWrite && <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
-      current={editable && monsterTarget.profile === profile && monsterTarget.revision === revision && !save.blocked}
-      onPick={(target) => { setEdit(target); setMonsterTarget(null); }} onClose={() => setMonsterTarget(null)} />}
-    {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
-      current={editable && edit.profile === profile && edit.revision === revision}
-      onClose={() => setEdit(null)} />}
-    {enableArea && canWrite && <section className="panel stack" aria-label={t("reviewEnable")}>
-      <h3>{t("enableName", { name: enableArea.area })}</h3>
-      <p>{t("target", { name: character.name, server: character.server, profile: profileLabel(enableArea.expected_profile, locale) })}</p>
-      {!enableReady && <p role="status">{t("staleArea")}</p>}
-      <div className="actions">
-        <Button type="button" disabled={!enableReady} onClick={() => {
-          if (!enableReady) return;
-          save.submit({ action: "set_training_area", request_id: crypto.randomUUID(), parameters: enableArea });
-          setEnableArea(null);
-        }}>{t("confirmEnable")}</Button>
-        <Button type="button" variant="outline" autoFocus onClick={() => setEnableArea(null)}>{t("cancel")}</Button>
-      </div>
-    </section>}
-    {canWrite && !query.error && manage && <ReviewAreaManagement target={manage} areas={areas ?? []} character={character}
-      current={editable && manage.profile === profile && manage.revision === revision && !save.blocked
-        && !!managedArea?.management && !managedArea.management.unresolved_reference
-        && (manage.operation !== "delete" || canDelete(managedArea))}
-      submit={(changes) => {
-        save.submit({ action: "edit_training_area", request_id: crypto.randomUUID(), parameters: {
-          profile: manage.profile, expected_revision: manage.revision, changes,
-        } });
-        setManage(null);
-      }} cancel={() => setManage(null)} />}
     {canWrite && <ProfileSaveFeedback save={save} label={t("change")} />}
     <Dialog.Root open={canWrite && scriptTarget !== null} onOpenChange={(open) => { if (!open) setScriptTarget(null); }}>
       <Dialog.Portal>
@@ -216,7 +233,7 @@ export default function CharacterTraining({ children, ...settings }: {
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
       {views.map((name) => (
-        <Button key={name} type="button" variant={name === view ? "default" : "outline"}
+        <Button key={name} type="button" variant="ghost"
           aria-pressed={name === view} onClick={() => setView(name)}>{t(name)}</Button>
       ))}
     </div>

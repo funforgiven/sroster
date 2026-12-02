@@ -106,7 +106,7 @@ export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorPr
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
       {questViews.map((name) => <Button key={name} type="button"
-        variant={view === name ? "default" : "outline"} aria-pressed={view === name}
+        variant="ghost" aria-pressed={view === name}
         onClick={() => setView(name)}>{t(name)}</Button>)}
     </div>
     {view === "active" && <ActiveQuests id={id} character={character} csrf={csrf} canWrite={canWrite} />}
@@ -328,7 +328,7 @@ export function CharacterPets(props: CharacterPetsProps) {
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("petType")}>
       {petGroups.map((category) => (category.label !== "unknown" || selected === "unknown" || matchingPets(pets, category.kinds)?.length)
-        ? <Button key={category.label} type="button" variant={selected === category.label ? "default" : "outline"}
+        ? <Button key={category.label} type="button" variant="ghost"
           aria-pressed={selected === category.label} onClick={() => setSelected(category.label)}>{t(category.label)}</Button> : null)}
     </div>
     {settingsSection ? (

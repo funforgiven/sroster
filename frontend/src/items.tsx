@@ -180,7 +180,7 @@ export function ItemSearch() {
               <thead>
                 <tr>
                   {columns.map((column) => (
-                    <th key={column} scope="col">{t(column)}</th>
+                    <th key={column} scope="col" className={column === "quantity" || column === "slot" ? "num" : undefined}>{t(column)}</th>
                   ))}
                 </tr>
               </thead>
@@ -199,7 +199,7 @@ export function ItemSearch() {
                           label={item.name + (item.plus ? ` +${item.plus}` : "")}
                         />
                       </td>
-                      <td>{display(item.quantity, locale)}</td>
+                      <td className="num">{display(item.quantity, locale)}</td>
                       <td>
                         <Link
                           to="/characters/$id"
@@ -210,9 +210,9 @@ export function ItemSearch() {
                         <br />
                         <small>{server}</small>
                       </td>
-                      <td>{sourceLabel(source)}</td>
-                      <td>{item.slot}</td>
-                      <td>{new Date(at * 1000).toLocaleString(locale)}</td>
+                      <td className="nowrap">{sourceLabel(source)}</td>
+                      <td className="num">{item.slot}</td>
+                      <td className="nowrap">{new Date(at * 1000).toLocaleString(locale)}</td>
                     </tr>
                   ),
                 )}

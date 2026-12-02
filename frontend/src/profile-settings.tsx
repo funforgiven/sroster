@@ -931,7 +931,7 @@ function SavedProfileSettingsPage({
     {externalSection === undefined && (data.values !== null || data.lure_script != null)
       && <div className="segmented" role="group" aria-label={t("sections", { panel: title })}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
-          <Button key={name} type="button" variant={section === name ? "default" : "outline"}
+          <Button key={name} type="button" variant="ghost"
             aria-pressed={section === name} onClick={() => (sectionSelection?.select ?? setSection)(name)}>{profileFieldLabel(name, locale)}</Button>
         ))}
     </div>}

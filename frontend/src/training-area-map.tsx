@@ -301,7 +301,7 @@ export function TrainingAreaMap({ id, character, profile, area }: {
   const nearbySightings = character.online ? saved?.monsters ?? null : null;
   const display = saved && { ...saved, live: character.online ? saved.live : null,
     monsters: viewingSpawns ? serverSpawns : nearbySightings };
-  return <section className="stack" aria-label={t("savedMap")}>
+  return <section className="panel stack training-area-map-card" aria-label={t("savedMap")}>
     <h3>{t("onMap", { name: area })}</h3>
     {saved?.center && (saved.spawn_catalog || viewingSpawns) && !query.error && <div className="actions">
       <div className="segmented" role="group" aria-label={t("monsterLayer")}>
