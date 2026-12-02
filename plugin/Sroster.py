@@ -4694,6 +4694,7 @@ def trim_inventory_details(container):
 
 PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
+    "telemetry/combat": "combat",
 }
 
 
@@ -4715,7 +4716,8 @@ class PublisherSocket:
         kind = PUBLISHER_SOCKET_KINDS.get(route)
         if kind is None or websocket is None or not config.get("publisher_websocket", True):
             return None
-        if len(body) > (262144 if route == "telemetry/inventory" else 32 * 1024):
+        limit = {"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
+        if len(body) > limit:
             return None
         if not self.lock.acquire(timeout=0.25):
             return None
@@ -4800,6 +4802,7 @@ class ReportCapabilities(SimpleNamespace):
             party_regions=response.getheader("X-Sroster-Party-Regions") == "1",
             level_ups=response.getheader("X-Sroster-Live-Level-Ups") == "1",
             alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
+            combat=response.getheader("X-Sroster-Live-Combat") == "1",
             town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
             storage=response.getheader("X-Sroster-Live-Storage") == "1",
@@ -7945,9 +7948,10 @@ def read_combat_cast(opcode, data):
 
 
 class CombatEvidence:
-    """Bounded, opt-in diagnostics for comparing the native source with phBot."""
+    """Observed direct player hits for the local diagnostic or private measurements."""
 
-    def __init__(self):
+    def __init__(self, publish=False):
+        self.publish = publish
         self.scope = None
         self.actor = None
         self.started = 0
@@ -7960,6 +7964,7 @@ class CombatEvidence:
         self.despawn_group = None
         self.unmatched_hits = 0
         self.omitted_hits = 0
+        self.encounter_sequence = 0
 
     def bind(self, scope, actor, now):
         self.scope = scope
@@ -7974,9 +7979,16 @@ class CombatEvidence:
         self.despawn_group = None
         self.unmatched_hits = 0
         self.omitted_hits = 0
+        self.encounter_sequence = 0
 
     def current(self, scope, now):
-        return scope == self.scope and self.actor is not None and now < self.deadline
+        return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
+
+    def snapshot(self, scope):
+        if scope != self.scope or self.actor is None:
+            return None
+        return {"hits": self.counts["hits"], "damage": self.counts["damage"], "unmatched_hits": self.unmatched_hits,
+                "omitted_hits": self.omitted_hits, "encounters": [row.copy() for row in self.encounters]}
 
     def end_encounter(self, uid, outcome, now):
         encounter = self.visible_encounters.pop(uid, None)
@@ -8020,10 +8032,18 @@ class CombatEvidence:
                 encounter = None
             if encounter is None:
                 if len(self.encounters) >= COMBAT_EVIDENCE_ENCOUNTER_LIMIT:
-                    self.omitted_hits += len(target_hits)
-                    continue
+                    visible = {id(row) for row in self.visible_encounters.values()}
+                    retired = next((row for row in self.encounters if id(row) not in visible), None) if self.publish else None
+                    if retired is None:
+                        self.omitted_hits += len(target_hits)
+                        continue
+                    self.encounters.remove(retired)
+                    self.omitted_hits += retired["hits"]
                 encounter = dict(model=model, first_hit_ms=elapsed_ms, last_hit_ms=elapsed_ms, end_ms=None,
                                  hits=0, damage=0, outcome=None)
+                if self.publish:
+                    self.encounter_sequence += 1
+                    encounter.update(id=self.encounter_sequence, name=social_label(monster.get("name")))
                 self.encounters.append(encounter)
                 self.visible_encounters[uid] = encounter
             if encounter["outcome"] is not None:
@@ -8071,8 +8091,10 @@ class CombatEvidence:
             if cast_id in self.casts:
                 return
             if len(self.casts) >= COMBAT_EVIDENCE_CAST_LIMIT:
-                self.counts["truncated"] = True
-                return
+                if not self.publish:
+                    self.counts["truncated"] = True
+                    return
+                self.casts.pop(next(iter(self.casts)))
         else:
             if len(data) < 5 or data[0] not in (1, 2):
                 return
@@ -8096,25 +8118,38 @@ class CombatEvidence:
             self.observe_encounters(damage_hits, now)
 
     def tick(self, config, frame, now):
-        choices = config and config.get("combat_evidence_characters")
+        choices = config and config.get("combat_damage_characters" if self.publish else "combat_evidence_characters")
+        if self.publish and frame is None and choices:
+            self.end_visible("login_changed", now)
+            self.actor = self.despawn_group = None
+            self.casts.clear()
+            return
         reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None and choices else None
-        if reporter is None or not selected(config, reporter) or not matches(choices, reporter):
+        if (reporter is None or not selected(config, reporter) or not matches(choices, reporter)
+                or self.publish and not reports_character(config, reporter, "live_measurement_characters")):
             self.scope = self.actor = None
             return
         scope = (frame[0], game_epoch)
-        if scope != self.scope:
+        if scope != self.scope or self.publish and self.actor is None:
             me = optional_read("get_character_data")
             if not isinstance(me, dict):
                 return
             actor = social_int(me.get("player_id"), 1, 2**32 - 1)
             account = social_int(me.get("account_id"), 1, 2**63 - 1)
             if (actor is None or native_pick_locale(me) != VSRO
+                    or self.publish and account is None
                     or (me.get("server"), me.get("name"), account) != frame[0][:3]):
                 return
-            self.bind(scope, actor, now)
+            if self.publish and self.scope is not None and self.scope[0] == scope[0]:
+                self.end_visible("login_changed", now)
+                self.casts.clear()
+                self.despawn_group = None
+                self.scope, self.actor = scope, actor
+            else:
+                self.bind(scope, actor, now)
         if self.actor is None:
             return
-        if now < self.deadline:
+        if self.publish or now < self.deadline:
             self.set_motion(gold_location_epoch, now)
             return
         self.actor = None
@@ -8127,6 +8162,52 @@ class CombatEvidence:
 
 
 combat_evidence = CombatEvidence()
+combat_damage = CombatEvidence(publish=True)
+
+
+class CombatPublisher:
+    def __init__(self):
+        self.frame = None
+        self.worker = None
+        self.last = None
+        self.next_refresh = 0
+        self.retry_after = 0
+        self.sequence = 0
+
+    def tick(self, config, now):
+        frame = self.frame
+        if (frame is None or frame != active_game_frame or frame != last_confirmed_game_frame
+                or now < self.retry_after or (self.worker and self.worker.is_alive())):
+            return
+        scope, at = frame
+        reading = combat_damage.snapshot((scope, game_epoch))
+        if reading is None:
+            return
+        session = game_session_id(game_epoch)
+        identity = frame, session, reading
+        if identity == self.last and now < self.next_refresh:
+            return
+        self.last = identity
+        self.next_refresh = now + 3
+        self.sequence += 1
+        body = dict(server=scope[0], name=scope[1], at=at, game_session=session, observed_at=int(time.time()),
+                    sequence=self.sequence, reading=reading)
+        self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
+        self.worker.start()
+
+    def send(self, config, body, credential):
+        try:
+            post(config, body, "telemetry/combat", credential)
+        except error.HTTPError as exc:
+            self.retry_after = time.monotonic() + {404: 30, 409: 0}.get(exc.code, 2)
+            self.last = None
+            exc.close()
+        except (OSError, ValueError):
+            self.retry_after = time.monotonic() + 2
+            self.last = None
+
+
+combat_publisher = CombatPublisher()
 
 
 PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
@@ -9148,11 +9229,14 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
-    if frame is not None and combat_evidence.actor is not None:
-        if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
-            combat_evidence.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
-        elif opcode in (ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_DATA, ENTITY_GROUP_END):
-            combat_evidence.observe_departures((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+    if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
+                                        ENTITY_GROUP_BEGIN, ENTITY_GROUP_DATA, ENTITY_GROUP_END):
+        for capture in (combat_evidence, combat_damage):
+            if capture.actor is not None:
+                if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
+                    capture.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+                else:
+                    capture.observe_departures((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if opcode == 0xB04C and town_arrival is not None:
         observe_town_scroll_use(frame, data)
     if opcode in ALCHEMY_INVENTORY_CHANGES:
@@ -9620,10 +9704,11 @@ def teleported():
     global gold_location_epoch, next_report
     gold_location_epoch += 1
     frame = active_game_frame
-    if combat_evidence.actor is not None and frame is not None:
+    if frame is not None:
         now = time.monotonic()
-        if combat_evidence.current((frame[0], game_epoch), now):
-            combat_evidence.set_motion(gold_location_epoch, now)
+        for capture in (combat_evidence, combat_damage):
+            if capture.current((frame[0], game_epoch), now):
+                capture.set_motion(gold_location_epoch, now)
     next_report = 0
     stall_sales.close()
     stall_purchases.reset()
@@ -10593,6 +10678,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
     party_regions = isinstance(capabilities, ReportCapabilities) and capabilities.party_regions
     live_measurements.party_region_frame = confirmed if party_regions else None
+    combat_publisher.frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                              and getattr(capabilities, "combat", False) and data.get("combat_live") is True else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,
@@ -14226,6 +14313,10 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    if (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
+                            and matches(active_config.get("combat_damage_characters"), me)
+                            and reports_character(active_config, me, "live_measurement_characters")):
+                        payload["combat_live"] = True
                     pet_deaths.observe(active_game_frame, pets, locale, now)
                     if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)
@@ -14353,6 +14444,7 @@ def event_loop():
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)
     combat_evidence.tick(active_config, None if game_loading else active_game_frame, now)
+    combat_damage.tick(active_config, None if game_loading else active_game_frame, now)
     if game_loading or not active_config:
         return
     try:
@@ -14365,6 +14457,7 @@ def event_loop():
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
+    combat_publisher.tick(active_config, now)
     consignment_publisher.tick(active_config, now)
     stall_stock_publisher.tick(active_config, now)
     native_console.tick(active_config, now)

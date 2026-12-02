@@ -1,5 +1,5 @@
 use crate::{
-    console, containers,
+    combat, console, containers,
     db::{ApiError, App, Result},
     live_measurements, telemetry,
 };
@@ -26,6 +26,7 @@ enum Kind {
     Measurements,
     Inventory,
     Console,
+    Combat,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +98,7 @@ async fn ingest(app: App, headers: HeaderMap, upload: Upload<'_>) -> Result<Stat
     let limit = match upload.kind {
         Kind::Measurements | Kind::Console => 32 * 1024,
         Kind::Inventory => INVENTORY_LIMIT,
+        Kind::Combat => combat::PAYLOAD_LIMIT,
     };
     if body.len() > limit {
         return Err(ApiError(
@@ -108,6 +110,7 @@ async fn ingest(app: App, headers: HeaderMap, upload: Upload<'_>) -> Result<Stat
         Kind::Measurements => live_measurements::ingest(State(app), headers, payload(body)?).await,
         Kind::Inventory => containers::live::ingest(State(app), headers, payload(body)?).await,
         Kind::Console => console::native_log::ingest(State(app), headers, payload(body)?).await,
+        Kind::Combat => combat::ingest(State(app), headers, payload(body)?).await,
     }
 }
 

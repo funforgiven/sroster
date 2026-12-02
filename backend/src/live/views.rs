@@ -1,5 +1,5 @@
 use crate::{
-    activity, admissions, alerts, appearance, auth, chat, commands, consignment, console, containers, guild_storage,
+    activity, admissions, alerts, appearance, auth, chat, combat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
@@ -19,7 +19,7 @@ pub(super) const TOPICS: &[&str] = &[
     "history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count", "installations",
-    "statistics_today", "statistics_history",
+    "statistics_today", "statistics_history", "combat",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
@@ -134,6 +134,7 @@ pub(super) enum View {
         character: i64,
         selection: history::statistics::HistorySelection,
     },
+    Combat { character: i64 },
     Containers {
         character: i64,
         carried_and_worn: bool,
@@ -214,6 +215,7 @@ pub(crate) enum Change {
     SavedItemRules(i64, Catalog),
     PickRuleCatalog(i64),
     Overview(i64),
+    Combat(i64),
     ProfileSettings(i64, profile_settings::Panel),
     Social(i64),
     Map(i64),
@@ -310,6 +312,7 @@ impl View {
             | Self::RecentEvents { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
+            | Self::Combat { character }
             | Self::ProfileSettings { character, .. }
             | Self::SavedItemRules { character, .. }
             | Self::PickRuleCatalog { character }
@@ -417,6 +420,7 @@ impl View {
             | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::RecentEvents { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
+            | (Self::Combat { character }, Change::Combat(id))
             | (Self::StatisticsToday { character, .. }, Change::Overview(id) | Change::HistoryEvents(id))
             | (Self::StatisticsHistory { character, .. }, Change::HistoryEvents(id))
             | (Self::Social { character }, Change::Social(id))
@@ -541,6 +545,7 @@ impl View {
                 | Self::GuildStorage { .. }
                 | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
+                | Self::Combat { .. }
                 | Self::Nearby { .. }
                 | Self::MapEvents { .. }
                 | Self::Radar { .. }
@@ -614,6 +619,7 @@ impl View {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }
             Self::StatisticsHistory { character, ref selection } => history::statistics::history_marker(db, viewer, character, selection),
+            Self::Combat { character } => combat::snapshot(db, app, viewer, character),
             Self::Containers {
                 character,
                 carried_and_worn,

@@ -11,6 +11,7 @@ mod admissions;
 mod alerts;
 mod auth;
 mod chat;
+mod combat;
 mod commands;
 mod console;
 mod consignment;
@@ -475,6 +476,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
         .route("/api/telemetry", get(live_measurements::get))
         .route("/api/telemetry/live", get(live_measurements::upgrade))
+        .route("/api/characters/{id}/combat", get(combat::get))
         .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))
         .route(
             "/api/map/preferences/{layer}",
@@ -556,6 +558,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/map/radar/next", post(map::radar::sampling::next))
         .route("/v1/telemetry/socket", get(live::publisher::upgrade))
         .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
+        .route("/v1/telemetry/combat", post(combat::ingest).layer(axum::extract::DefaultBodyLimit::max(combat::PAYLOAD_LIMIT)))
         .route("/v1/telemetry/console", post(console::native_log::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/inventory", post(containers::live::ingest).layer(axum::extract::DefaultBodyLimit::max(262_144)))
         .route("/v1/telemetry/consignment", post(consignment::ingest).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))

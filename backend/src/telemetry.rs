@@ -254,6 +254,11 @@ fn clean_with_instances(
     {
         out.insert("trade_transport_choices".into(), json!(choices));
     }
+    if out.get("game_locale").and_then(Value::as_u64) == Some(22)
+        && input.get("combat_live").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("combat_live".into(), json!(true));
+    }
     if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
         let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();
         if !known.is_empty() {
@@ -1039,5 +1044,6 @@ pub async fn ingest(
         ("x-sroster-party-regions", "1"),
         ("x-sroster-live-level-ups", "1"),
         ("x-sroster-live-alchemy-attempts", "1"),
+        ("x-sroster-live-combat", "1"),
     ]))
 }

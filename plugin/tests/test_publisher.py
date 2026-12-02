@@ -74,6 +74,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Condition-Job-Suit": "1",
             "X-Sroster-Training-Script-Assignments": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
+            "X-Sroster-Live-Combat": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
@@ -83,7 +84,7 @@ class PublisherTests(unittest.TestCase):
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
                                                                     training_script_assignments=True, quest_objectives=True,
-                                                                    console_script_teleport=True))
+                                                                    console_script_teleport=True, combat=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -700,6 +701,57 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(evidence.encounters[0]["outcome"], "left_view")
         self.assertEqual(evidence.unmatched_hits, 2)
         self.assertEqual(evidence.omitted_hits, 1)
+
+    def test_live_combat_publishes_only_the_opted_in_confirmed_report_and_preserves_same_account_encounters(self):
+        plugin = self.plugin
+        capture = plugin.combat_damage
+        publisher = plugin.combat_publisher
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42)
+        plugin.get_character_data.return_value = me
+        plugin.get_monsters.return_value = {82: {"model": 1933, "name": "Native monster"}}
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        plugin.joined_game()
+        confirmed = scope, 50
+        plugin.active_game_frame = confirmed
+        local = dict(self.config, combat_evidence_characters=self.config["characters"])
+        capture.tick(local, confirmed, 10)
+        self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
+        config = dict(self.config, combat_damage_characters=self.config["characters"])
+        capture.tick(config, confirmed, 10)
+        with patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(config, 10)
+            thread.assert_not_called()
+            plugin.last_confirmed_game_frame = publisher.frame = confirmed
+            publisher.tick(config, 10)
+            args = thread.call_args.kwargs["args"]
+            self.assertEqual(args[1]["at"], 50)
+            self.assertEqual(args[1]["reading"]["damage"], 0)
+            self.assertEqual(args[2], scope[-1])
+            thread.reset_mock()
+            publisher.tick(config, 11)
+            thread.assert_not_called()
+
+            started = struct.pack("<BHIIIIB", 1, 0x3002, 714, 42, 11, 82, 1)
+            hit = struct.pack("<BBIBII", 1, 1, 82, 0, (250 << 8) | 1, 0)
+            with patch.object(plugin.time, "monotonic", return_value=11.5):
+                plugin.handle_joymax(plugin.COMBAT_CAST_START, started + hit)
+            publisher.tick(config, 11.5)
+            reading = thread.call_args.kwargs["args"][1]["reading"]
+            self.assertEqual(reading["encounters"][0]["name"], "Native monster")
+            self.assertEqual(reading["encounters"][0]["id"], 1)
+            self.assertEqual(reading["damage"], 250)
+
+            prior_epoch = plugin.game_epoch
+            plugin.joined_game()
+            capture.tick(config, None, 12)
+            self.assertIsNone(capture.snapshot((scope, prior_epoch)))
+            plugin.active_game_frame = scope, 51
+            capture.tick(config, plugin.active_game_frame, 13)
+            self.assertEqual(capture.snapshot((scope, plugin.game_epoch))["encounters"][0]["outcome"], "login_changed")
+            self.assertIsNone(reading["encounters"][0]["outcome"])
+            capture.tick(dict(config, live_measurement_characters=[]), plugin.active_game_frame, 14)
+            self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
 
     def test_party_packet_vitals_and_partial_snapshots_require_current_member_identity(self):
         plugin = self.plugin

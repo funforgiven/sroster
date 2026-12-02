@@ -35,6 +35,7 @@ pub struct App {
     pub(crate) market_listing_signer: Arc<ring::hmac::Key>,
     pub(crate) schedule_target_signer: Arc<ring::hmac::Key>,
     pub(crate) live_measurements: Arc<crate::live_measurements::Measurements>,
+    pub(crate) combat: Arc<crate::combat::Combat>,
     pub(crate) matching_passwords: Arc<crate::commands::matching_password::Secrets>,
     pub(crate) world3d: Arc<crate::world3d::World3d>,
     pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
@@ -511,6 +512,7 @@ impl App {
                 ring::hmac::HMAC_SHA256, crate::auth::random().as_bytes(),
             )),
             live_measurements: Arc::new(crate::live_measurements::Measurements::default()),
+            combat: Arc::new(crate::combat::Combat::default()),
             matching_passwords: Arc::new(crate::commands::matching_password::Secrets::new()),
             world3d: Arc::new(crate::world3d::World3d::empty()),
             recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()
