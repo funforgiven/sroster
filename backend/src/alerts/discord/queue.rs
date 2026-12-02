@@ -134,10 +134,7 @@ pub(super) fn finish(
             (if current { "queued" } else { "cancelled" }, seconds)
         }
     };
-    tx.execute(
-        "UPDATE discord_alert_deliveries SET state=?2,due=?3 WHERE id=?1 AND state='sending'",
-        params![delivery.id,state,now+pause],
-    )?;
+    delivery::finish_attempt(&tx, delivery::Channel::Discord, delivery.id, state, now + pause)?;
     if pause>0 {
         tx.execute(
             "UPDATE discord_alert_settings SET paused_until=max(paused_until,?3) WHERE player=?1 AND revision=?2",

@@ -841,6 +841,7 @@ CREATE TABLE IF NOT EXISTS discord_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
@@ -891,6 +892,7 @@ CREATE TABLE IF NOT EXISTS push_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
@@ -948,6 +950,7 @@ CREATE TABLE IF NOT EXISTS telegram_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)

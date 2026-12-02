@@ -1244,6 +1244,12 @@ A settings save that disables a gameplay rule or shared alerts, or removes an ac
 
 The written API regression queues gameplay alerts for owned and shared reporters in all three transports. It disables and restores the rules before dispatch, checks that an item matching a remaining term stays queued, and preserves another recipient’s queue, notes, tests, previous outcomes and the in-app inbox. During final verification, hold a disposable provider’s queued deliveries while changing rules in two open Alerts views. Compare cancellation and the next eligible receipt for each transport.
 
+#### Shared alert delivery after a grant ends — 2026-12-02
+
+Revocation cancels the grantee’s queued gameplay deliveries when no other grant covers the character. Grant restoration also checks the previous coverage before saving, so a renewal after expiry cannot replay a pending alert. Schema v141 preserves existing queue records and lets Push, Discord and Telegram retain a claimed attempt’s provider outcome while suppressing a retry after authorization ends. The in-app inbox continues to follow current access. [Gameplay alerts API](docs/api.md#in-app-gameplay-alerts)
+
+Written regressions cover the v140 upgrade, overlapping character and account grants, a revoked account grant, renewal of an expired character grant, an in-flight success, a rate-limit result after access returns, and a new event under the restored grant. During final verification keep the friend’s inbox and bell open. Delay a disposable delivery, revoke and restore access from the owner session, then compare the absent retry and the subsequent new alert across Push, Discord and Telegram.
+
 #### Saved Berserk and Devil’s Spirit conditions — 2026-12-01
 
 The Blade’s saved `LegionOvernight` profile on Gorgonzola exposed 15 `Berserk` fields and 14 `Devil's Spirit` fields in a read of field names and types. Both attacking counts were Int32 and the other fields were Boolean. The signed-in reference showed separate switch and count controls, with no bounds exposed in the inputs. Sroster now projects and edits those 29 fields through the existing Protection schema and reviewed profile handoff. This brings the catalog to 121 fields. The API uses the saved integer type to cap nonnegative counts. [Field catalog](backend/src/protection-fields.json) · [Protection API](docs/api.md#saved-protection-settings) · [phBot Protection guide](https://guide.phbot.org/phbot/protection#monster)

@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 140;
+const SCHEMA_VERSION: i64 = 141;
 
 #[derive(Clone)]
 pub struct App {
@@ -463,6 +463,14 @@ fn initialize(db: &mut Connection) -> Result<()> {
             SELECT s.id,c.account_id FROM schedules s JOIN sroster_character c ON c.id=s.character
             WHERE c.account_id IS NOT NULL ON CONFLICT(schedule) DO NOTHING;")?;
     }
+    if version < 141 {
+        for table in ["discord_alert_deliveries", "push_alert_deliveries", "telegram_alert_deliveries"] {
+            if !tx.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name='retry_cancelled'")?.exists([table])? {
+                tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN retry_cancelled INTEGER
+                    NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1))"))?;
+            }
+        }
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -537,6 +545,44 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_141_preserves_outbound_delivery_attempts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let prior = include_str!("schema.sql").replace(
+            "    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),\n", "",
+        );
+        db.execute_batch(&prior).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'01');
+            INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                VALUES('device',1,'endpoint','browser','fixture',X'02','vapid','Device',1);
+            INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination)
+                VALUES(1,1,10,X'03',X'04');
+            PRAGMA user_version=140;").unwrap();
+        let queues = [
+            ("discord_alert_deliveries", "recipient,revision", "1,1"),
+            ("push_alert_deliveries", "device", "'device'"),
+            ("telegram_alert_deliveries", "recipient,revision", "1,1"),
+        ];
+        for (table, target, values) in queues {
+            db.execute_batch(&format!("INSERT INTO {table}
+                ({target},kind,occurred_at,created,due,state,attempts,attempted_at)
+                VALUES({values},'test',10,10,10,'sending',1,11),({values},'test',12,12,12,'queued',0,NULL);"))
+                .unwrap();
+        }
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        for (table, _, _) in queues {
+            let mut rows = db.prepare(&format!(
+                "SELECT state,attempts,attempted_at,retry_cancelled FROM {table} ORDER BY id",
+            )).unwrap();
+            let states: Vec<(String, i64, Option<i64>, bool)> = rows.query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            }).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+            assert_eq!(states, [("sending".to_owned(), 1, Some(11), false), ("queued".to_owned(), 0, None, false)]);
+        }
+    }
 
     #[test]
     fn version_138_preserves_older_commands_and_schedule_provenance_without_inventing_a_browser() {

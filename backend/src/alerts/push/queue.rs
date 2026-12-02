@@ -150,10 +150,7 @@ pub(super) fn finish(db: &mut Connection, job: &Job, outcome: Outcome, now: i64)
         Outcome::Throttled(delay) if now+delay>=job.created+WINDOW => ("expired",delay),
         Outcome::Throttled(delay) => ("queued",delay),
     };
-    tx.execute(
-        "UPDATE push_alert_deliveries SET state=?2,due=?3 WHERE id=?1 AND state='sending'",
-        params![job.id,state,now+delay],
-    )?;
+    delivery::finish_attempt(&tx, delivery::Channel::Push, job.id, state, now + delay)?;
     if delay>0 {
         tx.execute("UPDATE push_devices SET paused_until=max(paused_until,?2) WHERE id=?1",params![job.device,now+delay])?;
     }

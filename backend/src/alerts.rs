@@ -7,6 +7,9 @@ pub mod presence;
 pub mod push;
 pub mod quiet;
 pub mod telegram;
+
+pub(crate) use delivery::cancel_without_grant;
+
 use axum::{
     Json,
     extract::{Path, State},

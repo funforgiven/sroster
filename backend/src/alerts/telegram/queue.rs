@@ -183,10 +183,7 @@ pub(super) fn finish(db: &mut Connection, job: &Job, outcome: Outcome, now: i64)
         Outcome::Throttled(_) if job.attempts >= 3 => ("failed", now),
         Outcome::Throttled(seconds) => ("queued", now + seconds),
     };
-    tx.execute(
-        "UPDATE telegram_alert_deliveries SET state=?2,due=?3 WHERE id=?1 AND state='sending'",
-        params![job.id, state, due],
-    )?;
+    delivery::finish_attempt(&tx, delivery::Channel::Telegram, job.id, state, due)?;
     tx.commit()?;
     Ok(())
 }
