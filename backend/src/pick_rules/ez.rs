@@ -57,45 +57,23 @@ pub(super) fn plan(rows: &[Rule], groups: &BTreeMap<Group, Vec<RuleKey>>) -> Opt
     }).collect()
 }
 
-type Snapshot = (bool, bool, Option<String>, Option<String>, Option<String>, Option<String>);
-
-fn snapshot(db: &Connection, viewer: i64, character: i64) -> Result<Snapshot> {
-    Ok(db.query_row(&format!(
-        "SELECT coalesce(json_extract(c.latest,'$.pick_rules_ez')=1 AND i.id IS NOT NULL
-            AND (coalesce(json_extract(c.latest,'$.pick_rules_source'),'personal')<>'locale_shared' OR {SHARED_OWNER}),0),
-            unixepoch(c.received_at)>=unixepoch()-90,
-            json_extract(c.latest,'$.pick_rules_revision'),f.rules,
-            CASE WHEN {edit_scope} AND json_extract(c.latest,'$.pick_rules_edit')=1
-                THEN json_extract(c.latest,'$.profile') END,
-            CASE WHEN i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
-         FROM sroster_character c
-         LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
-         LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
-             AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
-             AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
-         WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::PICK_FILTER])),
-        params![viewer, character],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
-    )?)
-}
-
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     app.db(move |db| {
-        let (supported, fresh, revision, raw, profile, source) = snapshot(db, viewer, id)?;
-        if !supported || raw.is_none() {
-            let status = if supported { "waiting" } else { "unavailable" };
-            return Ok(Json(json!({"status":status,"fresh":false,"revision":null,"source":source,"edit_profile":null,"groups":[]})));
-        }
-        let rows = decode_rows(raw.as_deref().unwrap_or_default())?;
+        let catalog = current_catalog(db, viewer, id, true)?;
+        let status = catalog.ez_status();
+        let Some(raw) = catalog.raw.as_deref().filter(|_| catalog.grouped) else {
+            return Ok(Json(json!({"status":status,"fresh":false,"revision":null,"source":catalog.source,"edit_profile":null,"groups":[]})));
+        };
+        let rows = decode_rows(raw)?;
         let groups: Vec<_> = GROUPS.iter().map(|&group| {
             let matching = rows.iter().filter(|row| row.ez_group == Some(group));
             let count = matching.clone().count();
             let complete = matching.into_iter().all(|row| group.flags().iter().all(|&flag| row.flag(flag).is_some()));
             json!({"key":group,"label":group.label(),"matched":count,"complete":complete,"flags":group.flags()})
         }).collect();
-        Ok(Json(json!({"status":"ready","fresh":fresh,"revision":revision,"source":source,
-            "edit_profile":profile.filter(|_| fresh),"groups":groups})))
+        Ok(Json(json!({"status":status,"fresh":catalog.fresh,"revision":catalog.revision,"source":catalog.source,
+            "edit_profile":catalog.edit_profile,"groups":groups})))
     }).await
 }
 
@@ -106,14 +84,14 @@ pub async fn preview(State(app): State<App>, Path(id): Path<i64>, headers: Heade
         return Err(ApiError(StatusCode::BAD_REQUEST, "Select at least one EZ Filter group."));
     }
     app.db(move |db| {
-        let (supported, fresh, revision, raw, profile, source) = snapshot(db, viewer, id)?;
-        if !supported || !fresh || profile.as_deref() != Some(edit.profile.as_str())
-            || revision.as_deref() != Some(edit.expected_revision.as_str())
-            || source.as_deref().unwrap_or("personal") != edit.scope.name()
+        let catalog = current_catalog(db, viewer, id, true)?;
+        if !catalog.grouped || !catalog.fresh || catalog.edit_profile.as_deref() != Some(edit.profile.as_str())
+            || catalog.revision.as_deref() != Some(edit.expected_revision.as_str())
+            || catalog.source.as_deref().unwrap_or("personal") != edit.scope.name()
         {
             return Err(ApiError(StatusCode::CONFLICT, "EZ Filter editing is unavailable or the rules changed."));
         }
-        let plan = raw.as_deref().map(decode_rows).transpose()?
+        let plan = catalog.raw.as_deref().map(decode_rows).transpose()?
             .and_then(|rows| plan(&rows, &edit.groups))
             .ok_or(ApiError(StatusCode::CONFLICT, "A selected group has unavailable item rules."))?;
         let changed: usize = plan.iter().map(|group| group.changed).sum();

@@ -41,6 +41,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `training_area_map` | `selection: {profile,area}` with the exact saved names | `/api/characters/{id}/training/area-map?profile=...&area=...` |
 | `profile_settings` | `panel` chooses one [saved settings endpoint](#live-saved-profile-settings) | `/api/characters/{id}/{panel}` |
 | `saved_item_rules` | `catalog` is `town_buy`, `trade_items` or `stall_rules` | [Change marker for the corresponding item-rule endpoint](#live-saved-item-rule-updates) |
+| `pick_rule_catalog` | | [Change marker for Pick Filter and EZ Filter](#live-pick-filter-updates) |
 | `radar` | `group` UUID | `/api/characters/{id}/map/radar/{group}` |
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
@@ -1471,6 +1472,12 @@ Send `edit_pick_rules` through the character command endpoint with `{profile,exp
 The carried and pickup-pet inventory tables offer a single-item shortcut to the eight Boolean rules. The browser uses `GET /api/characters/{id}/pick-rules?q={model}&limit=1` and checks the exact native model and any game codes present in both observations. An unobserved flag stays unavailable. The browser disables editing if its inventory observation no longer shows that model and code in the opened slot, the saved frame is stale, or the server withholds edit access. On confirmation it submits the same `edit_pick_rules` command with one `item_id` in `item_ids`. The operation changes the saved rule for the model in the selected personal or shared locale filter. It does not move or dispose of the inventory item. [Reference and acceptance](../PLAN.md#inventory-item-pick-rules--2026-12-01)
 
 The publisher rechecks the current game session and the active profile’s saved `Shared Pick Filter` switch. Under one SQLite transaction it matches the current source and catalog revision, changes only the selected columns and IDs, and reads back those fields before commit. A successful save requests a fresh report and catalog frame. The receipt confirms persistence to the selected database. Verify the active filter and native refresh behavior in phBot during live acceptance.
+
+### Live Pick Filter updates
+
+Subscribe to `pick_rule_catalog` with `character`. The private marker contains `{status,ez_status,revision,source,fresh,editable,edit_profile,selection_limit,sound_version}`. Use `GET /api/characters/{id}/pick-rules` to reread the current search or inventory-model rule. Use `/pick-rules/ez` for group counts. `ez_status` is the EZ response’s `status`. The EZ response supplies a revision when its groups are ready. Both transports use the same catalog scope. A matching native disconnect makes a saved catalog stale and ends edit eligibility. Locale-shared revisions and rules are owner-only. Losing character access clears the subscription.
+
+`sound_version` is an opaque change signal for authorized editors with an available sound catalog. A choice change updates that signal even when the per-item rule revision stays the same. An unchanged frame renewal leaves the marker steady. Filtered rows, group counts, and sound labels remain on the HTTP endpoints. The dashboard falls back to HTTP when the subscription is unavailable.
 
 ### Locale-wide Pick Filter
 

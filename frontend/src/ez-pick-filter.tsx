@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, post, type Character, type PickRuleSource } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 import { RequestErrorText } from "./request-error-text";
@@ -28,20 +29,22 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [review, setReview] = useState<Preview | null>(null);
   const client = useQueryClient();
+  const updates = useSavedItemRules("pick_rules", id);
   const save = useProfileSave<Command>(id, csrf, canWrite);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules/ez`;
   const query = useQuery({
     queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.pick_rules_source,
       character.profile, character.pick_rules_ez, character.pick_rules_edit],
     meta: { characterAccess: true },
-    queryFn: () => api<Catalog>(path),
-    refetchInterval: 15000,
+    queryFn: ({ signal }) => api<Catalog>(path, { signal }),
+    refetchInterval: updates.live ? false : 15000,
+    refetchOnWindowFocus: !updates.live,
   });
   const preview = useMutation({
     mutationFn: (value: Draft) => post<Preview>(path, csrf, value),
     onSuccess: setReview,
   });
-  const data = query.data;
+  const data = query.data && updates.matches(query.data, true) ? query.data : undefined;
   const profile = data?.edit_profile;
   const revision = data?.revision;
   const source = data?.source ?? null;
@@ -50,7 +53,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
     && revision === character.pick_rules_revision && profile === character.profile && source === (character.pick_rules_source ?? null);
   const stale = draft !== null && (draft.expected_revision !== revision || draft.profile !== profile || draft.scope !== scope);
   const busy = save.blocked || preview.isPending;
-  const ready = canWrite && Boolean(csrf) && character.pick_rules_edit === true && live
+  const ready = canWrite && Boolean(csrf) && character.pick_rules_edit === true && live && updates.editable
     && !stale && !busy && profile != null && revision != null;
   const editableGroups = data?.groups.filter((group) => group.matched > 0 && group.complete) ?? [];
 

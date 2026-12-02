@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     sharing::permissions,
     telemetry::{ReportTarget, hex_revision, installation_hash, label, profile_name},
 };
@@ -106,7 +106,7 @@ async fn ingest_source(app: App, headers: HeaderMap, frame: Frame, source: Sourc
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter rows."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let rows = serde_json::to_string(&frame.rows)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter rows."))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -136,9 +136,72 @@ async fn ingest_source(app: App, headers: HeaderMap, frame: Frame, source: Sourc
         }
         sounds::store(&tx, character, frame.sound_catalog)?;
         tx.commit()?;
-        Ok(())
+        Ok(character)
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::PickRuleCatalog(character));
     Ok(StatusCode::NO_CONTENT)
+}
+
+struct Catalog {
+    revision: Option<String>,
+    at: Option<i64>,
+    raw: Option<String>,
+    fresh: bool,
+    edit_profile: Option<String>,
+    grouped: bool,
+    bulk: bool,
+    source: Option<String>,
+}
+
+impl Catalog {
+    fn status(&self) -> &'static str {
+        if self.at.is_some() { "ready" }
+        else if self.revision.is_some() { "waiting" }
+        else { "unavailable" }
+    }
+
+    fn ez_status(&self) -> &'static str {
+        if !self.grouped { "unavailable" }
+        else if self.at.is_some() { "ready" }
+        else { "waiting" }
+    }
+
+    fn selection_limit(&self) -> Option<usize> {
+        self.edit_profile.as_ref().map(|_| if self.bulk { MAX_ROWS } else { LEGACY_EDIT_ITEMS })
+    }
+}
+
+fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: bool) -> Result<Catalog> {
+    let rows = if include_rows { "f.rules" } else { "NULL" };
+    let allowed_source = format!("(coalesce(c.latest->>'pick_rules_source','personal')<>'locale_shared' OR {SHARED_OWNER})");
+    let edit_scope = permissions::write_scope(&[permissions::PICK_FILTER]);
+    Ok(db.query_row(&format!("SELECT CASE WHEN i.id IS NOT NULL AND {allowed_source}
+                THEN c.latest->>'pick_rules_revision' END,
+            f.at,{rows},f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL,
+            CASE WHEN {edit_scope} AND c.latest->>'pick_rules_edit'=1 THEN c.latest->>'profile' END,
+            coalesce(c.latest->>'pick_rules_ez'=1 AND i.id IS NOT NULL AND {allowed_source},0),
+            coalesce(c.latest->>'pick_rules_bulk_edit'=1,0),
+            CASE WHEN i.id IS NOT NULL THEN c.latest->>'pick_rules_source' END
+         FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+         LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
+             AND f.revision=c.latest->>'pick_rules_revision' AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
+         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, character], |row| {
+        let fresh: bool = row.get(3)?;
+        let edit_profile: Option<String> = row.get(4)?;
+        Ok(Catalog { revision: row.get(0)?, at: row.get(1)?, raw: row.get(2)?, fresh,
+            edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)? })
+    })?)
+}
+
+pub(crate) fn marker(db: &Connection, viewer: i64, character: i64) -> Result<Value> {
+    let catalog = current_catalog(db, viewer, character, false)?;
+    let sound_version = match catalog.edit_profile.as_deref() {
+        Some(profile) => sounds::raw_choices(db, character, profile)?.map(|choices| auth::digest(&choices)),
+        None => None,
+    };
+    Ok(json!({"status":catalog.status(),"ez_status":catalog.ez_status(),"revision":catalog.revision,
+        "source":catalog.source,"fresh":catalog.fresh,"editable":catalog.edit_profile.is_some(),
+        "edit_profile":catalog.edit_profile,"selection_limit":catalog.selection_limit(),"sound_version":sound_version}))
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -390,29 +453,15 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, fresh, edit_profile, grouped, bulk, source): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool, bool, Option<String>) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
-                 AND (coalesce(json_extract(c.latest,'$.pick_rules_source'),'personal')<>'locale_shared' OR {SHARED_OWNER})
-                 THEN json_extract(c.latest,'$.pick_rules_revision') END,
-                 f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
-                 CASE WHEN {edit_scope} AND json_extract(c.latest,'$.pick_rules_edit')=1
-                 THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0),
-                 coalesce(json_extract(c.latest,'$.pick_rules_bulk_edit')=1,0),
-                 CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
-             FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
-             LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
-                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
-                 AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
-             WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::PICK_FILTER])),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
-        )?;
-        let edit_profile = edit_profile.filter(|_| fresh && raw.is_some());
-        let selection_limit = edit_profile.as_ref().map(|_| if bulk { MAX_ROWS } else { LEGACY_EDIT_ITEMS });
+        let tx = db.transaction()?;
+        let catalog = current_catalog(&tx, viewer, id, true)?;
+        let selection_limit = catalog.selection_limit();
+        let status = catalog.status();
+        let Catalog { revision: expected, at, raw, fresh, edit_profile, grouped, source, .. } = catalog;
         if selection && selection_limit.is_none() {
             return Err(ApiError(StatusCode::CONFLICT, "Item selection requires a current editable catalog."));
         }
         let Some(raw) = raw else {
-            let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,"source":source,
                 "edit_profile":null,"selection_limit":null,"sound_choices":null,"facets":null,"total":0,"rows":[],"next_offset":null})));
         };
@@ -457,7 +506,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let next_offset = (offset + limit < total).then_some(offset + limit);
         let page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
         let sound_choices = match edit_profile.as_deref() {
-            Some(profile) => sounds::choices(db, id, profile)?,
+            Some(profile) => sounds::choices(&tx, id, profile)?,
             None => None,
         };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"source":source,"total":total,

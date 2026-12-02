@@ -34,6 +34,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "training_area_map"; selection: { profile: string; area: string } }
   | { topic: "profile_settings"; panel: ProfileSettingsPanel }
   | { topic: "saved_item_rules"; catalog: SavedItemRuleCatalog }
+  | { topic: "pick_rule_catalog" }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }

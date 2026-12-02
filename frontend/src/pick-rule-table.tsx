@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character, type PickRuleSource } from "./lib/api";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 import { RequestErrorText } from "./request-error-text";
@@ -120,6 +121,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   const selectionRead = useRef<AbortController | null>(null);
   const editorId = useId();
   const client = useQueryClient();
+  const updates = useSavedItemRules("pick_rules", id);
   const save = useProfileSave<SaveRequest>(id, csrf, canWrite);
   const filter = new URLSearchParams({ sort, descending: String(descending) });
   if (term) filter.set("q", term);
@@ -135,14 +137,16 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Page>(`${path}&offset=${offset}&limit=${category === null ? 1 : pageSize}`, { signal }),
     placeholderData: (previous, query) => query?.queryKey[1] === id ? previous : undefined,
-    refetchInterval: 30000,
+    refetchInterval: updates.live ? false : 30000,
+    refetchOnWindowFocus: !updates.live,
   });
-  const page = request.isPlaceholderData ? undefined : request.data;
+  const currentPage = request.data && updates.matches(request.data) ? request.data : undefined;
+  const page = request.isPlaceholderData ? undefined : currentPage;
   const source = page?.source ?? null;
-  const facets = request.data?.facets;
+  const facets = currentPage?.facets;
   const categoryChoice = facets?.categories.find((choice) => choice.key === category);
   const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error
-    && character.online && character.pick_rules_edit === true && canWrite && csrf
+    && character.online && character.pick_rules_edit === true && canWrite && csrf && updates.editable
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
     && page.revision === character.pick_rules_revision && source === (character.pick_rules_source ?? null)
     ? page.edit_profile : null;

@@ -20,7 +20,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today",
     "grants_given", "grants_received",
-    "training_area_map", "recent_events", "profile_settings", "saved_item_rules",
+    "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -123,6 +123,9 @@ pub(super) enum View {
         character: i64,
         catalog: Catalog,
     },
+    PickRuleCatalog {
+        character: i64,
+    },
     Radar {
         character: i64,
         group: Uuid,
@@ -158,6 +161,7 @@ pub(crate) enum Change {
     Consignment(i64),
     StallStock(i64),
     SavedItemRules(i64, Catalog),
+    PickRuleCatalog(i64),
     Overview(i64),
     ProfileSettings(i64, profile_settings::Panel),
     Social(i64),
@@ -223,6 +227,7 @@ impl View {
             | Self::Overview { character, .. }
             | Self::ProfileSettings { character, .. }
             | Self::SavedItemRules { character, .. }
+            | Self::PickRuleCatalog { character }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -252,6 +257,7 @@ impl View {
             (Self::SavedItemRules { character, catalog }, Change::SavedItemRules(id, source)) => {
                 *character == id && *catalog == source
             }
+            (Self::PickRuleCatalog { character }, Change::PickRuleCatalog(id)) => *character == id,
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
                     commands.iter().any(|command| command["character"].as_i64() == Some(id))
@@ -409,6 +415,7 @@ impl View {
             }
             Self::ProfileSettings { character, panel } => profile_settings::snapshot(db, panel, viewer, character),
             Self::SavedItemRules { character, catalog } => catalog.marker(db, viewer, character),
+            Self::PickRuleCatalog { character } => crate::pick_rules::marker(db, viewer, character),
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, app, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),

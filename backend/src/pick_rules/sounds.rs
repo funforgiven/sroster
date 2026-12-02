@@ -56,15 +56,19 @@ pub(super) fn store(db: &Connection, character: i64, catalog: Option<Catalog>) -
     Ok(())
 }
 
-pub(super) fn choices(db: &Connection, character: i64, profile: &str) -> Result<Option<Vec<LocalScript>>> {
-    let raw: Option<String> = db.query_row(
+pub(super) fn raw_choices(db: &Connection, character: i64, profile: &str) -> Result<Option<String>> {
+    Ok(db.query_row(
         "SELECT s.choices FROM pick_rule_sound_catalogs s JOIN pick_rule_frames f ON f.character=s.character
          JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
          WHERE c.id=?1 AND s.profile=?2 AND json_extract(c.latest,'$.profile')=?2
             AND json_extract(c.latest,'$.pick_rules_sound_edit')=1
             AND f.revision=json_extract(c.latest,'$.pick_rules_revision')",
         params![character, profile], |row| row.get(0),
-    ).optional()?;
+    ).optional()?)
+}
+
+pub(super) fn choices(db: &Connection, character: i64, profile: &str) -> Result<Option<Vec<LocalScript>>> {
+    let raw = raw_choices(db, character, profile)?;
     raw.as_deref().map(serde_json::from_str).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Pick Filter sound choices unavailable."))
 }
