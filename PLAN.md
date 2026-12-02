@@ -938,6 +938,12 @@ Statistics History refreshes the selected range or personal mark when a matching
 
 Written regressions cover committed report delivery, HTTP bucket readback, late same-second and excluded pre-mark deaths, retries, deletion, grant revocation, and separate subscriber identities for ranges and marks. During final verification, compare an open 24-hour and marked chart with the reference and native phBot reports. Include a late drop and death, a report with measured zero and missing fields, account change, a mark crossing a bucket boundary, a rolling range ageing out, and interruption of the socket. Check the time from commit to the visible chart and rerun the legacy EXP-rate and gap checks.
 
+#### Statistics chart bucket reads at the faster cadence — 2026-12-02
+
+The receiver now computes Statistics bucket totals and newest timestamps in one grouped progress pass. It loads the committed level and carried balance for those exact timestamps. A bucket whose newest point is the matching provisional native observation uses its level. The same queries apply the character, account, mark and time filters before choosing the newest row. The API returns one row per chart bucket for each of these reads. [Statistics API](docs/api.md#character-statistics-history)
+
+The written cases cover a bucket with several eligible progress and wallet rows, a newer row on another account, a zero balance, an empty bucket, and the provisional level before and after its full report. During final verification, compare all historical ranges and a personal mark against the same retained fixture and the live Blade. Measure query and browser refresh time against a populated 30-day database with two-second snapshots.
+
 #### Live Today and Daily Summary — 2026-12-02
 
 Today and History → Summary share the current-day HTTP and live WebSocket snapshot. A visible reporter can contribute one provisional native interval after its exact accepted report. The daily reader applies the usual EXP rollover, SP and kill counter rules and clips observed bot time at local midnight. A full report replaces that interval without double-counting. Expiry restores the committed values. Visible deaths and rare drops can arrive independently. The adjusted Gold result still uses the same settled observations and preferences as Gold History. The dashboard advances to the new browser-local day, and an explicitly opened History date remains selected. [Summary API](docs/api.md#daily-summary)

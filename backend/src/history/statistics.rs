@@ -210,21 +210,28 @@ fn read_series(
             ..Bucket::default()
         })
         .collect();
-    let mut intervals=tx.prepare("WITH observations AS (
-            SELECT at,since,level,levels_gain,sp_change,kills,1 AS committed
+    let mut intervals = tx.prepare("WITH observations AS (
+            SELECT at,since,levels_gain,sp_change,kills,1 AS committed
             FROM progress_intervals WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7 AND (?5 OR account IS ?6)
             UNION ALL
-            SELECT ?8->>'at',?8->>'since',?8->>'level',?8->>'levels_gain',?8->>'sp_change',?8->>'kills',0
+            SELECT ?8->>'at',?8->>'since',?8->>'levels_gain',?8->>'sp_change',?8->>'kills',0
             WHERE ?8 IS NOT NULL
-        ), data AS (SELECT (at-?2)/?4 AS bucket,* FROM observations),
-        ordered AS (SELECT *,row_number() OVER(PARTITION BY bucket ORDER BY at DESC) AS rank FROM data)
-        SELECT bucket,sum(committed),max(CASE WHEN rank=1 THEN level END),
-            CASE WHEN sum(CASE WHEN since>=?2 AND levels_gain IS NOT NULL THEN at-since END)>=60
-                THEN 360000.0*sum(CASE WHEN since>=?2 THEN levels_gain END)/sum(CASE WHEN since>=?2 AND levels_gain IS NOT NULL THEN at-since END) END,
-            CASE WHEN sum(CASE WHEN since>=?2 AND sp_change IS NOT NULL THEN at-since END)>=60
-                THEN 3600.0*sum(CASE WHEN since>=?2 THEN sp_change END)/sum(CASE WHEN since>=?2 AND sp_change IS NOT NULL THEN at-since END) END,
-            sum(CASE WHEN since>=?2 THEN kills END),max(CASE WHEN NOT committed THEN at END)
-        FROM ordered GROUP BY bucket")?;
+        ), grouped AS (
+            SELECT (at-?2)/?4 AS bucket,sum(committed) AS samples,max(at) AS last_at,
+                sum(levels_gain) FILTER(WHERE since>=?2) AS levels,
+                sum(at-since) FILTER(WHERE since>=?2 AND levels_gain IS NOT NULL) AS level_seconds,
+                sum(sp_change) FILTER(WHERE since>=?2) AS sp,
+                sum(at-since) FILTER(WHERE since>=?2 AND sp_change IS NOT NULL) AS sp_seconds,
+                sum(kills) FILTER(WHERE since>=?2) AS kills,
+                max(at) FILTER(WHERE NOT committed) AS observed_at
+            FROM observations GROUP BY bucket
+        )
+        SELECT b.bucket,b.samples,
+            CASE WHEN b.last_at=b.observed_at THEN ?8->>'level' ELSE p.level END,
+            CASE WHEN b.level_seconds>=60 THEN 360000.0*b.levels/b.level_seconds END,
+            CASE WHEN b.sp_seconds>=60 THEN 3600.0*b.sp/b.sp_seconds END,
+            b.kills,b.observed_at
+        FROM grouped b LEFT JOIN progress_intervals p ON p.character=?1 AND p.at=b.last_at")?;
     let mut rows = intervals.query(params![
         character,
         start,
@@ -249,8 +256,11 @@ fn read_series(
             b.deaths = Some(0);
         }
     }
-    let mut balances=tx.prepare("SELECT (at-?2)/?4 AS bucket,balance FROM gold_samples
-            WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7 AND (?5 OR account IS ?6) ORDER BY at")?;
+    let mut balances = tx.prepare("WITH latest AS (
+            SELECT (at-?2)/?4 AS bucket,max(at) AS last_at FROM gold_samples
+            WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7 AND (?5 OR account IS ?6) GROUP BY bucket
+        )
+        SELECT latest.bucket,g.balance FROM latest JOIN gold_samples g ON g.character=?1 AND g.at=latest.last_at")?;
     let mut rows = balances.query(params![
         character,
         start,
