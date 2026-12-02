@@ -1094,7 +1094,8 @@ class PublisherTests(unittest.TestCase):
         quest = {"name": "Native quest", "servername": "Q_LIVE", "npc": [2914],
                  "objectives_completed": False, "completed": False}
         with patch.object(plugin.phBot, "get_quests", create=True, return_value={22: quest}) as source, \
-             patch.object(plugin.phBot, "get_npcs", create=True, return_value={9: {"model": 2914, "name": "Native NPC"}}), \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value={9: {"model": 2914, "name": "Native NPC"}}) as nearby, \
+             patch.object(plugin.phBot, "get_monster", create=True, return_value={"servername": "NPC_FIXTURE", "name": "Native NPC"}) as models, \
              patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
@@ -1106,11 +1107,15 @@ class PublisherTests(unittest.TestCase):
                 {"id": 22, "name": "Native quest", "code": "Q_LIVE", "npcs": [{"model": 2914, "name": "Native NPC"}],
                  "objectives_completed": False, "completed": False},
             ])
+            models.assert_not_called()
+            nearby.return_value = {}
             quest["objectives_completed"] = True
             publisher.tick(self.config, 3)
             changed = thread.call_args.kwargs["args"][1]
             self.assertEqual(changed["at"], 50)
             self.assertTrue(changed["quests"]["rows"][0]["objectives_completed"])
+            self.assertEqual(changed["quests"]["rows"][0]["npcs"], [{"model": 2914, "name": "Native NPC"}])
+            models.assert_called_once_with(2914)
             source.return_value = {}
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": []})
@@ -1122,6 +1127,33 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+
+    def test_quest_target_names_are_resolved_per_native_model_and_server(self):
+        plugin = self.plugin
+        quests = {22: {"name": "Fixture quest", "npc": [31, 32, 33, 34, 34]},
+                  23: {"name": "Second quest", "npc": [32]}}
+        nearby = {32: {"model": 31, "name": "Visible NPC"},
+                  400: {"model": 33, "name": "Ambiguous first"}, 500: {"model": 33, "name": "Ambiguous second"}}
+        rows = {31: {"servername": "NPC_FIXTURE_31", "name": "Catalog NPC"},
+                32: {"servername": "NPC_FIXTURE_32", "name": "Distant NPC"},
+                33: {"servername": "NPC_FIXTURE_33", "name": "Qualified NPC"},
+                34: {"name": "Unqualified NPC"}}
+        with patch.object(plugin.phBot, "get_monster", create=True, side_effect=rows.get) as models:
+            reading = plugin.quest_observations(quests, nearby, "Legion")
+            self.assertEqual(reading[0]["npcs"], [
+                {"model": 31, "name": "Visible NPC"}, {"model": 32, "name": "Distant NPC"},
+                {"model": 33, "name": "Qualified NPC"}, {"model": 34, "name": None},
+            ])
+            self.assertEqual(reading[1]["npcs"], [{"model": 32, "name": "Distant NPC"}])
+            self.assertEqual([entry.args[0] for entry in models.call_args_list], [32, 33, 34])
+            rows[32]["name"] = "Different server NPC"
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Legion"), reading)
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Other")[1]["npcs"],
+                             [{"model": 32, "name": "Different server NPC"}])
+            plugin.game_epoch += 1
+            rows[32]["name"] = "Next login NPC"
+            self.assertEqual(plugin.quest_observations(quests, nearby, "Legion")[1]["npcs"],
+                             [{"model": 32, "name": "Next login NPC"}])
 
     def test_live_town_shops_sends_merchant_changes_and_distinguishes_unavailable(self):
         plugin = self.plugin

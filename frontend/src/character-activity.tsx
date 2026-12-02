@@ -11,8 +11,9 @@ import { display, useCharacterContainers } from "./measurements";
 import { ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
 import {
-  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, targetLabel, useQuestCatalog, useQuestRuleSave,
-  type Changes, type QuestEditorProps, type QuestSelection, type ScriptEdit,
+  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, questNpcLabel, targetLabel,
+  useQuestCatalog, useQuestRuleSave, type ActiveQuestNpc, type Changes, type QuestEditorProps, type QuestSelection,
+  type ScriptEdit,
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
 import { useLiveView } from "./lib/live-views";
@@ -22,7 +23,7 @@ type Quest = {
   id: number;
   name: string;
   code: string | null;
-  npcs: { model: number; name: string | null }[];
+  npcs: ActiveQuestNpc[];
   objectives_completed: boolean | null;
   completed: boolean | null;
 };
@@ -139,9 +140,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     return row?.code === quest.code ? row : undefined;
   }
   function npcLabel(quest: Quest) {
-    return quest.npcs.some((npc) => npc.name) || !details(quest)?.npcs.length
-      ? quest.npcs.map((npc) => npc.name ?? t("model", { id: String(npc.model) })).join(", ")
-      : targetLabel(details(quest)?.npcs ?? []);
+    return questNpcLabel(quest.npcs, details(quest)?.npcs, (model) => t("model", { id: String(model) }));
   }
   function monsterLabel(quest: Quest) {
     return targetLabel(details(quest)?.monsters ?? []);
@@ -232,7 +231,8 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       blocked={saved.blocked || Boolean(review.script && !scriptChoices) || Boolean(scriptSelection && !scriptChoice)}
       confirm={confirm} close={() => setEditing(null)} />}
     {canWrite && <ProfileSaveFeedback save={saved} label={t("save")} />}
-    <QuestDetails id={id} character={character} quest={openedQuest} active activityScope={catalogScope} close={() => setViewing(null)} />
+    <QuestDetails id={id} character={character} quest={openedQuest} npcModels={openedQuest?.npcs}
+      active activityScope={catalogScope} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}
       choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}
       review={() => { if (picker) reviewQuest(target, {}, { kind: "local", id: picker.chosen }); }}

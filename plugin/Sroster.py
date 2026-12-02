@@ -1958,6 +1958,11 @@ def optional_read(name, *args):
             return None
 
 
+@lru_cache(maxsize=2048)
+def native_model_record(_scope, method, model):
+    return optional_read(method, model)
+
+
 def social_label(value, limit=120):
     if isinstance(value, str):
         text = value.strip()
@@ -2388,12 +2393,24 @@ def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     }
 
 
-def quest_observations(native, nearby_npcs):
+def quest_npc_model_name(scope, model):
+    record = native_model_record(scope, "get_monster", model)
+    if isinstance(record, dict) and social_label(record.get("servername")) is not None:
+        return social_label(record.get("name"))
+    return None
+
+
+def quest_observations(native, nearby_npcs, server):
     if not isinstance(native, dict) or len(native) > 128:
         return None
+    scope = server, game_epoch
     nearby_npcs = nearby_npcs.values() if isinstance(nearby_npcs, dict) else ()
-    names = {npc["model"]: name for npc in nearby_npcs if isinstance(npc, dict)
-             and social_int(npc.get("model"), 1, 2**32 - 1) is not None and (name := social_label(npc.get("name")))}
+    names = {}
+    for npc in nearby_npcs:
+        if (isinstance(npc, dict) and (model := social_int(npc.get("model"), 1, 2**32 - 1)) is not None
+                and (name := social_label(npc.get("name")))):
+            if names.setdefault(model, name) != name:
+                names[model] = None
     rows = []
     for quest_id, quest in native.items():
         if social_int(quest_id, 1, 2**32 - 1) is None or not isinstance(quest, dict):
@@ -2407,7 +2424,8 @@ def quest_observations(native, nearby_npcs):
         models = sorted({model for model in candidates if social_int(model, 1, 2**32 - 1) is not None})[:16]
         rows.append({
             "id": quest_id, "name": name, "code": code,
-            "npcs": [{"model": model, "name": names.get(model)} for model in models],
+            "npcs": [{"model": model, "name": names.get(model) or quest_npc_model_name(scope, model)}
+                     for model in models],
             "objectives_completed": social_flag(quest.get("objectives_completed")),
             "completed": social_flag(quest.get("completed")),
         })
@@ -4425,7 +4443,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         ) if count is not None}
         if goods:
             data["job_goods"] = goods
-        data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
+        quest_npcs = npcs if nearby is not None else optional_read("get_npcs")
+        data["activity"] = {"quests": quest_observations(optional_read("get_quests"), quest_npcs, me["server"]),
                             "pets": pet_observations(pets)}
         shops = town_shops(npcs, me, npc_goods)
         if shops is not None:
@@ -7602,11 +7621,6 @@ SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
 
-@lru_cache(maxsize=2048)
-def spawn_catalog(epoch, method, model):
-    return optional_read(method, model)
-
-
 def spawn_gear_slot(native):
     kind, family = native.get("tid1"), native.get("tid2")
     if (kind, family) == (3, 4):
@@ -7811,7 +7825,7 @@ class PlayerSpawnReader(NativePacketReader):
         wearing_job_suit = False
         for _ in range(count):
             model, = self.unpack("I")
-            native = spawn_catalog(game_epoch, "get_item", model) if model else None
+            native = native_model_record(game_epoch, "get_item", model) if model else None
             if not isinstance(native, dict):
                 raise ValueError("Unknown spawn equipment model")
             kind, family = native.get("tid1"), native.get("tid2")
@@ -8043,7 +8057,7 @@ def skip_player_mask(reader, observer):
     if flag != 1:
         raise ValueError("Unsupported player mask flag")
     model, = reader.unpack("I")
-    native = spawn_catalog(game_epoch, "get_monster", model) if model else None
+    native = native_model_record(game_epoch, "get_monster", model) if model else None
     code = native.get("servername") if isinstance(native, dict) else None
     if not isinstance(code, str):
         raise ValueError("Unknown player mask model")
@@ -8067,9 +8081,9 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
             reader.take(6)  # Native zone descriptor and skill reference ID.
             uid = static_spawn_id(reader)
             return reader.offset, uid, None, None
-        native = spawn_catalog(game_epoch, "get_monster", model)
+        native = native_model_record(game_epoch, "get_monster", model)
         if native is None and group:
-            item = spawn_catalog(game_epoch, "get_item", model)
+            item = native_model_record(game_epoch, "get_item", model)
             if observer.is_portal_model(model):
                 if item is not None:
                     return None  # Both widths are plausible for an overlapping native model ID.
@@ -8161,7 +8175,7 @@ class NearbySpawns:
         skills, _, _ = self.native_layouts()
         layout = skills.get(skill)
         if layout is not None:
-            native = spawn_catalog(game_epoch, "get_skill", skill)
+            native = native_model_record(game_epoch, "get_skill", skill)
             if isinstance(native, dict) and native.get("servername") == layout[0]:
                 return layout[1]
 
@@ -8322,7 +8336,7 @@ class NearbySpawns:
         player = self.players.get(uid)
         if player is None or not model:
             return
-        native = spawn_catalog(game_epoch, "get_item", model)
+        native = native_model_record(game_epoch, "get_item", model)
         if not isinstance(native, dict):
             return
         equip = opcode == ENTITY_EQUIP
@@ -10596,7 +10610,7 @@ class LiveMeasurementPublisher:
             self.taxi = taxi_passengers(optional_read("get_taxi"))
             npcs = optional_read("get_npcs") if position is not None or self.quests_frame == confirmed else None
             if self.quests_frame == confirmed:
-                self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs)}
+                self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs, me["server"])}
             locale = native_pick_locale(me)
             pet_deaths.observe(confirmed, pets, locale, now)
             if self.academy_frame == confirmed:

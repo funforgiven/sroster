@@ -440,7 +440,8 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     let path = "/api/characters/1/activity?quests_only=true";
     let read = async || api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={viewer}"))
         .body(Body::empty()).unwrap()).await.unwrap();
-    let regular = json!({"id":5,"name":"Regular quest","code":"Q_REGULAR","npcs":[]});
+    let regular = json!({"id":5,"name":"Regular quest","code":"Q_REGULAR",
+        "npcs":[{"model":104,"name":"Distant quest NPC"}]});
     let report = |at, session: &str| json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,
         "game_session":session,"game_account_id":17,"activity":{"quests":[regular],"pets":[{"kind":"horse"}]}});
     let accepted = send("/v1/report", report(at, &session)).await;
@@ -470,11 +471,13 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     };
     let fallback = view().await;
     assert_eq!(fallback["observations"]["quests"][0]["id"], 5);
+    assert_eq!(fallback["observations"]["quests"][0]["npcs"], regular["npcs"]);
     assert!(fallback["observations"]["pets"].is_null());
     let fast = "/v1/telemetry/live";
     let frame = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
         "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,"quests":{"rows":rows}});
-    let quest = json!({"id":17,"name":"Live native quest","code":"Q_LIVE","npcs":[],
+    let quest = json!({"id":17,"name":"Live native quest","code":"Q_LIVE",
+        "npcs":[{"model":253,"name":"Native target"},{"model":254,"name":null}],
         "objectives_completed":true,"completed":false});
     assert_eq!(send(fast, frame(1, json!([quest, quest]))).await.status(), 400);
     assert_eq!(send(fast, frame(2, json!([quest]))).await.status(), 204);
@@ -484,17 +487,25 @@ async fn active_quests_stream_current_membership_and_clear_revoked_views() {
     assert_eq!(live["observations"]["quests"], json!([quest]));
     let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
     assert_eq!(response, live);
+    let mut renamed = quest.clone();
+    renamed["npcs"][0]["name"] = json!("Current nearby target");
+    assert_eq!(send(fast, frame(3, json!([renamed]))).await.status(), 204);
+    let changed = view().await;
+    assert_eq!(changed["observations"]["quests"], json!([renamed]));
+    let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
+    assert_eq!(response["observations"], changed["observations"]);
+    assert_eq!(response["quests_live"], true);
     assert_eq!(send(fast, frame(1, json!([]))).await.status(), 204);
-    assert_eq!(send(fast, frame(3, Value::Null)).await.status(), 204);
+    assert_eq!(send(fast, frame(4, Value::Null)).await.status(), 204);
     assert!(view().await["observations"]["quests"].is_null());
-    assert_eq!(send(fast, frame(4, json!([]))).await.status(), 204);
+    assert_eq!(send(fast, frame(5, json!([]))).await.status(), 204);
     assert_eq!(view().await["observations"]["quests"], json!([]));
 
     assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
     let rejoined = view().await;
     assert!(rejoined.get("quests_live").is_none());
     assert_eq!(rejoined["observations"]["quests"][0]["id"], 5);
-    assert_eq!(send(fast, frame(5, json!([]))).await.status(), 409);
+    assert_eq!(send(fast, frame(6, json!([]))).await.status(), 409);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert!(view().await.is_null());

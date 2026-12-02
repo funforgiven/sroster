@@ -12,6 +12,7 @@ import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
 type QuestTarget = { code: string; name: string | null };
+export type ActiveQuestNpc = { model: number; name: string | null };
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
 export type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
 type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[]; notice?: string };
@@ -53,6 +54,12 @@ function questRange(rows: QuestSelection[], start: number, end: number) {
 
 export function targetLabel(targets: QuestTarget[]) {
   return targets.map((target) => target.name ?? target.code).join(", ");
+}
+
+export function questNpcLabel(observed: ActiveQuestNpc[] | undefined, definition: QuestTarget[] | undefined,
+  labelModel: (id: number) => string) {
+  return observed?.length ? observed.map((npc) => npc.name ?? labelModel(npc.model)).join(", ")
+    : targetLabel(definition ?? []);
 }
 
 function currentPage(page: CatalogPage | undefined, marker: CatalogMarker | undefined) {
@@ -527,9 +534,10 @@ export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active
   </Menu.Root>;
 }
 
-export function QuestDetails({ id, character, quest, active, activityScope, close }: {
+export function QuestDetails({ id, character, quest, npcModels, active, activityScope, close }: {
   id: string; character: Character;
-  quest: { id: number; code: string | null; name: string } | null; active?: boolean; activityScope?: string; close: () => void;
+  quest: { id: number; code: string | null; name: string } | null;
+  npcModels?: ActiveQuestNpc[]; active?: boolean; activityScope?: string; close: () => void;
 }) {
   const t = useCopy(questCopy);
   const locale = useLocale();
@@ -538,6 +546,7 @@ export function QuestDetails({ id, character, quest, active, activityScope, clos
   const canRead = quest?.code != null;
   const result = useQuestCatalog(id, filter, character, canRead, activityScope);
   const details = result.error ? undefined : result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
+  const npc = questNpcLabel(npcModels, details?.npcs, (model) => t("model", { id: String(model) }));
   return <Dialog.Root open={quest !== null && !result.accessLost} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
@@ -553,7 +562,9 @@ export function QuestDetails({ id, character, quest, active, activityScope, clos
             {quest.code && <><dt>{t("code")}</dt><dd>{quest.code}</dd></>}
             {details && <>
               <dt>{t("level")}</dt><dd>{details.level?.toLocaleString(locale) ?? "—"}</dd>
-              <dt>{t("npc")}</dt><dd>{targetLabel(details.npcs) || "—"}</dd>
+            </>}
+            {(details || npc) && <><dt>{t("npc")}</dt><dd>{npc || "—"}</dd></>}
+            {details && <>
               <dt>{t("monster")}</dt><dd>{targetLabel(details.monsters) || "—"}</dd>
               <dt>{t("enabled")}</dt><dd>{flagLabel(details.automation?.enabled, t("yes"), t("no"))}</dd>
               <dt>{t("return_scroll")}</dt><dd>{flagLabel(details.automation?.return_scroll, t("yes"), t("no"))}</dd>
