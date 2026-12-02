@@ -8033,7 +8033,7 @@ MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 
 SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
 SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
-SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state guildless")
+SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state guildless pvp_state instance", defaults=(None, None))
 SpawnMonster = namedtuple("SpawnMonster", "model name")
 SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
@@ -8219,6 +8219,13 @@ class DeathRecapCapture:
                     "model": model or (spawn and spawn["model"]), "native_rank": rank}
         return spawn
 
+    def attacker_player(self, uid, attacker):
+        if attacker is not None and attacker["kind"] == "player":
+            player = nearby_spawns.recap_player(self.context, uid)
+            if player is not None and player.name == attacker["name"]:
+                return player
+        return None
+
     def capture(self, context, opcode, data, now):
         if context != self.context or self.dead or not isinstance(data, (bytes, bytearray)):
             return
@@ -8237,6 +8244,7 @@ class DeathRecapCapture:
         while self.casts and now - next(iter(self.casts.values()))[0] > DEATH_RECAP_SECONDS:
             self.casts.pop(next(iter(self.casts)))
         prior = self.casts.get(cast.id)
+        pvp_state = None
         if start:
             if prior is not None:
                 return
@@ -8247,28 +8255,36 @@ class DeathRecapCapture:
             if len(self.casts) >= COMBAT_EVIDENCE_CAST_LIMIT:
                 self.casts.pop(next(iter(self.casts)))
             if cast.hits is None:
-                self.casts[cast.id] = (now, (skill, self.attacker(uid)))
+                attacker = self.attacker(uid)
+                player = self.attacker_player(uid, attacker)
+                self.casts[cast.id] = (now, (skill, uid, attacker, player.instance if player is not None else None))
                 return
             self.casts[cast.id] = (now, None)
             incoming = self.incoming(cast)
             if not incoming:
                 return
             attacker = self.attacker(uid)
+            if (player := self.attacker_player(uid, attacker)) is not None:
+                pvp_state = player.pvp_state
         else:
             if prior is None or prior[1] is None:
                 return
             self.casts[cast.id] = (prior[0], None)
             if cast.cancelled:
                 return
-            skill, attacker = prior[1]
+            skill, uid, attacker, instance = prior[1]
             incoming = self.incoming(cast)
             if not incoming:
                 return
+            if instance is not None and (player := self.attacker_player(uid, attacker)) is not None and player.instance is instance:
+                pvp_state = player.pvp_state
         native = native_model_record(context[1], "get_skill", skill)
         skill_name = social_label(native.get("name")) if isinstance(native, dict) else None
         for hit in incoming:
-            self.hits.append((now, {"attacker": attacker, "skill": skill, "skill_name": skill_name,
-                                   "damage": hit.amount, "fatal": hit.fatal}))
+            row = {"attacker": attacker, "skill": skill, "skill_name": skill_name, "damage": hit.amount, "fatal": hit.fatal}
+            if hit.fatal and pvp_state is not None:
+                row["pvp_state"] = pvp_state
+            self.hits.append((now, row))
 
     def incoming(self, cast):
         return [hit for hit in cast.hits or () if hit.target == self.actor and hit.kind in (0, 4, 5) and hit.amount]
@@ -8317,6 +8333,7 @@ class DeathRecapCapture:
                     for at, row in rows if 0 <= now - at <= DEATH_RECAP_SECONDS]
 
         hits, hp = window(self.hits), window(self.hp)
+        fatal_states = [hit.pop("pvp_state", None) for hit in hits if hit["fatal"]]
         buffs = self.buffs()
         potions = None
         if self.potion_started_at is not None:
@@ -8335,6 +8352,8 @@ class DeathRecapCapture:
                                       "context": {"hits": hits, "hp": hp, "buffs": buffs}}}
             if potions is not None:
                 fields["death_recap_potions"] = potions
+            if len(fatal_states) == 1 and fatal_states[0] is not None:
+                fields["death_recap_fatal_pvp"] = fatal_states[0]
             return fields
         return None
 
@@ -9222,7 +9241,7 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         skip_player_mask(reader, observer)
         uid, motion, life_state = spawn_motion(reader, now, observer.buff_uses_creator)
         name = social_label(reader.text(decode=True))
-        _, _, _, riding, _ = reader.unpack("BBBBB")
+        _, _, pvp_state, riding, _ = reader.unpack("BBBBB")
         mount = reader.unpack("I")[0] if riding == 1 else None
         if riding not in (0, 1) or mount in (0, uid):
             return None
@@ -9242,7 +9261,8 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         reader.take(2)  # Timer and team.
         if name is None:
             return None
-        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount, life_state, guildless), motion
+        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount, life_state, guildless,
+                                               social_int(pvp_state, 0, 2)), motion
     except (ValueError, struct.error, LookupError, TypeError):
         return None
 
@@ -9367,6 +9387,10 @@ class NearbySpawns:
             return {"kind": "player", "model": None, "name": player.name, "native_rank": None}
         return None
 
+    def recap_player(self, context, uid):
+        scope, login, _ = context
+        return self.players.get(uid) if self.reporter == (*scope[:3], login) else None
+
     def remember(self, uid, actor, motion):
         if isinstance(actor, SpawnMonster):
             self.forget(uid)
@@ -9379,7 +9403,7 @@ class NearbySpawns:
             if uid not in self.players:
                 self.remember_vehicle(uid, motion)
             return
-        player = actor
+        player = actor._replace(instance=object())
         self.forget(uid)
         if len(self.players) >= MAX_SPAWN_ACTORS:
             self.forget(next(iter(self.players)))
@@ -9441,9 +9465,12 @@ class NearbySpawns:
         if len(data) != 6:
             return
         uid, kind, value = struct.unpack("<IBB", data)
-        if kind == 0:
+        if kind in (0, 7):
             if (player := self.players.get(uid)) is not None:
-                self.players[uid] = player._replace(life_state=value)
+                if kind == 0:
+                    self.players[uid] = player._replace(life_state=value)
+                else:
+                    self.players[uid] = player._replace(pvp_state=social_int(value, 0, 2))
             return
         if kind != 1 or value not in (2, 3):
             return
@@ -10452,7 +10479,8 @@ def alchemy_update(slot, success, plus):
 def deliver_events(config, target, report_at, batch):
     envelope = {"server": target[0], "name": target[1], "at": report_at}
     if not reports_character(config, envelope, "death_recap_characters"):
-        batch = [{key: value for key, value in event.items() if key not in ("death_recap", "death_recap_potions")}
+        batch = [{key: value for key, value in event.items()
+                  if key not in ("death_recap", "death_recap_potions", "death_recap_fatal_pvp")}
                  for event in batch]
     try:
         post(config, dict(envelope, events=batch), "events", expected_credential=target[-1])

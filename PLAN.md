@@ -1108,6 +1108,14 @@ The native vSRO item-use broadcast carries the user's runtime UID and the exact 
 
 Written cases cover own versus nearby use, the named potion and missing name, pet potions, an unrelated item sharing a recovery type, unavailable and complete empty windows, account rejection, teleport isolation and all five locales. In final verification compare the Blade with the corresponding native item effect, a one-unit stack, automated and manual use, unpublished item variants, fresh party and solo spawns, and the same populated reference recap. Keep the dialog open while switching languages on phone and desktop in both themes. Capture the reference's PK and strong-monster hints and verify their native inputs before reproducing those summaries. Tests and browser checks remain pending.
 
+#### Death recap threat hints — 2026-12-03
+
+The main agent checked the signed-in SROverseer changelog and Deaths panel in the in-app browser. Build 2026.12.02-1916 names PK, stronger monsters and absent potion observations as hint categories. The Deaths panel showed twenty ordinary records and the release notes showed the active publishers at 1.1.9. Exact hint text and thresholds remain open for a populated comparison. [Reference releases](https://sroverseer.com/changelog) · [Reference Deaths](https://sroverseer.com/history)
+
+Sroster shows a localized PK hint when a single fatal hit came from a player observed in native murderer state. The publisher reads the player spawn and kind 7 state changes. A delayed hit uses the state of the same player instance when the hit resolves. The stronger-monster hint uses a single fatal hit by a known rank above Normal or a known party form. This threshold is a Sroster decision pending live comparison. The covered potion window supplies the separate absence hint. [Native inputs and API](docs/api.md#private-death-recaps)
+
+Written regressions cover state changes during a delayed cast, a reused UID, neutral and assaulter states, invalid codes and monster uploads, multiple fatal flags, a party monster, an elite, an unknown rank and all five locales. Compare a populated reference recap for ordinary PvP, native PK, normal and higher-rank monsters, and party variants. Check that the hint stays readable in both themes, on phone and desktop, and while the language changes mid-dialog. Tests and live comparisons remain pending.
+
 #### Death alert recap summaries — 2026-12-03
 
 The existing death alert adds the observed attacker and exact hit damage when exactly one recorded hit carries a fatal flag and that attacker has a native name. The inbox and bell get the same account-scoped summary from HTTP and the socket snapshot. Discord and Telegram format the same fields in the recipient's language. Device push opens Alerts and retains the generic lock-screen text. Missing, ambiguous and legacy observations produce the ordinary Died receipt. [Alerts API](docs/api.md#in-app-gameplay-alerts)

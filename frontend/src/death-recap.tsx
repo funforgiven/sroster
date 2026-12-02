@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { TimeSeriesChart } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
-import { deathRecapCopy, recapAge, recapMonsterLabels } from "./lib/death-recap-copy";
+import { deathRecapCopy, recapAge, recapMonsterLabels, recapThreatHint } from "./lib/death-recap-copy";
 import { eventDetailCopy } from "./lib/history-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -22,6 +22,7 @@ type Recap = {
   hits: Hit[];
   hp: { before_ms: number; hp: number; max: number | null }[];
   buffs: { id: number; name: string | null }[] | null;
+  fatal_pvp?: number;
   potions?: {
     covered: boolean;
     uses: { before_ms: number; model: number; kind: keyof typeof potionLabels; name: string | null }[];
@@ -69,13 +70,15 @@ function DeathRecapDetail({ event }: { event: number }) {
   if (recap.isError) return <p role="alert"><RequestErrorText error={recap.error} /></p>;
   if (scope === null || recap.isPending) return <p role="status">{t("loading")}</p>;
 
-  const { hits, hp, buffs, potions } = recap.data;
+  const { hits, hp, buffs, potions, fatal_pvp } = recap.data;
+  const threat = recapThreatHint(hits, fatal_pvp);
   const hpBySecond = new Map(hp.map((sample) => [Math.ceil(sample.before_ms / 1000), sample.hp]));
   const samples = Array.from({ length: windowSeconds + 1 }, (_, index) => ({
     at: index - windowSeconds,
     hp: hpBySecond.get(windowSeconds - index),
   }));
   return <>
+    {threat && <p>{t(threat)}</p>}
     <TimeSeriesChart title={t("hp")} ariaLabel={t("hp")} locale={locale} items={samples}
       formatTime={(at) => t("seconds", { seconds: at.toLocaleString(locale) })}
       series={[{ key: "hp", label: t("hp"), color: "var(--chart-1)", value: (sample) => sample.hp,

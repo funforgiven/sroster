@@ -30,6 +30,8 @@ struct Recap {
     buffs: Option<Vec<Buff>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     potions: Option<PotionObservation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fatal_pvp: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -140,10 +142,11 @@ fn ordered(ages: impl Iterator<Item = u16>) -> bool {
 
 impl Upload {
     pub(super) fn valid(&self) -> bool {
-        let Recap { hits, hp, buffs, potions } = &self.context;
+        let Recap { hits, hp, buffs, potions, fatal_pvp } = &self.context;
         crate::social::valid_session(&self.session)
             && (!hits.is_empty() || !hp.is_empty() || buffs.is_some())
             && potions.is_none()
+            && fatal_pvp.is_none()
             && hits.len() <= LIMIT
             && hp.len() <= LIMIT
             && ordered(hits.iter().map(|hit| hit.before_ms))
@@ -166,9 +169,22 @@ impl Upload {
             })
     }
 
+    pub(super) fn valid_fatal_pvp(&self, state: u8) -> bool {
+        let mut fatal = self.context.hits.iter().filter(|hit| hit.fatal);
+        state <= 2 && fatal.next().is_some_and(|hit| {
+            hit.attacker.as_ref().is_some_and(|attacker| matches!(attacker.kind, AttackerKind::Player)
+                && attacker.name.is_some())
+        }) && fatal.next().is_none()
+    }
+
+    pub(super) fn with_context(mut self, potions: Option<PotionObservation>, fatal_pvp: Option<u8>) -> Self {
+        self.context.potions = potions;
+        self.context.fatal_pvp = fatal_pvp;
+        self
+    }
+
     pub(super) fn record(
-        mut self, db: &Connection, event: i64, character: i64, installation: i64, account: Option<i64>,
-        potions: Option<PotionObservation>,
+        self, db: &Connection, event: i64, character: i64, installation: i64, account: Option<i64>,
     ) -> Result<()> {
         let Some(account) = account else { return Ok(()); };
         let active = db.prepare(
@@ -177,7 +193,6 @@ impl Upload {
                AND f.game_disconnected_at IS NULL AND c.latest->>'game_locale'=?5"
         )?.exists(params![character, installation, account, self.session, crate::social::VSRO_LOCALE])?;
         if active {
-            self.context.potions = potions;
             let context = serde_json::to_string(&self.context).map_err(|_| unavailable())?;
             db.execute("INSERT INTO death_recaps(event,context) VALUES(?1,?2)", params![event, context])?;
         }

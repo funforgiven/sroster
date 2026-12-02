@@ -19,7 +19,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { travelDescription } from "../src/lib/commands.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
-import { deathRecapCopy, recapAge, recapMonsterLabels } from "../src/lib/death-recap-copy.ts";
+import { deathRecapCopy, recapAge, recapMonsterLabels, recapThreatHint } from "../src/lib/death-recap-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy } from "../src/lib/feedback.ts";
 import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
@@ -879,6 +879,28 @@ test("death recap ages, health and unavailable states use all five locales", () 
     assert.deepEqual(recapMonsterLabels(255, locale), []);
     assert.deepEqual(recapMonsterLabels(null, locale), []);
     assert.ok(t("recapFor", { name: "Rôôf {name}" }).includes("Rôôf {name}"));
+  }
+});
+
+test("death recap hints require one fatal hit and matching native evidence", () => {
+  const player = { fatal: true, attacker: { kind: "player", native_rank: null } } as const;
+  const monster = { fatal: true, attacker: { kind: "monster", native_rank: 0 } } as const;
+  assert.equal(recapThreatHint([player]), undefined);
+  assert.equal(recapThreatHint([player], 0), undefined);
+  assert.equal(recapThreatHint([player], 1), undefined);
+  assert.equal(recapThreatHint([player, monster], 2), undefined);
+  assert.equal(recapThreatHint([{ ...player, fatal: false }], 2), undefined);
+  assert.equal(recapThreatHint([monster]), undefined);
+  assert.equal(recapThreatHint([{ ...monster, attacker: { ...monster.attacker, native_rank: 99 } }]), undefined);
+  const pk = recapThreatHint([player], 2);
+  const party = recapThreatHint([{ ...monster, attacker: { ...monster.attacker, native_rank: 16 } }]);
+  const elite = recapThreatHint([{ ...monster, attacker: { ...monster.attacker, native_rank: 7 } }]);
+  assert.equal(pk, "murdererFatalHit");
+  assert.equal(party, "strongMonsterFatalHit");
+  assert.equal(elite, party);
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(deathRecapCopy, locale);
+    assert.notEqual(t(pk!), t(party!));
   }
 });
 

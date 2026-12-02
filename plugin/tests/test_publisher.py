@@ -759,6 +759,61 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(nearby.recap_actor(context, 44)["kind"], "player")
             self.assertIsNone(nearby.recap_actor((scope, context[1] + 1, context[2]), 44))
 
+    def test_death_recap_qualifies_fatal_player_state_at_hit_on_the_same_spawn(self):
+        plugin = self.plugin
+        capture = plugin.death_recap
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42, hp_max=100, dead=False)
+        plugin.get_character_data.return_value = me
+        plugin.get_monsters.return_value = {}
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        context = (scope, plugin.game_epoch, plugin.gold_location_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        plugin.game_loading = False
+        actor = 44
+        motion = (struct.pack("<IHfffH", actor, 25000, 100, 0, 180, 0)
+                  + struct.pack("<BBBHIfffB", 0, 1, 0, 0, 1, 40, 60, 100, 0))
+
+        def feed(opcode, packet, now):
+            with patch.object(plugin.time, "monotonic", return_value=now):
+                plugin.handle_joymax(opcode, packet)
+
+        def spawn(state, now):
+            packet = (struct.pack("<I", 960001) + bytes((0, 0, 0, 0, 90, 0, 5, 0, 0))
+                      + motion + b"\x05\x00Rival" + bytes((0, 0, state, 0, 0))
+                      + bytes(3 + 2 + 4 + 2 + 14 + 2 + 1))
+            feed(plugin.ENTITY_SPAWN, packet, now)
+
+        def attack(cast, now, *, delayed=False):
+            packet = struct.pack("<BHIIIIB", 1, 0x3002, 714, actor, cast, 42, 0 if delayed else 1)
+            feed(plugin.COMBAT_CAST_START, packet if delayed else packet + hit, now)
+
+        def resolve(cast, now):
+            feed(plugin.COMBAT_CAST_RESOLVE, struct.pack("<BIIB", 1, cast, 42, 1) + hit, now)
+
+        hit = b"\x01\x01" + struct.pack("<IBII", 42, 0x80, 100 << 8, 0)
+        with patch.object(plugin.phBot, "get_monster", return_value={"servername": "CHAR_CH_WOMAN_FIXTURE"}, create=True):
+            capture.observe(context, me, 10)
+            spawn(1, 11)
+            attack(1, 12, delayed=True)
+            feed(plugin.ENTITY_STATE, struct.pack("<IBB", actor, 7, 2), 13)
+            resolve(1, 14)
+            first = capture.finish(context, dict(me, hp=0, dead=True), 15)
+            self.assertEqual(first["death_recap_fatal_pvp"], 2)
+            self.assertEqual(first["death_recap"]["context"]["hits"][0]["attacker"]["name"], "Rival")
+            self.assertNotIn("pvp_state", first["death_recap"]["context"]["hits"][0])
+
+            capture.observe(context, me, 20)
+            attack(2, 21, delayed=True)
+            feed(plugin.ENTITY_DESPAWN, struct.pack("<I", actor), 22)
+            spawn(2, 23)
+            resolve(2, 24)
+            self.assertNotIn("death_recap_fatal_pvp", capture.finish(context, me, 25))
+
+            capture.observe(context, me, 30)
+            feed(plugin.ENTITY_STATE, struct.pack("<IBB", actor, 7, 1), 31)
+            attack(3, 32)
+            self.assertEqual(capture.finish(context, me, 33)["death_recap_fatal_pvp"], 1)
+
     def test_native_combat_evidence_only_counts_own_correlated_hits_in_the_opt_in_window(self):
         plugin = self.plugin
         evidence = plugin.combat_evidence

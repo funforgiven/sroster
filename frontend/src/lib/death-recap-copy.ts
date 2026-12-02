@@ -46,6 +46,20 @@ export const deathRecapCopy = {
   mpPotion: ["MP potion", "Mana iksiri", "MP-Trank", "Poción de PM", "Poção de PM"],
   vigorPotion: ["Vigor potion", "Dinçlik iksiri", "Vitalitätstrank", "Poción de vigor", "Poção de vigor"],
   player: ["Player", "Oyuncu", "Spieler", "Jugador", "Jogador"],
+  murdererFatalHit: [
+    "The fatal hit came from a player in murderer status.",
+    "Ölümcül darbe katil durumundaki bir oyuncudan geldi.",
+    "Der tödliche Treffer kam von einem Spieler mit Mörderstatus.",
+    "El golpe mortal provino de un jugador en estado de asesino.",
+    "O golpe fatal veio de um jogador em estado de assassino.",
+  ],
+  strongMonsterFatalHit: [
+    "The fatal hit came from a higher-rank or party monster.",
+    "Ölümcül darbe daha yüksek rütbeli bir canavardan veya bir grup canavarından geldi.",
+    "Der tödliche Treffer kam von einem Monster höheren Rangs oder einem Gruppenmonster.",
+    "El golpe mortal provino de un monstruo de rango superior o de grupo.",
+    "O golpe fatal veio de um monstro de categoria superior ou de grupo.",
+  ],
   partyMonster: ["Party monster", "Grup canavarı", "Gruppenmonster", "Monstruo de grupo", "Monstro de grupo"],
   normal: ["Normal", "Normal", "Normal", "Normal", "Normal"],
   champion: ["Champion", "Şampiyon", "Champion", "Campeón", "Campeão"],
@@ -81,6 +95,20 @@ export function recapMonsterLabels(nativeType: number | null, locale: Locale) {
   const t = copyFor(deathRecapCopy, locale);
   const [rank, party] = type;
   return party ? [t(rank), t("partyMonster")] : [t(rank)];
+}
+
+type RecapThreatHit = {
+  fatal: boolean;
+  attacker: { kind: "player" | "monster"; native_rank: number | null } | null;
+};
+
+export function recapThreatHint(hits: readonly RecapThreatHit[], fatalPvp?: number) {
+  const fatal = hits.filter((hit) => hit.fatal);
+  if (fatal.length !== 1 || fatal[0].attacker == null) return undefined;
+  const attacker = fatal[0].attacker;
+  if (attacker.kind === "player") return fatalPvp === 2 ? "murdererFatalHit" : undefined;
+  const type = attacker.native_rank === null ? undefined : monsterTypes[attacker.native_rank];
+  if (type && (type[0] !== "normal" || type[1])) return "strongMonsterFatalHit";
 }
 
 export function recapAge(beforeMs: number, locale: Locale) {
