@@ -59,9 +59,9 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
     : null;
   return <Tabs.Root value={tab} onValueChange={setTab} className="stack">
     <Tabs.List className="segmented inventory-tabs" aria-label={t("tradeViews")}>
-      <Tabs.Tab value="loop" className={buttonVariants({ variant: "outline" })}>{t("loop")}</Tabs.Tab>
-      <Tabs.Tab value="items" className={buttonVariants({ variant: "outline" })}>{t("items")}</Tabs.Tab>
-      <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>{t("options")}</Tabs.Tab>
+      <Tabs.Tab value="loop" className={buttonVariants({ variant: "ghost" })}>{t("loop")}</Tabs.Tab>
+      <Tabs.Tab value="items" className={buttonVariants({ variant: "ghost" })}>{t("items")}</Tabs.Tab>
+      <Tabs.Tab value="options" className={buttonVariants({ variant: "ghost" })}>{t("options")}</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="loop" keepMounted><div className="stack">
     <div className={(jobType || nickname || level !== null || progress) ? "columns" : "stack"}>
@@ -91,7 +91,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
       </section> : null}
     </div>
     <section className="panel">
-      <div className="actions">
+      <div className="row">
         <h2>{t("cargo")}</h2>
         <Button type="button" variant="outline" disabled={cargo.isFetching} onClick={() => void cargo.refetch()}>
           {t(cargo.isFetching ? "loadingCargo" : "refreshCargo")}

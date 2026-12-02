@@ -166,46 +166,50 @@ export default function DashboardLayout({
   return (
     <>
       {managing ? (
-        <div className="actions layout-toolbar">
-          {devices.map((target) => {
-            const incoming = query.data?.adoptions?.[target];
-            return <label key={target}>
-              {t("sameDevice", { device: sharedText(target) })}{" "}
-              <select
-                disabled={saving}
-                value={incoming ? "gallery" : defaults[target] ?? ""}
-                onChange={(e) => {
-                  if (incoming && !e.target.value) {
-                    adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
-                    return;
-                  }
-                  save({ defaults: { ...defaults, [target]: e.target.value || null } });
-                }}
-              >
-                {incoming && <option value="gallery" disabled>{sharedText("withGallery", { name: incoming.title })}</option>}
-                <option value="">{t("preset")}</option>
-                {settings.layouts.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+        <>
+          <div className="actions">
+            {devices.map((target) => {
+              const incoming = query.data?.adoptions?.[target];
+              return <label key={target}>
+                {t("sameDevice", { device: sharedText(target) })}{" "}
+                <select
+                  disabled={saving}
+                  value={incoming ? "gallery" : defaults[target] ?? ""}
+                  onChange={(e) => {
+                    if (incoming && !e.target.value) {
+                      adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
+                      return;
+                    }
+                    save({ defaults: { ...defaults, [target]: e.target.value || null } });
+                  }}
+                >
+                  {incoming && <option value="gallery" disabled>{sharedText("withGallery", { name: incoming.title })}</option>}
+                  <option value="">{t("preset")}</option>
+                  {settings.layouts.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </label>;
+            })}
+            <BrowseLayouts source={{ page: "preferences", surface: "roster" }} />
+          </div>
+          <div className="actions">
+            <Button variant="outline" disabled={saving} onClick={() => create()}>
+              {t("newLayout")}
+            </Button>
+            {settings.layouts.length > 0 && <label>
+              {t("edit")}{" "}
+              <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
+                <option value="">{t("choose")}</option>
+                {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
               </select>
-            </label>;
-          })}
-          {settings.layouts.length > 0 && <label>
-            {t("edit")}{" "}
-            <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
-              <option value="">{t("choose")}</option>
-              {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
-            </select>
-          </label>}
-          <Button variant="outline" disabled={saving} onClick={() => create()}>
-            {t("newLayout")}
-          </Button>
-          <BrowseLayouts source={{ page: "preferences", surface: "roster" }} />
-          {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
-            source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
-        </div>
+            </label>}
+            {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
+              source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
+          </div>
+        </>
       ) : (
         <div className="layout-bar">
           {!edit && (layoutShowsLive ? (
@@ -372,7 +376,7 @@ export default function DashboardLayout({
             {devices.map((d) => (
               <Button
                 key={d}
-                variant={device === d ? "default" : "outline"}
+                variant="ghost"
                 aria-pressed={device === d}
                 onClick={() => setDevice(d)}
               >
@@ -384,7 +388,7 @@ export default function DashboardLayout({
             {(["simple", "advanced"] as Mode[]).map((mode) => (
               <Button
                 key={mode}
-                variant={board.mode === mode ? "default" : "outline"}
+                variant="ghost"
                 disabled={saving}
                 aria-pressed={board.mode === mode}
                 onClick={() => updateBoard({ ...board, mode })}

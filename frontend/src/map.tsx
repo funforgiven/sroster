@@ -1107,7 +1107,7 @@ function Scene({
                   <th>{t("character")}</th>
                   <th>{t("position")}</th>
                   <th>{t("trainingCenter")}</th>
-                  <th>{t("radius")}</th>
+                  <th className="num">{t("radius")}</th>
                   <th>{t("updated")}</th>
                 </tr>
               </thead>
@@ -1120,12 +1120,12 @@ function Scene({
                         {c.name}
                       </Link>
                     </td>
-                    <td>
+                    <td className="nowrap">
                       {coordinatesLabel(c)}
                     </td>
-                    <td>{a ? coordinatesLabel(a) : "—"}</td>
-                    <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
-                    <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
+                    <td className="nowrap">{a ? coordinatesLabel(a) : "—"}</td>
+                    <td className="num">{a?.r.toLocaleString(locale) ?? "—"}</td>
+                    <td className="nowrap">{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
                   </tr>
                 );
               }} />

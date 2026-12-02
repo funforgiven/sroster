@@ -20,7 +20,7 @@ export default function CharacterAcademy(props: {
   const [section, setSection] = useCharacterTab(props.id, "academy");
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("academySections")}>
-      {sections.map((label) => <Button key={label} variant={section === label ? "default" : "outline"}
+      {sections.map((label) => <Button key={label} variant="ghost"
         aria-pressed={section === label} onClick={() => setSection(label)}>{t(labels[label])}</Button>)}
     </div>
     {section === "Academy" && <AcademyRoster id={props.id} />}

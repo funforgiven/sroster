@@ -179,7 +179,7 @@ export default function DashboardConsole({
               <Tabs.List className="segmented" aria-label={t("view")}>
                 {(["log", "chat"] as const).map((view) => (
                   <Tabs.Tab key={view} value={view}
-                    className={buttonVariants({ variant: tab === view ? "default" : "outline", size: "sm" })}>
+                    className={buttonVariants({ variant: "ghost", size: "sm" })}>
                     {t(view)}
                   </Tabs.Tab>
                 ))}

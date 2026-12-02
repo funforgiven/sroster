@@ -212,7 +212,6 @@ export function Alerts({ csrf }: { csrf: string }) {
       <div className="page-header">
         <div>
           <h1>{t("alerts")}</h1>
-          <p>{t("delivery")}</p>
         </div>
       </div>
       {settings.error && <p role="alert"><RequestErrorText error={settings.error} /></p>}
@@ -328,12 +327,14 @@ export function Alerts({ csrf }: { csrf: string }) {
                     onChange={(event) => setWatchTerm(event.target.value)} />
                   <Button type="submit" variant="outline" disabled={disabled || !watchTerm.trim()}>{t("add")}</Button>
                 </form>
-                {terms.length > 0 && <ul className="divided-list">{terms.map((term) => <li className="row" key={term}>
+                {terms.length > 0 && <ul className="divided-list">{terms.map((term) => <li className="list-row list-row-center" key={term}>
                   <span>{term}</span>
-                  <Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={t("removeTerm", { term })}
-                    onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
-                    {t("remove")}
-                  </Button>
+                  <div className="actions">
+                    <Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={t("removeTerm", { term })}
+                      onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
+                      {t("remove")}
+                    </Button>
+                  </div>
                 </li>)}</ul>}
               </div>
               <div className="alert-category">

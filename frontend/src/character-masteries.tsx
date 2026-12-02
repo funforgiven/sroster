@@ -35,27 +35,31 @@ function OrderedSettings({ field, rows, options, disabled, save }: {
     [ordered[index], ordered[other]] = [ordered[other], ordered[index]];
     save(ordered);
   }
-  return <section>
+  return <section className="stack">
     <h3>{title}</h3>
-    {rows.length ? <ol>{rows.map((name, index) => <li key={`${name}:${index}`}>
+    {rows.length ? <ol className="mastery-auto-list">{rows.map((name, index) => <li className="list-row list-row-center" key={`${name}:${index}`}>
+      <span>{name}</span>
       <div className="actions">
-        <span>{name}</span>
-        <Button type="button" size="sm" variant="outline" aria-label={t("moveUp", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}>{t("up")}</Button>
-        <Button type="button" size="sm" variant="outline" aria-label={t("moveDown", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}>{t("down")}</Button>
-        <Button type="button" size="sm" variant="outline" aria-label={t("removeEntry", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled} onClick={() => save(rows.filter((_, i) => i !== index))}>{t("remove")}</Button>
+        <Button type="button" size="xs" variant="outline" aria-label={t("moveUp", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}>{t("up")}</Button>
+        <Button type="button" size="xs" variant="outline" aria-label={t("moveDown", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}>{t("down")}</Button>
+        <Button type="button" size="xs" variant="outline" aria-label={t("removeEntry", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled} onClick={() => save(rows.filter((_, i) => i !== index))}>{t("remove")}</Button>
       </div>
     </li>)}</ol> : <p>{t("noEntries")}</p>}
-    <div className="actions">
-      <label>{t(field === "masteries" ? "addMastery" : "addSkill")} <select value={choices.includes(selected) ? selected : ""}
-        disabled={disabled || !choices.length} onChange={(event) => setSelected(event.target.value)}>
-        <option value="">{t("chooseEntry")}</option>
-        {choices.map((name) => <option key={name} value={name}>{name}</option>)}
-      </select></label>
-      <Button type="button" variant="outline" disabled={disabled || !choices.includes(selected)} onClick={() => {
-        save([...rows, selected]);
-        setSelected("");
-      }}>{t("add")}</Button>
-      <Button type="button" variant="outline" disabled={disabled || !rows.length} onClick={() => save([])}>{t("clearList")}</Button>
+    <div className="mastery-auto-add">
+      <label>{t(field === "masteries" ? "addMastery" : "addSkill")}
+        <select value={choices.includes(selected) ? selected : ""}
+          disabled={disabled || !choices.length} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">{t("chooseEntry")}</option>
+          {choices.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+      <div className="actions">
+        <Button type="button" size="sm" variant="outline" disabled={disabled || !choices.includes(selected)} onClick={() => {
+          save([...rows, selected]);
+          setSelected("");
+        }}>{t("add")}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={disabled || !rows.length} onClick={() => save([])}>{t("clearList")}</Button>
+      </div>
     </div>
   </section>;
 }

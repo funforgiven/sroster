@@ -88,10 +88,9 @@ export function VipTimer({ vip }: { vip: Vip }) {
 export function VipSummary({ vip }: { vip: Vip }) {
   const t = useCopy(premiumCopy);
   return <section className="panel">
-    <h2>{t("vip")}</h2>
+    <h2 className="card-label">{t("vip")}</h2>
     <dl>
-      <dt>{t("remaining")}</dt>
-      <dd><VipTimer vip={vip} /></dd>
+      <div><dt>{t("remaining")}</dt><dd><VipTimer vip={vip} /></dd></div>
     </dl>
   </section>;
 }
@@ -100,13 +99,11 @@ export function PremiumSummary({ premium }: { premium: Premium }) {
   const t = useCopy(premiumCopy);
   const locale = useLocale();
   return <section className="panel">
-    <h2>{t("title")}</h2>
-    {premium.name && <p>{premium.name}</p>}
+    <h2 className="card-label">{t("title")}</h2>
+    {premium.name && <p className="muted">{premium.name}</p>}
     <dl>
-      <dt>{t("remaining")}</dt>
-      <dd><PremiumTimer premium={premium} /></dd>
-      <dt>{t("goldTime")}</dt>
-      <dd>{duration(premium.quota_seconds, locale)}{premium.paused && ` · ${t("paused")}`}</dd>
+      <div><dt>{t("remaining")}</dt><dd><PremiumTimer premium={premium} /></dd></div>
+      <div><dt>{t("goldTime")}</dt><dd>{duration(premium.quota_seconds, locale)}{premium.paused && ` · ${t("paused")}`}</dd></div>
     </dl>
   </section>;
 }

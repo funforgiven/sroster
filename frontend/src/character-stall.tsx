@@ -176,12 +176,12 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
   </details>;
   return <Tabs.Root value={tab} onValueChange={(next) => { setFilterItem(undefined); setTab(next); }} className="stack">
     <Tabs.List className="segmented inventory-tabs" aria-label={t("views")}>
-      <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>{t("stall")}</Tabs.Tab>
-      <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>{t("inventory")}</Tabs.Tab>
-      <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>{t("filter")}</Tabs.Tab>
-      <Tabs.Tab value="consignment" className={buttonVariants({ variant: "outline" })}>{t("consignment")}</Tabs.Tab>
-      <Tabs.Tab value="sales" className={buttonVariants({ variant: "outline" })}>{t("sales")}</Tabs.Tab>
-      <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>{t("options")}</Tabs.Tab>
+      <Tabs.Tab value="stall" className={buttonVariants({ variant: "ghost" })}>{t("stall")}</Tabs.Tab>
+      <Tabs.Tab value="inventory" className={buttonVariants({ variant: "ghost" })}>{t("inventory")}</Tabs.Tab>
+      <Tabs.Tab value="filter" className={buttonVariants({ variant: "ghost" })}>{t("filter")}</Tabs.Tab>
+      <Tabs.Tab value="consignment" className={buttonVariants({ variant: "ghost" })}>{t("consignment")}</Tabs.Tab>
+      <Tabs.Tab value="sales" className={buttonVariants({ variant: "ghost" })}>{t("sales")}</Tabs.Tab>
+      <Tabs.Tab value="options" className={buttonVariants({ variant: "ghost" })}>{t("options")}</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
     <Tabs.Panel value="inventory"><StallInventory key={id} id={id} character={character} csrf={csrf} canWrite={canWrite} onRule={(model) => {

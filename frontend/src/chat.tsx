@@ -203,7 +203,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     <>
       {!binding && <p>{t("pairCharacter")}</p>}
       {binding && !key && !currentDraft && !wantsRemoval && (
-        <form className="stack" onSubmit={importKey}>
+        <form className="stack form-narrow" onSubmit={importKey}>
           <label>
             {t("chatKey")}
             <input name="key" type="password" autoComplete="off" spellCheck={false} maxLength={80} required />
