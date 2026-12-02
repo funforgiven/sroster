@@ -21,10 +21,15 @@ CATALOG = """# Sroster features
 | RELEASE-3D | Pass 3D and verify non-3D again. |
 | RELEASE-PUBLIC-HTTPS | Complete external verification. |
 | RELEASE-TRANSITION | Retire the old monitor. |
+| SITE-NEWS | Excluded from Sroster. | Scope decision. |
+| PRODUCT-EXCLUSIONS | Verify paid plans stay out of navigation and the API. |
+| ALERT-ALERTS-LOGIN-QUEUE | Blocked · awaiting native evidence. |
 """
+EXCLUDED = "SITE-NEWS"
 REQUIRED = [
     "SHARE-PIN", "LEGACY-ROSTER-STALE", "CFG-PROTECTION-POTIONS-AUTO-USE-HP",
     "BUILDER-CONDITION-TIME", "UI-CHARACTER-MONITOR", "RELEASE-RESTORE-REPLAY",
+    EXCLUDED, "PRODUCT-EXCLUSIONS", "ALERT-ALERTS-LOGIN-QUEUE",
 ]
 
 
@@ -43,11 +48,17 @@ class Non3dCoverageTest(unittest.TestCase):
 
     def test_complete_coverage_and_explicit_exclusion(self):
         report = check_coverage(CATALOG, REVISION, record(
-            check(REQUIRED[:-1]), check(REQUIRED[-1:], "excluded", "decision#approved-scope"),
+            check([feature for feature in REQUIRED if feature != EXCLUDED]),
+            check([EXCLUDED], "excluded", "decision#approved-scope"),
         ))
         self.assertTrue(report["coverage_complete"])
-        self.assertEqual(report["passed"], 5)
-        self.assertEqual(report["excluded"], REQUIRED[-1:])
+        self.assertEqual(report["passed"], len(REQUIRED) - 1)
+        self.assertEqual(report["excluded"], [EXCLUDED])
+
+    def test_required_rows_cannot_be_excluded_by_the_register(self):
+        for feature in ("LEGACY-ROSTER-STALE", "RELEASE-RESTORE-REPLAY", "PRODUCT-EXCLUSIONS", "ALERT-ALERTS-LOGIN-QUEUE"):
+            with self.subTest(feature=feature), self.assertRaisesRegex(ValueError, f"{feature} must be verified"):
+                check_coverage(CATALOG, REVISION, record(check([EXCLUDED, feature], "excluded")))
 
     def test_failed_pending_and_missing_each_leave_coverage_open(self):
         for result in ("failed", "pending"):
@@ -68,6 +79,7 @@ class Non3dCoverageTest(unittest.TestCase):
         self.assertEqual([item["ids"] for item in generated["checks"]], [[feature] for feature in REQUIRED])
         legacy = generated["checks"][1]
         self.assertEqual(legacy["catalog"], {"path": "FEATURES.md", "line": 6, "section": "Sroster features"})
+        self.assertEqual([item["ids"] for item in generated["checks"] if item["catalog"].get("exclusion_allowed")], [[EXCLUDED]])
         report = check_coverage(CATALOG, REVISION, generated)
         self.assertEqual(report["pending"], REQUIRED)
         self.assertEqual(report["missing"], [])
@@ -106,7 +118,7 @@ class Non3dCoverageTest(unittest.TestCase):
         for result in ("passed", "excluded"):
             with self.subTest(result=result):
                 with self.assertRaisesRegex(ValueError, "evidence or approval reference"):
-                    check_coverage(CATALOG, REVISION, record(check(REQUIRED[:1], result, "")))
+                    check_coverage(CATALOG, REVISION, record(check([EXCLUDED], result, "")))
 
 
 if __name__ == "__main__":

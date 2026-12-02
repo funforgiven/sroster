@@ -9,6 +9,7 @@ import sys
 
 
 FEATURE_ROW = re.compile(r"^\|\s*([A-Z0-9]+(?:-[A-Z0-9]+)+)\s*\|")
+EXCLUDED_CELL = re.compile(r"\|\s*Excluded from Sroster\.\s*\|")
 HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 AFTER_GATE = {"RELEASE-3D", "RELEASE-PUBLIC-HTTPS", "RELEASE-TRANSITION", "BROWSER-3D"}
@@ -49,6 +50,7 @@ def check_coverage(markdown, revision, record):
         raise ValueError("Expected a checks array in the verification record.")
 
     required = required_features(markdown)
+    catalog_lines = markdown.splitlines()
     outcomes = {result: [] for result in RESULTS}
     seen = set()
     for index, check in enumerate(checks, 1):
@@ -67,6 +69,8 @@ def check_coverage(markdown, revision, record):
         for feature in ids:
             if feature not in required:
                 raise ValueError(f"{feature} is outside this candidate's non-3D catalog.")
+            if result == "excluded" and not EXCLUDED_CELL.search(catalog_lines[required[feature] - 1]):
+                raise ValueError(f"{feature} must be verified. The candidate catalog does not exclude it from Sroster.")
             if feature in seen:
                 raise ValueError(f"{feature} has more than one outcome. Record its combined result once.")
             seen.add(feature)
@@ -95,11 +99,14 @@ def prepare_register(markdown, revision, record):
         if heading := HEADING.match(line):
             section = heading[1].strip()
         if (feature := FEATURE_ROW.match(line)) and feature[1] in missing:
+            catalog = {"path": "FEATURES.md", "line": line_number, "section": section}
+            if EXCLUDED_CELL.search(line):
+                catalog["exclusion_allowed"] = True
             pending.append({
                 "ids": [feature[1]],
                 "result": "pending",
                 "detail": PENDING_DETAIL,
-                "catalog": {"path": "FEATURES.md", "line": line_number, "section": section},
+                "catalog": catalog,
             })
     return {**record, "checks": [*record["checks"], *pending]}
 
