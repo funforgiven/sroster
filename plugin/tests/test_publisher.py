@@ -16,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 class PublisherTests(unittest.TestCase):
     def setUp(self):
@@ -1497,7 +1498,7 @@ class PublisherTests(unittest.TestCase):
             client.open.side_effect = self.plugin.error.URLError(self.plugin.PublisherNetworkUnavailable())
             self.plugin.send(self.config, {"name":"Blade"})
             self.assertEqual(self.plugin.outcome, self.plugin.NETWORK_PAUSED)
-            self.assertEqual(build.call_count, 5)
+            self.assertEqual(build.call_count, 6)
 
         self.plugin.replace_json(self.plugin.network_preferences_path(), {
             "interface":0, "address":"192.0.2.10",
@@ -3346,7 +3347,7 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(observe.sample(session, config, me, plugin.VSRO))
             plugin.active_game_frame = (scope, int(time.time()))
             plugin.handle_joymax(0xB50E, stock)
-            revision, frame = observe.report()
+            revision, frame, details = observe.report()
             self.assertGreater(revision, 0)
             self.assertEqual(frame["game_session"], plugin.game_session_id(plugin.game_epoch))
             self.assertEqual(frame["items"], [
@@ -3357,7 +3358,7 @@ class PublisherTests(unittest.TestCase):
             ])
             plugin.handle_joymax(0xB50C, b"\x01\x00")  # Search results are never the owner list.
             plugin.handle_joymax(0xB50E, b"\x02\x0d\x70")
-            self.assertEqual(observe.report(), (revision, frame))
+            self.assertEqual(observe.report(), (revision, frame, details))
             plugin.handle_joymax(0x350D, update(61, 731, 1))
             self.assertEqual(observe.snapshot()["items"][0]["state"], 1)
             plugin.handle_joymax(0x350D, update(70, 999, 255))
@@ -3373,9 +3374,9 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB50E, b"\x01\x01" + listed(82, 731, 0, 3, 101))
             plugin.handle_joymax(0xB508, registration)  # A repeated acknowledgment preserves known fields.
             self.assertEqual(observe.snapshot()["items"][0]["price"], "101")
-            previous_revision, _ = observe.report()
+            previous_revision, _, _ = observe.report()
             plugin.handle_joymax(0xB509, returned[:-1])
-            self.assertEqual(observe.report(), (previous_revision + 1, None))
+            self.assertEqual(observe.report()[:2], (previous_revision + 1, None))
 
             plugin.handle_joymax(0xB50E, stock)
             plugin.handle_joymax(0x350D, update(61, 999, 1))
@@ -7387,7 +7388,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(
             {field["key"] for field in catalog if any(not choice.get("read_only")
                                                       for choice in field.get("choices", []))},
-            self.plugin.PARTY_MODES.keys(),
+            self.plugin.PARTY_MODES.keys() | {self.plugin.PARTY_DISTRIBUTION},
         )
         native = {"Party": {
             "Accept All Invites": True, "Accept Invites From List": True, "AutoAcceptParty": False,
