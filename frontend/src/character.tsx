@@ -344,7 +344,12 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <p className="muted">{t("notificationHelp")} <Link to="/alerts">{t("notificationLink")}</Link></p>
         <CharacterProfileTabs key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" />
       </div>;
-      case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
+      case "party": {
+        const social = gameplay("social");
+        const attack = canWrite("attack");
+        return <CharacterParty key={`${id}:${social.canWrite}:${attack}`} {...social}
+          canEditAttack={attack} reportedCount={partyCount} />;
+      }
       case "union-party": return <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")}
         panel="party" section="Union party" />;
       case "players": return <div className="workspace-main-side">

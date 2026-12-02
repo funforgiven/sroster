@@ -13,8 +13,8 @@ import { TaxiRoster } from "./social";
 const views = Object.values(characterTabs.party);
 const viewLabels = { Party: "party", Options: "options", Matching: "matching", Taxi: "taxi", "Taxi Options": "taxiOptions" } as const;
 
-export default function CharacterParty({ reportedCount, ...gameplay }: {
-  id: string; character: Character; csrf: string; canWrite: boolean; reportedCount?: number;
+export default function CharacterParty({ reportedCount, canEditAttack, ...gameplay }: {
+  id: string; character: Character; csrf: string; canWrite: boolean; canEditAttack: boolean; reportedCount?: number;
 }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
@@ -30,7 +30,8 @@ export default function CharacterParty({ reportedCount, ...gameplay }: {
       ))}
     </div>
     {roster && <>
-      <PartyRosterLists {...gameplay} reportedCount={reportedCount} />
+      <PartyRosterLists id={gameplay.id} character={gameplay.character} csrf={gameplay.csrf}
+        permissions={{ party: gameplay.canWrite, attack: canEditAttack }} reportedCount={reportedCount} />
       {gameplay.canWrite && <Gameplay {...gameplay} variant="party" />}
     </>}
     {view === "Taxi" && <TaxiRoster id={gameplay.id} />}

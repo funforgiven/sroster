@@ -1929,6 +1929,15 @@ async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
     assert_eq!(publisher("/v1/attack", frame(at + 1, &current, values)).await.status(), 204);
     assert_eq!(list_unit(&read().await), "player_names");
     assert_eq!(edit(&current, json!({"revive.ResurrectList":["Bard","^Cleric$"]})).await, 409);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET access='read',permissions='["social"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(edit(&current, changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["attack"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
     assert_eq!(edit(&current, changes.clone()).await, 202);
     let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();

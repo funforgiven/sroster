@@ -261,7 +261,7 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
   character: Pick<Character, "id" | "online">;
   compact?: boolean;
   reportedCount?: number;
-  memberActions?: (name: string) => ReactNode;
+  memberActions?: (name: string, open: boolean, setOpen: (open: boolean) => void) => ReactNode;
 }) {
   const id = String(character.id);
   const result = useFocusedSocial<PartyFrame>(id, "party_roster");
@@ -269,6 +269,11 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
   const locale = useLocale();
   const frame = result.data;
   const rows = frame?.observations?.party;
+  const [openMember, setOpenMember] = useState<string | null>(null);
+  const actions = !compact && character.online && frame?.fresh && !result.error ? memberActions : undefined;
+  useEffect(() => {
+    if (openMember !== null && (!actions || !rows?.some((row) => row.name === openMember))) setOpenMember(null);
+  }, [actions, rows, openMember]);
   const showingLive = !result.error && frame?.party_live === true;
   return <section className="panel">
     <h2>{t("party")}</h2>
@@ -281,15 +286,20 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
         {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
         {(row.remote_region != null || row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
-      : <RosterTable rows={rows} columns={[
+      : <RosterTable rows={rows} onRowContextMenu={actions ? (event, row) => {
+        event.preventDefault();
+        setOpenMember(row.name);
+      } : undefined} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "guild", value: (row) => row.guild ?? "—" },
         { label: "hp", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
         { label: "mp", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
         { label: "partyRole", value: (row) => row.leader == null ? "—" : t(row.leader ? "leader" : "member") },
         { label: "location", value: (row) => partyLocation(row, t, locale) },
-        ...(character.online && frame?.fresh && memberActions ? [{
-          label: "actions" as const, value: (row: PartyMember) => memberActions(row.name),
+        ...(actions ? [{
+          label: "actions" as const, value: (row: PartyMember) => actions(row.name, openMember === row.name, (open) => {
+            setOpenMember((current) => open ? row.name : current === row.name ? null : current);
+          }),
         }] : []),
       ]} />
     )}

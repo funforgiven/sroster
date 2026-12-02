@@ -16,6 +16,11 @@ export const partyMemberActions = [
 ] as const;
 
 export type PartyMemberAction = typeof partyMemberActions[number];
+export type PartyListPermissions = Record<PartyMemberAction["panel"], boolean>;
+
+export function allowedPartyMemberActions(permissions: PartyListPermissions) {
+  return partyMemberActions.filter(({ panel }) => permissions[panel]);
+}
 
 export function nextMemberList(action: PartyMemberAction, member: string, saved: string[]): string[] | null {
   if (action.operation === "clear") return saved.length ? [] : null;
