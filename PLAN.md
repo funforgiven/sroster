@@ -3918,6 +3918,12 @@ The official phBot example lists quest-level completion flags. A public phBot pl
 
 Written cases cover native order, zero and unknown values, a changed counter before the next full report, an empty list, a duplicated identity, payload trimming, older receivers, relog and grant withdrawal. In the final pass, check whether Gorgonzola’s installed phBot exposes the list. If it does, compare the Blade’s three Training I counters with the matching Silkroad quest log and both private API transports. Record the phBot build and any payload differences. If a build omits the list, verify its base Active and View behavior.
 
+#### Encrypted chat reads and the dashboard lock — 2026-12-02
+
+The character and Console inboxes now check the requesting browser's current lock in the same database read as the pairing and messages. Locked reads return 423. The dashboard socket signals changes to that browser's lock. It pauses inbox update hints during the lock, and the frontend clears the affected inbox cache and reloads its session state. A fresh unlocked read includes the latest retained messages. [Encrypted chat API](docs/api.md#encrypted-game-chat)
+
+The written API regression opens two independent owner sessions and tests both inboxes, a gameplay friend's refusal, lock and unlock notifications, and a message received during the lock. In final browser verification, open Character Chat and Console Chat in tabs sharing a session, keep an independent owner browser signed in, and lock the shared session with an older page loading. Verify both locked views clear, the independent inbox receives a synthetic packet, and unlocking restores the authorized timeline and filters.
+
 #### Presence after installation revocation — 2026-12-02
 
 Roster presence, the Training summary and opted-in public Activity now check the installation's revocation status alongside the last accepted report and current native game login. An open pet or quest view falls back to its saved observation and marks it stale on a matching native logout or installation revocation. The published freshness window remains 90 seconds for an active installation with no matching native disconnect. [Presence contract](docs/api.md#roster-dashboard-and-console)

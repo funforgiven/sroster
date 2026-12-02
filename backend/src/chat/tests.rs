@@ -202,3 +202,99 @@ async fn console_inbox_pages_across_current_owned_pairings_only() {
     }).await.unwrap();
     assert_eq!(list(&owner, "").await.status(), 423);
 }
+
+#[tokio::test]
+async fn encrypted_inboxes_and_live_updates_follow_the_current_browser_lock() {
+    use futures_util::StreamExt;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::client::IntoClientRequest};
+
+    async fn next_chat(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        loop {
+            let message = socket.next().await.unwrap().unwrap();
+            if let Ok(text) = message.to_text() {
+                let frame: Value = serde_json::from_str(text).unwrap();
+                if frame["type"] == "chat_changed" { return frame; }
+            }
+        }
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let independent = auth::random();
+    let sessions = [auth::digest(&owner), auth::digest(&independent)];
+    let binding = Uuid::new_v4().to_string();
+    app.db(move |db| {
+        for session in sessions {
+            db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [session])?;
+        }
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        db.execute("INSERT INTO chat_pairings VALUES(1,1,NULL,1,?1,?2)", params!["a".repeat(64), binding])?;
+        db.execute("INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext)
+            VALUES(1,?1,unixepoch(),unixepoch(),zeroblob(12),zeroblob(17))", [Uuid::new_v4().to_string()])?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let request = async |session: &str, method: &str, path: &str, payload: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async |session: &str| {
+        let mut upgrade = format!("ws://{address}/api/live").into_client_request().unwrap();
+        upgrade.headers_mut().insert("origin", app.origin.parse().unwrap());
+        upgrade.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(upgrade).await.unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()["type"], "roster");
+        socket
+    };
+    let mut first = open(&owner).await;
+    let mut second = open(&independent).await;
+    let paths = ["/api/characters/1/chat", "/api/console/chat"];
+    for path in paths {
+        let initial = data(request(&owner, "GET", path, Value::Null).await).await;
+        assert_eq!(initial["messages"].as_array().unwrap().len(), 1);
+    }
+    let pin = format!("{:08}", rand::random::<u32>() % 100_000_000);
+    assert_eq!(request(&owner, "POST", "/api/session/lock/setup", json!({"pin":pin})).await.status(), 204);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), next_chat(&mut first)).await.unwrap(),
+        json!({"type":"chat_changed","locked":true}));
+    for path in paths {
+        let locked = request(&owner, "GET", path, Value::Null).await;
+        assert_eq!(locked.status(), StatusCode::LOCKED);
+        let body = data(locked).await;
+        assert!(body.get("messages").is_none());
+        assert!(body.get("pairing").is_none());
+        assert!(body.get("sources").is_none());
+        assert_eq!(request(&independent, "GET", path, Value::Null).await.status(), StatusCode::OK);
+    }
+    assert_eq!(request(&friend, "GET", paths[0], Value::Null).await.status(), StatusCode::NOT_FOUND);
+
+    app.db(|db| {
+        db.execute("INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext)
+            VALUES(1,?1,unixepoch(),unixepoch(),?2,zeroblob(17))",
+            params![Uuid::new_v4().to_string(), vec![1u8; 12]])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), next_chat(&mut second)).await.unwrap(),
+        json!({"type":"chat_changed"}));
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_chat(&mut first)).await.is_err());
+
+    assert_eq!(request(&owner, "POST", "/api/session/unlock", json!({"pin":pin})).await.status(), 204);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), next_chat(&mut first)).await.unwrap(),
+        json!({"type":"chat_changed","locked":false}));
+    for path in paths {
+        let reopened = data(request(&owner, "GET", path, Value::Null).await).await;
+        assert_eq!(reopened["messages"].as_array().unwrap().len(), 2);
+    }
+    server.abort();
+}
