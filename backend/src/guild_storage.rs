@@ -28,7 +28,10 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?.id;
-    app.db(move |db| snapshot(&db.transaction()?, user, filter.character, filter.same_guild).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, user, filter.character, filter.same_guild).map(Json)
+    }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64, character: Option<i64>, same_guild: bool) -> Result<Value> {

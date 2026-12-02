@@ -53,7 +53,7 @@ export function StallConsignment({ id }: { id: number }) {
   const t = useCopy(copy);
   const key = ["consignment", id];
   const live = useLiveView({ topic: "consignment", character: id }, key, true);
-  const query = useQuery({
+  const query = useQuery<Consignment>({
     queryKey: key,
     enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },

@@ -76,7 +76,7 @@ export default function Market() {
   const searchParams = params.toString();
   const live = useFilteredLiveRead({ path: "/api/public/market/live", namespace: marketKey,
     scope: marketScope, query: searchParams, enabled: true, valid: validCatalog, heartbeat: true });
-  const query = useQuery({
+  const query = useQuery<Catalog>({
     enabled: (query) => !live || query.state.data === undefined,
     queryKey: [marketKey, marketScope, searchParams],
     queryFn: ({ signal }) =>

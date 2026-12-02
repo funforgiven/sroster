@@ -90,7 +90,7 @@ function useDay(day: string, today: string) {
   const params = new URLSearchParams({ date: day, timezone, live: String(current) }).toString();
   const live = useFilteredLiveRead({ path: "/api/history/summary/live", namespace, scope, query: params,
     enabled: current, valid: validSummary, heartbeat: true, characterAccess: true });
-  const result = useQuery({
+  const result = useQuery<Summary>({
     meta: { characterAccess: true },
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryKey: [namespace, scope, params],

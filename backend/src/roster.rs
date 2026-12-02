@@ -186,7 +186,10 @@ pub fn snapshot(db: &Connection, measurements: &Measurements, owner: i64, now: i
 pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
     let measurements = app.live_measurements.clone();
-    app.db(move |db| snapshot(&db.transaction()?, &measurements, player.id, Utc::now().timestamp()).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, &measurements, player.id, Utc::now().timestamp()).map(Json)
+    }).await
 }
 
 pub async fn character_choices(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -207,7 +210,10 @@ pub(crate) fn character_choices_snapshot(db: &Connection, viewer: i64) -> Result
 pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let measurements = app.live_measurements.clone();
-    app.db(move |db| training_snapshot(&db.transaction()?, &measurements, viewer, Utc::now().timestamp()).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        training_snapshot(&tx, &measurements, viewer, Utc::now().timestamp()).map(Json)
+    }).await
 }
 
 pub async fn detail(

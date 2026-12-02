@@ -136,7 +136,7 @@ function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: st
   const actionLabel = useCopy(commandActionCopy);
   const key = ["schedule-receipts", scope, id];
   const live = useLiveView({ topic: "schedule_run", schedule: id }, key, scope !== null);
-  const result = useQuery({
+  const result = useQuery<{ at: number | null; commands: ScheduleReceipt[] }>({
     meta: { characterAccess: true },
     queryKey: key,
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
@@ -178,7 +178,7 @@ export function Schedules({ csrf }: { csrf: string }) {
   const [notice, setNotice] = useState<ScheduleNotice | null>(null);
   const key = ["schedules", scope];
   const live = useLiveView({ topic: "schedule_list" }, key, scope !== null);
-  const result = useQuery({
+  const result = useQuery<{ schedules: Schedule[]; characters: Target[] }>({
     meta: { characterAccess: true },
     queryKey: key,
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),

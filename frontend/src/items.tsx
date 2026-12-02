@@ -65,7 +65,7 @@ export function ItemSearch() {
   const searchParams = new URLSearchParams({ q: term ?? "", source, offset: String(offset) }).toString();
   const live = useFilteredLiveRead({ path: "/api/items/live", namespace: searchKey,
     scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true, characterAccess: true });
-  const query = useQuery({
+  const query = useQuery<ItemPage>({
     enabled: (query) => observing && (!live || query.state.data === undefined),
     meta: { characterAccess: true },
     queryKey: [searchKey, sessionScope, searchParams],
