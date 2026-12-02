@@ -323,6 +323,7 @@ function InstallationSettings({ csrf, scope, canWrite }: {
           <section className="panel" lang={locale}>
             <h2>{t("connect")}</h2>
             <p>{t("setup")}</p>
+            <p>{t("enrollmentData")}</p>
             <form className="stack" onSubmit={create}>
               <label>
                 {t("pcName")} <input type="text" name="name" required maxLength={100} disabled={!canWrite} />

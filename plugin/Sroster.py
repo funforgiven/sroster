@@ -1,4 +1,4 @@
-"""Sroster phBot telemetry publisher. Configure Config/Sroster.json.
+"""Sroster phBot publisher. Enroll with Config/Sroster.token.
 
 The field collection is adapted from PartyStats in funforgiven/infra.
 MIT License
@@ -74,6 +74,8 @@ from phBot import (
 )
 
 CONFIG = Path(get_config_dir()) / "Sroster.json"
+DEFAULT_PUBLISHER_ENDPOINT = "https://sroster.fahrican.com/v1/report"
+DEFAULT_CREDENTIAL_FILE = "Sroster.token"
 publisher_dependencies = str(CONFIG.with_name("SrosterPublisher"))
 sys.path.insert(0, publisher_dependencies)
 try:
@@ -83,7 +85,9 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-DEFAULT_REPORT_INTERVAL_SECONDS = 20
+REPORT_INTERVAL_SECONDS = 20
+LIVE_WORK_POLL_SECONDS = 2
+NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
 worker = None
 outcome = None
@@ -4717,7 +4721,7 @@ class PublisherSocket:
 
     def upload(self, config, url, token, route, body):
         kind = PUBLISHER_SOCKET_KINDS.get(route)
-        if kind is None or websocket is None or not config.get("publisher_websocket", True):
+        if kind is None or websocket is None:
             return None
         limit = {"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
         if len(body) > limit:
@@ -5042,8 +5046,18 @@ CHAT_TARGETED = {"private", "note"}
 
 
 def chat_entry(config, target):
-    entries = config.get("chat_characters")
-    if not isinstance(entries, list) or not selected(config, target):
+    if not selected(config, target):
+        return None
+    if "chat_characters" not in config:
+        server, name = target.get("server"), target.get("name")
+        if not all(part and valid_profile_name(part) for part in (server, name)):
+            return None
+        key = Path("SrosterChat") / server / (name + ".key")
+        if (CONFIG.parent / key).is_file():
+            return {"key_file": str(key), "send_channels": list(CHAT_SEND_METHODS)}
+        return None
+    entries = config["chat_characters"]
+    if not isinstance(entries, list):
         return None
     candidates = [entry for entry in entries if matches([entry], target)]
     if len(candidates) == 1:
@@ -8277,16 +8291,20 @@ class CombatEvidence:
             self.observe_encounters(damage_hits, now)
 
     def tick(self, config, frame, now):
-        choices = config and config.get("combat_damage_characters" if self.publish else "combat_evidence_characters")
-        if self.publish and frame is None and choices:
+        if self.publish and frame is None and config:
             self.end_visible("login_changed", now)
             self.actor = self.despawn_group = None
             self.selected_monster = None
             self.casts.clear()
             return
-        reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None and choices else None
-        if (reporter is None or not selected(config, reporter) or not matches(choices, reporter)
-                or self.publish and not reports_character(config, reporter, "live_measurement_characters")):
+        reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None else None
+        allowed = False
+        if config and reporter is not None:
+            if self.publish:
+                allowed = combat_damage_enabled(config, reporter)
+            else:
+                allowed = selected(config, reporter) and matches(config.get("combat_evidence_characters"), reporter)
+        if not allowed:
             self.scope = self.actor = None
             self.selected_monster = None
             return
@@ -8325,6 +8343,11 @@ class CombatEvidence:
 
 combat_evidence = CombatEvidence()
 combat_damage = CombatEvidence(publish=True)
+
+
+def combat_damage_enabled(config, me):
+    return (reports_character(config, me, "combat_damage_characters")
+            and reports_character(config, me, "live_measurement_characters"))
 
 
 class CombatPublisher:
@@ -10996,16 +11019,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
 
 def read_config():
     if not CONFIG.is_file():
+        if (CONFIG.parent / DEFAULT_CREDENTIAL_FILE).is_file():
+            return {"endpoint": DEFAULT_PUBLISHER_ENDPOINT, "token_file": DEFAULT_CREDENTIAL_FILE}
         return None
     cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
     if not isinstance(cfg, dict):
         raise ValueError("Invalid configuration")
     return cfg
-
-
-def report_interval_seconds(config):
-    interval = (config or {}).get("report_interval_seconds")
-    return interval if type(interval) is int and 5 <= interval <= 60 else DEFAULT_REPORT_INTERVAL_SECONDS
 
 
 def poll_command(config, target, session):
@@ -11285,7 +11305,7 @@ class RadarPublisher:
             job = self.pending.get_nowait()
         except queue.Empty:
             job = None
-        self.next_poll = now + 4
+        self.next_poll = now + LIVE_WORK_POLL_SECONDS
         me = get_character_data() or {}
         if not me.get("name") or not me.get("server") or not radar_enabled(config, me):
             return
@@ -11930,7 +11950,7 @@ def radius_enabled(config, me):
     return setting_enabled(config, me, "training_radius", "set_training_radius")
 
 
-OPTIONAL_ACTIONS = {
+NATIVE_ACTIONS = {
     "return_to_town": "use_return_scroll",
     "disconnect": "disconnect",
     "sort_inventory": "sort_inventory",
@@ -11952,11 +11972,18 @@ OPTIONAL_ACTIONS = {
     "use_teleport": "use_teleport",
 }
 
+VIEWER_ACTIONS = {"walk_to", "use_teleport"}
 
 def action_entry(config, me, action):
-    characters = config.get("command_characters")
-    if (not isinstance(characters, list) or not command_enabled(config, me)
-            or not callable(getattr(phBot, OPTIONAL_ACTIONS[action], None))):
+    if not command_enabled(config, me) or not callable(getattr(phBot, NATIVE_ACTIONS[action], None)):
+        return None
+    if "command_characters" not in config:
+        # Viewer actions retain their current release requirements.
+        if action in VIEWER_ACTIONS:
+            return None
+        return {"reverse_party": True} if action == "reverse_return" else {}
+    characters = config["command_characters"]
+    if not isinstance(characters, list):
         return None
     return next((
         entry for entry in characters
@@ -12017,8 +12044,11 @@ def reverse_place_rules(path):
 
 
 def native_reverse_places(config, me):
+    server = me["server"]
     sources = config.get("reverse_place_files")
-    source = sources.get(me["server"]) if isinstance(sources, dict) else None
+    source = sources.get(server) if isinstance(sources, dict) else None
+    if "reverse_place_files" not in config and server and valid_profile_name(server):
+        source = str(CONFIG.parent.resolve() / "SrosterReverse" / server / "refoptionalteleport.txt")
     level = social_int(me.get("level"), 1, 255)
     if not isinstance(source, str) or level is None:
         return None
@@ -12030,7 +12060,7 @@ def native_reverse_places(config, me):
     except ImportError:
         return None
     try:
-        database = native_catalog_path(config, "teleport_catalogs", me["server"])
+        database = native_catalog_path(config, "teleport_catalogs", server)
         if database is None:
             return None
         rules = reverse_place_rules(Path(source))
@@ -14019,7 +14049,7 @@ SCRIPT_DIRECTORY_ENTRIES = 256
 DISCOVERED_SCRIPT_CANDIDATES = 128
 
 
-def script_directory_members(path):
+def local_directory_members(path, suffix):
     try:
         root = configured_pc_path(path)
         if root is None:
@@ -14036,7 +14066,7 @@ def script_directory_members(path):
             return ()
         return sorted(
             (root / entry.name for entry in members if not entry.name.startswith(".")
-             and entry.name.lower().endswith(".txt") and entry.is_file(follow_symlinks=False)),
+             and entry.name.lower().endswith(suffix) and entry.is_file(follow_symlinks=False)),
             key=lambda file: (file.name.casefold(), file.name),
         )
     except (OSError, RuntimeError, ValueError):
@@ -14044,9 +14074,14 @@ def script_directory_members(path):
 
 
 def discovered_script_files(config, me, setting, directories_key):
-    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT]
+    if command_enabled(config, me) and "command_characters" not in config:
+        for file in local_directory_members("SrosterScripts", ".txt"):
+            if valid_label(file.stem) and file.stem.strip() == file.stem:
+                yield file.stem, str(file), file.parent
+        return
+    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT] if directories_key else ()
     for label, directory in directories:
-        for file in script_directory_members(directory):
+        for file in local_directory_members(directory, ".txt"):
             choice = f"{label} / {file.stem}"
             if valid_label(choice) and choice.strip() == choice:
                 yield choice, str(file), file.parent
@@ -14054,8 +14089,7 @@ def discovered_script_files(config, me, setting, directories_key):
 
 def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False, *, directories_key=None):
     configured = ((label, filename, None) for label, filename in configured_local_choices(config, me, setting, files_key))
-    discovered = islice(discovered_script_files(config, me, setting, directories_key),
-                         DISCOVERED_SCRIPT_CANDIDATES) if directories_key else ()
+    discovered = islice(discovered_script_files(config, me, setting, directories_key), DISCOVERED_SCRIPT_CANDIDATES)
     chosen_paths = set()
     chosen_labels = set()
     count = 0
@@ -14176,7 +14210,12 @@ def valid_wave_file(raw):
 
 
 def local_pick_sounds(config, me, session, profile):
-    for label, filename in configured_local_choices(config, me, "pick_rules", "pick_rule_sound_files"):
+    choices = configured_local_choices(config, me, "pick_rules", "pick_rule_sound_files")
+    if "command_characters" not in config and pick_rule_access(config, me) == "edit":
+        candidates = local_directory_members("SrosterSounds", ".wav")
+        choices = [(file.stem, str(file)) for file in candidates
+                   if valid_label(file.stem) and file.stem.strip() == file.stem][:64]
+    for label, filename in choices:
         try:
             path = configured_local_path(filename, ".wav")
             if path is None or not valid_label(str(path), 512):
@@ -14418,7 +14457,7 @@ def handle_command():
             elif cmd.get("parameters", {}) == {}:
                 if action:
                     success = bool(action())
-                elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
+                elif name in NATIVE_ACTIONS and action_enabled(cfg, me, name):
                     if name == "sort_inventory":
                         # phBot acknowledges the request before its sorting worker finishes.
                         success = phBot.sort_inventory() is True
@@ -14482,13 +14521,12 @@ def event_loop():
     chat_capture.dispatch_send()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
-        next_report = now + DEFAULT_REPORT_INTERVAL_SECONDS
+        next_report = now + REPORT_INTERVAL_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
         try:
             active_config = read_config()
-            next_report = now + report_interval_seconds(active_config)
             if active_config:
                 me = {} if game_loading else get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
@@ -14528,8 +14566,7 @@ def event_loop():
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
                     if (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
-                            and matches(active_config.get("combat_damage_characters"), me)
-                            and reports_character(active_config, me, "live_measurement_characters")):
+                            and combat_damage_enabled(active_config, me)):
                         combat_damage.tick(active_config, active_game_frame, now)
                         if combat_damage.scope == session and combat_damage.actor is not None:
                             payload.update(combat_live=True, combat_run=combat_damage.run)
@@ -14687,14 +14724,14 @@ def event_loop():
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()) and pending.empty())
     check_routes = (any_reporters_allowed(active_config, "route_characters")
-                    and now >= next_route_poll and now - last_route_attempt >= 5
+                    and now >= next_route_poll and now - last_route_attempt >= NATIVE_ROUTE_COOLDOWN_SECONDS
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())
     if not (check_commands or check_routes):
         return
     if check_commands:
-        next_poll = now + 4
+        next_poll = now + LIVE_WORK_POLL_SECONDS
     if check_routes:
-        next_route_poll = now + 4
+        next_route_poll = now + LIVE_WORK_POLL_SECONDS
     try:
         me = get_character_data() or {}
         if me.get("name") and me.get("server") and selected(active_config, me):

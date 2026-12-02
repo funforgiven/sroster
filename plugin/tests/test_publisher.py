@@ -47,9 +47,10 @@ class PublisherTests(unittest.TestCase):
         self.plugin = importlib.util.module_from_spec(spec)
         with patch.dict("sys.modules", phBot=phbot):
             spec.loader.exec_module(self.plugin)
+        self.plugin.websocket = None
         self.token = "sroster_" + secrets.token_urlsafe(32)
         (self.root / "credential").write_text(self.token)
-        self.config = {"endpoint": "https://local.example/v1/report", "token_file": "credential", "publisher_websocket": False,
+        self.config = {"endpoint": "https://local.example/v1/report", "token_file": "credential",
                        "characters": [{"server": "Legion", "name": "Blade"}]}
         self.plugin.CONFIG.write_text(json.dumps(self.config))
 
@@ -135,7 +136,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_publisher_reuses_one_secure_socket_and_falls_back_after_a_lost_acknowledgement(self):
         plugin = self.plugin
-        config = dict(self.config, publisher_websocket=True)
+        config = dict(self.config, publisher_websocket=False)
         connection = MagicMock()
         connection.getstatus.return_value = 101
         connection.recv.side_effect = ['{"status":204}', '{"status":204}', OSError("connection closed")]
@@ -164,7 +165,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_publisher_socket_preserves_the_selected_network_and_reports_application_rejections(self):
         plugin = self.plugin
-        config = dict(self.config, publisher_websocket=True)
+        config = self.config
         source = plugin.network_source(7, "192.0.2.10")
         connection, tcp, tls = MagicMock(), MagicMock(), MagicMock()
         connection.getstatus.return_value = 101
@@ -185,7 +186,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_publisher_never_sends_a_frame_after_a_redirect_response(self):
         plugin = self.plugin
-        config = dict(self.config, publisher_websocket=True)
+        config = self.config
         connection = MagicMock()
         connection.getstatus.return_value = 302
         transport = MagicMock(WebSocketException=RuntimeError)
@@ -213,14 +214,22 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
         self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 8193, 8193])
 
-    def test_normal_report_interval_preserves_legacy_default_and_safe_bounds(self):
-        interval = self.plugin.report_interval_seconds
-        self.assertEqual(interval(None), 20)
-        self.assertEqual(interval(self.config), 20)
-        for configured in (5, 10, 20, 60):
-            self.assertEqual(interval({**self.config, "report_interval_seconds": configured}), configured)
-        for malformed in (True, "5", 4, 61):
-            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 20)
+    def test_credential_only_enrollment_uses_the_public_endpoint_and_all_characters(self):
+        plugin = self.plugin
+        plugin.CONFIG.unlink()
+        self.assertIsNone(plugin.read_config())
+        (self.root / "Sroster.token").write_text(self.token)
+        config = plugin.read_config()
+        self.assertEqual(config, {
+            "endpoint": "https://sroster.fahrican.com/v1/report", "token_file": "Sroster.token",
+        })
+        me = plugin.get_character_data()
+        self.assertTrue(plugin.selected(config, me))
+        self.assertTrue(plugin.command_enabled(config, me))
+        plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
+        config = plugin.read_config()
+        self.assertEqual(config["endpoint"], self.config["endpoint"])
+        self.assertFalse(plugin.selected(config, me))
 
     def test_legion_supplies_share_native_carried_counts_and_keep_other_scrolls_separate(self):
         plugin = self.plugin
@@ -706,7 +715,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(evidence.unmatched_hits, 2)
         self.assertEqual(evidence.omitted_hits, 1)
 
-    def test_live_combat_publishes_only_the_opted_in_confirmed_report_and_preserves_same_account_encounters(self):
+    def test_live_combat_publishes_by_default_on_a_confirmed_report_and_preserves_same_account_encounters(self):
         plugin = self.plugin
         capture = plugin.combat_damage
         publisher = plugin.combat_publisher
@@ -717,10 +726,10 @@ class PublisherTests(unittest.TestCase):
         plugin.joined_game()
         confirmed = scope, 50
         plugin.active_game_frame = confirmed
-        local = dict(self.config, combat_evidence_characters=self.config["characters"])
-        capture.tick(local, confirmed, 10)
+        excluded = dict(self.config, combat_damage_characters=[])
+        capture.tick(excluded, confirmed, 10)
         self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
-        config = dict(self.config, combat_damage_characters=self.config["characters"])
+        config = self.config
         capture.tick(config, confirmed, 10)
         run = capture.run
         with patch.object(plugin.threading, "Thread") as thread:
@@ -1768,6 +1777,13 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.setting_enabled(read_only, blade, "protection", "set_profile"))
             listed = {**self.config, "command_characters": [{"server": "Legion", "name": "Blade"}]}
             self.assertFalse(self.plugin.setting_enabled(listed, blade, "protection", "set_profile"))
+        with patch.object(self.plugin.phBot, "sort_inventory", create=True), \
+             patch.object(self.plugin.phBot, "move_to", create=True):
+            self.assertTrue(self.plugin.action_enabled(self.config, blade, "sort_inventory"))
+            self.assertFalse(self.plugin.action_enabled(self.config, bard, "sort_inventory"))
+            self.assertFalse(self.plugin.action_enabled(read_only, blade, "sort_inventory"))
+            self.assertFalse(self.plugin.action_enabled(listed, blade, "sort_inventory"))
+            self.assertFalse(self.plugin.action_enabled(self.config, blade, "walk_to"))
         self.assertFalse(self.plugin.party_loot_enabled(self.config, blade, self.plugin.VSRO))
         self.assertIsNone(self.plugin.chat_entry(self.config, blade))
 
@@ -3283,6 +3299,19 @@ class PublisherTests(unittest.TestCase):
         for value in ("OtherName", "GmName", "private text", "gm text"):
             self.assertNotIn(value, repr(batch))
         self.assertFalse(plugin.chat_capture.packets)
+
+    def test_chat_key_in_the_standard_folder_enables_supported_channels_after_pairing(self):
+        plugin = self.plugin
+        target = self.config["characters"][0]
+        key = self.root / "SrosterChat" / "Legion" / "Blade.key"
+        self.assertIsNone(plugin.chat_key_file(self.config, target))
+        key.parent.mkdir(parents=True)
+        key.touch()
+        self.assertEqual(plugin.chat_key_file(self.config, target), key)
+        self.assertEqual(plugin.configured_chat_sends(self.config, target), list(plugin.CHAT_SEND_METHODS))
+        self.assertIsNone(plugin.chat_key_file(dict(self.config, chat_characters=[]), target))
+        self.assertIsNone(plugin.chat_key_file(dict(self.config, characters=[]), target))
+        self.assertIsNone(plugin.chat_key_file({}, {"server": "..", "name": "Blade"}))
 
     def test_chat_requires_opt_in_and_a_working_crypto_provider(self):
         config, _, _, report = self.chat_opt_in()
@@ -5455,7 +5484,9 @@ class PublisherTests(unittest.TestCase):
             self.plugin.time, "monotonic", return_value=100
         ) as clock:
             worker.return_value.is_alive.return_value = False
-            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
+            self.plugin.CONFIG.write_text(json.dumps({
+                **self.config, "report_interval_seconds": 5, "characters": [{"name": "Blade", "server": "Other"}],
+            }))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
             clock.return_value = 119
@@ -6663,6 +6694,28 @@ class PublisherTests(unittest.TestCase):
                 })
                 self.assertIsNone(self.plugin.prepare_profile_edit(config, me, command(cleared, camp, None), cleared))
                 self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**clear, "script": payload}, native))
+
+    def test_standard_local_script_folder_supplies_choices_without_json_settings(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        folder = self.root / "SrosterScripts"
+        folder.mkdir()
+        source = folder / "Camp path.txt"
+        source.write_text("walk,100,100,10\n")
+        (folder / "Not a walk script.txt").write_text("unrecognized,100\n")
+        (self.root / "Unrelated.txt").write_text("walk,100,100,10\n")
+        session = ("test-session", 1)
+
+        def choices(config, profile="Hunt"):
+            return list(plugin.local_training_scripts(config, me, session, profile))
+
+        (choice_id, label, path), = choices(self.config)
+        self.assertEqual((label, path), ("Camp path", source.resolve()))
+        self.assertNotEqual(choices(self.config, "Other")[0][0], choice_id)
+        self.assertEqual(choices(dict(self.config, gameplay_writes=False)), [])
+        self.assertEqual(choices(dict(self.config, command_characters=[self.config["characters"][0]])), [])
+        source.write_text("walk,101,100,10\n")
+        self.assertNotEqual(choices(self.config)[0][0], choice_id)
 
     def test_pc_training_script_choices_are_scoped_to_configured_files_and_current_content(self):
         target = {"server": "Legion", "name": "Blade"}
