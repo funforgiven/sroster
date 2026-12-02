@@ -21,7 +21,7 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
   | "academy" | "guild";
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
-type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox"
+type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox" | "alert_settings" | "alert_groups"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "character_choices" | "gold_preferences"
   | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" }
   | { topic: "command_receipts"; ids: readonly string[] }

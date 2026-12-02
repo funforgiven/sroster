@@ -1214,6 +1214,12 @@ In the signed-in reference, Alerts on a temporary one-character group opened `/a
 
 Verify the v53 upgrade, deep links on desktop and phone, disabled global options, per-recipient shared alerts, one and multiple groups, concurrent rule and roster changes, removing a group, and queued cancellation in the final pass. Compare in-app history, a disposable push device and a disposable Discord destination. Confirm unmuting does not replay a suppressed delivery. Include the written Stall sale group rule. Check login queue and entitlement expiry group options when their alert sources become available.
 
+#### Live general and group alert rules — 2026-12-02
+
+Alerts now follows the signed-in player’s general rules and group mutes on the dashboard socket. Rule edits, group renames, changes in order and deletion update the open page. Disabling a general rule disables its group controls and retains the saved mutes for later use. Both live views use the existing HTTP projections for startup and fallback. [Group alert API](docs/api.md#group-alert-rules)
+
+The written API regression compares the live snapshots with GET after creating, muting, renaming and removing a group and after disabling a general rule. It covers an idempotent mute, a stale general edit, an unrelated account and a reconnect. During final browser verification, expand a group through a roster link, type a watch term without saving it, then edit the rules in a second owner session. Check that the focused group, its controls and the watch-term draft follow their respective changes. Repeat with the socket interrupted and confirm a membership move still applies the existing delivery rules.
+
 #### Saved Berserk and Devil’s Spirit conditions — 2026-12-01
 
 The Blade’s saved `LegionOvernight` profile on Gorgonzola exposed 15 `Berserk` fields and 14 `Devil's Spirit` fields in a read of field names and types. Both attacking counts were Int32 and the other fields were Boolean. The signed-in reference showed separate switch and count controls, with no bounds exposed in the inputs. Sroster now projects and edits those 29 fields through the existing Protection schema and reviewed profile handoff. This brings the catalog to 121 fields. The API uses the saved integer type to cap nonnegative counts. [Field catalog](backend/src/protection-fields.json) · [Protection API](docs/api.md#saved-protection-settings) · [phBot Protection guide](https://guide.phbot.org/phbot/protection#monster)

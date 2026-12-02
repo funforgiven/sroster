@@ -84,6 +84,8 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
 | `command_receipts` | `ids` array of 1–100 receipt UUIDs with no character field | `/api/commands/receipts?ids=...` |
 | `alert_inbox` | | `/api/alerts` |
+| `alert_settings` | | `/api/alerts/settings` |
+| `alert_groups` | | `/api/alerts/groups` |
 | `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
 | `alchemy_history` | `range` of `24h`, `7d` or `30d` | Change marker for `/api/history?character={id}&kind=alchemy_attempt&range=...` |
@@ -1492,6 +1494,8 @@ A fresh report arms one offline alert after more than 90 seconds without another
 ### Group alert rules
 
 `GET /api/alerts/groups` returns `{groups:[{id,name,muted}]}` for the caller’s roster groups, in roster order. The `muted` array contains stable gameplay rule codes from `/api/alerts/settings`. `PUT /api/alerts/groups/{id}/{kind}` takes `{"muted":true}` to suppress one rule for that group or `{"muted":false}` to follow the general rule. Writes require an unlocked session and CSRF. Success returns 204 and repeating the same edit is idempotent. An unknown rule returns 400, a missing or foreign group returns 404, and a globally disabled rule returns 409. Stored mutes apply if a general rule is later re-enabled.
+
+The `alert_settings` and `alert_groups` subscriptions use the same signed-in account and response shapes as their GET endpoints. General rule edits refresh `alert_settings` after commit. A mute change, group creation, rename, reorder or removal refreshes `alert_groups` when the projection changes. The browser uses the current general rules to enable group switches and keeps each stored mute while its rule is disabled. Both views poll their GET endpoints during a socket interruption or on an older receiver.
 
 Recipient-specific mutes follow current roster membership across in-app, push and Discord. A shared character still needs the recipient’s active grant and shared-alert opt-in. Muting or moving a character into a muted group cancels matching queued external deliveries. Existing in-app receipts stay visible while access permits. Unmuting affects future events. Removing a group deletes its mutes. Personal note reminders, explicit channel tests and the separate item watch list use their own rules.
 

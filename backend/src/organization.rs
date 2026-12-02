@@ -139,6 +139,7 @@ pub async fn save(
         Ok(org)
     }).await?;
     let _ = app.view_changes.send(crate::live::Change::GoldHistorySettings(viewer));
+    let _ = app.view_changes.send(crate::live::Change::AlertGroups(viewer));
     Ok(Json(saved))
 }
 

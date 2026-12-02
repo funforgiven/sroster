@@ -1,4 +1,4 @@
-use crate::{auth, db::{ApiError, App, Result}};
+use crate::{auth, db::{ApiError, App, Result}, live::Change};
 use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -18,23 +18,25 @@ pub struct GroupList {
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<GroupList>> {
     let player = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| {
-        let mut query = db.prepare(
-            "SELECT g.value->>'id',g.value->>'name',(
-                SELECT json_group_array(kind) FROM alert_group_mutes m
-                WHERE m.player=o.player AND m.group_id=g.value->>'id')
-             FROM roster_organization o JOIN json_each(o.organization,'$.groups') g
-             WHERE o.player=?1 ORDER BY g.key",
-        )?;
-        let rows = query.query_map([player], |row| Ok((
-            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-        )))?;
-        let groups = rows.map(|row| {
-            let (id, name, raw) = row?;
-            Ok(Group { id, name, muted: super::parse_settings(&raw)? })
-        }).collect::<Result<Vec<_>>>()?;
-        Ok(GroupList { groups })
-    }).await?))
+    Ok(Json(app.db(move |db| snapshot(db, player)).await?))
+}
+
+pub(crate) fn snapshot(db: &Connection, player: i64) -> Result<GroupList> {
+    let mut query = db.prepare(
+        "SELECT g.value->>'id',g.value->>'name',(
+            SELECT json_group_array(kind) FROM alert_group_mutes m
+            WHERE m.player=o.player AND m.group_id=g.value->>'id')
+         FROM roster_organization o JOIN json_each(o.organization,'$.groups') g
+         WHERE o.player=?1 ORDER BY g.key",
+    )?;
+    let rows = query.query_map([player], |row| Ok((
+        row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+    )))?;
+    let groups = rows.map(|row| {
+        let (id, name, raw) = row?;
+        Ok(Group { id, name, muted: super::parse_settings(&raw)? })
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(GroupList { groups })
 }
 
 #[derive(Deserialize)]
@@ -54,7 +56,7 @@ pub async fn set(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown alert rule."));
     }
     let group = group.to_string();
-    app.db(move |db| {
+    let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.query_row(
             "SELECT 1 FROM roster_organization o JOIN json_each(o.organization,'$.groups') g
@@ -64,17 +66,21 @@ pub async fn set(
         if !super::preferences(&tx, player)?.kinds.contains(&kind) {
             return Err(ApiError(StatusCode::CONFLICT, "This alert is off in your general rules."));
         }
-        if setting.muted {
-            tx.execute("INSERT INTO alert_group_mutes VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
+        let changed = if setting.muted {
+            let changed = tx.execute("INSERT INTO alert_group_mutes VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
                 params![player, group, kind])?;
             cancel_muted(&tx, player)?;
+            changed
         } else {
             tx.execute("DELETE FROM alert_group_mutes WHERE player=?1 AND group_id=?2 AND kind=?3",
-                params![player, group, kind])?;
-        }
+                params![player, group, kind])?
+        };
         tx.commit()?;
-        Ok(())
+        Ok(changed != 0)
     }).await?;
+    if changed {
+        let _ = app.view_changes.send(Change::AlertGroups(player));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -134,10 +134,15 @@ export function Alerts({ csrf }: { csrf: string }) {
   const label = (kind: string) => alertKindLabel(kind, locale);
   const client = useQueryClient();
   const session = useSession();
+  const scope = session.data?.cache_scope ?? null;
+  const key = [...settingsKey, scope];
+  const live = useLiveView({ topic: "alert_settings" }, key, scope !== null);
   const [watchTerm, setWatchTerm] = useState("");
   const settings = useQuery({
-    queryKey: settingsKey,
-    queryFn: () => api<Options>("/api/alerts/settings"),
+    queryKey: key,
+    queryFn: ({ signal }) => api<Options>("/api/alerts/settings", { signal }),
+    enabled: scope !== null && !live,
+    refetchInterval: scope !== null && !live ? 10000 : false,
   });
   const inbox = useAlerts();
   const save = useMutation({
@@ -147,7 +152,10 @@ export function Alerts({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(data),
       }),
-    onSuccess: (data) => client.setQueryData(settingsKey, data),
+    onSuccess: (data) => {
+      if (!live) client.setQueryData<Options>(key, (current) =>
+        current && current.settings.revision > data.settings.revision ? current : data);
+    },
   });
   const update = () => client.invalidateQueries({ queryKey: inboxKey });
   const test = useMutation({

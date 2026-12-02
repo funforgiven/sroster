@@ -146,16 +146,24 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
 }
 
 pub async fn settings(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let player = auth::user(&app, &headers).await?;
-    let prefs = app.db(move |db| preferences(db, player.id)).await?;
-    Ok(Json(json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
+    let player = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| settings_snapshot(db, player)).await?))
 }
+
+pub(crate) fn settings_snapshot(db: &Connection, player: i64) -> Result<Value> {
+    preferences(db, player).map(options)
+}
+
+fn options(prefs: Preferences) -> Value {
+    json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})
+}
+
 pub async fn save(
     State(app): State<App>,
     headers: HeaderMap,
     Json(mut prefs): Json<Preferences>,
 ) -> Result<Json<Value>> {
-    let user = auth::writer(&app, &headers).await?;
+    let player = auth::writer(&app, &headers).await?.id;
     let mut unique = HashSet::new();
     if prefs
         .kinds
@@ -173,7 +181,7 @@ pub async fn save(
     prefs.watch_terms = prefs.watch_terms.take().map(normalize_watch_terms).transpose()?;
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous=preferences(&tx,user.id)?;
+        let previous=preferences(&tx,player)?;
         if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
         prefs.revision+=1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
@@ -181,11 +189,12 @@ pub async fn save(
         tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms) VALUES(?1,?2,?3,?4,?5,?6,?7)
             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,
                 kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms",
-            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
+            params![player,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
                 json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
         tx.commit()?;Ok(prefs)
     }).await?;
-    Ok(Json(json!({"settings":saved,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
+    let _ = app.view_changes.send(Change::AlertSettings(player));
+    Ok(Json(options(saved)))
 }
 
 /// Run inside the transaction that first accepted the source event.
