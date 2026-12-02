@@ -42,6 +42,7 @@ const CharacterTown = lazy(() => import("./character-town"));
 const CharacterPickFilter = lazy(() => import("./character-pick-filter"));
 const CharacterParty = lazy(() => import("./character-party"));
 const CharacterTraining = lazy(() => import("./character-training"));
+const StandaloneConditions = lazy(() => import("./standalone-conditions").then((m) => ({ default: m.StandaloneConditions })));
 const CharacterAlchemy = lazy(() => import("./character-alchemy"));
 const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
@@ -335,9 +336,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
       case "pick-filter": return <CharacterPickFilter key={id} {...gameplay("pick_filter")}
         canEditRules={canEditPickRules} canEditGold={canWrite("town")} />;
-      case "conditions": return <div className="stack">
-        <SavedProfileSettings key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} panel="training" section="Conditions" />
-      </div>;
+      case "conditions": return <StandaloneConditions key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} />;
       case "auto-configure": return <div className="stack">
         <div className="columns">
           <ProfileSwitch key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} />

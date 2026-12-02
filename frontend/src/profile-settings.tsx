@@ -71,6 +71,13 @@ type LureScript = {
   revision: string | null;
   local_scripts: { id: string; label: string }[] | null;
 };
+export type StandalonePredicate =
+  | { kind: "weekday"; day: number }
+  | { kind: "time"; clock: string; comparison: "at_or_after" | "at_or_before" }
+  | { kind: "item_count"; item: string; count: number }
+  | { kind: "not_botting" | "not_tracing" | "unsupported" };
+type StandaloneAction = "script" | "local_python" | "disable_all" | "unsupported";
+export type StandaloneRule = { enabled: boolean | null; predicates: StandalonePredicate[]; actions: StandaloneAction[] };
 type Profile = {
   profile: string | null;
   at: number | null;
@@ -87,6 +94,7 @@ type Profile = {
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
   condition_types?: TrainingConditionType[];
+  standalone?: { revision: string | null; rules: StandaloneRule[] };
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];
@@ -657,6 +665,7 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     panel === "training" ? character.training_area_edit_revision : null,
     panel === "training" ? character.saved_training_script_revision : null,
     panel === "training" ? character.training_conditions_edit_revision : null,
+    panel === "training" ? character.standalone_conditions_revision : null,
     panel === "training" ? character.training_flowers_edit_revision : null,
     panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
     panel === "attack" ? character.lure_script_revision : null];

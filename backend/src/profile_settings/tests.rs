@@ -81,11 +81,13 @@ async fn saved_settings_stream_matches_http_across_panels_and_profile_changes() 
     assert_eq!(read(&panel).await.1, saved);
 
     let training = json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
-        "area_revision":training_revision,"areas":[{"name":"Native camp","enabled":true}]});
+        "area_revision":training_revision,"areas":[{"name":"Native camp","enabled":true}],
+        "standalone":{"revision":null,"rules":[{"enabled":true,"predicates":[{"kind":"not_tracing"}],"actions":["unsupported"]}]}});
     assert_eq!(publish("/v1/training", training).await, 204);
     let (panel, saved) = next(&mut socket).await;
     assert_eq!(panel, "training");
     assert_eq!(saved["areas"][0]["name"], "Native camp");
+    assert_eq!(saved["standalone"]["rules"][0]["predicates"][0]["kind"], "not_tracing");
     assert_eq!(read(&panel).await.1, saved);
 
     assert_eq!(publish("/v1/report", report(at + 1, "Hunt", &protection_revision)).await, 204);
@@ -725,6 +727,89 @@ async fn training_current_position_is_previewed_for_the_exact_report_and_edit_sc
         Ok(())
     }).await.unwrap();
     assert_eq!(preview(&create).await.0, 404);
+}
+
+#[tokio::test]
+async fn standalone_conditions_use_their_own_revision_and_permission() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = if status == 200 { serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384)
+            .await.unwrap()).unwrap() } else { Value::Null };
+        (status, data)
+    };
+    let queue = async |revision: &str, change: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_training","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"standalone_change":change}
+        }).to_string())).unwrap()).await.unwrap().status();
+    let revision = "a".repeat(64);
+    let newer = "b".repeat(64);
+    let report = |time, profile: &str, rev: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":profile,"bot_controls":true,"standalone_conditions_revision":rev});
+    let frame = |time, rev: &str, rules: Value| json!({"server":"Legion","name":"Blade","at":time,"profile":"Hunt",
+        "standalone":{"revision":rev,"rules":rules}});
+    let rules = json!([{"enabled":true,"predicates":[{"kind":"weekday","day":2},{"kind":"unsupported"}],
+        "actions":["script","local_python"]},{"enabled":false,"predicates":[],"actions":[]},
+        {"enabled":null,"predicates":[{"kind":"unsupported"}],"actions":["unsupported"]}]);
+    let disable = json!({"operation":"disable","index":0});
+    let remove = json!({"operation":"remove","index":1});
+    let target = json!({"server":"Legion","name":"Blade"});
+    assert_eq!(send("/v1/report", report(at, "Hunt", &revision)).await.status(), 204);
+    assert!(read().await.1["standalone"].is_null());
+    assert_eq!(send("/v1/training", frame(at, &newer, rules.clone())).await.status(), 409);
+    let mut invalid = rules.clone();
+    invalid[0]["predicates"][0]["day"] = json!(7);
+    assert_eq!(send("/v1/training", frame(at, &revision, invalid)).await.status(), 400);
+    assert_eq!(send("/v1/training", frame(at, &revision, rules.clone())).await.status(), 204);
+    let reading = read().await.1;
+    assert_eq!(reading["standalone"]["rules"], rules);
+    assert!(reading["conditions"].is_null());
+    assert_eq!(queue(&revision, disable.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"training_area\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, disable.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, json!({"operation":"enable","index":0})).await, 400);
+    assert_eq!(queue(&revision, json!({"operation":"disable","index":1})).await, 409);
+    assert_eq!(queue(&revision, json!({"operation":"remove","index":2})).await, 409);
+    assert_eq!(queue(&revision, disable).await, 202);
+    assert_eq!(send("/v1/report", report(at + 1, "Hunt", &newer)).await.status(), 204);
+    assert!(read().await.1["standalone"]["revision"].is_null());
+    assert_eq!(queue(&revision, remove.clone()).await, 409);
+    assert_eq!(queue(&newer, remove.clone()).await, 409);
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    assert_eq!(send("/v1/training", frame(at + 1, &newer, rules)).await.status(), 204);
+    assert_eq!(queue(&newer, remove.clone()).await, 202);
+    let claim = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["parameters"]["standalone_change"], remove);
+    assert_eq!(send("/v1/report", report(at + 2, "Another profile", &revision)).await.status(), 204);
+    assert!(read().await.1["standalone"].is_null());
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read().await.0, 404);
 }
 
 #[tokio::test]

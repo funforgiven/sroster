@@ -407,7 +407,7 @@ fn clean_with_instances(
         }
         if out.get("profile").and_then(Value::as_str).is_some_and(profile_name) {
             for field in ["training_area_edit_revision", "training_conditions_edit_revision",
-                "training_flowers_edit_revision", "saved_training_script_revision"] {
+                "training_flowers_edit_revision", "saved_training_script_revision", "standalone_conditions_revision"] {
                 if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
                     out.insert(field.into(), json!(revision));
                 }

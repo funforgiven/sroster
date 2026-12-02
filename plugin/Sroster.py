@@ -1354,6 +1354,91 @@ def training_condition_revision(session, profile, state):
     return mastery_revision(session, "training-condition-edit:" + profile, state)
 
 
+def standalone_condition_state(profile):
+    rules = profile.get("Conditions") if isinstance(profile, dict) else None
+    return rules if isinstance(rules, list) and len(rules) <= 128 else None
+
+
+def standalone_condition_revision(session, profile, state):
+    return mastery_revision(session, "standalone-conditions:" + profile, state)
+
+
+def standalone_predicate(row):
+    if isinstance(row, dict) and type(row.get("if")) is int and type(row.get("op")) is int:
+        native, op = row["if"], row["op"]
+        first, second = row.get("value_1"), row.get("value_2")
+        if op == 2 and first == second == "":
+            if 75 <= native <= 81:
+                return {"kind": "weekday", "day": native - 75}
+            if native in (58, 59):
+                return {"kind": "not_botting" if native == 58 else "not_tracing"}
+        if native == 47 and op in (1, 4) and second == "" and isinstance(first, str):
+            if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", first):
+                return {"kind": "time", "clock": first, "comparison": "at_or_after" if op == 1 else "at_or_before"}
+        if native == 21 and op == 0 and (item := social_label(first)) is not None:
+            if isinstance(second, str) and re.fullmatch(r"[0-9]{1,10}", second) and int(second) < 2**32:
+                return {"kind": "item_count", "item": item, "count": int(second)}
+    return {"kind": "unsupported"}
+
+
+def standalone_action(row):
+    if isinstance(row, dict) and type(row.get("then")) is int and row.get("value_2") == "":
+        value = row.get("value")
+        if row["then"] == 74 and value == "":
+            return "disable_all"
+        if isinstance(value, str) and value:
+            return {17: "local_python", 34: "script"}.get(row["then"], "unsupported")
+    return "unsupported"
+
+
+def standalone_condition_frame(rules, revision):
+    projected = []
+    for rule in rules:
+        enabled = rule.get("Enabled") if isinstance(rule, dict) else None
+        predicates = rule.get("if") if isinstance(rule, dict) else None
+        actions = rule.get("then") if isinstance(rule, dict) else None
+        projected.append({
+            "enabled": enabled if type(enabled) is bool else None,
+            "predicates": ([standalone_predicate(row) for row in predicates] if isinstance(predicates, list)
+                           and len(predicates) <= 32 else [{"kind": "unsupported"}]),
+            "actions": ([standalone_action(row) for row in actions] if isinstance(actions, list)
+                        and len(actions) <= 32 else ["unsupported"]),
+        })
+    frame = {"revision": revision, "rules": projected}
+    if len(payload_bytes(frame)) > 96 * 1024:
+        for rule in projected:
+            rule.update(predicates=[{"kind": "unsupported"}], actions=["unsupported"])
+    return frame
+
+
+def standalone_condition_edit(command):
+    return command.get("action") == "set_training" and isinstance(command.get("parameters"), dict) and (
+        "standalone_change" in command["parameters"])
+
+
+def prepare_standalone_condition(command, saved, session):
+    params = command["parameters"]
+    change = params["standalone_change"]
+    current = standalone_condition_state(saved)
+    if current is None or params["expected_revision"] != standalone_condition_revision(session, params["profile"], current):
+        return None
+    if not isinstance(change, dict) or set(change) != {"operation", "index"}:
+        return None
+    index = social_int(change["index"], 0, len(current) - 1)
+    if index is None or not isinstance(current[index], dict) or type(current[index].get("Enabled")) is not bool:
+        return None
+    operation = change["operation"]
+    updated = deepcopy(saved)
+    rules = updated["Conditions"]
+    if operation == "disable" and rules[index]["Enabled"]:
+        rules[index]["Enabled"] = False
+    elif operation == "remove":
+        del rules[index]
+    else:
+        return None
+    return rules, updated
+
+
 FLOWER_SLOT_COUNT = 5
 FLOWER_ITEM_CODES = {"", *("ITEM_ETC_SUMMON_FLOWER_%02d" % index for index in range(1, 6))}
 
@@ -4467,6 +4552,8 @@ def post(config, data, route="report", expected_credential=None):
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
     body = payload_bytes(data)
+    if route == "training" and len(body) > 256 * 1024 and "standalone" in data:
+        body = payload_bytes({key: value for key, value in data.items() if key != "standalone"})
     if route == "report" and len(body) > 65536 and "consignment_details" in data:
         # The same complete revision can travel on the standalone upload.
         data = {**data, "consignment_revision": 0}
@@ -9640,6 +9727,15 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             and setting_enabled(config, data, "training_conditions", "set_profile")):
         condition_revision = training_condition_revision(data["game_session"], active_profile, condition_state)
         data["training_conditions_edit_revision"] = condition_revision
+    data.pop("standalone_conditions_revision", None)
+    standalone_conditions = None
+    rules = standalone_condition_state(profile)
+    if rules is not None:
+        revision = None
+        if writable_profile and data.get("bot_controls") is True and setting_enabled(config, data, "standalone_conditions", "set_profile"):
+            revision = standalone_condition_revision(data["game_session"], active_profile, rules)
+            data["standalone_conditions_revision"] = revision
+        standalone_conditions = standalone_condition_frame(rules, revision)
     flower_state = training_flower_state(profile)
     flowers = project_training_flowers(flower_state)
     if flowers is None or flowers["slots"] is None:
@@ -9807,6 +9903,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                      "local_scripts": local_scripts,
                      "saved_area_scripts": saved_area_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
+                     "standalone": standalone_conditions,
                      "flowers": flowers, "flower_revision": flower_revision,
                      "flower_choices": flower_choices} if panel == "training" else {}
             if panel == "attack" and lure_script is not None:
@@ -9814,7 +9911,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if (panel != "protection" and values is None and extra.get("areas") is None
-                    and extra.get("flowers") is None and extra.get("lure_script") is None and prior_frame is None):
+                    and extra.get("standalone") is None and extra.get("flowers") is None
+                    and extra.get("lure_script") is None and prior_frame is None):
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
@@ -12029,6 +12127,8 @@ PROFILE_WRITES = {
 
 def profile_write_spec(command):
     params = command.get("parameters")
+    if standalone_condition_edit(command):
+        return "standalone_conditions", "standalone_change"
     if (command["action"] == "assign_training_script" and isinstance(params, dict)
             and params.get("scope") == "lure"):
         return "lure_script", "scope", "script_id"
@@ -12119,6 +12219,8 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
+    if standalone_condition_edit(command):
+        return prepare_standalone_condition(command, saved, session)
     if matching_password_edit(command):
         return prepare_matching_password(command, saved, session)
     if command["action"] == "assign_training_script":
@@ -12204,7 +12306,8 @@ class ProfileWriter:
         try:
             with hold.open("x", encoding="utf-8") as stream:
                 created = True
-                json.dump(saved, stream, ensure_ascii=False, allow_nan=False)
+                temporary = dict(saved, Conditions=[]) if standalone_condition_edit(command) else saved
+                json.dump(temporary, stream, ensure_ascii=False, allow_nan=False)
         except (OSError, ValueError):
             if created:
                 hold.unlink(missing_ok=True)
@@ -12313,6 +12416,8 @@ class ProfileWriter:
         saved = read_native_profile(str(job["base"]), job["base"].name) if original_active else None
         if command["action"] == "restore_profile_backup":
             observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
+        elif standalone_condition_edit(command):
+            observed = standalone_condition_state(saved)
         elif command["action"] == "assign_training_script":
             observed = (lure_script_path(saved) if command["parameters"].get("scope") == "lure"
                         else editable_training_areas(saved))

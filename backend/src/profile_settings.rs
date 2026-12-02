@@ -22,6 +22,7 @@ pub(crate) mod area_map;
 pub(crate) mod flowers;
 pub(crate) mod lure;
 pub(crate) mod restore;
+pub(crate) mod standalone;
 pub(crate) mod training;
 
 #[derive(Serialize, Deserialize)]
@@ -281,6 +282,7 @@ pub struct Frame {
     saved_area_scripts: Option<Vec<training::LocalScript>>,
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
+    standalone: Option<standalone::Frame>,
     flowers: Option<flowers::State>,
     flower_revision: Option<String>,
     flower_choices: Option<Vec<flowers::Choice>>,
@@ -426,6 +428,9 @@ fn party_buff_edit(previous: &Value, value: &Value) -> bool {
 }
 
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    if standalone::is_edit(action, parameters) {
+        return standalone::Edit::parse(parameters.clone())?.matches_saved(db, character);
+    }
     if action == training::EDIT_ACTION {
         return training::matches_saved_edit(db, character, parameters);
     }
@@ -580,6 +585,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.condition_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.conditions.is_none()
         })
+        || frame.standalone.as_ref().is_some_and(|rules| !matches!(panel, Panel::Training) || !rules.valid())
         || frame.flowers.as_ref().is_some_and(|state| !matches!(panel, Panel::Training) || !state.valid())
         || frame.flower_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.flowers.is_none()
@@ -629,25 +635,28 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 }
             }
             for (path, revision) in [
-                ("$.training_conditions_edit_revision", frame.condition_revision.as_ref()),
-                ("$.training_flowers_edit_revision", frame.flower_revision.as_ref()),
+                ("$.training_conditions_edit_revision", frame.condition_revision.as_deref()),
+                ("$.training_flowers_edit_revision", frame.flower_revision.as_deref()),
+                ("$.standalone_conditions_revision", frame.standalone.as_ref().and_then(standalone::Frame::revision)),
             ] {
                 if let Some(expected) = revision {
                     let advertised: Option<String> = tx.query_row(
                         "SELECT json_extract(latest,?2) FROM sroster_character WHERE id=?1",
                         params![character,path], |r| r.get(0),
                     )?;
-                    if advertised.as_ref() != Some(expected) {
+                    if advertised.as_deref() != Some(expected) {
                         return Err(ApiError(StatusCode::CONFLICT,"Saved training data does not match the latest publisher revision."));
                     }
                 }
             }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
             let conditions = frame.conditions.map(|rules| json!(rules).to_string());
+            let standalone = frame.standalone.map(|rules| json!(rules).to_string());
             let flowers = frame.flowers.map(|state| json!(state.with_choices(frame.flower_choices)).to_string());
             tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4,
-                flowers=?5,flower_revision=?6 WHERE character=?7",
-                params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision, character])?;
+                flowers=?5,flower_revision=?6,standalone=?7 WHERE character=?8",
+                params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision,
+                    standalone, character])?;
             if frame.local_scripts.is_some() || frame.saved_area_scripts.is_some() {
                 let local = json!(frame.local_scripts.unwrap_or_default()).to_string();
                 let native = frame.saved_area_scripts.map(|scripts| json!(scripts).to_string());
@@ -759,6 +768,9 @@ pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> R
         };
         result["conditions"]=json!(conditions);
         result["condition_revision"]=json!(condition_revision);
+        if let Some(rules) = standalone::read(db, id)? {
+            result["standalone"] = json!(rules);
+        }
         let state=flowers.map(|raw|serde_json::from_str::<flowers::State>(&raw)).transpose()
             .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved flower configuration unavailable."))?;
         if let Some(state) = state {

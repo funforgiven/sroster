@@ -336,6 +336,9 @@ fn transition_field(action: &str) -> Option<&'static str> {
 }
 
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
+    if crate::profile_settings::standalone::is_edit(action, &value) {
+        return Ok(serde_json::json!(crate::profile_settings::standalone::Edit::parse(value)?));
+    }
     if let Some(panel) = crate::profile_settings::Panel::for_action(action) {
         return crate::profile_settings::edit_parameters(panel, value);
     }
@@ -389,6 +392,9 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
     }
     if report["bot_controls"] != true {
         return false;
+    }
+    if crate::profile_settings::standalone::is_edit(action, parameters) {
+        return crate::profile_settings::standalone::Edit::parse(parameters.clone()).is_ok_and(|edit| edit.matches_report(report));
     }
     if let Some(panel) = crate::profile_settings::Panel::for_action(action) {
         if super::matching_password::is_edit(parameters) {

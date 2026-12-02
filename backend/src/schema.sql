@@ -1000,6 +1000,7 @@ CREATE TABLE IF NOT EXISTS training_frames (
     area_revision TEXT,
     conditions TEXT CHECK(conditions IS NULL OR json_type(conditions)='array'),
     condition_revision TEXT,
+    standalone TEXT CHECK(standalone IS NULL OR json_type(standalone)='object'),
     flowers TEXT CHECK(flowers IS NULL OR json_type(flowers)='object'),
     flower_revision TEXT
 );

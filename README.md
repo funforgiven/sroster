@@ -371,7 +371,9 @@ For pickup sounds, add a map such as `"pick_rule_sound_files": {"Rare pickup": "
 
 **Bot → Auto configure** shows the active profile and its four saved switches. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching, `"auto_configure"` enables edits to the switches, and `"profile_restore"` enables reviewed restoration from phBot’s dated backups for that character. The review names the backup and the active destination profile. [Auto configure API](docs/api.md#saved-auto-configure-settings)
 
-**Bot → Training area → Conditions** shows saved level-to-area rules. Enable `"training_conditions"` for reviewed add, replace, remove and clear operations. **Bot → Conditions** shows **Execute conditions during scripts**, editable with the `"training"` opt-in. [Training conditions API](docs/api.md#saved-training-conditions)
+**Bot → Training area → Conditions** shows saved level-to-area rules. Enable `"training_conditions"` for reviewed add, replace, remove and clear operations. [Training conditions API](docs/api.md#saved-training-conditions)
+
+**Bot → Conditions** shows the active profile’s separate standalone rules. Enable `"standalone_conditions"` for reviewed disable and remove operations. **Options** contains **Execute conditions during scripts**, editable with `"training"`. [Standalone conditions API](docs/api.md#saved-standalone-phbot-conditions)
 
 **Bot → Training area → Flowers** shows the summon switch and five saved flower slots. Enable `"training_flowers"` for reviewed edits. Set a spot with coordinates, the current character position or the map, or clear it with **No spot**. [Training flowers API](docs/api.md#saved-training-flowers)
 

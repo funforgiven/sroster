@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 135;
+const SCHEMA_VERSION: i64 = 136;
 
 #[derive(Clone)]
 pub struct App {
@@ -115,6 +115,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
             ALTER TABLE command_accounts ADD COLUMN game_session TEXT;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='standalone'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE training_frames ADD COLUMN standalone TEXT
+            CHECK(standalone IS NULL OR json_type(standalone)='object');")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('social_frames') WHERE name='game_disconnected_at'")?.exists([])? {
         tx.execute_batch("ALTER TABLE social_frames ADD COLUMN game_disconnected_at INTEGER CHECK(game_disconnected_at>0)")?;
     }
@@ -498,6 +502,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_136_keeps_saved_training_frames_without_inventing_standalone_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE training_frames DROP COLUMN standalone;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO training_frames(character,installation,profile,at,conditions,condition_revision)
+                VALUES(1,1,'Hunt',10,'[{\"kind\":\"unsupported\"}]','earlier');
+            PRAGMA user_version=135;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        let reading = db.query_row("SELECT conditions,condition_revision,standalone FROM training_frames WHERE character=1", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
+        }).unwrap();
+        assert_eq!(reading, (r#"[{"kind":"unsupported"}]"#.into(), "earlier".into(), None));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_135_preserves_wallet_events_without_inventing_interval_starts() {

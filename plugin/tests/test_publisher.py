@@ -6307,6 +6307,51 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.edit_training(native, current, invalid))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
 
+    def test_standalone_conditions_hide_local_values_and_save_only_the_reviewed_row(self):
+        plugin = self.plugin
+        inputs = {
+            "Enabled": True,
+            "if": [{"if": 76, "op": 2, "value_1": "", "value_2": ""},
+                   {"if": 47, "op": 4, "value_1": "20:45", "value_2": ""},
+                   {"if": 21, "op": 0, "value_1": "Jewel Box", "value_2": "10"},
+                   {"if": 52, "op": 2, "value_1": "private-native-argument", "value_2": ""}],
+            "then": [{"then": 17, "value": "private_function", "value_2": ""},
+                     {"then": 34, "value": "C:/private/path.txt", "value_2": ""},
+                     {"then": 74, "value": "", "value_2": ""}],
+            "Unknown": {"field": "retained"},
+        }
+        native = {"Conditions": [inputs, {"Enabled": False, "if": [], "then": []}, None],
+                  "Loop": {"Conditions": [{"Type": 0, "Name": "Hills", "Value": "11"}]}}
+        session = plugin.game_session_id(plugin.game_epoch)
+        revision = plugin.standalone_condition_revision(session, "Hunt", native["Conditions"])
+        frame = plugin.standalone_condition_frame(native["Conditions"], revision)
+        self.assertEqual(frame["rules"][0], {"enabled": True, "predicates": [
+            {"kind": "weekday", "day": 1}, {"kind": "time", "clock": "20:45", "comparison": "at_or_before"},
+            {"kind": "item_count", "item": "Jewel Box", "count": 10}, {"kind": "unsupported"},
+        ], "actions": ["local_python", "script", "disable_all"]})
+        self.assertIsNone(frame["rules"][2]["enabled"])
+        self.assertNotIn("private", json.dumps(frame))
+        self.assertEqual(plugin.standalone_condition_frame([], None), {"revision": None, "rules": []})
+        self.assertIsNone(plugin.standalone_condition_state({"Loop": native["Loop"]}))
+
+        def prepare(operation, index, saved=native, expected=revision):
+            cmd = {"action": "set_training", "parameters": {"profile": "Hunt", "expected_revision": expected,
+                    "standalone_change": {"operation": operation, "index": index}}}
+            self.assertEqual(plugin.profile_write_spec(cmd), ("standalone_conditions", "standalone_change"))
+            return plugin.prepare_profile_edit(self.config, {}, cmd, saved)
+
+        desired, disabled = prepare("disable", 0)
+        self.assertEqual(desired[0], {**inputs, "Enabled": False})
+        self.assertEqual(disabled["Loop"], native["Loop"])
+        self.assertEqual(native["Conditions"][0]["Enabled"], True)
+        self.assertIsNone(prepare("remove", 0, disabled))
+        disabled_revision = plugin.standalone_condition_revision(session, "Hunt", desired)
+        post_remove, removed = prepare("remove", 0, disabled, disabled_revision)
+        self.assertEqual(post_remove, native["Conditions"][1:])
+        self.assertEqual(removed["Loop"], native["Loop"])
+        for operation, index in (("enable", 0), ("disable", 1), ("remove", 2), ("remove", True)):
+            self.assertIsNone(prepare(operation, index))
+
     def test_training_condition_edits_preserve_native_order_and_unsupported_rows(self):
         unknown = {"Name": "West", "Type": 2, "Value": "private-fixture"}
         native = {"Conditions": [{"private": "standalone-fixture"}], "Loop": {
