@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "history_marks", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today",
@@ -86,6 +86,7 @@ pub(super) enum View {
     HistoryHead {
         character: Option<i64>,
     },
+    HistoryMarks {},
     RecentEvents {
         character: i64,
     },
@@ -176,6 +177,7 @@ pub(crate) enum Change {
     Position(i64),
     NewMapEvent,
     HistoryEvents(i64),
+    HistoryMarks(i64),
     GoldWallet(i64),
     GoldHistorySettings(i64),
     Radar(i64),
@@ -204,7 +206,8 @@ impl View {
         match *self {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
-            | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {} => true,
+            | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
+            | Self::HistoryMarks {} => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
             Self::StatisticsToday { character, ref timezone } => {
@@ -252,6 +255,7 @@ impl View {
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
+            (Self::HistoryMarks {}, Change::HistoryMarks(author)) => author == viewer,
             (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
@@ -408,6 +412,7 @@ impl View {
             Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
+            Self::HistoryMarks {} => history::marks::snapshot(db, viewer),
             Self::RecentEvents { character } => history::recent::snapshot(db, viewer, character, chrono::Utc::now().timestamp()),
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
             Self::StatisticsToday { character, ref timezone } => {

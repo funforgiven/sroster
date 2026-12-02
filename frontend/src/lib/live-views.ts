@@ -21,7 +21,7 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
-  | "schedule_list" | "grants_given" | "grants_received" }
+  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
   | { topic: "console_uniques" | "history_head"; character: number | null }

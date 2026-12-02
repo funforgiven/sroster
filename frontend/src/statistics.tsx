@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { HourlyBarChart, TimeSeriesChart, type ChartSeries } from "./components/charts";
-import type { Mark } from "./history-mark";
+import { useHistoryMarks } from "./history-mark";
 import { useLiveView } from "./lib/live-views";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
@@ -120,30 +120,28 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
   const [localMark, setLocalMark] = useState(initialMark);
   const mark = markSelection ? markSelection.id : localMark;
   const changeMark = markSelection?.onChange ?? setLocalMark;
-  const marks = useQuery({
-    queryKey: ["history-marks"],
-    meta: { characterAccess: true },
-    queryFn: () => api<{ marks: Mark[] }>("/api/history/marks"),
-    enabled: active,
-  });
+  const marks = useHistoryMarks(active);
   const available =
     marks.data?.marks.filter((m) => m.characters.some((c) => c.id === id)) ??
     [];
+  const selectedMark = available.find((entry) => entry.id === mark);
+  const readAllowed = !mark || (marks.isSuccess && selectedMark !== undefined);
   const query = useQuery({
-    queryKey: ["statistics", id, mark ?? period],
+    queryKey: ["statistics", id, mark ?? period, selectedMark?.at],
     meta: { characterAccess: true },
-    enabled: active,
+    enabled: active && readAllowed,
     refetchInterval: active ? 20000 : false,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<Result>(
         "/api/characters/" +
           id +
           "/statistics?" +
-          new URLSearchParams(mark ? { mark } : { range: period }),
+          new URLSearchParams(mark ? { mark } : { range: period }), { signal },
       ),
   });
 
-  const buckets = query.data?.buckets ?? [];
+  const series = readAllowed ? query.data : undefined;
+  const buckets = series?.buckets ?? [];
   const metricValues = (metric: Metric) =>
     buckets.flatMap((bucket) => {
       const value = bucket[metric];
@@ -233,17 +231,19 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
             </label>
           )}
         </div>
-        {query.data && (
+        {series && (
           <small className="muted">
-            {moment(query.data.start)} – {moment(query.data.end)} ·{" "}
-            {t("minPerPoint", { minutes: number(query.data.bucket_seconds / 60) })}
+            {moment(series.start)} – {moment(series.end)} ·{" "}
+            {t("minPerPoint", { minutes: number(series.bucket_seconds / 60) })}
           </small>
         )}
       </div>
       {marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
-      {query.error ? (
+      {!readAllowed && marks.isSuccess ? (
+        <p role="alert"><RequestErrorText error="Mark unavailable." /></p>
+      ) : query.error ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : !query.data ? (
+      ) : !series ? (
         <p role="status">{t("loadingStatistics")}</p>
       ) : (
         <>

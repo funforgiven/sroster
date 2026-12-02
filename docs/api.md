@@ -48,6 +48,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
+| `history_marks` | Uses the current signed-in author | `/api/history/marks` |
 | `recent_events` | `character` | `/api/characters/{id}/recent-events` |
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
@@ -615,6 +616,8 @@ On supported vSRO publishers, message-arrival metadata is on by default. Use `me
 An unlocked player can save a private time boundary for currently accessible characters. `POST /api/history/marks` takes a client-generated UUID in `id`, a name of 1–80 characters and 1–100 character IDs in `characters`. The transaction binds every target to its current game account. Creation returns 201 with `id`, `name` and the server time `at`. Repeating the same request returns 200 with the original timestamp. Reusing the ID for different settings returns 409. Browsing or marking another player's shared character requires current read access. A personal mark makes no change to the character or its reports.
 
 `GET /api/history/marks` returns the caller's marks with their currently accessible member IDs, servers and names. A mark with no remaining visible members is omitted. `GET /api/history?mark=<uuid>` uses the mark's time in place of the ordinary range and restricts results to its accessible members and captured accounts. Search, event kind (including `drops`), character and pagination filters still apply. The API excludes events that were already present when marked, including future-dated native events, and late arrivals dated before the boundary. Newly received events in the marker's second qualify. Private or unavailable marks return 404. `DELETE /api/history/marks/{id}` requires the author's session and CSRF and preserves all character history.
+
+The private `history_marks` subscription returns the same `{marks}` projection. A successful creation or deletion updates the author's open sessions. A retry of an unchanged creation leaves the projection steady. Current account links and character grants are rechecked on the socket. An open marked journal restarts pagination when its visible members change. If the selected mark becomes unavailable, both the journal and chart hide its cached results until a valid selection is chosen. The UI refreshes the list over HTTP while the socket is unavailable.
 
 ### Character statistics history
 

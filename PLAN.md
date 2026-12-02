@@ -810,6 +810,12 @@ The active first page of Events, Drops and Levels refreshes when its authenticat
 
 Written regressions cover two simultaneous scopes, ordered rendering after a late upload, replay, a hidden reporter, revocation and subscription recovery. In the final pass, check a current marked or filtered journal in the browser, move to an earlier page while a matching game event arrives, return to the newest page, and compare window expiry and reconnect with the HTTP path.
 
+#### Live personal History marks — 2026-12-02
+
+History and Statistics now share a live list of the player’s marks with their currently accessible account-bound targets. Creating or deleting a mark updates the author’s open sessions. A narrowed mark rebuilds the journal query and its paging scope. A deleted or inaccessible mark clears the visible data from marked History and Statistics. The mark stays selected in the address or control until the player chooses a different period or mark. Unmarked periods remain available and HTTP refresh supplies the list during a socket interruption. [History marks API](docs/api.md#personal-history-marks)
+
+Written coverage checks two sessions of one player, author isolation, creation retry, HTTP and socket agreement, partial grant loss, direct Statistics scope and deletion. In the final pass, keep a paged Drops view and marked Statistics charts open on two clients. Add a mark from a third tab, revoke one of the marked reporters and then delete the mark. Check the available filter choices, cursor reset, disappearance of stale rows and chart data, the unmarked view, reconnect and HTTP fallback. Compare the reference’s marked date, target and chart behavior on an authorized fixture.
+
 #### Requested radar between full reports — 2026-12-02
 
 The publisher's HTTP decoder now accepts the radar claim response and samples the native map layers for that claim. The observer uses `get_position()` for missing actor regions when available. The API uses current scoped positions for both the focus and candidate reporters in group reads, demand, claims and result acceptance. This lets the group follow a live cave or outdoor transition between regular reports. A reporter that leaves after claiming loses eligibility for that result. [Radar contract and native sources](docs/api.md#private-2d-map)
