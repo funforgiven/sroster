@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
@@ -56,38 +56,40 @@ pub async fn uniques(
     State(app): State<App>, headers: HeaderMap, Query(filter): Query<UniqueFilter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
-        let mut stmt = db.prepare(&format!("SELECT e.id,e.at,c.server,e.label,c.id,c.name
-            FROM character_events e JOIN sroster_character c ON c.id=e.character
-            WHERE e.kind='unique' AND e.label IS NOT NULL AND e.at>=unixepoch()-86400
-              AND e.private_owner IS NULL AND {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)
-              AND (?2 IS NULL OR c.id=?2)
-            ORDER BY e.at DESC,e.id DESC LIMIT ?3"))?;
-        let sightings = stmt.query_map(params![viewer, filter.character, UNIQUE_ROWS as i64 + 1], |r| Ok((
-            r.get::<_, i64>(0)?,r.get::<_, i64>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?,
-            Reporter { id:r.get(4)?,name:r.get(5)? },
-        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let clipped = sightings.get(UNIQUE_ROWS).map(|row| row.1 + UNIQUE_SECONDS);
-        let mut recent = HashMap::<(String, String), usize>::new();
-        let mut announcements = Vec::<UniqueAnnouncement>::new();
-        for (id, at, server, name, reporter) in sightings.into_iter().rev() {
-            if clipped.is_some_and(|cutoff| at <= cutoff) { continue; }
-            let key = (server.clone(), name.clone());
-            if let Some(row) = recent.get(&key).and_then(|&index| announcements.get_mut(index))
-                && at - row.at <= UNIQUE_SECONDS && !row.reporters.iter().any(|seen| seen.id == reporter.id)
-            {
-                row.reporters.push(reporter);
-            } else {
-                recent.insert(key, announcements.len());
-                announcements.push(UniqueAnnouncement { id, at, server, name, reporters: vec![reporter] });
-            }
+    app.db(move |db| unique_snapshot(db, viewer, filter.character).map(Json)).await
+}
+
+pub(crate) fn unique_snapshot(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
+    let mut stmt = db.prepare(&format!("SELECT e.id,e.at,c.server,e.label,c.id,c.name
+        FROM character_events e JOIN sroster_character c ON c.id=e.character
+        WHERE e.kind='unique' AND e.label IS NOT NULL AND e.at>=unixepoch()-86400
+          AND e.private_owner IS NULL AND {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)
+          AND (?2 IS NULL OR c.id=?2)
+        ORDER BY e.at DESC,e.id DESC LIMIT ?3"))?;
+    let sightings = stmt.query_map(params![viewer, character, UNIQUE_ROWS as i64 + 1], |r| Ok((
+        r.get::<_, i64>(0)?,r.get::<_, i64>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?,
+        Reporter { id:r.get(4)?,name:r.get(5)? },
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let clipped = sightings.get(UNIQUE_ROWS).map(|row| row.1 + UNIQUE_SECONDS);
+    let mut recent = HashMap::<(String, String), usize>::new();
+    let mut announcements = Vec::<UniqueAnnouncement>::new();
+    for (id, at, server, name, reporter) in sightings.into_iter().rev() {
+        if clipped.is_some_and(|cutoff| at <= cutoff) { continue; }
+        let key = (server.clone(), name.clone());
+        if let Some(row) = recent.get(&key).and_then(|&index| announcements.get_mut(index))
+            && at - row.at <= UNIQUE_SECONDS && !row.reporters.iter().any(|seen| seen.id == reporter.id)
+        {
+            row.reporters.push(reporter);
+        } else {
+            recent.insert(key, announcements.len());
+            announcements.push(UniqueAnnouncement { id, at, server, name, reporters: vec![reporter] });
         }
-        // The phBot callback supplies a name. This bounds correlation without
-        // treating a reporter's current position as the spawn location.
-        announcements.reverse();
-        announcements.truncate(50);
-        Ok(Json(json!({"announcements":announcements})))
-    }).await
+    }
+    // The phBot callback supplies a name. This bounds correlation without
+    // treating a reporter's current position as the spawn location.
+    announcements.reverse();
+    announcements.truncate(50);
+    Ok(json!({"announcements":announcements}))
 }
 
 pub async fn list(

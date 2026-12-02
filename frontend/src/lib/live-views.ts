@@ -3,14 +3,14 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
 
-type View = { character: number } & (
+type View = { topic: "console_uniques"; character: number | null } | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }
-);
+));
 
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
@@ -94,7 +94,7 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
     setReady(null);
     if (!views || !enabled) return;
     const target = JSON.parse(wire) as View;
-    if (!Number.isSafeInteger(target.character) || target.character <= 0) return;
+    if (target.character !== null && (!Number.isSafeInteger(target.character) || target.character <= 0)) return;
     const query = { queryKey: JSON.parse(cache) as QueryKey, exact: true };
     return views.add(target, (data, connected) => {
       if (!connected) {

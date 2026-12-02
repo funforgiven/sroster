@@ -1,5 +1,5 @@
 use crate::{
-    chat, commands, containers,
+    chat, commands, console, containers,
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
@@ -14,7 +14,7 @@ use uuid::Uuid;
 pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
-    "alchemy_summary", "alchemy_history", "character",
+    "alchemy_summary", "alchemy_history", "character", "console_uniques",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -22,6 +22,9 @@ pub(super) const TOPICS: &[&str] = &[
 pub(super) enum View {
     Character {
         character: i64,
+    },
+    ConsoleUniques {
+        character: Option<i64>,
     },
     Containers {
         character: i64,
@@ -67,11 +70,13 @@ pub(crate) enum Change {
     Commands(i64),
     ChatOutgoing(i64),
     Alchemy(i64),
+    ConsoleUniques(i64),
 }
 
 impl View {
     pub(super) fn valid(self) -> bool {
         match self {
+            Self::ConsoleUniques { character } => character.is_none_or(|id| id > 0),
             Self::Character { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
@@ -94,6 +99,7 @@ impl View {
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
             | (Self::AlchemySummary { character } | Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
+            (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
             // Any member of an open group can supply a radar frame.
             (Self::Radar { .. }, Change::Map(_) | Change::Radar(_)) => true,
             _ => false,
@@ -120,6 +126,7 @@ impl View {
     ) -> Result<Option<Value>> {
         let result = match self {
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
+            Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::Containers {
                 character,
                 carried_and_worn,

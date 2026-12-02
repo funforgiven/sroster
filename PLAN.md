@@ -598,6 +598,12 @@ The publisher tails qualified, complete phBot lines about once a second after th
 
 Regressions are written for the handoff checkpoint, raw lines staying local, a lost acknowledgement across a report rollover, Gold History’s original window, exact session scope, stable clear cursors and grant loss. In the final pass, upgrade a disposable schema 113 database with retained Console rows, compare a qualified append in both open dashboards, and verify partial lines, log rotation, label qualification, rollback with a legacy publisher, and account or installation changes. Notifications and additional native line formats still need qualified evidence.
 
+#### Live Unique announcements in Console Chat — 2026-12-02
+
+Console Chat subscribes to the same scoped Unique announcement read as HTTP for All or the selected reporter. An accepted named sighting wakes subscribed views after it commits. The projection groups exact native names on the same server, and each visible reporter can contribute once to a group. Revocation recomputes the aggregate and empties a previously shared reporter’s feed. The phBot callback supplies only the monster name, so simultaneous same-name sightings can still be ambiguous. The publisher’s upload cadence is unchanged. [Console API](docs/api.md#roster-dashboard-and-console) · [Native event callback](https://plugins.phbot.org/phbot-api/events)
+
+Written regressions cover HTTP and WebSocket agreement, topic discovery, a second reporter updating the count, duplicate uploads, unrelated reporters and live revocation. In the final pass, check the unpaired Console on the fleet and character pages, change reporter and search, disable and re-enable the Unique category, and time visible updates after native observations arrive. Compare the live count with SROverseer and check reconnect fallback and grant withdrawal with the Console open.
+
 #### Live observed gains — 2026-12-02
 
 Statistics Details and Overview extra measurements now read one provisional interval between the exact accepted full report and the current native sample. The backend applies the same EXP, Job EXP, SP, gold and kill gain rules that it uses for the durable interval. A fresh result includes the native observation time and advances elapsed in-game time. It drops back to the committed span when the sample expires, and the next full report replaces the estimate. [Overview measurement contract](docs/api.md#private-overview-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)

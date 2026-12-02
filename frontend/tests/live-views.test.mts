@@ -72,3 +72,28 @@ test("character detail subscribes only on supporting servers and clears after re
   close();
   assert.deepEqual(requests.at(-1), []);
 });
+
+test("Console Unique subscriptions keep All separate from a selected reporter", () => {
+  const views = new LiveViews();
+  const all = { topic: "console_uniques", character: null } as const;
+  const reporter = { ...all, character: 42 } as const;
+  const requests: unknown[] = [];
+  const allFrames: unknown[] = [];
+  const reporterFrames: unknown[] = [];
+  const closeAll = views.add(all, (data) => allFrames.push(data));
+  const closeReporter = views.add(reporter, (data) => reporterFrames.push(data));
+  views.connect((requested) => requests.push(requested));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((requested) => requests.push(requested), ["console_uniques"]);
+  assert.deepEqual(requests.at(-1), [all, reporter]);
+  const allAnnouncements = { announcements: [{ id: 1, reporters: [{ id: 42 }, { id: 84 }] }] };
+  const selectedAnnouncements = { announcements: [{ id: 1, reporters: [{ id: 42 }] }] };
+  views.receive(all, allAnnouncements);
+  views.receive(reporter, selectedAnnouncements);
+  assert.deepEqual(allFrames, [allAnnouncements]);
+  assert.deepEqual(reporterFrames, [selectedAnnouncements]);
+  closeReporter();
+  assert.deepEqual(requests.at(-1), [all]);
+  closeAll();
+  assert.deepEqual(requests.at(-1), []);
+});

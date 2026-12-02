@@ -19,7 +19,7 @@ A roster frame with `visibility_updates: true` advertises that the server accept
 
 ### Private view subscriptions
 
-When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Each view specifies a positive character ID. The server sends `{"type":"view","view":{...},"data":...}` with the corresponding GET projection on subscription and whenever that visible result changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
+When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Views specify a positive character ID, with a null ID available for the fleet-wide Console Unique feed. The server sends `{"type":"view","view":{...},"data":...}` with the corresponding GET projection on subscription and whenever that visible result changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
 
 When the roster includes `view_topics`, subscribe only to the listed topics. A server that omits this list supports the seven original topics from `containers` through `chat_outgoing`. New views use their HTTP fallback on that server.
 
@@ -33,6 +33,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `radar` | `group` UUID | `/api/characters/{id}/map/radar/{group}` |
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
+| `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
 | `alchemy_history` | `range` of `24h`, `7d` or `30d` | Change marker for `/api/history?character={id}&kind=alchemy_attempt&range=...` |
 
@@ -1610,7 +1611,9 @@ Today uses `GET /api/history/summary` for the viewer’s local day. The embedded
 
 Log and Chat have independent reporter selections. The All tab omits `character` from aggregate reads. A character tab uses its roster ID. The per-character Console stays fixed to its character. In Chat, All combines visible Unique sightings with the browser’s owner-only encrypted inbox. An individual tab keeps the same owner requirement for encrypted messages and sends.
 
-`GET /api/console/uniques` returns up to 50 named Unique announcements from the last 24 hours to a signed-in player. An optional `character` limits the reporter. Each result is `{id,at,server,name,reporters:[{id,name}]}`. Access is checked before correlation and counting. Sightings must share a server and exact name and be within two seconds of the first sighting. A second sighting from the same character starts a new group. phBot provides the name for this callback. Reports of indistinguishable simultaneous spawns may still coalesce. The feed is independent of chat pairing and has no chat content. [phBot events](https://plugins.phbot.org/phbot-api/events)
+`GET /api/console/uniques` returns up to 50 named Unique announcements from the last 24 hours to a signed-in player. An optional `character` limits the reporter. Each result is `{id,at,server,name,reporters:[{id,name}]}`. Access is checked before correlation and counting. Sightings must share a server and exact name and be within two seconds of the first sighting. A second sighting from the same character starts a new group. phBot’s `handle_event` callback for a Unique spawn supplies the monster name. Reports of indistinguishable simultaneous spawns may still coalesce. The feed is independent of chat pairing and has no chat content. [phBot events](https://plugins.phbot.org/phbot-api/events)
+
+The `console_uniques` subscription uses the same projection. An accepted named sighting refreshes matching reporter and All subscriptions after the insert commits. Since the feed contains only currently visible reporters, lost access removes their sightings and updates the count. The selected reporter’s feed becomes `{"announcements":[]}` after access is withdrawn. Duplicate uploads and other changes that leave the visible result identical produce no new frame. The browser polls the same HTTP read while the socket is unavailable or the server does not advertise the topic. [Private view subscriptions](#private-view-subscriptions)
 
 ### phBot Console log
 

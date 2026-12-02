@@ -248,7 +248,7 @@ export default function DashboardConsole({
               {tab === "chat" && (
                 <Suspense fallback={<p role="status">{t("openingChat")}</p>}>
                   <ConsoleChat key={character ?? "all"} members={members} character={character}
-                    reporter={activeChatReporter} onReporter={setChatReporter} />
+                    reporter={activeChatReporter} onReporter={setChatReporter} scope={sessionScope} />
                 </Suspense>
               )}
             </Tabs.Panel>

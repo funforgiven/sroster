@@ -426,6 +426,100 @@ async fn character_detail_socket_uses_the_same_report_and_access_as_http() {
 }
 
 #[tokio::test]
+async fn console_unique_socket_updates_visible_reporters_and_matches_http() {
+    use serde_json::json;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+    async fn next_view(socket: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        return frame;
+                    }
+                }
+            }
+            panic!("Console subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+                  (3,'Pilot','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(initial["view_topics"].as_array().unwrap().contains(&json!("console_uniques")));
+    let fleet = json!({"topic":"console_uniques","character":null});
+    let bard = json!({"topic":"console_uniques","character":2});
+    let frame = |view: &Value, data: Value| json!({"type":"view","view":view,"data":data});
+    let empty = || json!({"announcements":[]});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[fleet,bard]}).to_string().into())).await.unwrap();
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, empty()));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, empty()));
+
+    let publish = async |name: &str, event: &Value| {
+        let batch = json!({"at":at,"server":"Legion","name":name,"events":[event]});
+        let response = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(batch.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let http = async |suffix: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/console/uniques{suffix}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let event = |seconds| json!({"id":uuid::Uuid::new_v4(),"at":at+seconds,"kind":"unique","label":"Tiger Girl"});
+    publish("Blade", &event(0_i64)).await;
+    let blade_only = http("").await;
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, blade_only.clone()));
+    assert_eq!(blade_only["announcements"][0]["reporters"], json!([{"id":1,"name":"Blade"}]));
+
+    let bard_sighting = event(1);
+    publish("Bard", &bard_sighting).await;
+    let combined = http("").await;
+    assert_eq!(combined["announcements"].as_array().unwrap().len(), 1);
+    assert_eq!(combined["announcements"][0]["reporters"], json!([{"id":1,"name":"Blade"},{"id":2,"name":"Bard"}]));
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, combined));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, http("?character=2").await));
+
+    publish("Bard", &bard_sighting).await;
+    publish("Pilot", &event(1)).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(next_view(&mut socket).await, frame(&fleet, blade_only));
+    assert_eq!(next_view(&mut socket).await, frame(&bard, empty()));
+    assert_eq!(http("?character=2").await, empty());
+    server.abort();
+}
+
+#[tokio::test]
 async fn publisher_identity_rotation_order_and_xp_rollover() {
     use serde_json::json;
     let (_tmp, app, token) = fixture().await;
