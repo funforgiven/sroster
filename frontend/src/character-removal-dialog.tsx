@@ -28,11 +28,12 @@ export function CharacterRemovalDialog({
   const [pickedMode, setPickedMode] = useState<DeleteMode | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const csrf = session?.csrf_token ?? "";
-  const allowed = !!csrf && !!session?.user && !session.user.locked;
-  const key = ownedCharactersKey(session?.cache_scope);
+  const scope = session?.cache_scope;
+  const allowed = !!scope && !!csrf && !!session?.user && !session.user.locked;
+  const key = ownedCharactersKey(scope);
   const remove = useMutation({
     mutationFn: (payload: NonNullable<ReturnType<typeof characterRemovalRequest>>) =>
-      post<void>(`${ownedCharactersPath}/delete`, csrf, payload),
+      post<void>(`${ownedCharactersPath}/delete`, csrf, payload, { cacheScope: scope }),
     onSuccess: async (_, { characters: ids, mode }) => {
       const removed = new Set(ids);
       await client.cancelQueries({ queryKey: key });

@@ -23,12 +23,12 @@ export function BrowserSessions() {
   const session = useSession();
   const client = useQueryClient();
   const scope = session.data?.cache_scope ?? null;
-  const signedIn = !!session.data?.user;
+  const signedIn = !!session.data?.user && scope !== null;
   const key = ["browser-sessions", scope];
-  const live = useLiveView({ topic: "browser_sessions" }, key, signedIn && !!scope);
+  const live = useLiveView({ topic: "browser_sessions" }, key, signedIn);
   const list = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => api<{ sessions: BrowserSession[] }>(path, { signal }),
+    queryFn: ({ signal }) => api<{ sessions: BrowserSession[] }>(path, { signal, cacheScope: scope }),
     enabled: signedIn,
     refetchInterval: signedIn && !live ? 15000 : false,
     refetchOnWindowFocus: !live,
@@ -36,6 +36,7 @@ export function BrowserSessions() {
   const end = useMutation({
     mutationFn: (target: string) =>
       api<{ signed_out: number }>(`${path}/${target}`, {
+        cacheScope: scope,
         method: "DELETE",
         headers: { "X-CSRF-Token": session.data?.csrf_token ?? "" },
       }),
@@ -44,14 +45,14 @@ export function BrowserSessions() {
     },
   });
   const disabled =
-    end.isPending || !session.data?.csrf_token || !!session.data.user?.locked;
+    !signedIn || end.isPending || !session.data?.csrf_token || !!session.data.user?.locked;
   const sessions = signedIn ? list.data?.sessions ?? [] : [];
   return (
     <section className="panel" aria-label={t("sessions")}>
       <h2>{t("sessions")}</h2>
       {list.isPending && <p role="status">{t("loadingSessions")}</p>}
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
-      <ul aria-label={t("signedInBrowsers")}>
+      <ul className="divided-list" aria-label={t("signedInBrowsers")}>
         {sessions.map((s) => (
           <li className="row" key={s.id}>
             <div>

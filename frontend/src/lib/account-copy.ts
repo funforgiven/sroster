@@ -24,6 +24,7 @@ export const accountCopy = {
     "Baixe seu perfil, configurações, notas, registros de compartilhamento e dados de jogo dos seus personagens em um arquivo JSON.",
   ],
   downloadData: ["Download my data", "Verilerimi indir", "Meine Daten herunterladen", "Descargar mis datos", "Baixar meus dados"],
+  preparingDownload: ["Preparing your download…", "İndirme hazırlanıyor…", "Dein Download wird vorbereitet…", "Preparando tu descarga…", "Preparando seu download…"],
   unlockDownload: ["Unlock your dashboard to download your data.", "Verilerini indirmek için panelin kilidini aç.", "Entsperre das Dashboard, um deine Daten herunterzuladen.", "Desbloquea el panel para descargar tus datos.", "Desbloqueie o painel para baixar seus dados."],
   sessions: ["Browser sessions", "Tarayıcı oturumları", "Browsersitzungen", "Sesiones del navegador", "Sessões do navegador"],
   loadingSessions: ["Loading sessions…", "Oturumlar yükleniyor…", "Sitzungen werden geladen…", "Cargando sesiones…", "Carregando sessões…"],

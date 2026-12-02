@@ -132,7 +132,7 @@ export function RoutePlanner({
       } else {
         script = source;
       }
-      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, signal);
+      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, { signal });
       return { script, preview };
     },
   });

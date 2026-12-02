@@ -204,9 +204,13 @@ Signed-in players open Feedback from the footer. The form starts with the route 
 
 `GET /api/account/profile` returns the player's `nickname` (empty when unset) and effective `display_name`. `PUT /api/account/profile` requires an unlocked session, CSRF and `{"nickname":"Kılıç_02","expected":""}`, where `expected` is the nickname last read. A nickname accepts 2–24 letters, digits, spaces, dots, underscores or hyphens. Leading and trailing spaces are trimmed. A repeat of the current value succeeds, conflicting edits return 409, and an empty nickname restores the provisioned ZITADEL display name. The session and a sharing owner's grant list use the effective display name.
 
+Account sends `X-Sroster-Cache-Scope` with nickname, browser-session and owned-character reads and writes, the personal download, and deletion verification and confirmation. Axum returns 409 when the expected scope differs from the authenticated session, including another login by the same player. API callers can still use a valid cookie alone for reads and include CSRF for writes. The existing dashboard PIN and identity proof checks apply independently.
+
 ## Personal data download
 
 `GET /api/account/export` streams a versioned JSON attachment named `sroster-account.json` from one SQLite read transaction. It requires a signed-in, unlocked browser session. A locked session gets 423. The response is never cached. The service bounds concurrent downloads and releases the read transaction if the client disconnects or stops reading.
+
+The Account button displays a localized status while receiving the archive and saves the response bytes as delivered. It cancels an in-progress request if the export view closes, the dashboard locks or the browser observes a replacement session.
 
 The file includes the player’s profile, admission and display settings, personal notes, scripts, schedules, sharing relationships, public-link metadata, and the gameplay records of owned characters. A friend grant allows viewing the shared character through the regular character API. The character and its telemetry belong in the owner’s archive. Login sessions contribute coarse device and time information only. The export omits passwords, PIN material, invitation codes, session handles, bearer links and installation credentials. Times in numerical fields are Unix seconds, SQLite boolean fields use 0 and 1, and generated pictures use base64 PNG.
 

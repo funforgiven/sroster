@@ -2,7 +2,7 @@ use crate::{auth, router, tests::fixture};
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::Request,
+    http::{Method, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -91,6 +91,69 @@ async fn nickname_survives_identity_refresh_and_only_changes_the_authors_shared_
         call(&api, &owner, "/api/grants", None).await.1["grants"][0]["recipient"],
         "Updated identity"
     );
+}
+
+#[tokio::test]
+async fn account_views_reject_a_replaced_browser_session_before_accessing_private_data() {
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let other_owner_session = auth::random();
+    let hashes = [auth::digest(&owner), auth::digest(&other_owner_session)];
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES
+            (?1,1,'fixture-csrf',unixepoch()+600), (?2,1,'fixture-csrf',unixepoch()+600)", hashes)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let read_scope = async |session: &str| {
+        call(&api, session, "/api/session", None).await.1["cache_scope"].as_str().unwrap().to_owned()
+    };
+    let owner_scope = read_scope(&owner).await;
+    let stale_scopes = [read_scope(&friend).await, read_scope(&other_owner_session).await];
+    let send = async |method: Method, path: &str, scope: &str, input: Value| {
+        let request = Request::builder().method(method).uri(path)
+            .header(header::COOKIE, format!("sroster_session={owner}"))
+            .header("x-sroster-cache-scope", scope)
+            .header("x-csrf-token", "fixture-csrf")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(input.to_string())).unwrap();
+        api.clone().oneshot(request).await.unwrap()
+    };
+    let (_, initial_sessions) = call(&api, &owner, "/api/account/sessions", None).await;
+    let other_handle = initial_sessions["sessions"][1]["id"].as_str().unwrap();
+    let end_one = format!("/api/account/sessions/{other_handle}");
+    let reads = ["/api/account/profile", "/api/account/sessions", "/api/account/characters",
+        "/api/account/delete/verify", "/api/account/export"];
+    for path in reads {
+        let response = send(Method::GET, path, &owner_scope, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        if path == "/api/account/export" {
+            assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "attachment; filename=\"sroster-account.json\"");
+            let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(body["characters"][0]["name"], "Blade");
+        }
+    }
+
+    for scope in &stale_scopes {
+        let requests = reads.into_iter().map(|path| (Method::GET, path, Value::Null)).chain([
+            (Method::PUT, "/api/account/profile", json!({"nickname":"New name","expected":""})),
+            (Method::DELETE, end_one.as_str(), Value::Null),
+            (Method::DELETE, "/api/account/sessions/others", Value::Null),
+            (Method::POST, "/api/account/delete/verify", json!({})),
+            (Method::POST, "/api/account/delete", json!({"confirmation":"DELETE"})),
+            (Method::POST, "/api/account/characters/delete", json!({"characters":[1],"confirmation":"DELETE","mode":"delete"})),
+        ]);
+        for (method, path, input) in requests {
+            let response = send(method, path, scope, input).await;
+            assert_eq!(response.status(), StatusCode::CONFLICT, "{path}");
+            assert!(!response.headers().contains_key(header::CONTENT_DISPOSITION));
+            let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(body, json!({"error":"The browser session changed. Try again."}));
+        }
+    }
+    assert_eq!(call(&api, &owner, "/api/account/profile", None).await.1["nickname"], "");
+    assert_eq!(call(&api, &owner, "/api/account/characters", None).await.1[0]["name"], "Blade");
+    assert_eq!(read_scope(&other_owner_session).await, stale_scopes[1]);
 }
 
 #[tokio::test]

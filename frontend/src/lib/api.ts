@@ -158,10 +158,12 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-export async function api<T>(
+type ApiOptions = RequestInit & { cacheScope?: string | null };
+
+export async function apiResponse(
   url: string,
-  { cacheScope, ...options }: RequestInit & { cacheScope?: string | null } = {},
-): Promise<T> {
+  { cacheScope, ...options }: ApiOptions = {},
+): Promise<Response> {
   if (cacheScope) {
     const headers = new Headers(options.headers);
     headers.set("X-Sroster-Cache-Scope", cacheScope);
@@ -185,6 +187,11 @@ export async function api<T>(
       typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`,
     );
   }
+  return response;
+}
+
+export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> {
+  const response = await apiResponse(url, options);
   if (response.status === 204) return undefined as T;
   try {
     return await response.json();
@@ -199,11 +206,11 @@ export function sessionSocketUrl(path: string, base: string, scope: string) {
   url.searchParams.set("cache_scope", scope);
   return url;
 }
-export function post<T>(url: string, csrf: string, data: unknown = {}, signal?: AbortSignal) {
+export function post<T>(url: string, csrf: string, data: unknown = {}, options: Pick<ApiOptions, "signal" | "cacheScope"> = {}) {
   return api<T>(url, {
+    ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
     body: JSON.stringify(data),
-    signal,
   });
 }

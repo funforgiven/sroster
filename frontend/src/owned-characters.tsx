@@ -24,14 +24,14 @@ export function OwnedCharacters() {
   const [deleted, setDeleted] = useState<{ count: number; mode: DeleteMode } | null>(null);
   const list = useQuery({
     queryKey: ownedCharactersKey(scope),
-    queryFn: ({ signal }) => api<OwnedCharacter[]>(ownedCharactersPath, { signal }),
+    queryFn: ({ signal }) => api<OwnedCharacter[]>(ownedCharactersPath, { signal, cacheScope: scope }),
     enabled: !!scope && !!session?.user,
     meta: { characterAccess: true },
   });
   const rows = list.data ?? [];
   const picked = rows.filter(({ id }) => selected.has(id));
   const allPicked = rows.length > 0 && picked.length === rows.length;
-  const disabled = !csrf || !!session?.user?.locked;
+  const disabled = !scope || !csrf || !!session?.user?.locked;
 
   function confirm(rows: OwnedCharacter[], mode: DeleteMode) {
     setDeleted(null);

@@ -18,10 +18,11 @@ export function AccountDeletion() {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const csrf = session.data?.csrf_token ?? "";
-  const disabled = !csrf || !!session.data?.user?.locked;
+  const scope = session.data?.cache_scope ?? null;
+  const disabled = !scope || !csrf || !!session.data?.user?.locked;
   const verification = useQuery({
-    queryKey: ["account-deletion-proof"],
-    queryFn: () => api<{ verified_until: number | null }>(verificationPath),
+    queryKey: ["account-deletion-proof", scope],
+    queryFn: ({ signal }) => api<{ verified_until: number | null }>(verificationPath, { signal, cacheScope: scope }),
     enabled: !disabled,
     refetchInterval: (query) => {
       const until = query.state.data?.verified_until;
@@ -31,15 +32,10 @@ export function AccountDeletion() {
     },
   });
   const verify = useMutation({
-    mutationFn: () => post<{ authorization_url: string }>(verificationPath, csrf),
-    onSuccess: ({ authorization_url }) => window.location.assign(authorization_url),
+    mutationFn: () => post<{ authorization_url: string }>(verificationPath, csrf, {}, { cacheScope: scope }),
   });
   const remove = useMutation({
-    mutationFn: () => post<void>(path, csrf, { confirmation: confirm }),
-    onSuccess: () => {
-      client.clear();
-      window.location.replace("/");
-    },
+    mutationFn: () => post<void>(path, csrf, { confirmation: confirm }, { cacheScope: scope }),
     onError: () => void verification.refetch(),
   });
   const verified = !disabled && !!verification.data?.verified_until;
@@ -78,7 +74,14 @@ export function AccountDeletion() {
                 className="stack"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (confirm === deletionWord && verified && !remove.isPending) remove.mutate();
+                  if (confirm === deletionWord && verified && !remove.isPending) {
+                    remove.mutate(undefined, {
+                      onSuccess: () => {
+                        client.clear();
+                        window.location.replace("/");
+                      },
+                    });
+                  }
                 }}
               >
                 <label>
@@ -110,7 +113,10 @@ export function AccountDeletion() {
           </Dialog.Portal>
         </Dialog.Root>
       ) : (
-        <Button variant="outline" disabled={disabled || verify.isPending || verification.isPending} onClick={() => verify.mutate()}>
+        <Button variant="outline" disabled={disabled || verify.isPending || verification.isPending}
+          onClick={() => verify.mutate(undefined, {
+            onSuccess: ({ authorization_url }) => window.location.assign(authorization_url),
+          })}>
           {t("verifyIdentity")}
         </Button>
       )}

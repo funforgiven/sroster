@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient } from "@tanstack/react-query";
 import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
-import { sessionSocketUrl } from "../src/lib/api.ts";
+import { apiResponse, ApiError, sessionSocketUrl } from "../src/lib/api.ts";
 import { LiveViews } from "../src/lib/live-views.ts";
 import { noteDetailKey, notePageKey, notesKey } from "../src/lib/note-queries.ts";
 
@@ -11,6 +11,29 @@ test("private dashboard recovery sockets keep their expected session and telemet
   assert.equal(dashboard.href, "wss://sroster.example/api/live?cache_scope=active-scope");
   const focused = sessionSocketUrl("/api/telemetry/live?focus=7", "http://localhost:5173/map", "next-scope");
   assert.equal(focused.href, "ws://localhost:5173/api/telemetry/live?focus=7&cache_scope=next-scope");
+});
+
+test("scoped account downloads preserve the response bytes and surface a replaced session", async (t) => {
+  const path = "/api/account/export";
+  const archive = '{"integer":9223372036854775807,"message":"Kılıç"}\n';
+  const signal = new AbortController().signal;
+  const fetch = t.mock.method(globalThis, "fetch", async (requested: string, options: RequestInit) => {
+    assert.equal(requested, path);
+    assert.equal(options.signal, signal);
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.credentials, "same-origin");
+    const expectedSession = new Headers(options.headers).get("X-Sroster-Cache-Scope");
+    if (expectedSession === "active-session") {
+      return new Response(archive, { headers: { "Content-Type": "application/json" } });
+    }
+    assert.equal(expectedSession, "previous-session");
+    return Response.json({ error: "The browser session changed. Try again." }, { status: 409 });
+  });
+  const response = await apiResponse(path, { cacheScope: "active-session", signal });
+  assert.equal(await (await response.blob()).text(), archive);
+  await assert.rejects(apiResponse(path, { cacheScope: "previous-session", signal }),
+    (error) => error instanceof ApiError && error.status === 409 && error.message === "The browser session changed. Try again.");
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test("admission frames and mutation refreshes stay in their signed-in session cache", async () => {
