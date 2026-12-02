@@ -582,6 +582,63 @@ async fn exact_storage_transfers_reconcile_several_moves_and_deduplicate_the_phb
 }
 
 #[tokio::test]
+async fn mixed_storage_evidence_keeps_qualified_receipts_without_inventing_merchant_activity() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-12-02T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let start = calendar.bounds[7];
+        let session = "a".repeat(32);
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start - 11])?;
+        let movement = |from: i64, name: &str, amount: i64| json!({
+            "id":Uuid::new_v4(),"at":start+from+1,"session":session,"from_at":start+from,
+            "movement":name,"amount":amount
+        });
+        let publish = |offset: i64, wallet: i64, bank: i64, guild: &str, evidence: Value| {
+            let at = start + offset;
+            let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+                "game_session":session,"game_account_id":17,"game_locale":22,"gold":wallet,"bank_gold":bank,
+                "guild":guild,"gold_merchant":"c".repeat(32)});
+            report.as_object_mut().unwrap().extend(evidence.as_object().unwrap().clone());
+            crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
+        };
+        assert!(publish(-10, 1000, 500, "Old guild", json!({}))?);
+
+        // The personal bank corroborates the deposit despite a changed guild.
+        // Neither the legacy log nor its direction marker may count it again.
+        let first = json!({"storage_transfer_events":[movement(-10,"storage_deposit",100),
+            movement(-10,"guild_storage_withdrawal",70)],
+            "storage_deposit":{"from_at":start-10,"amount":100},
+            "storage_movement":{"from_at":start-10,"kinds":["storage_deposit"]}});
+        assert!(publish(55, 970, 600, "New guild", first.clone())?);
+        assert!(!publish(55, 970, 600, "New guild", first)?);
+
+        // The guild deposit has its own exact amount. The bank delta cannot
+        // corroborate the reported personal withdrawal in the same interval.
+        assert!(publish(115, 910, 580, "New guild", json!({"storage_transfer_events":[
+            movement(55,"storage_withdrawal",70),movement(55,"guild_storage_deposit",80)]}))?);
+
+        // An otherwise unaccounted-for bank change leaves the interval open
+        // even when the only reported move is a verified guild withdrawal.
+        assert!(publish(175, 950, 600, "New guild", json!({"storage_transfer_events":[
+            movement(115,"guild_storage_withdrawal",20)]}))?);
+
+        let events = db.prepare("SELECT kind,amount,at FROM character_events WHERE character=1
+            AND kind IN ('storage_deposit','storage_withdrawal','guild_storage_deposit','guild_storage_withdrawal')
+            ORDER BY at,id")?.query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(events, [("storage_deposit".to_owned(),100,start+55),
+            ("guild_storage_deposit".to_owned(),80,start+115),("guild_storage_withdrawal".to_owned(),20,start+175)]);
+        assert!(!db.prepare("SELECT 1 FROM gold_town_estimates WHERE character=1")?.exists([])?);
+        let selected = summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected)?;
+        assert_eq!(selected["summary"]["today"], 110);
+        assert_eq!(selected["characters"][0]["days"][6]["storage_adjustment"], 160);
+        assert_eq!(selected["days"][6]["components"]["other"], 110);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_town() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {

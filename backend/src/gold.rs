@@ -120,26 +120,33 @@ struct StorageTransfer {
     amount: i64,
 }
 
+pub(crate) enum ExactStorage {
+    Absent,
+    Present { personal: bool, complete: bool },
+}
+
+const UNCONFIRMED_STORAGE: ExactStorage = ExactStorage::Present { personal: false, complete: false };
+
 pub(crate) fn confirm_storage_transfers(
     db: &Connection, character: i64, at: i64, prior: &Previous, values: &Value, pending: &Value,
-) -> Result<bool> {
+) -> Result<ExactStorage> {
     let (Some(account), Some(session), Some(receipts)) = (prior.account, prior.game_session.as_deref(), pending.as_array())
-    else { return Ok(false); };
-    if !(1..=64).contains(&receipts.len()) || !(1..=90).contains(&(at - prior.at))
+    else { return Ok(UNCONFIRMED_STORAGE); };
+    if receipts.len() > 64 || !(1..=90).contains(&(at - prior.at))
         || balance_change(prior.gold, &values["gold"]).is_none() {
-        return Ok(false);
+        return Ok(UNCONFIRMED_STORAGE);
     }
     let mut admitted = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut recorded = db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2")?;
     for receipt in receipts {
-        let Ok(receipt) = StorageTransfer::deserialize(receipt) else { return Ok(false); };
+        let Ok(receipt) = StorageTransfer::deserialize(receipt) else { return Ok(UNCONFIRMED_STORAGE); };
         if receipt.session != session || receipt.from_at < prior.at {
             continue;
         }
         if receipt.from_at >= at || !(receipt.from_at..=at).contains(&receipt.at)
             || !(1..=(1_i64 << 53) - 1).contains(&receipt.amount) {
-            return Ok(false);
+            return Ok(UNCONFIRMED_STORAGE);
         }
         if seen.insert(receipt.id) {
             let key = format!("storage:{}", receipt.id);
@@ -149,31 +156,28 @@ pub(crate) fn confirm_storage_transfers(
         }
     }
     if admitted.is_empty() {
-        return Ok(false);
+        return Ok(ExactStorage::Absent);
     }
-    let personal = admitted.iter().filter_map(|(_, receipt)| match receipt.movement {
+    let personal_net = admitted.iter().filter_map(|(_, receipt)| match receipt.movement {
         StorageKind::StorageDeposit => Some(receipt.amount),
         StorageKind::StorageWithdrawal => Some(-receipt.amount),
         _ => None,
-    });
+    }).map(i128::from).sum::<i128>();
     let bank = balance_change(prior.bank_gold, &values["bank_gold"]);
-    if admitted.iter().any(|(_, receipt)| receipt.movement.personal()) {
-        if bank.map(i128::from) != Some(personal.map(i128::from).sum()) {
-            return Ok(false);
-        }
-    } else if bank.is_some_and(|change| change != 0) {
-        return Ok(false);
-    }
-    if admitted.iter().any(|(_, receipt)| !receipt.movement.personal())
-        && !prior.guild.as_deref().is_some_and(|guild| !guild.is_empty() && values["guild"].as_str() == Some(guild)) {
-        return Ok(false);
-    }
+    let has_personal = admitted.iter().any(|(_, receipt)| receipt.movement.personal());
+    let has_guild = admitted.iter().any(|(_, receipt)| !receipt.movement.personal());
+    let personal = has_personal && bank.map(i128::from) == Some(personal_net);
+    let same_guild = prior.guild.as_deref()
+        .is_some_and(|guild| !guild.is_empty() && values["guild"].as_str() == Some(guild));
+    let complete = (personal || !has_personal && bank.unwrap_or(0) == 0) && (!has_guild || same_guild);
     let mut insert = db.prepare("INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
         VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING")?;
-    for (key, receipt) in admitted {
+    for (key, receipt) in admitted.into_iter().filter(|(_, receipt)| {
+        if receipt.movement.personal() { personal } else { same_guild }
+    }) {
         insert.execute(params![character, account, key, at, receipt.movement.event(), receipt.amount, prior.at])?;
     }
-    Ok(true)
+    Ok(ExactStorage::Present { personal, complete })
 }
 
 #[derive(Deserialize)]

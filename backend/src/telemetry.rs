@@ -13,6 +13,7 @@ use crate::{
     alerts::presence,
     auth,
     db::{ApiError, App, Result},
+    gold::ExactStorage,
 };
 
 fn bad() -> ApiError {
@@ -899,21 +900,21 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     let exact_storage = if let Some((prior, pending)) = same_run.zip(report.measurements.get("storage_transfer_events"))
         && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE)) {
         crate::gold::confirm_storage_transfers(&tx, target, report.at, prior, &measurements, pending)?
-    } else { false };
+    } else { ExactStorage::Absent };
     if let Some(prior) = native_prior {
-        if !exact_storage && let Some(candidate) = report.measurements.get("storage_deposit") {
+        if !matches!(exact_storage, ExactStorage::Present { personal: true, .. })
+            && let Some(candidate) = report.measurements.get("storage_deposit") {
             crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
         }
         if let Some(evidence) = report.measurements.get("gold_pickup") {
             crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
         }
     }
-    let storage_confirmed = if exact_storage {
-        true
-    } else if let Some((prior, evidence)) = same_run.zip(report.measurements.get("storage_movement")) {
-        crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?
-    } else {
-        false
+    let storage_confirmed = match (exact_storage, same_run.zip(report.measurements.get("storage_movement"))) {
+        (ExactStorage::Present { complete, .. }, _) => complete,
+        (ExactStorage::Absent, Some((prior, evidence))) =>
+            crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?,
+        (ExactStorage::Absent, None) => false,
     };
     let stall_sales = crate::gold::stall::record(&tx, (target, install, account), &report, &measurements, same_run)?;
     crate::gold::town::record(
