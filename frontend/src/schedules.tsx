@@ -8,7 +8,7 @@ import { commandReceiptStatus } from "./lib/console-events";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import {
-  scheduleClock, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
+  scheduleClock, scheduleClockPattern, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
 } from "./lib/schedule-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -32,6 +32,15 @@ interface Schedule {
   next_at: number | null;
   last_at: number | null;
   last_count: number | null;
+}
+interface SchedulePreview {
+  scope: "all_owned" | "character";
+  character: Target | null;
+  timezone: string;
+  selected_count: number;
+  eligible_now: number;
+  next_at: number | null;
+  utc_offset_seconds: number | null;
 }
 type Draft = Pick<
   Schedule,
@@ -68,6 +77,18 @@ function fromSchedule(s: Schedule): Draft {
         : String(s.character),
   };
 }
+function scheduleFields(draft: Draft) {
+  return {
+    scope: draft.target === "all" ? "all_owned" : "character",
+    character: draft.target === "all" ? null : Number(draft.target),
+    action: draft.action,
+    time: draft.time,
+    days: draft.days,
+    timezone: draft.timezone,
+    enabled: draft.enabled,
+  };
+}
+
 function when(at: number, timezone: string, locale: Locale) {
   return new Intl.DateTimeFormat(locale, {
     timeZone: timezone,
@@ -192,16 +213,7 @@ export function Schedules({ csrf }: { csrf: string }) {
       await api(`/api/schedules/${d.id}`, {
         method: "PUT",
         headers,
-        body: JSON.stringify({
-          revision: d.revision,
-          scope: d.target === "all" ? "all_owned" : "character",
-          character: d.target === "all" ? null : Number(d.target),
-          action: d.action,
-          time: d.time,
-          days: d.days,
-          timezone: d.timezone,
-          enabled: d.enabled,
-        }),
+        body: JSON.stringify({ revision: d.revision, ...scheduleFields(d) }),
       });
       return d.revision ? "updated" : "added";
     },
@@ -222,6 +234,28 @@ export function Schedules({ csrf }: { csrf: string }) {
   }
   const targetAllowed = draft.target === "all" || (!result.isError
     && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
+  const draftBody = JSON.stringify(scheduleFields(draft));
+  const [previewBody, setPreviewBody] = useState(draftBody);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewBody(draftBody), 250);
+    return () => window.clearTimeout(timer);
+  }, [draftBody]);
+  const completeDraft = scope !== null && canWrite && targetAllowed && scheduleClockPattern.test(draft.time)
+    && draft.days.length > 0 && draft.timezone.trim().length > 0;
+  const previewReady = completeDraft && draftBody === previewBody;
+  const preview = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["schedule-preview", scope, previewBody],
+    enabled: previewReady,
+    queryFn: ({ signal }) => api<SchedulePreview>("/api/schedules/preview", {
+      method: "POST", headers, body: previewBody, signal,
+    }),
+    refetchInterval: previewReady ? 15_000 : false,
+    retry: false,
+  });
+  const previewData = previewReady && !preview.isError ? preview.data : undefined;
+  const previewTarget = previewData?.scope === "all_owned" ? t("everyOwned")
+    : previewData?.character ? `${previewData.character.server} · ${previewData.character.name}` : t("missingCharacter");
   function submit(e: FormEvent) {
     e.preventDefault();
     if (canWrite && targetAllowed && !change.isPending && draft.days.length)
@@ -275,7 +309,7 @@ export function Schedules({ csrf }: { csrf: string }) {
               {t("at")}
               <input
                 type="text"
-                pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+                pattern={scheduleClockPattern.source}
                 placeholder="HH:MM"
                 title={t("hourFormat")}
                 maxLength={5}
@@ -345,6 +379,16 @@ export function Schedules({ csrf }: { csrf: string }) {
             />
             {t("enabled")}
           </label>
+          {completeDraft && <p role="status" className="schedule-item-meta">
+            {previewReady && preview.isError ? <RequestErrorText error={preview.error} /> : previewData ? <>
+              {previewTarget} · {previewData.next_at === null ? t("pausedState") : t("nextRun", {
+                time: `${when(previewData.next_at + (previewData.utc_offset_seconds ?? 0), "UTC", locale)} (${previewData.timezone})`,
+              })}<br />
+              {t("eligibleNow", {
+                count: previewData.eligible_now.toLocaleString(locale), total: previewData.selected_count.toLocaleString(locale),
+              })}
+            </> : t("previewLoading")}
+          </p>}
           <div className="actions">
             <Button
               type="submit"

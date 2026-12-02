@@ -3542,6 +3542,12 @@ Trade → Loop and the command API use the current phBot `trading` and `dead` re
 
 The written API regression holds one full report while trading starts and stops, then checks the read-only grant, queued Start cancellation, post-claim Stop cancellation, live death, successful dispatch, idempotent replay, expiry and report rollover. In the final pass, use a disposable loop on the Blade. Compare the browser and native state during the gap, try a saved profile or run-order change during review, and observe actual Start and Stop readback in phBot. Compare an older publisher and a disconnected reporter.
 
+#### Schedule draft previews — 2026-12-11
+
+Add and Edit show the effective scope, the next run in the selected time zone, and how many targeted characters could receive the action now. A paused draft has no next run. The API previews without creating a schedule or commands, using the same recurrence validation and dispatch query as the scheduler. It supplies the UTC offset at the occurrence so the browser can display the scheduler’s local time.
+
+The written API regression covers missing CSRF, duplicate weekdays, a disabled travel capability, an offline character, a read-only friend, a bot-control friend, revocation, and the owned-only fleet. It also compares the unsaved result with an actual saved occurrence and the scheduler’s eligible count on the same state. During final verification, change the selection, days, clock, time zone and enabled state while requests are in flight. Compare both daylight-saving transitions, two browser sessions with different languages, the expiry of a reporter, grant loss with the form open, and a preview unavailable during a valid save. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

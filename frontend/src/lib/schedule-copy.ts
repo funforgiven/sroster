@@ -42,6 +42,9 @@ export const scheduleCopy = {
   missingCharacter: ["Character unavailable", "Karakter kullanılamıyor", "Charakter nicht verfügbar", "Personaje no disponible", "Personagem indisponível"],
   runTime: ["{time} {days} · {zone}", "{days} saat {time} · {zone}", "{days} um {time} · {zone}", "{days} a las {time} · {zone}", "{days} às {time} · {zone}"],
   nextRun: ["Next run: {time}", "Sonraki çalıştırma: {time}", "Nächster Lauf: {time}", "Próxima ejecución: {time}", "Próxima execução: {time}"],
+  previewLoading: ["Checking schedule…", "Zamanlama kontrol ediliyor…", "Zeitplan wird geprüft…", "Comprobando la programación…", "Verificando o agendamento…"],
+  eligibleNow: ["{count} of {total} eligible now", "{total} karakterden {count} tanesi şu anda uygun", "{count} von {total} derzeit berechtigt",
+    "{count} de {total} disponibles ahora", "{count} de {total} elegíveis agora"],
   notRun: ["Not run yet", "Henüz çalıştırılmadı", "Noch nicht ausgeführt", "Aún sin ejecutar", "Ainda não executado"],
   lastRun: ["Last run: {time}", "Son çalıştırma: {time}", "Letzter Lauf: {time}", "Última ejecución: {time}", "Última execução: {time}"],
   queued: ["Queued: {count}", "Kuyrukta: {count}", "Eingereiht: {count}", "En cola: {count}", "Na fila: {count}"],
@@ -78,8 +81,10 @@ export function scheduleRecurrence(days: number[], locale: Locale) {
     : copyFor(scheduleCopy, locale)(preset);
 }
 
+export const scheduleClockPattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
 export function scheduleClock(time: string, locale: Locale) {
-  if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return time;
+  if (!scheduleClockPattern.test(time)) return time;
   const [hours, minutes] = time.split(":").map(Number);
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: "UTC" })
     .format(Date.UTC(2024, 0, 1, hours, minutes));

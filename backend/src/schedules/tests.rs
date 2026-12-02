@@ -41,6 +41,99 @@ fn recurrence_handles_weekends_and_clock_changes() {
 }
 
 #[tokio::test]
+async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving() {
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute_batch(r#"
+            UPDATE sroster_character SET latest='{"bot_controls":true,"return_controls":true}' WHERE id=1;
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES (2,'Offline','Legion',1,1,datetime('now','-180 seconds'),unixepoch(),'{"bot_controls":true,"return_controls":true}','[]'),
+                   (3,'Town disabled','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{"bot_controls":true,"return_controls":false}','[]');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let send = async |method: &str, path: &str, session: &str, csrf: bool, body: Value| {
+        let request = Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("content-type", "application/json");
+        let request = if csrf { request.header("x-csrf-token", "fixture-csrf") } else { request };
+        let response = api.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let preview = "/api/schedules/preview";
+    let local = (chrono::Utc::now() + chrono::Duration::hours(6)).with_timezone(&chrono_tz::America::New_York);
+    let draft = json!({"scope":"all_owned","character":null,"action":"return_to_town",
+        "time":local.format("%H:%M").to_string(),"days":[1,2,3,4,5,6,7],"timezone":"America/New_York","enabled":true});
+    let request_preview = async |session: &str, body: Value| send("POST", preview, session, true, body).await;
+    let (status, all) = request_preview(&owner, draft.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["scope"], "all_owned");
+    assert!(all["character"].is_null());
+    assert_eq!(all["timezone"], "America/New_York");
+    assert_eq!(all["selected_count"], 3);
+    assert_eq!(all["eligible_now"], 1);
+    let next = all["next_at"].as_i64().unwrap();
+    assert!(next > chrono::Utc::now().timestamp());
+    let local_clock = DateTime::from_timestamp(next + all["utc_offset_seconds"].as_i64().unwrap(), 0).unwrap();
+    assert_eq!(local_clock.format("%H:%M").to_string(), draft["time"].as_str().unwrap());
+    assert_eq!(send("POST", preview, &owner, false, draft.clone()).await.0, StatusCode::FORBIDDEN);
+    let mut modified = draft.clone();
+    modified["days"] = json!([1,1]);
+    assert_eq!(request_preview(&owner, modified).await.0, StatusCode::BAD_REQUEST);
+    let mut modified = draft.clone();
+    modified["action"] = json!("start_bot");
+    assert_eq!(request_preview(&owner, modified).await.1["eligible_now"], 2);
+
+    let mut individual = draft.clone();
+    individual["scope"] = json!("character");
+    individual["character"] = json!(1);
+    individual["enabled"] = json!(false);
+    assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::NOT_FOUND);
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["run_bot"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    let (status, shared) = request_preview(&friend, individual.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shared["character"], json!({"id":1,"server":"Legion","name":"Blade"}));
+    assert_eq!(shared["selected_count"], 1);
+    assert_eq!(shared["eligible_now"], 1);
+    assert!(shared["next_at"].is_null());
+    assert!(shared["utc_offset_seconds"].is_null());
+    let (_, friend_fleet) = request_preview(&friend, draft.clone()).await;
+    assert_eq!(friend_fleet["selected_count"], 0);
+    assert_eq!(friend_fleet["eligible_now"], 0);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM schedules")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(request_preview(&friend, individual).await.0, StatusCode::NOT_FOUND);
+
+    let id = Uuid::new_v4();
+    let mut edit = draft.clone();
+    edit["revision"] = json!(0);
+    assert_eq!(send("PUT", &format!("/api/schedules/{id}"), &owner, true, edit).await.0, StatusCode::OK);
+    let (_, saved) = send("GET", "/api/schedules", &owner, false, Value::Null).await;
+    assert_eq!(saved["schedules"][0]["next_at"], all["next_at"]);
+    let count = app.db(move |db| {
+        let now = chrono::Utc::now().timestamp();
+        db.execute("UPDATE schedules SET next_at=?1 WHERE id=?2", params![now,id.to_string()])?;
+        tick(db, now)?;
+        Ok(db.query_row("SELECT last_count FROM schedules WHERE id=?1", [id.to_string()], |row| row.get::<_,u32>(0))?)
+    }).await.unwrap();
+    assert_eq!(json!(count), all["eligible_now"]);
+}
+
+#[tokio::test]
 async fn open_schedule_views_follow_runs_and_current_author_access() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;
