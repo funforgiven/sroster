@@ -409,7 +409,10 @@ pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Resu
 pub(crate) async fn get(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let state = app.clone();
-    app.db(move |db| snapshot(&db.transaction()?, &state, viewer, id).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, &state, viewer, id).map(Json)
+    }).await
 }
 
 #[derive(Deserialize)]

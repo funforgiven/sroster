@@ -594,7 +594,7 @@ async fn mixed_storage_evidence_keeps_qualified_receipts_without_inventing_merch
             "id":Uuid::new_v4(),"at":start+from+1,"session":session,"from_at":start+from,
             "movement":name,"amount":amount
         });
-        let publish = |offset: i64, wallet: i64, bank: i64, guild: &str, evidence: Value| {
+        let publish = |db: &mut rusqlite::Connection, offset: i64, wallet: i64, bank: i64, guild: &str, evidence: Value| {
             let at = start + offset;
             let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
                 "game_session":session,"game_account_id":17,"game_locale":22,"gold":wallet,"bank_gold":bank,
@@ -602,7 +602,7 @@ async fn mixed_storage_evidence_keeps_qualified_receipts_without_inventing_merch
             report.as_object_mut().unwrap().extend(evidence.as_object().unwrap().clone());
             crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
         };
-        assert!(publish(-10, 1000, 500, "Old guild", json!({}))?);
+        assert!(publish(db, -10, 1000, 500, "Old guild", json!({}))?);
 
         // The personal bank corroborates the deposit despite a changed guild.
         // Neither the legacy log nor its direction marker may count it again.
@@ -610,17 +610,17 @@ async fn mixed_storage_evidence_keeps_qualified_receipts_without_inventing_merch
             movement(-10,"guild_storage_withdrawal",70)],
             "storage_deposit":{"from_at":start-10,"amount":100},
             "storage_movement":{"from_at":start-10,"kinds":["storage_deposit"]}});
-        assert!(publish(55, 970, 600, "New guild", first.clone())?);
-        assert!(!publish(55, 970, 600, "New guild", first)?);
+        assert!(publish(db, 55, 970, 600, "New guild", first.clone())?);
+        assert!(!publish(db, 55, 970, 600, "New guild", first)?);
 
         // The guild deposit has its own exact amount. The bank delta cannot
         // corroborate the reported personal withdrawal in the same interval.
-        assert!(publish(115, 910, 580, "New guild", json!({"storage_transfer_events":[
+        assert!(publish(db, 115, 910, 580, "New guild", json!({"storage_transfer_events":[
             movement(55,"storage_withdrawal",70),movement(55,"guild_storage_deposit",80)]}))?);
 
         // An otherwise unaccounted-for bank change leaves the interval open
         // even when the only reported move is a verified guild withdrawal.
-        assert!(publish(175, 950, 600, "New guild", json!({"storage_transfer_events":[
+        assert!(publish(db, 175, 950, 600, "New guild", json!({"storage_transfer_events":[
             movement(115,"guild_storage_withdrawal",20)]}))?);
 
         let events = db.prepare("SELECT kind,amount,at FROM character_events WHERE character=1
@@ -648,7 +648,7 @@ async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval
         let session = "a".repeat(32);
         let next_session = "b".repeat(32);
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start - 11])?;
-        let publish = |offset: i64, wallet: i64, bank: i64, login: &str, evidence: Value| {
+        let publish = |db: &mut rusqlite::Connection, offset: i64, wallet: i64, bank: i64, login: &str, evidence: Value| {
             let at = start + offset;
             let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
                 "game_session":login,"game_account_id":17,"game_locale":22,"gold":wallet,"bank_gold":bank,
@@ -656,34 +656,34 @@ async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval
             report.as_object_mut().unwrap().extend(evidence.as_object().unwrap().clone());
             crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
         };
-        let estimate = |offset: i64| db.query_row("SELECT change FROM gold_town_estimates WHERE character=1 AND at=?1",
+        let estimate = |db: &rusqlite::Connection, offset: i64| db.query_row("SELECT change FROM gold_town_estimates WHERE character=1 AND at=?1",
             [start+offset], |row| row.get::<_,i64>(0));
         let receipt = |anchor: i64, observed: i64, movement: &str, amount: i64| json!({"id":Uuid::new_v4(),"from_at":start+anchor,
             "at":start+observed,"session":session,"movement":movement,"amount":amount});
 
-        assert!(publish(-10, 1000, 500, &session, json!({}))?);
-        assert!(publish(10, 830, 600, &session, json!({"storage_deposit":{"from_at":start-10,"amount":100}}))?);
-        assert_eq!(estimate(10)?, -70);
+        assert!(publish(db, -10, 1000, 500, &session, json!({}))?);
+        assert!(publish(db, 10, 830, 600, &session, json!({"storage_deposit":{"from_at":start-10,"amount":100}}))?);
+        assert_eq!(estimate(db, 10)?, -70);
 
         // The bank already corroborates the log's net personal deposit. A
         // partial late batch preserves that established merchant estimate.
         let first_exact = receipt(-10,-10,"storage_deposit",60);
-        assert!(publish(25, 830, 600, &session, json!({"storage_transfer_events":[first_exact.clone()]}))?);
-        assert_eq!(estimate(10)?, -70);
+        assert!(publish(db, 25, 830, 600, &session, json!({"storage_transfer_events":[first_exact.clone()]}))?);
+        assert_eq!(estimate(db, 10)?, -70);
 
         // The complete exact set replaces the legacy net and corrects the guild side.
         let evidence = json!({"storage_transfer_events":[first_exact,receipt(-10,-10,"storage_deposit",40),
             receipt(-10,10,"guild_storage_deposit",70)]});
-        assert!(publish(30, 845, 600, &session, evidence.clone())?);
-        assert_eq!(estimate(10)?, 0);
-        assert_eq!(estimate(30)?, 15);
+        assert!(publish(db, 30, 845, 600, &session, evidence.clone())?);
+        assert_eq!(estimate(db, 10)?, 0);
+        assert_eq!(estimate(db, 30)?, 15);
         let residual: String = db.query_row("SELECT town_residual FROM gold_stall_windows WHERE character=1 AND at=?1",
             [start+10], |row| row.get(0))?;
         assert_eq!(residual, "0");
-        assert!(publish(50, 850, 600, &session, evidence)?);
+        assert!(publish(db, 50, 850, 600, &session, evidence)?);
 
         // A receipt from a retired login cannot add another transfer.
-        assert!(publish(70, 850, 600, &next_session, json!({"storage_transfer_events":[
+        assert!(publish(db, 70, 850, 600, &next_session, json!({"storage_transfer_events":[
             receipt(-10,0,"guild_storage_deposit",70)]}))?);
         let rows = db.prepare("SELECT kind,amount,at,wallet_since,event_key FROM character_events
             WHERE character=1 AND kind IN ('storage_deposit','guild_storage_deposit') ORDER BY id")?

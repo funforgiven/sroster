@@ -218,7 +218,10 @@ pub async fn mine(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
 
 pub async fn preview(State(app): State<App>, headers: HeaderMap, Query(input): Query<Preview>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| preview_snapshot(&db.transaction()?, viewer, input.surface, input.source, input.device).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        preview_snapshot(&tx, viewer, input.surface, input.source, input.device).map(Json)
+    }).await
 }
 
 pub(crate) fn preview_snapshot(db: &Connection, owner: i64, surface: Surface, source: Uuid, device: Device) -> Result<Value> {

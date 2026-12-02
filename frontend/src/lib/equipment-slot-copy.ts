@@ -1,9 +1,12 @@
 import { copyFor, type Locale, type Translation } from "./locale.ts";
 
+const offHand = ["Off hand", "Sol el", "Nebenhand", "Mano secundaria", "Mão secundária"] satisfies Translation;
+
 export const equipmentSlotCopy = {
   weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
   weaponShort: ["Wpn", "Silah", "Waffe", "Arma", "Arma"],
-  offHand: ["Off hand", "Sol el", "Nebenhand", "Mano secundaria", "Mão secundária"],
+  offHand,
+  shield: offHand,
   offHandShort: ["Off hand", "Sol el", "Nebenh.", "Secund.", "Secund."],
   head: ["Head", "Baş", "Kopf", "Cabeza", "Cabeça"],
   chest: ["Chest", "Gövde", "Brust", "Pecho", "Torso"],

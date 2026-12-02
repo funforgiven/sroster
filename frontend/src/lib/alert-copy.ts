@@ -128,7 +128,7 @@ export function disconnectAlertContent(characters: AlertCharacter[] | null | und
   const server = characters[0].server;
   const sameServer = characters.every((character) => character.server === server);
   const t = copyFor(alertCopy, locale);
-  const names = characters.map((character) => sameServer ? character.name : t("disconnectMemberOnServer", character));
+  const names = characters.map(({ name, server }) => sameServer ? name : t("disconnectMemberOnServer", { name, server }));
   const list = new Intl.ListFormat(locale);
   let index = 0;
   return {
