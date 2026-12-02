@@ -477,6 +477,7 @@ fn router(state: db::App) -> Router {
         .route("/api/telemetry", get(live_measurements::get))
         .route("/api/telemetry/live", get(live_measurements::upgrade))
         .route("/api/characters/{id}/combat", get(combat::get))
+        .route("/api/characters/{id}/combat/encounters", get(combat::archive))
         .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))
         .route(
             "/api/map/preferences/{layer}",

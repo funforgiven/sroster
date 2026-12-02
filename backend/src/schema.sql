@@ -1558,6 +1558,22 @@ BEGIN
     DELETE FROM item_picture_links WHERE character=NEW.id;
 END;
 
+CREATE TABLE IF NOT EXISTS combat_encounters (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    run TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence > 0),
+    encounter INTEGER NOT NULL CHECK(encounter > 0),
+    observation TEXT NOT NULL CHECK(json_valid(observation) AND json_type(observation)='object'),
+    PRIMARY KEY(character,run,sequence),
+    UNIQUE(character,run,encounter)
+);
+CREATE TRIGGER IF NOT EXISTS reset_combat_encounters AFTER UPDATE OF latest,owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+    OR json_extract(OLD.latest,'$.combat_run') IS NOT json_extract(NEW.latest,'$.combat_run')
+BEGIN
+    DELETE FROM combat_encounters WHERE character=NEW.id;
+END;
+
 CREATE TABLE IF NOT EXISTS viewer3d_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL DEFAULT 1,

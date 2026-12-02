@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 141;
+const SCHEMA_VERSION: i64 = 142;
 
 #[derive(Clone)]
 pub struct App {
@@ -547,6 +547,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_142_adds_the_combat_archive_and_cascades_character_deletion() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER reset_combat_encounters;
+            DROP TABLE combat_encounters;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            PRAGMA user_version=141;").unwrap();
+        initialize(&mut db).unwrap();
+        db.execute_batch("INSERT INTO combat_encounters VALUES(1,'capture',1,1,'{}');
+            DELETE FROM sroster_character WHERE id=1;").unwrap();
+        assert!(!db.prepare("SELECT 1 FROM combat_encounters").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_141_preserves_outbound_delivery_attempts() {

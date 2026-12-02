@@ -258,6 +258,9 @@ fn clean_with_instances(
         && input.get("combat_live").and_then(Value::as_bool) == Some(true)
     {
         out.insert("combat_live".into(), json!(true));
+        if let Some(run) = input.get("combat_run").and_then(Value::as_str).filter(|run| crate::social::valid_session(run)) {
+            out.insert("combat_run".into(), json!(run));
+        }
     }
     if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
         let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();
@@ -1045,5 +1048,6 @@ pub async fn ingest(
         ("x-sroster-live-level-ups", "1"),
         ("x-sroster-live-alchemy-attempts", "1"),
         ("x-sroster-live-combat", "1"),
+        ("x-sroster-live-combat-archive", "1"),
     ]))
 }

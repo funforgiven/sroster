@@ -4803,6 +4803,7 @@ class ReportCapabilities(SimpleNamespace):
             level_ups=response.getheader("X-Sroster-Live-Level-Ups") == "1",
             alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
             combat=response.getheader("X-Sroster-Live-Combat") == "1",
+            combat_archive=response.getheader("X-Sroster-Live-Combat-Archive") == "1",
             town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
             storage=response.getheader("X-Sroster-Live-Storage") == "1",
@@ -7897,6 +7898,7 @@ COMBAT_CAST_START, COMBAT_CAST_RESOLVE = 0xB070, 0xB071
 COMBAT_EVIDENCE_SECONDS = 60
 COMBAT_EVIDENCE_CAST_LIMIT = 2048
 COMBAT_EVIDENCE_ENCOUNTER_LIMIT = 64
+COMBAT_ARCHIVE_BATCH = 16
 CombatHit = namedtuple("CombatHit", "target kind amount fatal")
 CombatCast = namedtuple("CombatCast", "id hits cancelled")
 
@@ -7965,6 +7967,9 @@ class CombatEvidence:
         self.unmatched_hits = 0
         self.omitted_hits = 0
         self.encounter_sequence = 0
+        self.run = None
+        self.archive_sequence = 0
+        self.pending_encounters = {}
 
     def bind(self, scope, actor, now):
         self.scope = scope
@@ -7980,6 +7985,9 @@ class CombatEvidence:
         self.unmatched_hits = 0
         self.omitted_hits = 0
         self.encounter_sequence = 0
+        self.run = uuid.uuid4().hex if self.publish else None
+        self.archive_sequence = 0
+        self.pending_encounters = {}
 
     def current(self, scope, now):
         return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
@@ -7987,13 +7995,23 @@ class CombatEvidence:
     def snapshot(self, scope):
         if scope != self.scope or self.actor is None:
             return None
+        encounters = [row.copy() for row in self.encounters]
+        omitted = self.counts["hits"] - self.unmatched_hits - sum(row["hits"] for row in encounters)
         return {"hits": self.counts["hits"], "damage": self.counts["damage"], "unmatched_hits": self.unmatched_hits,
-                "omitted_hits": self.omitted_hits, "encounters": [row.copy() for row in self.encounters]}
+                "omitted_hits": omitted, "encounters": encounters}
+
+    def seal(self, encounter, outcome, end_ms):
+        if encounter["outcome"] is not None:
+            return
+        encounter.update(outcome=outcome, end_ms=end_ms)
+        if self.publish:
+            self.archive_sequence += 1
+            self.pending_encounters[self.archive_sequence] = encounter.copy()
 
     def end_encounter(self, uid, outcome, now):
         encounter = self.visible_encounters.pop(uid, None)
-        if encounter is not None and encounter["outcome"] is None:
-            encounter.update(outcome=outcome, end_ms=round((now - self.started) * 1000))
+        if encounter is not None:
+            self.seal(encounter, outcome, round((now - self.started) * 1000))
 
     def end_visible(self, outcome, now):
         for uid in tuple(self.visible_encounters):
@@ -8032,13 +8050,10 @@ class CombatEvidence:
                 encounter = None
             if encounter is None:
                 if len(self.encounters) >= COMBAT_EVIDENCE_ENCOUNTER_LIMIT:
-                    visible = {id(row) for row in self.visible_encounters.values()}
-                    retired = next((row for row in self.encounters if id(row) not in visible), None) if self.publish else None
-                    if retired is None:
+                    if not self.publish:
                         self.omitted_hits += len(target_hits)
                         continue
-                    self.encounters.remove(retired)
-                    self.omitted_hits += retired["hits"]
+                    self.encounters.pop(0)
                 encounter = dict(model=model, first_hit_ms=elapsed_ms, last_hit_ms=elapsed_ms, end_ms=None,
                                  hits=0, damage=0, outcome=None)
                 if self.publish:
@@ -8054,7 +8069,7 @@ class CombatEvidence:
             encounter["damage"] += sum(hit.amount for hit in target_hits)
             encounter["last_hit_ms"] = elapsed_ms
             if any(hit.fatal for hit in target_hits):
-                encounter.update(outcome="fatal_hit", end_ms=elapsed_ms)
+                self.seal(encounter, "fatal_hit", elapsed_ms)
 
     def observe_departures(self, scope, motion, opcode, data, now):
         if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
@@ -8168,6 +8183,7 @@ combat_damage = CombatEvidence(publish=True)
 class CombatPublisher:
     def __init__(self):
         self.frame = None
+        self.archive_frame = None
         self.worker = None
         self.last = None
         self.next_refresh = 0
@@ -8185,13 +8201,19 @@ class CombatPublisher:
             return
         session = game_session_id(game_epoch)
         identity = frame, session, reading
-        if identity == self.last and now < self.next_refresh:
+        archived = []
+        if frame == self.archive_frame and combat_damage.run is not None:
+            archived = [dict(sequence=sequence, encounter=row)
+                        for sequence, row in islice(combat_damage.pending_encounters.items(), COMBAT_ARCHIVE_BATCH)]
+        if not archived and identity == self.last and now < self.next_refresh:
             return
         self.last = identity
         self.next_refresh = now + 3
         self.sequence += 1
         body = dict(server=scope[0], name=scope[1], at=at, game_session=session, observed_at=int(time.time()),
                     sequence=self.sequence, reading=reading)
+        if archived:
+            body["archive"] = dict(run=combat_damage.run, rows=archived)
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 
@@ -8205,6 +8227,12 @@ class CombatPublisher:
         except (OSError, ValueError):
             self.retry_after = time.monotonic() + 2
             self.last = None
+        else:
+            archive = body.get("archive")
+            pending = combat_damage.pending_encounters
+            if archive and archive["run"] == combat_damage.run:
+                for row in archive["rows"]:
+                    pending.pop(row["sequence"], None)
 
 
 combat_publisher = CombatPublisher()
@@ -10680,6 +10708,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.party_region_frame = confirmed if party_regions else None
     combat_publisher.frame = (confirmed if isinstance(capabilities, ReportCapabilities)
                               and getattr(capabilities, "combat", False) and data.get("combat_live") is True else None)
+    combat_publisher.archive_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                      and getattr(capabilities, "combat_archive", False) and data.get("combat_run") else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,
@@ -14316,7 +14346,9 @@ def event_loop():
                     if (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
                             and matches(active_config.get("combat_damage_characters"), me)
                             and reports_character(active_config, me, "live_measurement_characters")):
-                        payload["combat_live"] = True
+                        combat_damage.tick(active_config, active_game_frame, now)
+                        if combat_damage.scope == session and combat_damage.actor is not None:
+                            payload.update(combat_live=True, combat_run=combat_damage.run)
                     pet_deaths.observe(active_game_frame, pets, locale, now)
                     if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)

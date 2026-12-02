@@ -20,6 +20,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO sroster_installation VALUES(2,'Friend computer','friend-digest',CURRENT_TIMESTAMP,NULL,2);
             INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
                 VALUES(2,'Friend-only Blade','Legion',2,2,CURRENT_TIMESTAMP,1,'{"level":24}','[]');
+            UPDATE sroster_character SET latest=json_set(latest,'$.combat_run',replace(hex(zeroblob(16)),'0','a'));
+            INSERT INTO combat_encounters VALUES(1,replace(hex(zeroblob(16)),'0','a'),1,1,'{"name":"Owned encounter"}'),
+                (2,replace(hex(zeroblob(16)),'0','a'),1,1,'{"name":"Friend-only encounter"}');
             INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('play',2,1);
             INSERT INTO notes VALUES('n1',1,'Owner journal','Personal body',0,'[]',0,1),('n2',2,'Friend journal','Friend-only body',0,'[]',0,1);
             INSERT INTO feedback(id,author,request_id,category,message,created,relay_state) VALUES
@@ -87,6 +90,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert!(bytes.len() > 65_536);
     let result: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(result["characters"].as_array().unwrap().len(), 1);
+    assert_eq!(result["combat_encounters"], serde_json::json!([
+        {"character":1,"sequence":1,"observation":{"name":"Owned encounter"}}
+    ]));
     assert_eq!(result["characters"][0]["measurements"]["xp_rate"], 2);
     assert_eq!(
         result["characters"][0]["measurements"]["inventory"][0]["quantity"],

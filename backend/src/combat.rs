@@ -7,14 +7,16 @@ use crate::{
     social::valid_session,
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
-use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::{Connection, OptionalExtension, params};
+use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
 
 pub(crate) const PAYLOAD_LIMIT: usize = 65_536;
 const ENCOUNTER_LIMIT: usize = 64;
+const ARCHIVE_BATCH: usize = 16;
+const ARCHIVE_PAGE: usize = 40;
 const MAX_VALUE: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -42,6 +44,18 @@ struct Encounter {
     damage: u64,
 }
 
+impl Encounter {
+    fn valid(&self) -> bool {
+        (1..=MAX_VALUE).contains(&self.id) && self.model > 0 && self.hits > 0
+            && (self.hits..=MAX_VALUE).contains(&self.damage)
+            && self.first_hit_ms <= self.last_hit_ms && self.last_hit_ms <= MAX_VALUE
+            && self.end_ms.is_none_or(|end| (self.last_hit_ms..=MAX_VALUE).contains(&end))
+            && self.end_ms.is_some() == self.outcome.is_some()
+            && (self.outcome != Some(End::FatalHit) || self.end_ms == Some(self.last_hit_ms))
+            && self.name.as_deref().is_none_or(|name| label(name, 120) && name.trim() == name)
+    }
+}
+
 #[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Reading {
@@ -64,13 +78,7 @@ impl Reading {
         let mut hits = self.unmatched_hits + self.omitted_hits;
         let mut damage = 0;
         for row in &self.encounters {
-            if row.id <= last_id || row.id > MAX_VALUE || row.model == 0 || row.hits == 0
-                || row.hits > self.hits || row.damage < row.hits || row.damage > self.damage
-                || row.first_hit_ms > row.last_hit_ms || row.last_hit_ms > MAX_VALUE
-                || row.end_ms.is_some_and(|end| end < row.last_hit_ms || end > MAX_VALUE)
-                || row.end_ms.is_some() != row.outcome.is_some()
-                || (row.outcome == Some(End::FatalHit) && row.end_ms != Some(row.last_hit_ms))
-                || row.name.as_deref().is_some_and(|name| !label(name, 120) || name.trim() != name)
+            if row.id <= last_id || !row.valid() || row.hits > self.hits || row.damage > self.damage
             {
                 return false;
             }
@@ -85,6 +93,50 @@ impl Reading {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveUpload {
+    run: String,
+    rows: Vec<ArchiveRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveRow {
+    sequence: u64,
+    encounter: Encounter,
+}
+
+impl ArchiveUpload {
+    fn valid(&self, reading: &Reading) -> bool {
+        valid_session(&self.run) && (1..=ARCHIVE_BATCH).contains(&self.rows.len())
+            && self.rows.windows(2).all(|pair| pair[0].sequence < pair[1].sequence)
+            && self.rows.iter().all(|row| (1..=MAX_VALUE).contains(&row.sequence)
+                && row.encounter.valid() && row.encounter.outcome.is_some()
+                && row.encounter.hits <= reading.hits && row.encounter.damage <= reading.damage)
+    }
+
+    fn store(&self, db: &Connection, id: i64) -> Result<bool> {
+        let mut changed = false;
+        for row in &self.rows {
+            let value = json!(row.encounter).to_string();
+            let sequence = row.sequence as i64;
+            let encounter = row.encounter.id as i64;
+            let inserted = db.execute(
+                "INSERT INTO combat_encounters(character,run,sequence,encounter,observation) VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT DO NOTHING", params![id, self.run, sequence, encounter, value],
+            )?;
+            if inserted == 0 && !db.prepare(
+                "SELECT 1 FROM combat_encounters WHERE character=?1 AND run=?2 AND sequence=?3 AND encounter=?4 AND observation=?5",
+            )?.exists(params![id, self.run, sequence, encounter, value])? {
+                return Err(ApiError(StatusCode::CONFLICT, "Invalid live measurements."));
+            }
+            changed |= inserted > 0;
+        }
+        Ok(changed)
+    }
+}
+
+#[derive(Deserialize)]
 pub(crate) struct Upload {
     #[serde(flatten)]
     target: ReportTarget,
@@ -92,6 +144,7 @@ pub(crate) struct Upload {
     observed_at: i64,
     sequence: u64,
     reading: Reading,
+    archive: Option<ArchiveUpload>,
 }
 
 #[derive(PartialEq)]
@@ -101,6 +154,7 @@ struct Source {
     account: Option<i64>,
     credential: String,
     session: String,
+    run: Option<String>,
 }
 
 struct Sample {
@@ -117,42 +171,52 @@ pub(crate) struct Combat {
 
 pub(crate) async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Json<Upload>) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if !valid_session(&upload.game_session) || upload.sequence == 0 || !upload.reading.valid() {
+    if !valid_session(&upload.game_session) || upload.sequence == 0 || !upload.reading.valid()
+        || upload.archive.as_ref().is_some_and(|archive| !archive.valid(&upload.reading))
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
     let combat = app.combat.clone();
     let (id, changed) = app.db(move |db| {
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(if upload.archive.is_some() { TransactionBehavior::Immediate }
+            else { TransactionBehavior::Deferred })?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
-        let received_at: Option<i64> = tx.query_row(
-            "SELECT unixepoch(c.received_at) FROM sroster_character c
+        let binding: Option<(i64, Option<String>)> = tx.query_row(
+            "SELECT unixepoch(c.received_at),c.latest->>'combat_run' FROM sroster_character c
              JOIN social_frames f ON f.character=c.id AND f.installation=?2 AND f.account IS ?3
              WHERE c.id=?1 AND c.account_id IS NOT NULL AND c.latest->>'combat_live'=1
                AND f.session=?4 AND f.game_disconnected_at IS NULL",
-            params![id, installation, account, upload.game_session], |row| row.get(0),
+            params![id, installation, account, upload.game_session], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
         let now = chrono::Utc::now().timestamp();
         let at = upload.target.at;
-        let fresh = received_at.is_some_and(|received_at| {
-            let publisher_now = at + (now - received_at).max(0);
+        let fresh = binding.as_ref().is_some_and(|(received_at, run)| {
+            let publisher_now = at + (now - *received_at).max(0);
             (0..=ONLINE_SECONDS).contains(&upload.observed_at.saturating_sub(at))
                 && upload.observed_at.abs_diff(now) <= REPORT_CLOCK_SKEW as u64
                 && upload.observed_at.abs_diff(publisher_now) <= MAX_AGE.as_secs()
+                && upload.archive.as_ref().is_none_or(|archive| run.as_deref() == Some(archive.run.as_str()))
         });
         if !fresh {
             return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
         }
-        let source = Source { at, installation, account, credential: hash, session: upload.game_session };
+        let run = binding.and_then(|(_, run)| run);
+        let archive_changed = match upload.archive {
+            Some(archive) => archive.store(&tx, id)?,
+            None => false,
+        };
+        tx.commit()?;
+        let source = Source { at, installation, account, credential: hash, session: upload.game_session, run };
         let mut samples = combat.latest.lock().unwrap();
         samples.retain(|_, sample| sample.received.elapsed() < Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64));
         let previous = samples.get(&id);
         // A parallel upload for an older report may have resolved shortly before the new report committed.
         if previous.is_some_and(|p| p.source.at > at || (p.source == source && p.sequence >= upload.sequence)) {
-            return Ok((id, false));
+            return Ok((id, archive_changed));
         }
         let changed = previous.is_none_or(|p| p.source != source || p.received.elapsed() >= MAX_AGE || p.reading != upload.reading);
         samples.insert(id, Sample { source, sequence: upload.sequence, reading: upload.reading, received: Instant::now() });
-        Ok((id, changed))
+        Ok((id, changed || archive_changed))
     }).await?;
     if changed {
         let _ = app.view_changes.send(Change::Combat(id));
@@ -160,10 +224,16 @@ pub(crate) async fn ingest(State(app): State<App>, headers: HeaderMap, Json(uplo
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Result<Value> {
-    let (enabled, online, at, installation, account, credential, session) = db.query_row(&format!(
+struct Visible {
+    enabled: bool,
+    at: i64,
+    source: Option<Source>,
+}
+
+fn visible(db: &Connection, viewer: i64, id: i64) -> Result<Visible> {
+    let (enabled, online, at, installation, account, credential, session, run) = db.query_row(&format!(
         "SELECT coalesce(c.latest->>'combat_live'=1,0), unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},
-                c.reported_at,i.id,c.account_id,i.credential_digest,f.session
+                c.reported_at,i.id,c.account_id,i.credential_digest,f.session,c.latest->>'combat_run'
          FROM sroster_character c
          LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
          LEFT JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -171,21 +241,82 @@ pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Resu
          WHERE c.id=?2 AND {VISIBLE}"
     ), params![viewer, id], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_, i64>(2)?,
         row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?, row.get::<_, Option<String>>(5)?,
-        row.get::<_, Option<String>>(6)?))).optional()?.ok_or(ApiError(StatusCode::NOT_FOUND, "Character unavailable."))?;
-    let samples = app.combat.latest.lock().unwrap();
-    let reading = samples.get(&id).filter(|sample| {
-        let source = &sample.source;
-        enabled && online && sample.received.elapsed() < MAX_AGE && source.at == at
-            && Some(source.installation) == installation && source.account == account
-            && Some(source.credential.as_str()) == credential.as_deref() && Some(source.session.as_str()) == session.as_deref()
-    }).map(|sample| &sample.reading);
-    Ok(json!({"enabled":enabled,"reported_at":at,"reading":reading}))
+        row.get::<_, Option<String>>(6)?, row.get::<_, Option<String>>(7)?)))
+        .optional()?.ok_or(ApiError(StatusCode::NOT_FOUND, "Character unavailable."))?;
+    let source = match (enabled, online, installation, credential, session) {
+        (true, true, Some(installation), Some(credential), Some(session)) =>
+            Some(Source { at, installation, account, credential, session, run }),
+        _ => None,
+    };
+    Ok(Visible { enabled, at, source })
+}
+
+fn current<'a>(samples: &'a HashMap<i64, Sample>, id: i64, visible: &Visible) -> Option<&'a Sample> {
+    samples.get(&id).filter(|sample| visible.source.as_ref() == Some(&sample.source)
+        && sample.received.elapsed() < MAX_AGE)
+}
+
+pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Result<Value> {
+    let visible = visible(db, viewer, id)?;
+    let (reading, run) = {
+        let samples = app.combat.latest.lock().unwrap();
+        let sample = current(&samples, id, &visible);
+        (json!(sample.map(|sample| &sample.reading)), sample.and_then(|sample| sample.source.run.clone()))
+    };
+    let archive = run.map(|run| -> Result<Value> {
+        let head: Option<i64> = db.query_row(
+            "SELECT max(sequence) FROM combat_encounters WHERE character=?1 AND run=?2",
+            params![id, run], |row| row.get(0),
+        )?;
+        Ok(json!({"run":run,"head":head}))
+    }).transpose()?;
+    Ok(json!({"enabled":visible.enabled,"reported_at":visible.at,"reading":reading,"archive":archive}))
 }
 
 pub(crate) async fn get(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let state = app.clone();
-    app.db(move |db| snapshot(db, &state, viewer, id).map(Json)).await
+    app.db(move |db| snapshot(&db.transaction()?, &state, viewer, id).map(Json)).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ArchiveQuery {
+    run: String,
+    before: Option<i64>,
+}
+
+pub(crate) async fn archive(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>,
+    Query(query): Query<ArchiveQuery>,
+) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let limit = MAX_VALUE as i64;
+    if !valid_session(&query.run) || query.before.is_some_and(|before| !(1..=limit).contains(&before)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
+    }
+    let state = app.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let visible = visible(&tx, viewer, id)?;
+        {
+            let samples = state.combat.latest.lock().unwrap();
+            if current(&samples, id, &visible).and_then(|sample| sample.source.run.as_deref()) != Some(query.run.as_str()) {
+                return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
+            }
+        }
+        let mut sql = tx.prepare(
+            "SELECT sequence,observation FROM combat_encounters WHERE character=?1 AND run=?2
+             AND sequence<?3 ORDER BY sequence DESC LIMIT ?4",
+        )?;
+        let entries = sql.query_map(params![id, query.run, query.before.unwrap_or(limit + 1), ARCHIVE_PAGE as i64 + 1], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_before = (entries.len() > ARCHIVE_PAGE).then(|| entries[ARCHIVE_PAGE - 1].0);
+        let rows = entries.iter().take(ARCHIVE_PAGE).map(|(_, observation)| {
+            serde_json::from_str::<Encounter>(observation)
+                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid live measurements."))
+        }).collect::<Result<Vec<_>>>()?;
+        Ok(Json(json!({"run":query.run,"rows":rows,"next_before":next_before})))
+    }).await
 }
 
 #[cfg(test)]
@@ -297,5 +428,94 @@ mod tests {
             }
         }
         panic!("Revoked combat view retained its reading");
+    }
+
+    #[tokio::test]
+    async fn archive_pages_sealed_encounters_in_close_order_for_the_current_run() {
+        let (_temp, app, viewer) = crate::tests::fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&credential);
+        let at = chrono::Utc::now().timestamp() - 4;
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+            Ok(())
+        }).await.unwrap();
+        let api = crate::router(app.clone());
+        let post = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap())
+            .await.unwrap().status().as_u16();
+        let read = async |path: &str| {
+            let response = api.clone().oneshot(Request::get(path)
+                .header("cookie", format!("sroster_session={viewer}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            let status = response.status().as_u16();
+            let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+        };
+        let run = "1".repeat(32);
+        let session = "a".repeat(32);
+        let report = |time, session: &str, run: &str| json!({"version":1,"server":"Legion","name":"Blade",
+            "at":time,"game_account_id":17,"game_session":session,"game_locale":22,"level":114,
+            "combat_live":true,"combat_run":run});
+        let row = |sequence: u64, id: u64| json!({"sequence":sequence,"encounter":{
+            "id":id,"model":1933,"name":"Native monster","hits":1,"damage":5,
+            "first_hit_ms":sequence,"last_hit_ms":sequence,"end_ms":sequence+10,"outcome":"despawned"
+        }});
+        let sample = |time, session: &str, sequence, archive: Option<Value>| {
+            let mut data = json!({"server":"Legion","name":"Blade","at":time,"game_session":session,
+                "observed_at":chrono::Utc::now().timestamp(),"sequence":sequence,"reading":{
+                    "hits":100,"damage":1000,"unmatched_hits":0,"omitted_hits":100,"encounters":[]
+                }});
+            if let Some(archive) = archive { data["archive"] = archive; }
+            data
+        };
+        let upload = "/v1/telemetry/combat";
+        let timeline = format!("/api/characters/1/combat/encounters?run={run}");
+        let live = "/api/characters/1/combat";
+
+        assert_eq!(post("/v1/report", report(at, &session, &run)).await, 204);
+        assert_eq!(read(&timeline).await.0, 404);
+        assert_eq!(post(upload, sample(at, &session, 1, Some(json!({"run":"2".repeat(32),"rows":[row(1, 45)]})))).await, 409);
+        for (sequence, start, stop) in [(2, 1, 16), (3, 17, 32), (4, 33, 45)] {
+            let rows = (start..=stop).map(|n| row(n, 46 - n)).collect::<Vec<_>>();
+            let body = sample(at, &session, sequence, Some(json!({"run":run,"rows":rows})));
+            assert_eq!(post(upload, body.clone()).await, 204);
+            assert_eq!(post(upload, body).await, 204);
+        }
+        let conflict = json!({"run":run,"rows":[row(46, 46), row(47, 1)]});
+        assert_eq!(post(upload, sample(at, &session, 5, Some(conflict))).await, 409);
+        assert_eq!(read(live).await.1["archive"]["head"], 45);
+        let (status, page) = read(&timeline).await;
+        assert_eq!(status, 200);
+        assert_eq!(page["rows"].as_array().unwrap().len(), 40);
+        assert_eq!(page["rows"][0]["id"], 1);
+        assert_eq!(page["next_before"], 6);
+        let (_, older) = read(&format!("{timeline}&before=6")).await;
+        assert_eq!(older["rows"].as_array().unwrap().len(), 5);
+        assert_eq!(older["rows"][0]["id"], 41);
+        assert!(older["next_before"].is_null());
+
+        // The ledger survives loss of the receiver's in-memory samples and a native relog.
+        app.combat.latest.lock().unwrap().clear();
+        assert_eq!(read(&timeline).await.0, 404);
+        let relog = "b".repeat(32);
+        assert_eq!(post("/v1/report", report(at + 1, &relog, &run)).await, 204);
+        assert_eq!(post(upload, sample(at + 1, &relog, 6, None)).await, 204);
+        assert_eq!(read(&timeline).await.1, page);
+        let new_run = "3".repeat(32);
+        assert_eq!(post("/v1/report", report(at + 2, &relog, &new_run)).await, 204);
+        assert_eq!(post(upload, sample(at + 2, &relog, 7, None)).await, 204);
+        assert_eq!(read(&timeline).await.0, 404);
+        let new_timeline = format!("/api/characters/1/combat/encounters?run={new_run}");
+        assert_eq!(read(&new_timeline).await.1["rows"], json!([]));
+        app.db(|db| {
+            let count: i64 = db.query_row("SELECT count(*) FROM combat_encounters", [], |row| row.get(0))?;
+            assert_eq!(count, 0);
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read(&new_timeline).await.0, 404);
     }
 }

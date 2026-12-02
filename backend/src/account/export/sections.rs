@@ -20,6 +20,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM character_admissions WHERE owner=?1 ORDER BY first_seen,id", &[]),
     ("characters", "SELECT id,server,name,account_id,installation_id,reported_at,received_at,latest AS measurements,xp_samples
         FROM sroster_character WHERE owner_id=?1 ORDER BY id", &["measurements","xp_samples"]),
+    ("combat_encounters", "SELECT e.character,e.sequence,e.observation FROM combat_encounters e
+        JOIN owned c ON c.id=e.character JOIN sroster_character live ON live.id=c.id AND e.run=live.latest->>'combat_run'
+        JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+        ORDER BY e.character,e.sequence", &["observation"]),
     ("inventory", "SELECT i.character,i.kind,i.at,i.changed_at,i.contents FROM inventory_containers i
         JOIN owned c ON c.id=i.character AND c.installation_id=i.installation AND c.account_id IS i.account ORDER BY i.character,i.kind", &["contents"]),
     ("guild_storage", "SELECT g.character,g.guild,g.at,g.changed_at,g.contents FROM guild_store_observations g
