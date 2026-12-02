@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { stallCategoryCopy, stallCopy } from "./lib/stall-copy";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -59,15 +60,17 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
   const query = new URLSearchParams({ q: search, sort, descending: String(descending) });
   if (category) query.set("category", category);
   const path = `/api/characters/${encodeURIComponent(id)}/stall-rules?${query}`;
+  const updates = useSavedItemRules("stall_rules", id);
   const request = useQuery({
     queryKey: ["stall-rules", id, path, offset, character.stall_rules_revision, character.stall_rules_edit],
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Snapshot>(`${path}&offset=${offset}`, { signal }),
-    refetchInterval: 15000,
+    refetchInterval: updates.live ? false : 15000,
+    refetchOnWindowFocus: !updates.live,
   });
-  const page = request.error ? undefined : request.data;
+  const page = !request.error && request.data && updates.matches(request.data) ? request.data : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
-    && page.revision === character.stall_rules_revision ? page.revision : null;
+    && page.revision === character.stall_rules_revision && updates.editable ? page.revision : null;
   const scope = revision === null ? null : JSON.stringify([revision, path]);
   const active = selection?.scope === scope ? selection : null;
   const edit = draft?.scope === scope ? draft : null;

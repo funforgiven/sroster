@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
@@ -38,17 +39,19 @@ export function TradeItems({ id, character, canWrite, csrf }: {
   const [draft, setDraft] = useState<Edit | null>(null);
   const client = useQueryClient();
   const save = useProfileSave<Command>(id, csrf, canWrite);
+  const updates = useSavedItemRules("trade_items", id);
   const result = useQuery({
     queryKey: ["trade-items", id, search, sort, descending, character.trade_items_revision, character.trade_items_edit],
     queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/trade-items?${new URLSearchParams({
       q: search, sort, descending: String(descending),
     })}`, { signal }),
     meta: { characterAccess: true },
-    refetchInterval: 10000,
+    refetchInterval: updates.live ? false : 10000,
+    refetchOnWindowFocus: !updates.live,
   });
-  const page = result.error ? undefined : result.data;
+  const page = !result.error && result.data && updates.matches(result.data) ? result.data : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
-    && page.revision === character.trade_items_revision ? page.revision : null;
+    && page.revision === character.trade_items_revision && updates.editable ? page.revision : null;
   const items = page?.items ?? [];
   const eligible = items.filter(canSelect);
   const active = selection?.revision === revision ? selection : null;

@@ -40,6 +40,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `map_events` | `filter: {hours,deaths,rares,equipment}` | `/api/characters/{id}/map/events` with the same query parameters |
 | `training_area_map` | `selection: {profile,area}` with the exact saved names | `/api/characters/{id}/training/area-map?profile=...&area=...` |
 | `profile_settings` | `panel` chooses one [saved settings endpoint](#live-saved-profile-settings) | `/api/characters/{id}/{panel}` |
+| `saved_item_rules` | `catalog` is `town_buy`, `trade_items` or `stall_rules` | [Change marker for the corresponding item-rule endpoint](#live-saved-item-rule-updates) |
 | `radar` | `group` UUID | `/api/characters/{id}/map/radar/{group}` |
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
@@ -1432,6 +1433,12 @@ The publisher reads saved Town Buy catalogs from enrolled characters’ database
 `GET /api/characters/{id}/town-buy` accepts `q` for exact numeric ID or case-insensitive name or code, `enabled=true` or `false`, `offset` and `limit` from 1 to 100. It returns `{status,revision,at,fresh,editable,total,items,next_offset}`. Items are ordered by ID. The statuses are `unavailable` before a usable revision, `waiting` while its catalog is pending, and `ready` for an observed catalog. `editable` requires an opted-in fresh reporter and current gameplay access. The saved catalog can be read away from a merchant. The nearby goods view still reports merchant, page and slot separately.
 
 Add `"town_buy"` to the selected character’s `command_characters` settings to enable edits. Submit `edit_town_buy` through the [character commands endpoint](#gameplay-commands) with `{expected_revision,item_id,changes}`. Include at least one observed field in `changes`. `quantity` and `from_level` accept whole numbers from 0 to 100,000. `enabled` and `buy_once` accept independent Booleans. Queue and claim recheck current access, the matching frame and the actual item. The publisher rechecks the game session and revision before a transactional update and native database readback. A successful receipt confirms the database commit and requests a fresh catalog report. Verify active phBot behavior during the final native pass.
+
+### Live saved item rule updates
+
+Subscribe to `saved_item_rules` with `character` and `catalog`. The options `town_buy`, `trade_items` and `stall_rules` correspond to the `town-buy`, `trade-items` and `stall-rules` character GET endpoints. The socket delivers their matching `{status,revision,fresh,editable}` fields. It emits a change when an advertised revision is pending and again when its rows become available. Unchanged timestamp renewals stay quiet. Use the HTTP endpoint to read and filter the rows after each change. When the socket is unavailable, the dashboard refreshes over HTTP.
+
+Read access applies to both transports. A revoked grant clears the open subscription. A matching native disconnect makes the saved catalog stale and removes edit eligibility while keeping its rows readable. Town Buy requires the Town gameplay permission for changes. Trade Items and Stall Filter require Economy settings. Commands still validate their exact row selection and revision.
 
 ## Saved pick filter settings
 

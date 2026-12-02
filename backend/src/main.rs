@@ -5,6 +5,7 @@ mod pick_rules;
 mod town_buy;
 mod trade_items;
 mod stall_rules;
+mod saved_item_rules;
 mod appearance;
 mod admissions;
 mod alerts;

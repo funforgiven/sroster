@@ -196,6 +196,26 @@ test("saved profile settings subscriptions keep panels and characters independen
   assert.deepEqual(received, [{ profile: "Hunt", areas: [] }, null]);
 });
 
+test("saved item rule updates stay with their character and catalog", () => {
+  const views = new LiveViews();
+  const town = { topic: "saved_item_rules", character: 42, catalog: "town_buy" } as const;
+  const trade = { ...town, catalog: "trade_items" } as const;
+  const other = { ...town, character: 84 };
+  const sent: unknown[] = [];
+  const received: unknown[] = [];
+  views.add(trade, () => assert.fail("different catalog"));
+  views.add(other, () => assert.fail("different character"));
+  views.add(town, (data) => received.push(data));
+  views.connect((subscriptions) => sent.push(subscriptions));
+  assert.deepEqual(sent.at(-1), []);
+  views.connect((subscriptions) => sent.push(subscriptions), ["saved_item_rules"]);
+  assert.deepEqual(sent.at(-1), [trade, other, town]);
+  const marker = { status: "ready", revision: "current", editable: false, fresh: true };
+  views.receive(town, marker);
+  views.receive(town, null);
+  assert.deepEqual(received, [marker, null]);
+});
+
 test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
   const views = new LiveViews();
   const all = { topic: "history_head", character: null } as const;

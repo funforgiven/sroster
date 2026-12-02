@@ -2,7 +2,8 @@ use crate::{
     activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange},
-    map, market, profile_settings::{self, area_map}, progress, reminders, roster, schedules, sharing, social, stall_rules,
+    map, market, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
+    schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -19,7 +20,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today",
     "grants_given", "grants_received",
-    "training_area_map", "recent_events", "profile_settings",
+    "training_area_map", "recent_events", "profile_settings", "saved_item_rules",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -118,6 +119,10 @@ pub(super) enum View {
         character: i64,
         panel: profile_settings::Panel,
     },
+    SavedItemRules {
+        character: i64,
+        catalog: Catalog,
+    },
     Radar {
         character: i64,
         group: Uuid,
@@ -152,7 +157,7 @@ pub(crate) enum Change {
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
-    StallRules(i64),
+    SavedItemRules(i64, Catalog),
     Overview(i64),
     ProfileSettings(i64, profile_settings::Panel),
     Social(i64),
@@ -217,6 +222,7 @@ impl View {
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::ProfileSettings { character, .. }
+            | Self::SavedItemRules { character, .. }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -243,6 +249,9 @@ impl View {
             (Self::ProfileSettings { character, panel }, Change::ProfileSettings(id, source)) => {
                 *character == id && *panel == source
             }
+            (Self::SavedItemRules { character, catalog }, Change::SavedItemRules(id, source)) => {
+                *character == id && *catalog == source
+            }
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
                     commands.iter().any(|command| command["character"].as_i64() == Some(id))
@@ -258,7 +267,7 @@ impl View {
             | (Self::NearbyPlayers { character }, Change::NearbyPlayers(id) | Change::Social(id))
             | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::StallStock { character }, Change::StallStock(id))
-            | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
+            | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::SavedItemRules(id, Catalog::StallRules))
             | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::RecentEvents { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
@@ -399,6 +408,7 @@ impl View {
                 progress::snapshot(db, live_data, viewer, character, live)
             }
             Self::ProfileSettings { character, panel } => profile_settings::snapshot(db, panel, viewer, character),
+            Self::SavedItemRules { character, catalog } => catalog.marker(db, viewer, character),
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, app, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),
