@@ -4289,7 +4289,7 @@ def post(config, data, route="report", expected_credential=None):
     client = publisher_client(context)
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
-    with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:
+    with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3, "3d/assets/result": 20}.get(route, 8)) as response:
         if response.status == 204:
             if route == "report":
                 return response.getheader("X-Sroster-Native-Console") == "1"
@@ -4298,7 +4298,7 @@ def post(config, data, route="report", expected_credential=None):
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
             limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024,
-                     "3d/assets/next": 8 * 1024}.get(route, 4096)
+                     "3d/assets/next": 32 * 1024}.get(route, 4096)
             raw = response.read(limit + 1)
             if len(raw) <= limit:
                 return json.loads(raw)
@@ -8505,6 +8505,8 @@ class NativeAssetSupply:
                         exc.close()
                         if exc.code != 409:
                             break
+                # Drain queued cold-start 3D asset batches promptly while work remains.
+                self.next_poll = min(self.next_poll, time.monotonic() + 0.5)
         except (OSError, ValueError, subprocess.SubprocessError):
             # Archive paths and transport errors can contain private data. The
             # API leases expire and another report can pick up remaining work.

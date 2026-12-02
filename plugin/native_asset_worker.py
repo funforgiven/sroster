@@ -533,7 +533,7 @@ if __name__ == "__main__":
     bundle = Path(__file__).resolve().parent
     sys.path[:0] = [str(bundle / "dependencies"), str(bundle / "tools")]
     try:
-        arguments = json.loads(sys.stdin.buffer.read(64 * 1024))
+        arguments = json.loads(sys.stdin.buffer.read(128 * 1024))
         mode = arguments.get("mode", "2d")
         if mode == "world3d":
             print(json.dumps(extract_world3d(arguments["source"], arguments["jobs"]), separators=(",", ":")))
