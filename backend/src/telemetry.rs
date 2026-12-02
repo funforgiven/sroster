@@ -1075,6 +1075,7 @@ pub async fn ingest(
         ("x-sroster-live-avatar", "1"),
         ("x-sroster-condition-functions", "1"),
         ("x-sroster-condition-job-suit", "1"),
+        ("x-sroster-condition-item-count", "1"),
         ("x-sroster-training-script-assignments", "1"),
         ("x-sroster-live-guild", "1"),
         ("x-sroster-live-academy", "1"),

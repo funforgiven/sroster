@@ -799,6 +799,7 @@ async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
     assert_eq!(report.status(), 204);
     assert_eq!(report.headers()["x-sroster-condition-functions"], "1");
     assert_eq!(report.headers()["x-sroster-condition-job-suit"], "1");
+    assert_eq!(report.headers()["x-sroster-condition-item-count"], "1");
     let mut invalid = native_frame(&function);
     invalid["standalone_builder"]["editable_rules"][0]["actions"][2]["function_id"] = json!(path);
     assert_eq!(send("/v1/training", invalid).await.status(), 400);
@@ -837,6 +838,43 @@ async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
     assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
     assert!(claim().await.is_null());
     assert!(read().await["builder"].get("job_suit_predicate").is_none());
+
+    let item_count = json!({"predicates":[{"kind":"item_count","item":"  İtem of Light","count":0}],
+        "actions":[{"kind":"disable_all"}]});
+    assert_eq!(queue(json!({"operation":"add","rule":item_count})).await, 409);
+    let mut invalid_count = item_count.clone();
+    invalid_count["predicates"][0]["count"] = json!(4_294_967_296_u64);
+    assert_eq!(queue(json!({"operation":"add","rule":invalid_count})).await, 400);
+    let mut item_frame = native_frame(&function);
+    item_frame["standalone"]["rules"][0]["predicates"] = item_count["predicates"].clone();
+    item_frame["standalone"]["rules"][0]["actions"] = json!(["disable_all"]);
+    item_frame["standalone_builder"]["editable_rules"][0] = item_count.clone();
+    assert_eq!(send("/v1/training", item_frame.clone()).await.status(), 400);
+    item_frame["standalone_builder"]["item_count"] = json!({"suggestions":["Crest","Crest"]});
+    assert_eq!(send("/v1/training", item_frame.clone()).await.status(), 400);
+    item_frame["standalone_builder"]["item_count"] = json!({"suggestions":["Crest","İtem of Light"]});
+    assert_eq!(send("/v1/training", item_frame.clone()).await.status(), 204);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let read_only = read().await;
+    assert!(read_only.get("builder").is_none());
+    assert_eq!(read_only["rules"][0]["predicates"], item_count["predicates"]);
+    assert_eq!(queue(json!({"operation":"add","rule":item_count})).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let published = read().await;
+    let builder = &published["builder"];
+    assert_eq!(builder["item_count"]["suggestions"][1], "İtem of Light");
+    assert_eq!(builder["editable_rules"][0], item_count);
+    assert_eq!(queue(json!({"operation":"add","rule":item_count})).await, 202);
+    assert_eq!(claim().await["parameters"]["standalone_change"]["rule"], item_count);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[]})).await, 202);
+    assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
+    assert!(claim().await.is_null());
 
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\",\"run_bot\"]' WHERE character_id=1", [])?;

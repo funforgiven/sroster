@@ -41,17 +41,34 @@ export function conditionLocalIds(rule: ConditionDraft) {
 
 type ConditionStepName = "disable_all" | "script" | "local_python" | "unsupported";
 type LocalChoices = Pick<StandaloneBuilder, "scripts" | "functions">;
+type ItemCountOptions = StandaloneBuilder["item_count"];
+type BuilderPredicate = Exclude<ConditionDraftPredicate, { kind: "item_count" }>
+  | { kind: "item_count"; item: string; count: number | null };
+type PredicateIssue = "missingTime" | "missingPredicate" | "invalidItemCount" | "invalidItemName";
+const maxItemCount = 0xffff_ffff;
+
+function validItemName(name: string) {
+  return name.trim().length > 0 && [...name].length <= 120 && !/[\p{Cc}\p{Cs}]/u.test(name);
+}
+
+function validItemCount(count: number | null): count is number {
+  return count !== null && Number.isInteger(count) && count >= 0 && count <= maxItemCount;
+}
 
 export function ConditionSteps({ predicates, actions, catalog }: {
-  predicates: StandalonePredicate[]; actions: (ConditionStepName | ConditionDraftAction)[]; catalog?: LocalChoices;
+  predicates: (StandalonePredicate | BuilderPredicate)[];
+  actions: (ConditionStepName | ConditionDraftAction)[]; catalog?: LocalChoices;
 }) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
-  function describe(predicate: StandalonePredicate) {
+  function describe(predicate: StandalonePredicate | BuilderPredicate) {
     switch (predicate.kind) {
       case "weekday": return weekdayName(predicate.day, locale, "long");
       case "time": return t(predicate.comparison, { time: predicate.clock || "—" });
-      case "item_count": return t("item_count", { item: predicate.item, count: predicate.count.toLocaleString(locale) });
+      case "item_count": return t("item_count", {
+        item: predicate.item || "—",
+        count: predicate.count?.toLocaleString(locale) ?? "—",
+      });
       default: return t(predicate.kind);
     }
   }
@@ -77,7 +94,7 @@ export function ConditionSteps({ predicates, actions, catalog }: {
   </div>;
 }
 
-const predicateKinds = ["time", "weekday", "not_botting", "not_tracing", "job_suit_not_equipped"] as const;
+const predicateKinds = ["time", "weekday", "not_botting", "not_tracing", "job_suit_not_equipped", "item_count"] as const;
 const weekdays = [1, 2, 3, 4, 5, 6, 0];
 const stepLimit = 32;
 const blankTime: ConditionDraftPredicate = { kind: "time", clock: "", comparison: "at_or_after" };
@@ -127,20 +144,27 @@ function BuilderPicker<Key extends string>({ label, placeholder, choices, value,
   </div>;
 }
 
-function ConditionInput({ step, number, jobSuit, disabled, invalidBy, change }: {
-  step: ConditionDraftPredicate; number: string; jobSuit: boolean; disabled: boolean;
-  invalidBy?: string; change: (step: ConditionDraftPredicate) => void;
+function ConditionInput({ step, number, jobSuit, itemCount, disabled, issue, invalidBy, change }: {
+  step: BuilderPredicate; number: string; jobSuit: boolean; itemCount: ItemCountOptions; disabled: boolean;
+  issue: PredicateIssue | null; invalidBy?: string; change: (step: BuilderPredicate) => void;
 }) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
-  const kinds = predicateKinds.filter((kind) => kind !== "job_suit_not_equipped" || jobSuit || kind === step.kind)
-    .map((kind) => ({ id: kind, label: t(kind), disabled: kind === "job_suit_not_equipped" && !jobSuit }));
+  const suggestionsId = useId();
+  const itemFieldId = useId();
+  const countFieldId = useId();
+  const available = (kind: BuilderPredicate["kind"]) =>
+    kind === "item_count" ? itemCount !== undefined : kind !== "job_suit_not_equipped" || jobSuit;
+  const kinds = predicateKinds.filter((kind) => available(kind) || kind === step.kind)
+    .map((kind) => ({ id: kind, label: t(kind === "item_count" ? "itemCountLabel" : kind), disabled: !available(kind) }));
   return <>
     <BuilderPicker label={t("conditionNumber", { number })} placeholder={t("selectPredicate")} choices={kinds}
-      value={step.kind} disabled={disabled} invalidBy={step.kind === "time" ? undefined : invalidBy} change={(kind) => {
+      value={step.kind} disabled={disabled} invalidBy={issue === "missingPredicate" ? invalidBy : undefined}
+      change={(kind) => {
         if (kind === step.kind) return;
         if (kind === "time") change(blankTime);
         else if (kind === "weekday") change({ kind, day: 1 });
+        else if (kind === "item_count") change({ kind, item: "", count: null });
         else if (kind !== "job_suit_not_equipped" || jobSuit) change({ kind });
       }} />
     {step.kind === "weekday" && <label>{t("weekday")}{" "}<select value={step.day}
@@ -156,6 +180,31 @@ function ConditionInput({ step, number, jobSuit, disabled, invalidBy, change }: 
       <label>{t("time")}{" "}<input type="time" value={step.clock} aria-invalid={!!invalidBy} aria-describedby={invalidBy}
         onChange={(event) => change({ ...step, clock: event.target.value })} /></label>
     </>}
+    {step.kind === "item_count" && <div className="actions condition-count-fields">
+      <div>
+        <label htmlFor={countFieldId}>{t("countField")}</label>
+        <input id={countFieldId} type="number" inputMode="numeric" min={0} max={maxItemCount} step={1}
+          value={step.count ?? ""} disabled={disabled || !itemCount}
+          aria-invalid={issue === "invalidItemCount"} aria-describedby={issue === "invalidItemCount" ? invalidBy : undefined}
+          onChange={(event) => {
+            const value = event.currentTarget.valueAsNumber;
+            change({ ...step, count: Number.isNaN(value) ? null : value });
+          }} />
+      </div>
+      <div>
+        <span className="card-label">{t("comparison")}</span>
+        <span>{t("greaterThan")}</span>
+      </div>
+      <div>
+        <label htmlFor={itemFieldId}>{t("itemField")}</label>
+        <input id={itemFieldId} type="text" list={suggestionsId} value={step.item} disabled={disabled || !itemCount}
+          aria-invalid={issue === "invalidItemName"} aria-describedby={issue === "invalidItemName" ? invalidBy : undefined}
+          onChange={(event) => change({ ...step, item: event.currentTarget.value })} />
+        <datalist id={suggestionsId}>
+          {itemCount?.suggestions?.map((name) => <option key={name} value={name} />)}
+        </datalist>
+      </div>
+    </div>}
   </>;
 }
 
@@ -205,7 +254,8 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const jobSuit = builder?.job_suit_predicate === true;
   const catalog = canRun ? builder : undefined;
   const [scope, setScope] = useState<ConditionScope | null>(target);
-  const [predicates, setPredicates] = useState(() => (target?.rule.predicates ?? [blankTime]).map(newRow));
+  const [predicates, setPredicates] = useState<Row<BuilderPredicate>[]>(() =>
+    (target?.rule.predicates ?? [blankTime]).map(newRow<BuilderPredicate>));
   const [actions, setActions] = useState<Row<ConditionDraftAction | null>[]>(() => (target?.rule.actions ?? []).map(newRow));
   const [review, setReview] = useState<ConditionDraft | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -217,10 +267,19 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
     JSON.stringify(previous) === JSON.stringify(target.rule) && (canRun || conditionLocalIds(target.rule).length === 0));
   const completed = save.status === "done";
   const ready = !!scope && published && scope.profile === profile && scope.revision === revision && sameTarget && !atLimit && !completed;
-  const draft = { predicates: predicates.map(({ step }) => step), actions: actions.flatMap(({ step }) => step ? [step] : []) };
-  const predicateIssue = (step: ConditionDraftPredicate): "missingTime" | "missingPredicate" | null => {
+  const previewPredicates = predicates.map(({ step }) => step);
+  const draft: ConditionDraft = {
+    predicates: previewPredicates.filter((step): step is ConditionDraftPredicate => step.kind !== "item_count" || step.count !== null),
+    actions: actions.flatMap(({ step }) => step ? [step] : []),
+  };
+  const predicateIssue = (step: BuilderPredicate): PredicateIssue | null => {
     if (step.kind === "time" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock)) return "missingTime";
     if (step.kind === "job_suit_not_equipped" && !jobSuit) return "missingPredicate";
+    if (step.kind === "item_count") {
+      if (!builder?.item_count) return "missingPredicate";
+      if (!validItemName(step.item)) return "invalidItemName";
+      if (!validItemCount(step.count)) return "invalidItemCount";
+    }
     return null;
   };
   const actionIssue = (step: ConditionDraftAction | null): "missingAction" | "missingScript" | "missingFunction" | null => {
@@ -232,7 +291,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   };
   const validDraft = (rule: ConditionDraft) => rule.predicates.length > 0 && rule.actions.length > 0 &&
     rule.predicates.every((step) => predicateIssue(step) === null) && rule.actions.every((step) => actionIssue(step) === null);
-  const complete = actions.length === draft.actions.length && validDraft(draft);
+  const complete = predicates.length === draft.predicates.length && actions.length === draft.actions.length && validDraft(draft);
   const valid = complete && (!target || JSON.stringify(target.rule) !== JSON.stringify(draft));
   const blocked = !ready || save.blocked;
 
@@ -280,12 +339,13 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
               const number = (index + 1).toLocaleString(locale);
               return <div key={id} className="condition-builder-row">
                 <div className="actions">
-                  <ConditionInput step={step} number={number} jobSuit={jobSuit} disabled={blocked} invalidBy={issueId}
+                  <ConditionInput step={step} number={number} jobSuit={jobSuit} itemCount={builder?.item_count}
+                    disabled={blocked} issue={issue} invalidBy={issueId}
                     change={(next) => setPredicates((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
                   <Button type="button" variant="outline" disabled={predicates.length === 1}
                     onClick={() => setPredicates((rows) => rows.filter((row) => row.id !== id))}>{t("remove")}</Button>
                 </div>
-                {issue && <p className="muted" id={issueId}>{t(issue, { number })}</p>}
+                {issue && <p className="muted" id={issueId}>{t(issue, { number, max: maxItemCount.toLocaleString(locale) })}</p>}
               </div>;
             })}
             <Button type="button" variant="outline" disabled={predicates.length >= stepLimit}
@@ -313,7 +373,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
               onClick={() => setActions((rows) => [...rows, newRow(null)])}>{t("addAction")}</Button>
           </fieldset>
         </div>
-        <ConditionSteps {...draft} catalog={catalog} />
+        <ConditionSteps predicates={previewPredicates} actions={draft.actions} catalog={catalog} />
         <div className="actions"><Button ref={reviewButton} type="button" aria-haspopup="dialog" disabled={!ready || !valid || save.blocked}
           onClick={() => setReview(draft)}>{t("review")}</Button></div>
       </>}

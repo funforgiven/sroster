@@ -69,7 +69,7 @@ impl Predicate {
     }
 
     fn authorable(&self) -> bool {
-        !matches!(self, Self::Unsupported | Self::ItemCount { .. }) && self.valid()
+        !matches!(self, Self::Unsupported) && self.valid()
     }
 }
 
@@ -118,12 +118,29 @@ impl Draft {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct ItemCountOptions {
+    suggestions: Option<Vec<String>>,
+}
+
+impl ItemCountOptions {
+    fn valid(&self) -> bool {
+        self.suggestions.as_ref().is_none_or(|names| {
+            names.len() <= 512 && names.iter().enumerate().all(|(index, name)|
+                label(name, 120) && !names[..index].contains(name))
+        })
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Builder {
     scripts: Vec<LocalScript>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     functions: Vec<LocalScript>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     job_suit_predicate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_count: Option<ItemCountOptions>,
     editable_rules: Vec<Option<Draft>>,
 }
 
@@ -131,6 +148,7 @@ impl Builder {
     fn accepts(&self, rule: &Draft) -> bool {
         rule.valid()
             && (self.job_suit_predicate || !rule.predicates.contains(&Predicate::JobSuitNotEquipped))
+            && (self.item_count.is_some() || !rule.predicates.iter().any(|step| matches!(step, Predicate::ItemCount { .. })))
             && rule.actions.iter().all(|action| match action {
                 DraftAction::Script { script_id } => self.scripts.iter().any(|choice| &choice.id == script_id),
                 DraftAction::LocalPython { function_id } => self.functions.iter().any(|choice| &choice.id == function_id),
@@ -157,6 +175,7 @@ impl Frame {
             && self.rules.iter().all(|rule| rule.predicates.len() <= STEP_LIMIT && rule.actions.len() <= STEP_LIMIT
                 && rule.predicates.iter().all(Predicate::valid))
             && self.builder.as_ref().is_none_or(|builder| self.revision.is_some()
+                && builder.item_count.as_ref().is_none_or(ItemCountOptions::valid)
                 && valid_local_scripts(&builder.scripts) && valid_local_scripts(&builder.functions)
                 && builder.functions.iter().all(|function| builder.scripts.iter().all(|script| script.id != function.id))
                 && builder.editable_rules.len() == self.rules.len()

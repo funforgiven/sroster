@@ -1442,9 +1442,9 @@ def standalone_predicate(row, *, job_suit=False):
         if native == 47 and op in (1, 4) and second == "" and isinstance(first, str):
             if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", first):
                 return {"kind": "time", "clock": first, "comparison": "at_or_after" if op == 1 else "at_or_before"}
-        if native == 21 and op == 0 and (item := social_label(first)) is not None:
+        if native == 21 and op == 0 and valid_label(first):
             if isinstance(second, str) and re.fullmatch(r"[0-9]{1,10}", second) and int(second) < 2**32:
-                return {"kind": "item_count", "item": item, "count": int(second)}
+                return {"kind": "item_count", "item": first, "count": int(second)}
     return {"kind": "unsupported"}
 
 
@@ -1478,7 +1478,7 @@ def standalone_condition_frame(rules, revision, *, job_suit=False):
     return frame
 
 
-def native_standalone_predicate(step):
+def native_standalone_predicate(step, *, item_count=False):
     if not isinstance(step, dict):
         return None
     kind = step.get("kind")
@@ -1490,6 +1490,10 @@ def native_standalone_predicate(step):
         if (comparison in ("at_or_after", "at_or_before") and isinstance(clock, str)
                 and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock)):
             native, operator, value = 47, 1 if comparison == "at_or_after" else 4, clock
+    elif item_count and kind == "item_count" and set(step) == {"kind", "item", "count"}:
+        count = social_int(step["count"], 0, 2**32 - 1)
+        if count is not None and valid_label(step["item"]):
+            return {"if": 21, "op": 0, "value_1": step["item"], "value_2": str(count)}
     elif isinstance(kind, str) and kind in STANDALONE_STATE_IDS and set(step) == {"kind"}:
         native = STANDALONE_STATE_IDS[kind]
     if native is not None:
@@ -1500,7 +1504,7 @@ def native_standalone_draft(draft, paths, functions):
     if (not isinstance(draft, dict) or set(draft) != {"predicates", "actions"}
             or any(not isinstance(draft[key], list) or not 1 <= len(draft[key]) <= 32 for key in draft)):
         return None
-    predicates = [native_standalone_predicate(step) for step in draft["predicates"]]
+    predicates = [native_standalone_predicate(step, item_count=True) for step in draft["predicates"]]
     if None in predicates:
         return None
     actions = []
@@ -1524,12 +1528,12 @@ def native_standalone_draft(draft, paths, functions):
     return {"Enabled": False, "if": predicates, "then": actions}
 
 
-def editable_standalone_rule(rule, script_ids, function_ids, *, job_suit=False):
+def editable_standalone_rule(rule, script_ids, function_ids, *, job_suit=False, item_count=False):
     if (not isinstance(rule, dict) or set(rule) != {"Enabled", "if", "then"} or type(rule["Enabled"]) is not bool
             or any(not isinstance(rule[key], list) or not 1 <= len(rule[key]) <= 32 for key in ("if", "then"))):
         return None
     predicates = [standalone_predicate(row, job_suit=job_suit) for row in rule["if"]]
-    roundtrip = [native_standalone_predicate(row) for row in predicates]
+    roundtrip = [native_standalone_predicate(row, item_count=item_count) for row in predicates]
     if None in roundtrip or roundtrip != rule["if"]:
         return None
     actions = []
@@ -1548,12 +1552,23 @@ def editable_standalone_rule(rule, script_ids, function_ids, *, job_suit=False):
     return {"predicates": predicates, "actions": actions}
 
 
-def standalone_condition_builder(rules, frame, scripts, functions=(), *, job_suit=False):
+def condition_item_suggestions(data, containers):
+    equipment = (containers.get("equipment") or {}).get("items")
+    avatar = (data.get("avatar") or {}).get("items")
+    groups = [rows for rows in (data.get("inventory"), equipment, avatar) if isinstance(rows, list)]
+    if not groups:
+        return None
+    return sorted({row["name"] for rows in groups for row in rows
+                   if isinstance(row, dict) and valid_label(row.get("name"))})[:512]
+
+
+def standalone_condition_builder(rules, frame, scripts, functions=(), *, job_suit=False, item_count=None):
     script_ids = {path: token for token, _, path in scripts}
     function_ids = {name: token for token, _, name in functions}
     builder = {
         "scripts": [{"id": token, "label": label} for token, label, _ in scripts],
-        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids, job_suit=job_suit)
+        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids, job_suit=job_suit,
+                                                       item_count=item_count is not None)
                            if summary["predicates"] != [{"kind": "unsupported"}]
                            else None for rule, summary in zip(rules, frame["rules"])],
     }
@@ -1561,6 +1576,8 @@ def standalone_condition_builder(rules, frame, scripts, functions=(), *, job_sui
         builder["functions"] = [{"id": token, "label": label} for token, label, _ in functions]
     if job_suit:
         builder["job_suit_predicate"] = True
+    if item_count is not None:
+        builder["item_count"] = item_count
     if len(payload_bytes(builder)) + len(payload_bytes(frame)) > 120 * 1024:
         builder["editable_rules"] = [None] * len(rules)
     return builder
@@ -1608,7 +1625,8 @@ def prepare_standalone_condition(config, me, command, saved, session):
             if set(change) != fields or row is None or row.get("Enabled") is not False:
                 return None
             draft = editable_standalone_rule(row, {path: token for token, _, path in scripts},
-                                             {name: token for token, _, name in functions}, job_suit=True)
+                                             {name: token for token, _, name in functions},
+                                             job_suit=True, item_count=True)
             if draft is None or expected != [step.get("script_id", step.get("function_id"))
                                              for step in draft["actions"] if step["kind"] != "disable_all"]:
                 return None
@@ -4850,6 +4868,7 @@ class ReportCapabilities(SimpleNamespace):
             avatar=get_header("X-Sroster-Live-Avatar") == "1",
             condition_functions=get_header("X-Sroster-Condition-Functions") == "1",
             condition_job_suit=get_header("X-Sroster-Condition-Job-Suit") == "1",
+            condition_item_count=get_header("X-Sroster-Condition-Item-Count") == "1",
             training_script_assignments=get_header("X-Sroster-Training-Script-Assignments") == "1",
             quest_objectives=get_header("X-Sroster-Quest-Objectives") == "1",
             console_script_teleport=get_header("X-Sroster-Console-Script-Teleport") == "1",
@@ -11021,8 +11040,11 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         functions = []
         if isinstance(capabilities, ReportCapabilities) and capabilities.condition_functions:
             functions = list(local_condition_functions(config, data, data["game_session"], active_profile))
+        item_count = None
+        if isinstance(capabilities, ReportCapabilities) and capabilities.condition_item_count:
+            item_count = {"suggestions": condition_item_suggestions(data, containers)}
         standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts, functions,
-                                                           job_suit=job_suit_predicate)
+                                                           job_suit=job_suit_predicate, item_count=item_count)
     confirmed = (scope, data["at"])
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None

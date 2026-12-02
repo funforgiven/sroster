@@ -74,6 +74,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Avatar": "1",
             "X-Sroster-Condition-Functions": "1",
             "X-Sroster-Condition-Job-Suit": "1",
+            "X-Sroster-Condition-Item-Count": "1",
             "X-Sroster-Training-Script-Assignments": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
             "X-Sroster-Live-Combat": "1",
@@ -90,6 +91,7 @@ class PublisherTests(unittest.TestCase):
                                                                     town_shops=True, console_navigation=True, storage=True,
                                                                     storage_same_second=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
+                                                                    condition_item_count=True,
                                                                     training_script_assignments=True, quest_objectives=True,
                                                                     console_script_teleport=True, combat=True, combat_archive=True,
                                                                     combat_hit_metrics=True, combat_target=True, direct_dps=True))
@@ -7762,6 +7764,53 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(edit([], {"operation": "add", "rule": {**draft, "actions": [
             {"kind": "script", "script_id": token},
         ]}}))
+
+    def test_item_count_predicates_round_trip_the_reviewed_name_and_threshold(self):
+        plugin = self.plugin
+        predicate = {"kind": "item_count", "item": "  İtem of Light", "count": 0}
+        base = {"predicates": [predicate], "actions": [{"kind": "disable_all"}]}
+        native = {"if": 21, "op": 0, "value_1": predicate["item"], "value_2": "0"}
+        rule = plugin.native_standalone_draft(base, {}, {})
+        self.assertEqual(rule, {"Enabled": False, "if": [native], "then": [
+            {"then": 74, "value": "", "value_2": ""},
+        ]})
+        self.assertEqual(plugin.standalone_predicate(native), predicate)
+        frame = plugin.standalone_condition_frame([rule], "a" * 64)
+        self.assertEqual(plugin.standalone_condition_builder([rule], frame, [])["editable_rules"], [None])
+        for suggestions in (None, [], [predicate["item"]]):
+            options = {"suggestions": suggestions}
+            current = plugin.standalone_condition_builder([rule], frame, [], item_count=options)
+            self.assertEqual(current["item_count"], options)
+            self.assertEqual(current["editable_rules"], [base])
+
+        self.assertIsNone(plugin.condition_item_suggestions({}, {}))
+        self.assertEqual(plugin.condition_item_suggestions({"inventory": []}, {}), [])
+        carried = {"inventory": [{"name": "İtem of Light"}, {"name": "Crest"}],
+                   "avatar": {"items": [{"name": "Coat"}]}}
+        other = {"equipment": {"items": [{"name": "Crest"}]},
+                 "storage": {"items": [{"name": "Stored"}]}}
+        self.assertEqual(plugin.condition_item_suggestions(carried, other), ["Coat", "Crest", "İtem of Light"])
+        self.assertEqual(plugin.native_standalone_predicate({**predicate, "count": 2**32 - 1}, item_count=True)["value_2"], "4294967295")
+        for invalid in ({"count": -1}, {"count": 1.5}, {"count": True}, {"count": 2**32},
+                        {"item": ""}, {"item": "Name\nsecond line"}, {"comparison": "less_than"}):
+            self.assertIsNone(plugin.native_standalone_predicate({**predicate, **invalid}, item_count=True))
+        for unqualified in ({"op": 5}, {"value_2": "00"}, {"NewField": True}):
+            changed = {**rule, "if": [{**native, **unqualified}]}
+            self.assertIsNone(plugin.editable_standalone_rule(changed, {}, {}, item_count=True))
+
+        session = plugin.game_session_id(plugin.game_epoch)
+        saved = {"Conditions": [], "Loop": {"Conditions": []}}
+
+        def prepare(profile, change):
+            revision = plugin.standalone_condition_revision(session, "Hunt", profile["Conditions"])
+            command = {"parameters": {"profile": "Hunt", "expected_revision": revision,
+                                       "standalone_change": change}}
+            return plugin.prepare_standalone_condition(self.config, {}, command, profile, session)
+
+        _, updated = prepare(saved, {"operation": "add", "rule": base})
+        self.assertEqual(updated, {**saved, "Conditions": [rule]})
+        _, enabled = prepare(updated, {"operation": "enable", "index": 0, "script_ids": []})
+        self.assertEqual(enabled["Conditions"], [{**rule, "Enabled": True}])
 
     def test_standalone_conditions_hide_local_values_and_save_only_the_reviewed_row(self):
         plugin = self.plugin

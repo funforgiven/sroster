@@ -221,6 +221,15 @@ test("standalone condition picker labels and row validation cover every locale",
     assert.ok(t("searchOptions", { field }).includes(field));
     assert.ok(t("noMatchingOptions").trim());
     assert.notEqual(t("ruleChoicesChanged"), t("changed"));
+    const nativeName = "İtem of Light";
+    const count = (2048).toLocaleString(locale);
+    const threshold = t("item_count", { item: nativeName, count });
+    assert.ok(threshold.includes(nativeName) && threshold.includes(count));
+    assert.ok(t("greaterThan").includes(">"));
+    const max = (0xffff_ffff).toLocaleString(locale);
+    assert.ok(t("invalidItemCount", { number, max }).includes(max));
+    assert.ok(t("invalidItemName", { number }).includes(number));
+    assert.ok([t("itemCountLabel"), t("countField"), t("itemField")].every((message) => message.trim()));
   }
 });
 

@@ -73,6 +73,10 @@
 .condition-builder-row { min-width: 0; overflow-wrap: anywhere; }
 .condition-builder-row > .actions { align-items: flex-end; }
 .condition-builder-row > p { margin-block-start: .3rem; }
+.condition-count-fields { min-width: 0; align-items: flex-end; }
+.condition-count-fields > div { display: grid; gap: .3rem; min-width: 0; max-width: 100%; }
+.condition-count-fields input { width: min(100%, 15rem); }
+.condition-count-fields input[type="number"] { width: min(100%, 10rem); }
 .condition-picker {
   display: grid;
   gap: .3rem;
