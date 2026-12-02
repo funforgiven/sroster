@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
+import { useCharacterChoices, type CharacterChoice } from "./lib/character-choices";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
@@ -13,7 +14,6 @@ import { ReminderFields, type Reminder } from "./reminders";
 import { RequestErrorText } from "./request-error-text";
 
 type Todo = { id: string; text: string; done: boolean };
-type CharacterLink = { id: number; name: string; server: string };
 type Note = {
   id: string;
   revision: number;
@@ -21,7 +21,7 @@ type Note = {
   body: string;
   done: boolean;
   todos: Todo[];
-  characters: CharacterLink[];
+  characters: CharacterChoice[];
   updated: number;
   reminders: Reminder[];
 };
@@ -73,16 +73,7 @@ export function Notes({ csrf }: { csrf: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const targetsKey = ["note-characters"];
-  const liveTargets = useLiveView({ topic: "note_characters" }, targetsKey, true);
-  const targets = useQuery({
-    queryKey: targetsKey,
-    meta: { characterAccess: true },
-    queryFn: ({ signal }) =>
-      api<{ characters: CharacterLink[] }>("/api/notes/characters", { signal }),
-    refetchInterval: liveTargets ? false : 15000,
-    refetchOnWindowFocus: !liveTargets,
-  });
+  const targets = useCharacterChoices();
   const characterRevoked = !!targets.data && character !== "" && character !== "none"
     && !targets.data.characters.some((c) => String(c.id) === character);
   const activeCharacter = characterRevoked ? "" : character;
@@ -350,7 +341,7 @@ function Editor({
   initial: Draft;
   open: boolean;
   csrf: string;
-  roster: CharacterLink[];
+  roster: CharacterChoice[];
   accessReady: boolean;
   accessError?: string;
   returnFocus: () => HTMLElement | null;

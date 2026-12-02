@@ -16,7 +16,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "command_receipts", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
@@ -49,6 +49,7 @@ pub(super) enum View {
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
     NoteCharacters {},
+    CharacterChoices {},
     RouteLibrary { character: i64 },
     RouteCalculation { character: i64, request: Uuid },
     PictureLinks { character: i64 },
@@ -252,7 +253,8 @@ impl View {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
-            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
+            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
+            | Self::LayoutSettings { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {}
             | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
@@ -535,7 +537,7 @@ impl View {
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
-            Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
+            Self::NoteCharacters {} | Self::CharacterChoices {} => roster::character_choices_snapshot(db, viewer),
             Self::RouteLibrary { character } => map::scripts::snapshot(db, viewer, character),
             Self::RouteCalculation { character, request } => map::native::calculation_snapshot(db, viewer, character, request),
             Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),

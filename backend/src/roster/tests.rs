@@ -76,17 +76,85 @@ async fn next_roster(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) ->
     }).await.unwrap()
 }
 
-async fn next_training(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, seconds: u64) -> Value {
+async fn next_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, topic: &str, seconds: u64) -> Value {
     tokio::time::timeout(Duration::from_secs(seconds), async {
         while let Some(message) = socket.next().await {
             let Message::Text(text) = message.unwrap() else { continue; };
             let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-            if frame["view"]["topic"] == "training_summary" {
+            if frame["view"]["topic"] == topic {
                 return frame["data"].clone();
             }
         }
-        panic!("Training summary subscription closed");
+        panic!("{topic} subscription closed");
     }).await.unwrap()
+}
+
+#[tokio::test]
+async fn character_choices_keep_authorized_history_after_the_live_roster_window() {
+    let (_tmp, app, viewer) = fixture().await;
+    app.db(|db| {
+        db.execute_batch(r#"
+            UPDATE sroster_character SET received_at=datetime('now','-2 days'),reported_at=unixepoch()-172800 WHERE id=1;
+            INSERT INTO sroster_player(id,issuer,subject,display_name,friend_code)
+                VALUES(3,'issuer','other','Other','3333');
+            INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id) VALUES
+                (2,'Friend PC','friend_pc',CURRENT_TIMESTAMP,2),(3,'Other PC','other_pc',CURRENT_TIMESTAMP,3);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+                (2,'Blade','Other Realm',2,2,CURRENT_TIMESTAMP,unixepoch(),'{"level":112}','[]'),
+                (3,'Blade','Legion',3,3,CURRENT_TIMESTAMP,unixepoch(),'{"level":113}','[]');
+            INSERT INTO character_events(character,event_key,at,kind) VALUES
+                (1,'old-death',unixepoch()-172800,'death'),(3,'private-death',unixepoch()-172800,'death');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
+    };
+    let choices = "/api/character-choices";
+    let anonymous = api.clone().oneshot(Request::get(choices).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    let initial = json!({"characters":[
+        {"id":1,"server":"Legion","name":"Blade"},{"id":2,"server":"Other Realm","name":"Blade"},
+    ]});
+    assert_eq!(read(choices).await, initial);
+    assert_eq!(read("/api/notes/characters").await, initial);
+    let journal = "/api/history?range=all&character=1";
+    let events = read(journal).await["events"].as_array().unwrap().clone();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["character_id"], 1);
+    assert_eq!(read("/api/history?range=all&character=3").await["events"], json!([]));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let roster = next_roster(&mut socket).await;
+    let members = roster["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0]["id"], 2);
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"character_choices"}]}"#.into())).await.unwrap();
+    assert_eq!(next_view(&mut socket, "character_choices", 3).await, initial);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let after = json!({"characters":[{"id":2,"server":"Other Realm","name":"Blade"}]});
+    assert_eq!(next_view(&mut socket, "character_choices", 3).await, after);
+    assert_eq!(read(choices).await, after);
+    assert_eq!(read("/api/notes/characters").await, after);
+    assert_eq!(read(journal).await["events"], json!([]));
+    server.abort();
 }
 
 #[tokio::test]
@@ -153,21 +221,21 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     assert_eq!(next_roster(&mut socket).await["training"], expected);
     socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"training_summary"}]}"#.into())).await.unwrap();
     let summary = "/api/party/training";
-    assert_eq!(next_training(&mut socket, 3).await, expected);
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, expected);
     assert_eq!(read(summary).await, expected);
 
     publish("Warrior", 1, 25000, json!(["Hidden current mob"]), Some("Hidden current zone")).await;
     assert_eq!(read(summary).await, expected);
     publish("Blade", 1, 25000, json!(["New mob","Wolf"]), None).await;
-    let current = next_training(&mut socket, 3).await;
+    let current = next_view(&mut socket, "training_summary", 3).await;
     assert_eq!(current, json!({"areas":["Cave","Ridge"],"nearby_monsters":["Wolf","New mob","Owl"]}));
     assert_eq!(read(summary).await, current);
     assert_eq!(read("/api/party").await["training"], current);
     publish("Blade", 2, 25001, json!([]), None).await;
-    assert_eq!(next_training(&mut socket, 3).await, json!({"areas":["West camp","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, json!({"areas":["West camp","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
     publish("Blade", 3, 25001, Value::Null, Some("Native valley")).await;
-    assert_eq!(next_training(&mut socket, 3).await, json!({"areas":["Native valley","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
-    assert_eq!(next_training(&mut socket, 9).await, expected);
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, json!({"areas":["Native valley","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
+    assert_eq!(next_view(&mut socket, "training_summary", 9).await, expected);
 
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_remove(json_set(latest,'$.zone','Cave'),'$.xp_rate') WHERE id=2", [])?;
@@ -177,7 +245,7 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     let current = next_roster(&mut socket).await;
     assert_eq!(current["training"]["areas"], json!(["Cave"]));
     assert!(current["mean_rate"].is_null());
-    assert_eq!(next_training(&mut socket, 3).await, current["training"]);
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, current["training"]);
 
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2 AND grantee_id=2", [])?;
@@ -188,6 +256,6 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     assert_eq!(after["training"], json!({"areas":["Cave"],"nearby_monsters":["Shade","Bat","Wolf"]}));
     assert_eq!(after["training"], read("/api/party").await["training"]);
     assert_eq!(after["mean_rate"].as_f64(), Some(100.0));
-    assert_eq!(next_training(&mut socket, 3).await, after["training"]);
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, after["training"]);
     server.abort();
 }

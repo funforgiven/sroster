@@ -846,6 +846,12 @@ The active first page of Events, Drops and Levels refreshes when its authenticat
 
 Written regressions cover two simultaneous scopes, ordered rendering after a late upload, replay, a hidden reporter, revocation and subscription recovery. In the final pass, check a current marked or filtered journal in the browser, move to an earlier page while a matching game event arrives, return to the newest page, and compare window expiry and reconnect with the HTTP path.
 
+#### History characters outside the live roster — 2026-12-02
+
+Events, Drops and Levels now take their character names from the same access-checked choices as Notes. The shared projection returns native server and character names with stable IDs and includes reporters whose last update fell outside PartyStats’ 24-hour roster. Marked journals still offer only the mark’s accessible targets. Losing access to the selected character returns the journal to its first page for All characters and preserves period, search and event type. [Character choices contract](docs/api.md#character-history)
+
+A written API and socket regression covers a shared reporter last seen two days ago, matching character names on multiple servers, an unrelated owner’s character, anonymous denial, and withdrawal of an older reporter and its journal entries. During final browser verification, leave an older filtered page open, revoke and restore the grant, and confirm a new explicit selection is required. Check the fallback while the socket is down. Switch to a mark that omits an otherwise accessible selection and back to an ordinary period, then verify that Notes still shows the same eligible link choices.
+
 #### Live personal History marks — 2026-12-02
 
 History and Statistics now share a live list of the player’s marks with their currently accessible account-bound targets. Creating or deleting a mark updates the author’s open sessions. A narrowed mark rebuilds the journal query and its paging scope. A deleted or inaccessible mark clears the visible data from marked History and Statistics. The mark stays selected in the address or control until the player chooses a different period or mark. Unmarked periods remain available and HTTP refresh supplies the list during a socket interruption. [History marks API](docs/api.md#personal-history-marks)

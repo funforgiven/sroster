@@ -22,7 +22,7 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
-  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "gold_preferences"
+  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "character_choices" | "gold_preferences"
   | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" }
   | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }

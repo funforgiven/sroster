@@ -9,7 +9,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api } from "./lib/api";
-import { useParty } from "./lib/party";
+import { useCharacterChoices } from "./lib/character-choices";
 import { useHistoryMarks, type Mark } from "./history-mark";
 import type { ItemCategory } from "./lib/item-categories";
 import { useLiveView } from "./lib/live-views";
@@ -264,8 +264,16 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const [kind, setKind] = useState<string>(journal.kind);
   const [category, setCategory] = useState<ItemCategory>("all");
   const [characterFilter, setCharacterFilter] = useState("");
+  const choices = useCharacterChoices(active && characterId === undefined);
+  const availableCharacters = mark ? selectedMark?.characters : choices.data?.characters;
+  const selectionRevoked = characterId === undefined && characterFilter !== "" && !!choices.data
+    && !choices.data.characters.some(({ id }) => String(id) === characterFilter);
+  const outsideMark = !!selectedMark && !selectedMark.characters.some(({ id }) => String(id) === characterFilter);
   const character = characterId !== undefined ? String(characterId)
-    : !selectedMark || selectedMark.characters.some(({ id }) => String(id) === characterFilter) ? characterFilter : "";
+    : selectionRevoked || outsideMark ? "" : characterFilter;
+  useEffect(() => {
+    if (selectionRevoked) setCharacterFilter("");
+  }, [selectionRevoked]);
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const pageScope = JSON.stringify([mark, markScope, character]);
@@ -314,7 +322,6 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     });
     return () => { current = false; };
   }, [cache, live, pageScope, query, scope, version]);
-  const party = useParty({ enabled: active && characterId === undefined });
   function search(e: FormEvent) {
     e.preventDefault();
     setQ(text.trim());
@@ -423,7 +430,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               }}
             >
               <option value="">{t("allCharacters")}</option>
-              {(selectedMark?.characters ?? party.data?.members)?.map((c) => (
+              {availableCharacters?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.server} · {c.name}
                 </option>
@@ -442,6 +449,9 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
         </form>
+        {!mark && characterId === undefined && choices.isError && (
+          <p className="data-card-empty" role="alert"><RequestErrorText error={choices.error} /></p>
+        )}
         {!readAllowed && marks.isSuccess ? (
           <p className="data-card-empty" role="alert"><RequestErrorText error="Mark unavailable." /></p>
         ) : history.isError ? (

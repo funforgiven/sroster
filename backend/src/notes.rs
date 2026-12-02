@@ -129,21 +129,6 @@ pub async fn detail(
         app.db(move |db| get(db, user.id, &id.to_string())).await?,
     ))
 }
-pub async fn characters(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let user = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move |db| characters_snapshot(db, user.id)).await?))
-}
-
-pub(crate) fn characters_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
-    let mut statement = db.prepare(&format!(
-        "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
-    ))?;
-    let rows = statement.query_map([viewer], |r| Ok(json!({
-        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?
-    })))?;
-    Ok(json!({"characters":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
-}
-
 pub async fn list(
     State(app): State<App>,
     headers: HeaderMap,

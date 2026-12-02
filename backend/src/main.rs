@@ -296,7 +296,7 @@ fn router(state: db::App) -> Router {
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))
         .route("/api/notifications/read", post(reminders::mark_read))
-        .route("/api/notes/characters", get(notes::characters))
+        .route("/api/notes/characters", get(roster::character_choices))
         .route("/api/notes", get(notes::list))
         .route(
             "/api/notes/{id}",
@@ -416,6 +416,7 @@ fn router(state: db::App) -> Router {
             get(market::detail).put(market::publish),
         )
         .route("/api/party", get(roster::party))
+        .route("/api/character-choices", get(roster::character_choices))
         .route("/api/party/training", get(roster::training))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))

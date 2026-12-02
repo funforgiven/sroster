@@ -188,6 +188,21 @@ pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
     app.db(move |db| snapshot(&db.transaction()?, &measurements, player.id, Utc::now().timestamp()).map(Json)).await
 }
 
+pub async fn character_choices(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| character_choices_snapshot(db, viewer)).await?))
+}
+
+pub(crate) fn character_choices_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut statement = db.prepare(&format!(
+        "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
+    ))?;
+    let rows = statement.query_map([viewer], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?
+    })))?;
+    Ok(json!({"characters":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
+}
+
 pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let measurements = app.live_measurements.clone();

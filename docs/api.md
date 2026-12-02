@@ -66,8 +66,9 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `chat_preferences` | Uses the current signed-in viewer | `/api/preferences/chat` |
 | `browser_sessions` | Uses the current signed-in account and identifies the subscribing browser as current | `/api/account/sessions` |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
-| `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
+| `history_head` | Set `character` to a character ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
 | `history_marks` | Uses the current signed-in author | `/api/history/marks` |
+| `character_choices` | Uses the current signed-in viewer | `/api/character-choices` |
 | `recent_events` | `character` | `/api/characters/{id}/recent-events` |
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
 | `gold_today` | IANA `timezone` and `character` ID or null for the viewer’s fleet | `/api/history/gold/today` with the same scope |
@@ -662,6 +663,8 @@ The bot-stop reminder uses the publisher's native `botting` Boolean and the same
 ## Character history
 
 `GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. Pass the returned `next` value as `before` to read the next page. The response also includes `now`, the server’s Unix time used to calculate the period start. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
+
+`GET /api/character-choices` and the `character_choices` view return `{characters: [{id, name, server}]}` sorted by server, name, and ID. They include owned characters and characters covered by current grants, including those outside the 24-hour roster. History and Notes use this projection for their character filters. A marked journal restricts its picker to that mark’s currently accessible targets. When access to the selected character ends, the open journal goes back to the first page for All characters and retains its other filters. The earlier `GET /api/notes/characters` and `note_characters` view return the same choices.
 
 The `history_head` view sends `latest_id`, the highest visible insertion ID, or null when no events qualify for the selected character scope. A newly inserted late event can change the marker while the journal keeps time order. The marker follows character, account and event privacy. The active first page of Events, Drops and Levels refreshes its filtered HTTP read when the marker changes and uses ten-second polling while the subscription is unavailable. An ordinary time window also refreshes as rows age out. Cursor pages skip automatic event and time refreshes, with permission changes still applied to an open view.
 
