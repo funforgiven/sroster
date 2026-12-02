@@ -33,3 +33,17 @@ Run one API replica with a `Recreate` update strategy and a `ReadWriteOnce` volu
 2. Rehearse roll-forward and backout with the pinned images and pre-upgrade state. If a migrated database is incompatible with the previous binary, stop the isolated API and restore a compatible pre-upgrade snapshot before starting it. Verify integrity and counts. Use `snapshot.py check-access` for a read-only comparison with a newer authoritative database when available. Review any changed access, re-enroll delivery endpoints as needed, and reconcile previously dispatched commands before resuming schedules. [Restore access comparison](../README.md#back-up-and-restore-the-local-database)
 3. Reconcile Sroster through the infra Flux dependency graph. Verify TLS and provisioned ZITADEL login from outside the LAN. Test owner access, read-only and gameplay friend access, unrelated provisioned access, anonymous links and revocation on already-open views. Verify publisher credential rotation and reconnects on the private path. [Flux stages](../../infra/deployments/homelab/cluster/waves/stages.yaml)
 4. Keep both monitors running through side-by-side acceptance. If a cutover check fails, remove the Sroster public route and point any switched Sroster publishers back to the verified receiver. Retire `phbot.fahrican.com` through infra after all six Sroster production reporters and public views pass.
+
+### Compare the two rosters
+
+During the final pass, save the `GET /api/party` JSON response body from each dashboard in the same observation window. Use the Sroster owner's signed-in browser and a private local directory for the captures. Save only the response bodies. Use the current server and character names from the owned fleet. For the six Legion reporters, run the comparison from the repository root.
+
+```sh
+python3 -B backend/tools/compare_party.py /path/to/partystats.json /path/to/sroster.json \
+  --expect Legion Rooftrollen --expect Legion RooftrollenW --expect Legion RooftrollenM \
+  --expect Legion RooftrollenC --expect Legion RooftrollenB --expect Legion RooftrollenL
+```
+
+The tool reads the two files locally. Its JSON records membership, publisher ages and report times, Sroster's botting state, field disagreements and unread fields. It compares vitals, XP and pace, position and training, equipment, masteries, buffs, storage and carried supplies. The fleet comparison includes online count, the mean across online XP rates and PartyStats' ordered training area and monster summaries. The default observation limits are five seconds between receiver snapshots and 20 seconds between native report timestamps for each character. See `--max-capture-skew` and `--max-report-skew` for a different capture configuration.
+
+Exit code `0` indicates agreement on the comparable readings in those files. Exit code `1` leaves a difference, observation-window review or fleet check open. Exit code `2` indicates invalid arguments or captures. Compare a new window when independent report timing or live sightings explain a difference. Confirm unavailable fields on populated native cases. Verify cadence, the stale and level rollover transitions, SROverseer views and native command receipts separately before recording the canary decision. [Legacy baseline](../PLAN.md#existing-monitor-baseline)
