@@ -91,8 +91,8 @@ pub struct Preferences {
     watch_keys: Vec<String>,
 }
 
-fn normalized_term(term: &str) -> String {
-    term.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+fn normalized_term(term: &str, turkish: bool) -> String {
+    crate::native_labels::lower_label(&term.split_whitespace().collect::<Vec<_>>().join(" "), turkish)
 }
 
 fn normalize_watch_terms(terms: &[String]) -> Result<Vec<String>> {
@@ -102,9 +102,10 @@ fn normalize_watch_terms(terms: &[String]) -> Result<Vec<String>> {
     }
     let mut unique = HashSet::new();
     terms.iter().map(|raw| {
-        let normalized = normalized_term(raw);
+        let normalized = normalized_term(raw, false);
         if raw.chars().any(char::is_control) || normalized.is_empty()
-            || raw.chars().count() > WATCH_TERM_LENGTH || !unique.insert(normalized.clone()) {
+            || raw.chars().count() > WATCH_TERM_LENGTH
+            || !unique.insert((normalized.clone(), normalized_term(raw, true))) {
             return Err(invalid());
         }
         Ok(normalized)
@@ -151,7 +152,7 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
         shared,
         no_progress_minutes: Some(minutes),
         kinds: parse_settings(&raw)?,
-        watch_terms: Some(parse_settings(labels.as_deref().unwrap_or(&watch))?),
+        watch_terms: labels.as_deref().map(parse_settings).transpose()?,
         watch_keys: parse_settings(&watch)?,
     })
 }
@@ -165,7 +166,10 @@ pub(crate) fn settings_snapshot(db: &Connection, player: i64) -> Result<Value> {
     preferences(db, player).map(options)
 }
 
-fn options(prefs: Preferences) -> Value {
+fn options(mut prefs: Preferences) -> Value {
+    if prefs.watch_terms.is_none() {
+        prefs.watch_terms = Some(prefs.watch_keys.clone());
+    }
     json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})
 }
 
@@ -196,8 +200,12 @@ pub async fn save(
         if previous.revision != prefs.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Alert settings changed in another session."));
         }
+        // A full settings save can echo legacy display keys without supplying the lost spelling.
+        if previous.watch_terms.is_none() && prefs.watch_terms.as_ref() == Some(&previous.watch_keys) {
+            prefs.watch_terms = None;
+        }
         let delivery_changed = prefs.shared != previous.shared || prefs.kinds != previous.kinds
-            || watch_keys.as_ref().is_some_and(|keys| keys != &previous.watch_keys);
+            || prefs.watch_terms.as_ref().is_some_and(|terms| Some(terms) != previous.watch_terms.as_ref());
         prefs.revision += 1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
         prefs.watch_terms = prefs.watch_terms.or(previous.watch_terms);
@@ -208,7 +216,7 @@ pub async fn save(
                 kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms,
                 watch_term_labels=excluded.watch_term_labels",
             params![player,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
-                json!(prefs.watch_keys).to_string(),json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
+                json!(prefs.watch_keys).to_string(),prefs.watch_terms.as_ref().map(|terms| json!(terms).to_string())])?;
         if delivery_changed {
             delivery::cancel_withdrawn_rules(&tx, player, &prefs)?;
         }
@@ -227,10 +235,10 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<bool> {
     }
     let mut changed = false;
     if acquired || matches!(kind, "drop" | "rare_drop") {
-        let (drop_kind, category, name): (String, Option<String>, Option<String>) = db.query_row(
-            &format!("SELECT {DROP_EVENT_KIND},d.category,e.label FROM character_events e
+        let (drop_kind, category, name, locale): (String, Option<String>, Option<String>, Option<i64>) = db.query_row(
+            &format!("SELECT {DROP_EVENT_KIND},d.category,e.label,e.game_locale FROM character_events e
              LEFT JOIN drop_items d ON d.event=e.id AND d.source='equipment' WHERE e.id=?1"),
-            [event], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            [event], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         if !acquired {
             changed |= deliver(db, event, &drop_kind, None)?;
@@ -245,8 +253,11 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<bool> {
         if let Some(rule) = rule {
             changed |= deliver(db, event, rule, None)?;
         }
-        if let Some(label) = name.as_deref().map(normalized_term).filter(|label| !label.is_empty()) {
-            changed |= deliver(db, event, ITEM_WATCH, Some(&label))?;
+        if let Some(label) = name {
+            let recipients = watch_recipients(db, event, &label, locale)?;
+            if !recipients.is_empty() {
+                changed |= deliver(db, event, ITEM_WATCH, Some(&json!(recipients).to_string()))?;
+            }
         }
     } else {
         changed |= deliver(db, event, kind, None)?;
@@ -293,11 +304,39 @@ const EVENT_RECIPIENTS: &str = "WITH source AS (
     )";
 
 const EVENT_RULE_MATCH: &str = "(CASE WHEN ?2='item_watch' THEN
-    EXISTS(SELECT 1 FROM json_each(p.watch_terms) WHERE type='text' AND value<>'' AND instr(?4,value)>0)
+    r.recipient IN (SELECT value FROM json_each(?4))
     ELSE EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2) END)
     AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=r.recipient AND m.kind=?2 AND m.character=s.character)";
 
-fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<bool> {
+fn matches_watch_words(label: &str, locale: Option<i64>, keys: &[String], terms: Option<&[String]>) -> bool {
+    if let Some(terms) = terms && crate::native_labels::search_locale(locale).is_some() {
+        let label = normalized_term(label, true);
+        terms.iter().map(|term| normalized_term(term, true))
+            .any(|term| !term.is_empty() && label.contains(&term))
+    } else {
+        let label = normalized_term(label, false);
+        keys.iter().any(|term| !term.is_empty() && label.contains(term.as_str()))
+    }
+}
+
+fn watch_recipients(db: &Connection, event: i64, label: &str, locale: Option<i64>) -> Result<Vec<i64>> {
+    let mut statement = db.prepare(&format!("{EVENT_RECIPIENTS}
+        SELECT r.recipient,p.watch_terms,p.watch_term_labels FROM recipients r
+        JOIN alert_preferences p ON p.player=r.recipient WHERE json_array_length(p.watch_terms)>0"))?;
+    let mut rows = statement.query([event])?;
+    let mut matched = Vec::new();
+    while let Some(row) = rows.next()? {
+        let keys: Vec<String> = parse_settings(&row.get::<_, String>(1)?)?;
+        let terms: Option<Vec<String>> = row.get::<_, Option<String>>(2)?
+            .as_deref().map(parse_settings).transpose()?;
+        if matches_watch_words(label, locale, &keys, terms.as_deref()) {
+            matched.push(row.get(0)?);
+        }
+    }
+    Ok(matched)
+}
+
+fn deliver(db: &Connection, event: i64, kind: &str, watch_recipients: Option<&str>) -> Result<bool> {
     // All channels use the same current character scope and explicit shared-alert opt-in.
     let inserted = db.execute(&format!("{EVENT_RECIPIENTS}
     INSERT INTO gameplay_alerts(recipient,event,kind,at)
@@ -305,11 +344,11 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
     WHERE coalesce(p.in_app,1)=1 AND {EVENT_RULE_MATCH}
         AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
-    ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
+    ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_recipients])?;
     let due = if kind == "game_disconnect" { disconnects::delivery_due(db, event)? } else { None };
-    discord::enqueue_event(db, event, kind, watch_label, due)?;
-    push::enqueue_event(db, event, kind, watch_label, due)?;
-    telegram::enqueue_event(db, event, kind, watch_label, due)?;
+    discord::enqueue_event(db, event, kind, watch_recipients, due)?;
+    push::enqueue_event(db, event, kind, watch_recipients, due)?;
+    telegram::enqueue_event(db, event, kind, watch_recipients, due)?;
     Ok(inserted > 0)
 }
 

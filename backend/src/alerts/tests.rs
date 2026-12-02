@@ -340,6 +340,114 @@ async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channe
 }
 
 #[tokio::test]
+async fn native_watch_words_agree_at_receipt_queue_and_outbound_retry() {
+    let (_temp, app, viewer) = fixture().await;
+    let api = router(app.clone());
+    let legacy_owner = auth::random();
+    let legacy_digest = auth::digest(&legacy_owner);
+    let publisher = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&publisher);
+    let at = chrono::Utc::now().timestamp() - 5;
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [legacy_digest])?;
+        db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms)
+            VALUES(1,1,1,0,'[]','["işik"]');
+            INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+            INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+            VALUES('watch-phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());
+            INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+            VALUES(2,1,5,X'03',X'02','["item_watch"]');"#)?;
+        Ok(())
+    }).await.unwrap();
+    let save = async |browser: &str, revision, terms: Value| {
+        api.clone().oneshot(Request::put("/api/alerts/settings")
+            .header("cookie", format!("sroster_session={browser}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({
+                "revision":revision,"in_app":true,"shared":true,"kinds":[],"watch_terms":terms
+            }).to_string())).unwrap()).await.unwrap().status()
+    };
+    let publish = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let report = async |at, locale: Option<i64>| {
+        assert_eq!(publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade",
+            "level":114,"game_locale":locale,"game_account_id":17,"game_session":session,
+            "item_watch_observation":true})).await, 204);
+    };
+    let events = async |at, rows: Vec<Value>| {
+        assert_eq!(publish("/v1/events", json!({"at":at,"server":"Legion","name":"Blade","events":rows})).await, 204);
+    };
+    let receipt = |at, kind: &str, label: &str, model| {
+        let mut row = json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":kind,"label":label,"amount":model});
+        if kind != "drop" {
+            row["acquisition_session"] = json!(session);
+        }
+        row
+    };
+
+    assert_eq!(save(&legacy_owner, 1, json!(["işik"])).await, 200);
+    assert_eq!(save(&viewer, 0, json!(["IŞIK", " IŞIK "])).await, 400);
+    assert_eq!(save(&viewer, 0, json!([" IŞIK ", "IŞIK İNCİ"])).await, 200);
+    report(at, Some(56)).await;
+    let native_name = "IŞIK I\u{0307}NCİ";
+    let mut rows = ["drop", "item_pickup", "item_purchase", "item_trade"].into_iter().enumerate()
+        .map(|(index, kind)| receipt(at, kind, native_name, index as i64 + 1)).collect::<Vec<_>>();
+    rows.push(receipt(at, "drop", "işik eşya", 5));
+    events(at, rows.clone()).await;
+    events(at, rows).await;
+    report(at + 1, None).await;
+    events(at + 1, vec![receipt(at + 1, "drop", native_name, 6)]).await;
+
+    async fn check_delivery(app: &App, after_edit: bool) {
+        app.db(move |db| {
+            for table in ["discord_alert_deliveries", "push_alert_deliveries", "telegram_alert_deliveries"] {
+                let mut query = db.prepare(&format!("SELECT e.amount,q.state FROM {table} q
+                    JOIN character_events e ON e.id=q.event WHERE q.kind='item_watch' ORDER BY e.amount"))?;
+                let rows = query.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let expected = [1, 2, 3, 4, 6].map(|model|
+                    (model, if after_edit && model < 6 { "cancelled" } else { "queued" }.to_owned()));
+                assert_eq!(rows, expected.to_vec(), "{table}");
+            }
+            for model in [1, 6] {
+                let id = db.query_row("SELECT id FROM character_events WHERE amount=?1 AND label IS NOT NULL",
+                    [model], |row| row.get::<_, i64>(0))?;
+                let source = delivery::Source { player:2,event:Some(id),note:None,reminder:None,
+                    kind:ITEM_WATCH.to_owned(),occurred_at:0 };
+                assert_eq!(delivery::content(db, &source)?.is_some(), !after_edit || model == 6);
+            }
+            let app_count: i64 = db.query_row("SELECT count(*) FROM gameplay_alerts WHERE recipient=2 AND kind='item_watch'",
+                [], |row| row.get(0))?;
+            assert_eq!(app_count, 5);
+            let legacy_count: i64 = db.query_row("SELECT count(*) FROM gameplay_alerts WHERE recipient=1 AND kind='item_watch'",
+                [], |row| row.get(0))?;
+            assert_eq!(legacy_count, 6);
+            Ok(())
+        }).await.unwrap();
+    }
+    check_delivery(&app, false).await;
+    assert_eq!(save(&viewer, 1, json!(["işik", "işik İNCİ"])).await, 200);
+    check_delivery(&app, true).await;
+    assert_eq!(save(&viewer, 2, json!(["IŞIK", "işik"])).await, 200);
+    let inbox = api.oneshot(Request::get("/api/alerts")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(inbox.status(), 200);
+    let inbox: Value = serde_json::from_slice(&to_bytes(inbox.into_body(), 16_000).await.unwrap()).unwrap();
+    let shown = inbox["alerts"].as_array().unwrap();
+    assert_eq!(shown.len(), 5);
+    assert!(shown.iter().all(|alert| alert["kind"] == ITEM_WATCH && alert.get("game_locale").is_none()));
+}
+
+#[tokio::test]
 async fn read_all_updates_only_currently_visible_receipts_even_beyond_the_first_page() {
     let (_temp, app, friend) = fixture().await;
     app.db(|db| {

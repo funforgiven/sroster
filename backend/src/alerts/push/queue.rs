@@ -8,7 +8,7 @@ use serde_json::json;
 const WINDOW: i64 = 15 * 60;
 const RETENTION: i64 = 7 * 86400;
 
-pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>, due: Option<i64>) -> Result<()> {
+pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_recipients: Option<&str>, due: Option<i64>) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO push_alert_deliveries(device,event,kind,occurred_at,created,due)
         SELECT d.id,s.id,?2,s.at,unixepoch(),coalesce(?5,unixepoch()) FROM recipients r CROSS JOIN source s
@@ -19,7 +19,7 @@ pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label
             SELECT 1 FROM push_alert_deliveries h JOIN character_events e ON e.id=h.event
             WHERE h.device=d.id AND h.kind=?2 AND h.state IN ('queued','sending','sent','unconfirmed')
               AND e.character=s.character AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
+        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_recipients,due])?;
     Ok(())
 }
 

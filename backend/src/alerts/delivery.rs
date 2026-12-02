@@ -1,4 +1,4 @@
-use super::{ITEM_WATCH, Preferences, normalized_term, preferences, quiet};
+use super::{ITEM_WATCH, Preferences, matches_watch_words, preferences, quiet};
 use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
@@ -64,29 +64,26 @@ pub(super) struct DisconnectedCharacter {
     pub(super) server: String,
 }
 
-fn follows_watch_list(rules: &Preferences, label: Option<&str>) -> bool {
-    label.map(normalized_term).is_some_and(|label| {
-        rules.watch_keys.iter()
-            .any(|term| !term.is_empty() && label.contains(term.as_str()))
-    })
+fn follows_watch_list(rules: &Preferences, label: Option<&str>, locale: Option<i64>) -> bool {
+    label.is_some_and(|label| matches_watch_words(label, locale, &rules.watch_keys, rules.watch_terms.as_deref()))
 }
 
 pub(super) fn cancel_withdrawn_rules(tx: &Transaction<'_>, player: i64, rules: &Preferences) -> Result<()> {
     for channel in CHANNELS {
         let (table, recipient) = (channel.table(), channel.recipient_filter());
         let mut query = tx.prepare(&format!(
-            "SELECT q.id,q.kind,e.label,c.owner_id FROM {table} q
+            "SELECT q.id,q.kind,e.label,c.owner_id,e.game_locale FROM {table} q
              JOIN character_events e ON e.id=q.event JOIN sroster_character c ON c.id=e.character
              WHERE {recipient} AND q.state='queued'",
         ))?;
         let mut withdrawn = Vec::new();
         for row in query.query_map([player], |row| Ok((
             row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?,
+            row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?, row.get::<_, Option<i64>>(4)?,
         )))? {
-            let (id, kind, label, owner) = row?;
+            let (id, kind, label, owner, locale) = row?;
             let enabled = if kind == ITEM_WATCH {
-                follows_watch_list(rules, label.as_deref())
+                follows_watch_list(rules, label.as_deref(), locale)
             } else {
                 rules.kinds.contains(&kind)
             };
@@ -192,7 +189,7 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             if kind != ITEM_WATCH && !rules.kinds.iter().any(|selected| selected == kind) {
                 return Ok(None);
             }
-            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{} FROM character_events e
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{},e.game_locale AS watch_locale FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
                 LEFT JOIN stall_sales s ON s.event=e.id AND ?4='stall_sale'
                 WHERE e.id=?2 AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
@@ -217,10 +214,10 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
                     amount: if matches!(kind, "level_up" | "no_progress" | "entitlement_ending") { r.get(3)? } else { None },
                     stall_sale: StallSale::from_row(r, 5)?,
-                }, r.get::<_, Option<String>>(4)?)),
+                }, r.get::<_, Option<String>>(4)?, r.get::<_, Option<i64>>("watch_locale")?)),
             ).optional()?;
-            Ok(matched.filter(|(_, label)| kind != ITEM_WATCH || follows_watch_list(&rules, label.as_deref()))
-                .map(|(content, _)| content))
+            Ok(matched.filter(|(_, label, locale)| kind != ITEM_WATCH || follows_watch_list(&rules, label.as_deref(), *locale))
+                .map(|(content, _, _)| content))
         }
     }
 }

@@ -7,7 +7,7 @@ const WINDOW: i64 = 15 * 60;
 const RECEIPTS: i64 = 7 * 86400;
 const MAX_ATTEMPTS: i64 = 3;
 
-pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>, due: Option<i64>) -> Result<()> {
+pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_recipients: Option<&str>, due: Option<i64>) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO discord_alert_deliveries(recipient,revision,event,kind,occurred_at,created,due)
         SELECT r.recipient,d.revision,s.id,?2,s.at,unixepoch(),coalesce(?5,unixepoch()) FROM recipients r CROSS JOIN source s
@@ -19,7 +19,7 @@ pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label
                 WHERE h.recipient=r.recipient AND h.revision=d.revision AND h.kind=?2
                     AND h.state IN ('queued','sending','sent','unconfirmed') AND e.character=s.character
                     AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
+        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_recipients,due])?;
     Ok(())
 }
 

@@ -17,7 +17,7 @@ pub(crate) fn enqueue_event(
     db: &Connection,
     event: i64,
     kind: &str,
-    watch_label: Option<&str>,
+    watch_recipients: Option<&str>,
     due: Option<i64>,
 ) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
@@ -32,7 +32,7 @@ pub(crate) fn enqueue_event(
             WHERE h.recipient=r.recipient AND h.revision=t.revision AND h.kind=?2
               AND h.state IN ('queued','sending','sent','unconfirmed') AND e.character=s.character
               AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
+        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_recipients,due])?;
     Ok(())
 }
 
