@@ -15,6 +15,7 @@
     "test:equipment-stats": "node --test tests/equipment-stats.test.mts",
     "test:install": "node --test tests/app-install.test.mts",
     "test:inventory-pick-rules": "node --test tests/inventory-pick-rules.test.mts",
+    "test:item-search": "node --test tests/item-search-page.test.mts",
     "test:locale": "node --test tests/locale.test.mts tests/locale-source.test.mts",
     "test:map": "node --test tests/map-coordinates.test.mts tests/map-idle.test.mts",
     "test:public-views": "node --test tests/public-views.test.mts",

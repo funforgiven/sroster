@@ -3776,6 +3776,12 @@ Guest profiles keep rechecking access over HTTP in background tabs when the sock
 
 The written regressions in `npm --prefix frontend run test:public-views` cover an HTTP denial, isolation across tokens, a late socket frame, cancellation of an in-flight HTTP read on socket denial, and recovery after a temporary failure. In the final browser pass, disable WebSockets and background one of two disposable guest links. Revoke that link in the owner session and compare both tabs. Repeat with a delayed response, switch fragments while a fetch is pending, and rotate a split OBS source while both of its views are open.
 
+#### Live item search page recovery — 2026-12-02
+
+The Items HTTP and WebSocket projections include the previous usable offset with the exact requested page and current aggregate counts. If inventory changes or access loss empties a later page, the browser returns to the last available page with the same term and container. When every match disappears it returns to the first page and shows the empty state. Older receivers can supply the matching count alone. [Items API](docs/api.md#search-across-characters)
+
+Written regressions cover a three-page search whose third page disappears, HTTP agreement, the remaining final row, and loss of the only visible reporter. The page arithmetic cases in `npm --prefix frontend run test:item-search` cover exact boundaries and older payloads. In the final browser pass, reduce and then regrow a disposable item search across page boundaries. Check repeated reductions, switching filters during a response, navigation into a previously empty cached page, and the same behavior with the socket unavailable.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

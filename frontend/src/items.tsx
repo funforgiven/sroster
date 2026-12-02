@@ -6,6 +6,7 @@ import { api, type Item } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { containerCopy } from "./lib/inventory-copy";
 import { itemSearchCopy } from "./lib/item-search-copy";
+import { previousItemSearchPage } from "./lib/item-search-page";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
@@ -30,6 +31,7 @@ interface Match {
 interface ItemPage {
   items: Match[];
   next_offset: number | null;
+  previous_offset?: number | null;
   places: number;
   quantity_total: string;
   unknown_quantity_places: number;
@@ -48,16 +50,18 @@ export function ItemSearch() {
   const [term, setTerm] = useState<string | null>(null);
   const [source, setSource] = useState("all");
   const [offset, setOffset] = useState(0);
+  const input = text.trim();
+  const nextTerm = Array.from(input).length >= 2 ? input : null;
   useEffect(() => {
-    const value = text.trim();
+    if (term === nextTerm) return;
     const timer = window.setTimeout(() => {
-      setTerm(Array.from(value).length >= 2 ? value : null);
+      setTerm(nextTerm);
       setOffset(0);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [text]);
+  }, [nextTerm, term]);
   const sessionScope = useSession().data?.cache_scope ?? null;
-  const observing = sessionScope !== null && term !== null && term === text.trim();
+  const observing = sessionScope !== null && term !== null && term === nextTerm;
   const searchParams = new URLSearchParams({ q: term ?? "", source, offset: String(offset) }).toString();
   const live = useFilteredLiveRead({ path: "/api/items/live", namespace: searchKey,
     scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true });
@@ -66,16 +70,27 @@ export function ItemSearch() {
     meta: { characterAccess: true },
     queryKey: [searchKey, sessionScope, searchParams],
     queryFn: ({ signal }) => api<ItemPage>("/api/items?" + searchParams, { signal }),
+    staleTime: 0,
     refetchInterval: observing && !live ? 10000 : false,
   });
+  const results = query.data;
+  const previousOffset = previousItemSearchPage(offset, results);
+  const emptyLaterPage = offset > 0 && results != null && results.items.length === 0;
+  const canRecoverPage = observing && emptyLaterPage && !query.isError && !query.isFetching
+    && (live || query.isFetchedAfterMount);
+  useEffect(() => {
+    if (canRecoverPage && previousOffset != null) {
+      setOffset((current) => current === offset ? previousOffset : current);
+    }
+  }, [canRecoverPage, offset, previousOffset]);
+
   function search(e: FormEvent) {
     e.preventDefault();
-    if (Array.from(text.trim()).length < 2) return;
+    if (nextTerm === null) return;
     setOffset(0);
-    setTerm(text.trim());
+    setTerm(nextTerm);
     if (observing && !live && offset === 0) void query.refetch();
   }
-  const results = query.data;
   return (
     <>
       <div className="page-header">
@@ -131,15 +146,15 @@ export function ItemSearch() {
           </select>
         </label>
       </form>
-      {Array.from(text.trim()).length < 2 ? (
+      {nextTerm === null ? (
         <p role="status">
           {t("instructions")}
         </p>
-      ) : term !== text.trim() ? (
+      ) : term !== nextTerm ? (
         <p role="status">{t("searching")}</p>
       ) : query.isError ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : query.isPending ? (
+      ) : query.isPending || emptyLaterPage ? (
         <p role="status">{t("searching")}</p>
       ) : results && results.items.length > 0 ? (
         <section className="data-card">
@@ -208,13 +223,13 @@ export function ItemSearch() {
         <p>{t("noMatches")}</p>
       )}
       {term !== null &&
-        term === text.trim() &&
+        term === nextTerm &&
         (offset > 0 || query.data?.next_offset != null) && (
           <nav aria-label={t("pages")} className="actions">
             <Button
               variant="outline"
-              disabled={!offset}
-              onClick={() => setOffset(Math.max(0, offset - 50))}
+              disabled={previousOffset == null}
+              onClick={() => { if (previousOffset != null) setOffset(previousOffset); }}
             >
               {t("previous")}
             </Button>

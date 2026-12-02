@@ -36,7 +36,7 @@ fn affects(change: Change, source: &str, visible: &BTreeSet<i64>) -> bool {
 }
 
 fn same_results(previous: &Value, next: &Value) -> bool {
-    if ["next_offset", "places", "quantity_total", "unknown_quantity_places"]
+    if ["next_offset", "previous_offset", "places", "quantity_total", "unknown_quantity_places"]
         .into_iter().any(|key| previous[key] != next[key])
     {
         return false;

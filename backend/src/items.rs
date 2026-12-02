@@ -359,5 +359,13 @@ fn search_snapshot(db: &Connection, viewer: i64, filter: &SearchFilter) -> Resul
         }
     }
     let next = (places > filter.offset + PAGE_SIZE).then_some(filter.offset + PAGE_SIZE);
-    Ok(json!({"items":items,"next_offset":next,"places":places,"quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
+    let previous = (filter.offset > 0).then(|| {
+        if filter.offset < places {
+            filter.offset.saturating_sub(PAGE_SIZE)
+        } else {
+            places.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE
+        }
+    });
+    Ok(json!({"items":items,"next_offset":next,"previous_offset":previous,"places":places,
+        "quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
 }

@@ -38,7 +38,7 @@ async fn search_stream_preserves_filters_page_totals_and_revocation() {
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     };
     let login = "a".repeat(32);
-    let stock = (13..64).map(|slot| json!({"slot":slot,"name":"Élixir Potion","quantity":1})).collect::<Vec<_>>();
+    let stock = (13..114).map(|slot| json!({"slot":slot,"name":"Élixir Potion","quantity":1})).collect::<Vec<_>>();
     let report = |name: &str| json!({"version":1,"at":at,"server":"Legion","name":name,
         "level":114,"game_session":login,"game_account_id":17,"inventory":stock});
     publish("/v1/report", report("Blade")).await;
@@ -61,31 +61,34 @@ async fn search_stream_preserves_filters_page_totals_and_revocation() {
         Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == StatusCode::UNAUTHORIZED));
     assert!(matches!(connect("source=unknown", &app.origin, Some(&viewer)).await,
         Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == StatusCode::BAD_REQUEST));
-    let query = "source=carried&q=potion%20%C3%A9lixir&offset=50";
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/items?{query}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
+    };
+    let query = "source=carried&q=potion%20%C3%A9lixir&offset=100";
     let (mut carried, _) = connect(query, &app.origin, Some(&viewer)).await.unwrap();
     let (mut stall, _) = connect("source=stall&q=potion", &app.origin, Some(&viewer)).await.unwrap();
     let fallback = frame(&mut carried, 2).await;
     assert_eq!(fallback["items"].as_array().unwrap().len(), 1);
-    assert_eq!(fallback["items"][0]["item"]["slot"], 63);
-    assert_eq!(fallback["places"], 51);
-    assert_eq!(fallback["quantity_total"], "51");
+    assert_eq!(fallback["items"][0]["item"]["slot"], 113);
+    assert_eq!(fallback["places"], 101);
+    assert_eq!(fallback["quantity_total"], "101");
+    assert_eq!(fallback["previous_offset"], 50);
     assert!(fallback["next_offset"].is_null());
     assert_eq!(frame(&mut stall, 2).await["items"], json!([]));
-    let response = api.clone().oneshot(Request::get(format!("/api/items?{query}"))
-        .header("cookie", format!("sroster_session={viewer}"))
-        .body(Body::empty()).unwrap()).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let http: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(fallback, http);
+    assert_eq!(fallback, read(query).await);
 
     let mut changed = stock.clone();
     changed[0]["quantity"] = json!(3);
     let fast = |name: &str, sequence| json!({"server":"Legion","name":name,"at":at,"game_session":login,
-        "sequence":sequence,"carried":{"size":64,"items":changed},"equipment":{"size":13,"items":[]}});
+        "sequence":sequence,"carried":{"size":114,"items":changed},"equipment":{"size":13,"items":[]}});
     publish("/v1/telemetry/inventory", fast("Blade", 1)).await;
     let updated = frame(&mut carried, 2).await;
     assert_eq!(updated["items"][0]["item"], fallback["items"][0]["item"]);
-    assert_eq!(updated["quantity_total"], "53");
+    assert_eq!(updated["quantity_total"], "103");
     publish("/v1/telemetry/inventory", fast("Blade", 2)).await;
     publish("/v1/telemetry/inventory", fast("Private", 1)).await;
     publish("/v1/stall", json!({"server":"Legion","name":"Blade","at":at,"open":true,"items":[
@@ -98,15 +101,30 @@ async fn search_stream_preserves_filters_page_totals_and_revocation() {
     assert_eq!(frame(&mut stall, 2).await, json!({"type":"heartbeat"}));
     assert_eq!(frame(&mut carried, 8).await, fallback);
 
+    let mut shrunk = fast("Blade", 3);
+    shrunk["carried"]["items"] = json!(&stock[..51]);
+    publish("/v1/telemetry/inventory", shrunk).await;
+    let past_end = frame(&mut carried, 2).await;
+    assert_eq!(past_end, read(query).await);
+    assert_eq!(past_end["items"], json!([]));
+    assert_eq!(past_end["places"], 51);
+    assert_eq!(past_end["previous_offset"], 50);
+    let last = read("source=carried&q=potion%20%C3%A9lixir&offset=50").await;
+    assert_eq!(last["items"][0]["item"]["slot"], 63);
+    assert_eq!(last["places"], 51);
+    assert_eq!(last["previous_offset"], 0);
+    assert_eq!(last["next_offset"], Value::Null);
+
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
     app.notify();
-    for socket in [&mut carried, &mut stall] {
+    for (socket, previous) in [(&mut carried, json!(0)), (&mut stall, Value::Null)] {
         let hidden = frame(socket, 2).await;
         assert_eq!(hidden["items"], json!([]));
         assert_eq!(hidden["quantity_total"], "0");
+        assert_eq!(hidden["previous_offset"], previous);
     }
     let session_digest = auth::digest(&viewer);
     app.db(move |db| {
