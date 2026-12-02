@@ -8,6 +8,7 @@ export type TeleportStep = {
   destination: string;
   fare: { gold: number; source_name?: string; destination_name?: string } | null;
   walk_on_trigger?: Waypoint;
+  walk_on_arrival?: Waypoint;
 };
 
 export type RoutePreview = {

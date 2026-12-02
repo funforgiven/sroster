@@ -73,7 +73,11 @@ impl Route {
             } else {
                 (dataset.regional_fare(&source.code, &destination.code, before, &after, &job.travel)?, None)
             };
-            teleports.push(routes::TeleportStep::new(line, source.code, destination.code, trigger));
+            let step = routes::TeleportStep::new(line, source.code, destination.code);
+            teleports.push(match trigger {
+                Some(trigger) => step.with_walk_on(trigger, after.clone()),
+                None => step,
+            });
             fares.push(Some(fare));
             legs.push(std::mem::replace(&mut leg, vec![after]));
             area = arrival.cave_region();

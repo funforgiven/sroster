@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
+import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
@@ -334,8 +334,25 @@ test("route terrain uses a stored leg entry and keeps its exact native height", 
   const legs = [[outdoors], [], [lower, upper], [upper], [other]];
   assert.deepEqual(routeTerrainAnchor(legs, 32770), { leg: 4, position: other });
   assert.deepEqual(routeTerrainAnchor(legs, 32769), { leg: 2, position: lower });
+  assert.deepEqual(routeTerrainAnchor(legs, 32769, 3), { leg: 3, position: upper });
+  assert.equal(routeTerrainAnchor(legs, 32769, 4), null);
+  assert.equal(routeTerrainAnchor(legs, 32769, 1), null);
   assert.deepEqual(routeTerrainAnchor(legs, 0), { leg: 0, position: { ...outdoors, region: 25001 } });
   assert.equal(routeTerrainAnchor(legs, 32771), null);
+});
+
+test("live cave route lines do not connect separate visible stretches across an overlapping floor", () => {
+  const floor = { bounds: [-5, 10] as [number, number], overlaps: [[4, 6]] as [number, number][],
+    reusable_heights: [-5, 4] as [number, number] };
+  const waypoint = (x: number, z: number) => ({ region: 32769, x, y: 2, z });
+  const below = waypoint(1, 2);
+  const overlap = waypoint(2, 5);
+  const above = waypoint(3, 20);
+  const resumed = waypoint(4, 0);
+  const finish = waypoint(5, 1);
+  const leg = [below, overlap, above, resumed, finish];
+  assert.deepEqual(routeLegOnFloor(leg, floor), [[below], [resumed, finish]]);
+  assert.deepEqual(routeLegOnFloor(leg, undefined), [leg]);
 });
 
 test("mouse pan moves the map center opposite the drag in world coordinates", () => {

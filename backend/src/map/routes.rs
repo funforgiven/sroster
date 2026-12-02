@@ -90,11 +90,19 @@ pub(super) struct TeleportStep {
     fare: Option<TeleportFare>,
     #[serde(skip_serializing_if = "Option::is_none")]
     walk_on_trigger: Option<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    walk_on_arrival: Option<Point>,
 }
 
 impl TeleportStep {
-    pub(super) fn new(line: usize, source: String, destination: String, walk_on_trigger: Option<Point>) -> Self {
-        Self { line, source, destination, fare: None, walk_on_trigger }
+    pub(super) fn new(line: usize, source: String, destination: String) -> Self {
+        Self { line, source, destination, fare: None, walk_on_trigger: None, walk_on_arrival: None }
+    }
+
+    pub(super) fn with_walk_on(mut self, trigger: Point, arrival: Point) -> Self {
+        self.walk_on_trigger = Some(trigger);
+        self.walk_on_arrival = Some(arrival);
+        self
     }
 }
 
@@ -221,6 +229,21 @@ impl Preview {
         let point = self.legs.get(leg)?.get(waypoint)?;
         let region = point.native_region()?;
         Some((region, (region >= 0x8000).then_some(point.z)))
+    }
+
+    pub(super) fn restore_inspected_arrivals(&mut self) {
+        if self.legs.len() != self.teleport_steps.len() + 1 {
+            return;
+        }
+        // Stored inspection previews used the crossing's ordinal for the first point after it.
+        for (step, legs) in self.teleport_steps.iter_mut().zip(self.legs.windows(2)) {
+            if step.walk_on_trigger.is_some() && step.walk_on_arrival.is_none()
+                && legs[0].last().is_some_and(|before| before.line < step.line)
+                && let Some(arrival) = legs[1].first().filter(|point| point.line == step.line)
+            {
+                step.walk_on_arrival = Some(arrival.clone());
+            }
+        }
     }
 
     pub(super) fn inspected(
@@ -391,25 +414,30 @@ pub(super) fn parse_with_walk_on(script: &str, walk_on: &[WalkOnStep]) -> Result
     }
     let mut result = Preview::default();
     let mut leg: Vec<Point> = Vec::new();
-    let mut crossings = walk_on.iter().peekable();
     let invalid_crossing = || ApiError(StatusCode::BAD_REQUEST, "Invalid recorded portal in route.");
-    if !walk_on.is_empty() {
+    let crossings = if walk_on.is_empty() {
+        Vec::new()
+    } else {
         let lines: Vec<_> = script.lines().collect();
-        if walk_on.iter().any(|step| step.lines.clip(&lines).is_none())
-            || walk_on.windows(2).any(|pair| pair[0].lines.arrival_line > pair[1].lines.approach_line) {
+        if walk_on.windows(2).any(|pair| pair[0].lines.arrival_line > pair[1].lines.approach_line) {
             return Err(invalid_crossing());
         }
-    }
+        walk_on.iter().map(|step| {
+            let arrival = step.lines.clip(&lines).ok_or_else(invalid_crossing)?.arrival;
+            Ok((step, arrival))
+        }).collect::<Result<Vec<_>>>()?
+    };
+    let mut crossings = crossings.into_iter().peekable();
     for (index, raw) in script.lines().enumerate() {
         let line = index + 1;
-        if let Some(step) = crossings.next_if(|step| step.lines.entry_line == line) {
+        if let Some((step, arrival)) = crossings.next_if(|(step, _)| step.lines.entry_line == line) {
             let before = leg.last().filter(|point| point.line == step.lines.approach_line)
                 .ok_or_else(invalid_crossing)?;
             result.distance += (before.x - step.trigger.x).hypot(before.y - step.trigger.y);
             result.legs.push(std::mem::take(&mut leg));
             result.teleports += 1;
-            result.teleport_steps.push(TeleportStep::new(line, step.lines.source.clone(),
-                step.lines.destination.clone(), Some(step.trigger.clone())));
+            result.teleport_steps.push(TeleportStep::new(line, step.lines.source.clone(), step.lines.destination.clone())
+                .with_walk_on(step.trigger.clone(), arrival));
             continue;
         }
         let raw = raw.trim().trim_start_matches('\u{feff}');
@@ -454,7 +482,7 @@ pub(super) fn parse_with_walk_on(script: &str, walk_on: &[WalkOnStep]) -> Result
                     result.legs.push(std::mem::take(&mut leg));
                 }
                 result.teleports += 1;
-                result.teleport_steps.push(TeleportStep::new(line, (*source).to_owned(), (*destination).to_owned(), None));
+                result.teleport_steps.push(TeleportStep::new(line, (*source).to_owned(), (*destination).to_owned()));
             }
             _ => result.skipped_lines.push(line),
         }

@@ -59,6 +59,8 @@ export const mapCopy = {
   routeLeg: ["Route leg from line {line}", "{line}. satırdan başlayan rota bölümü", "Routenabschnitt ab Zeile {line}", "Tramo de ruta desde la línea {line}", "Trecho da rota a partir da linha {line}"],
   plannedLeg: ["Route leg {number}", "Rota bölümü {number}", "Routenabschnitt {number}", "Tramo de ruta {number}", "Trecho da rota {number}"],
   routeArea: ["View route area", "Rota alanını görüntüle", "Routengebiet anzeigen", "Ver zona de la ruta", "Ver área da rota"],
+  routeCaveLeg: ["{area} · Leg {leg} · Z {height}", "{area} · Bölüm {leg} · Z {height}",
+    "{area} · Abschnitt {leg} · Z {height}", "{area} · Tramo {leg} · Z {height}", "{area} · Trecho {leg} · Z {height}"],
   reporterArea: ["Character’s area", "Karakterin alanı", "Gebiet der Figur", "Zona del personaje", "Área do personagem"],
   outdoorArea: ["Outdoors", "Açık dünya", "Außenwelt", "Exterior", "Exterior"],
   routeAreaPreview: ["Route preview", "Rota önizlemesi", "Routenvorschau", "Vista previa de la ruta", "Prévia da rota"],

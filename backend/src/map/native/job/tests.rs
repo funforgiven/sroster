@@ -500,11 +500,12 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769]}).to_string()).unwrap();
     let regionals = root.path().join("regional.json");
     let indoor = |x: f64| json!({"region":32769,"x":x,"y":2,"z":0});
+    let upper = |x: f64| json!({"region":32769,"x":x,"y":2,"z":20});
     let outdoor = |x: f64| json!({"region":25000,"x":x,"y":1095,"z":0});
     let approach = indoor(-24380.);
     let trigger = indoor(-24379.8);
-    let arrival = indoor(-24350.);
-    let boarding = indoor(-24348.);
+    let arrival = upper(-24350.);
+    let boarding = upper(-24348.);
     let crossing = json!({"approach":approach,"trigger":trigger,"rim":[
         {"region":32769,"x":-24379.9,"y":1,"z":0},{"region":32769,"x":-24379.9,"y":3,"z":0}
     ]});
@@ -579,9 +580,18 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(preview["estimated_gold"], 400);
     assert_eq!(preview["training"]["radius"], 75.);
     assert_eq!(preview["teleport_steps"][0]["walk_on_trigger"]["region"], 32769);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"]["z"], 20.);
     assert_eq!(preview["teleport_steps"][0]["fare"]["source_name"], "Cell entrance");
     assert_eq!(preview["teleport_steps"][0]["fare"]["gold"], 100);
     assert!(preview["teleport_steps"][1].get("walk_on_trigger").is_none());
+    assert!(preview["teleport_steps"][1].get("walk_on_arrival").is_none());
+    app.db(move |db| {
+        db.execute("UPDATE native_route_requests SET walk_on_preview=json_remove(walk_on_preview,
+            '$.teleport_steps[0].walk_on_arrival') WHERE id=?1", [id.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["preview"]["teleport_steps"], preview["teleport_steps"]);
 
     app.db(|db| {
         db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
@@ -595,8 +605,8 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(request(&api, Some(&viewer), calculate, Some(replay_request), true).await.0, 202);
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     let script = concat!("walk,32769,-24390,2,0\nwalk,32769,-24385,2,0\nwalk,32769,-24380,2,0\n",
-        "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,0\n",
-        "walk,32769,-24348,2,0\nwait,5000\nteleport,GATE_JINSI_06x01-bldg2,GATE_OUT\nwait,5000\n",
+        "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,20\n",
+        "walk,32769,-24348,2,20\nwait,5000\nteleport,GATE_JINSI_06x01-bldg2,GATE_OUT\nwait,5000\n",
         "walk,6470,1095,0\nwalk,6475,1095,0");
     let metadata = json!({"approach_line":3,"entry_line":4,"arrival_line":7,
         "source":"GATE_EVENT","destination":"GATE_JINSI_06x01-bldg2"});
@@ -629,6 +639,8 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(preview["legs"][1][0]["x"], -24350.);
     let trigger_x = preview["teleport_steps"][0]["walk_on_trigger"]["x"].as_f64().unwrap();
     assert!((trigger_x + 24379.9).abs() < 0.001);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_arrival"]["line"], 7);
     assert_eq!(preview["wait_ms"], 17500);
     assert_eq!(preview["estimated_gold"], 400);
 
@@ -643,6 +655,7 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     let loaded = request(&api, Some(&viewer), &format!("{library}/{saved_id}"), None, false).await.1;
     assert_eq!(loaded["script"], script);
     assert_eq!(loaded["preview"]["legs"], preview["legs"]);
+    assert_eq!(loaded["preview"]["teleport_steps"][0]["walk_on_arrival"], preview["legs"][1][0]);
     assert_eq!(loaded["preview"]["estimated_gold"], 400);
     assert_eq!(loaded["preview"]["fare_estimate"]["source"], json!({"library":saved_id}));
     assert_eq!(loaded["training_compatible"], true);

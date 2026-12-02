@@ -477,8 +477,7 @@ export function RoutePlanner({
             </small>
           )}
           <ol>
-            {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger }, idx) => {
-              const arrival = walk_on_trigger ? route.legs[idx + 1]?.[0] : undefined;
+            {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger, walk_on_arrival: arrival }) => {
               return (
                 <li key={line}>
                   <span>{fare?.source_name ?? source} → {fare?.destination_name ?? destination}</span>

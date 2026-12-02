@@ -139,13 +139,30 @@ export function routePointArea(point: { region?: number; x: number; y: number })
 
 type RoutePoint = { region?: number; x: number; y: number; z: number };
 
-export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number) {
-  for (const [leg, [point]] of legs.entries()) {
-    if (!point || routePointArea(point) !== area || !Number.isFinite(point.z)) continue;
-    const region = point.region ?? outdoorRegion(point.x, point.y);
-    if (region !== null && (point.region === undefined || point.region >= 0x8000)) {
-      return { leg, position: { ...point, region } };
+export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number, chosenLeg?: number) {
+  const fitsArea = (point: RoutePoint | undefined) => point !== undefined && routePointArea(point) === area
+    && Number.isFinite(point.z) && (point.region === undefined || point.region >= 0x8000);
+  const leg = chosenLeg ?? legs.findIndex(([point]) => fitsArea(point));
+  const point = legs[leg]?.[0];
+  if (!point || !fitsArea(point)) return null;
+  const region = point.region ?? outdoorRegion(point.x, point.y);
+  return region === null ? null : { leg, position: { ...point, region } };
+}
+
+export function routeLegOnFloor<T extends RoutePoint>(leg: T[], floor: StandingFloor | undefined | null): T[][] {
+  if (!floor) return [leg];
+  const segments: T[][] = [];
+  let segment: T[] | undefined;
+  for (const point of leg) {
+    if (!onMapFloor(floor, point.z)) {
+      segment = undefined;
+      continue;
     }
+    if (!segment) {
+      segment = [];
+      segments.push(segment);
+    }
+    segment.push(point);
   }
-  return null;
+  return segments;
 }

@@ -292,7 +292,9 @@ impl Calculation {
 
     fn preview(&self) -> Result<Option<routes::Preview>> {
         if let Some(raw) = &self.inspection {
-            serde_json::from_str::<routes::Preview>(raw).map(Some).map_err(|_| unavailable())
+            let mut preview: routes::Preview = serde_json::from_str(raw).map_err(|_| unavailable())?;
+            preview.restore_inspected_arrivals();
+            Ok(Some(preview))
         } else {
             self.script.as_deref().map(|script| routes::parse_with_walk_on(script, &self.walk_on_steps()?)).transpose()
         }

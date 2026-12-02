@@ -16,7 +16,7 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
 import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, outdoorRegion,
-  panOffset, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
+  panOffset, routeLegOnFloor, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
   type CaveMapScope } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
@@ -45,6 +45,7 @@ type RouteCapabilities = {
 };
 type Layers = Record<Layer, Marker[] | null>;
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
+type RouteView = "outdoors" | number;
 type Frame = {
   at: number | null;
   layers: Layers | null;
@@ -156,7 +157,7 @@ function Scene({
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
-  const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; area: number } | null>(null);
+  const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; view: RouteView } | null>(null);
   const [clickTarget, setClickTarget] = useState<Placement>("destination");
   const [localPlanning, setLocalPlanning] = useState(false);
   const planning = routePlanner?.open ?? localPlanning;
@@ -165,13 +166,17 @@ function Scene({
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
   const liveArea = itineraryArea(focus.region);
-  const routeAreas = Array.from(new Set(route?.legs.flatMap(([start]) => {
-    const area = start ? routePointArea(start) : null;
-    return area === null ? [] : [area];
-  })));
-  const inspectedArea = areaSelection && areaSelection.route === route && routeAreas.includes(areaSelection.area)
-    ? areaSelection.area : null;
-  const showLive = inspectedArea === null || inspectedArea === liveArea;
+  const caveLegs = route?.legs.flatMap(([start], leg) => {
+    if (!start) return [];
+    const area = routePointArea(start);
+    return area != null && area >= 0x8000 && Number.isFinite(start.z) ? [{ area, leg, height: start.z }] : [];
+  }) ?? [];
+  const hasOutdoorLegs = route?.legs.some(([start]) => start && routePointArea(start) === 0) ?? false;
+  const selectedView = areaSelection?.route === route ? areaSelection?.view : undefined;
+  const inspectedCave = caveLegs.find(({ leg }) => leg === selectedView);
+  const inspectedArea = selectedView === "outdoors" && hasOutdoorLegs ? 0 : inspectedCave?.area ?? null;
+  const showLive = inspectedArea === null;
+  const canInspectOutdoors = hasOutdoorLegs && (liveArea !== 0 || inspectedArea === 0);
   const [context, setContext] = useState<{ point: Coordinates; id?: string } | null>(null);
   const [dragPoint, setDragPoint] = useState<Coordinates | null>(null);
   const drag = useRef<{ pointer: number; before?: string; point?: WaypointDraft;
@@ -325,17 +330,25 @@ function Scene({
     return a && onMapFloor(mapFloor, m.camp_z) ? [{ ...a, id: m.id, name: m.name }] : [];
   });
   const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
-  const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
+  const routeFloor = showLive && liveArea >= 0x8000 ? mapFloor : null;
+  const plottedLegs = route?.legs.flatMap((leg, index) => {
+    if (!leg[0] || !inRouteArea(leg[0]) || inspectedCave && inspectedCave.leg !== index) return [];
+    return routeLegOnFloor(leg, routeFloor).map((points) => ({ index, points }));
+  }) ?? [];
   const terrainSource = !showLive ? route?.terrain_source : undefined;
   const terrainAnchor = terrainSource && route && inspectedArea !== null
-    ? routeTerrainAnchor(route.legs, inspectedArea) : null;
+    ? routeTerrainAnchor(route.legs, inspectedArea, inspectedCave?.leg) : null;
   const routeTerrain = terrainSource && terrainAnchor
     ? { focus: { id: focus.id, server: focus.server, ...terrainAnchor.position },
       source: { ...terrainSource, kind: "route" as const, leg: terrainAnchor.leg, waypoint: 0 } }
     : null;
-  const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
-    point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []
-  ) ?? [];
+  const beforeCrossing = inspectedCave ? route?.legs[inspectedCave.leg]?.at(-1) : undefined;
+  const afterCrossing = inspectedCave ? route?.legs[inspectedCave.leg + 1]?.[0] : undefined;
+  const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) => {
+    if (!point || !inRouteArea(point) || routeFloor && !onMapFloor(routeFloor, point.z)) return [];
+    if (inspectedCave && (!beforeCrossing || !afterCrossing || line <= beforeCrossing.line || line > afterCrossing.line)) return [];
+    return [{ line, point, name: fare?.source_name ?? source }];
+  }) ?? [];
   const points = planning && showLive ? orderedPoints(editor.current).flatMap((point, index) => {
     if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
     const position = coordinates(waypointStyle !== "manual" && !point.z.trim() ? { ...point, z: "0" } : point);
@@ -343,7 +356,7 @@ function Scene({
   }) : [];
   const anchors: Point[] =
     fit === "route" && plottedLegs.length
-      ? [...plottedLegs.flat(), ...plottedTriggers.map(({ point }) => point)]
+      ? [...plottedLegs.flatMap(({ points }) => points), ...plottedTriggers.map(({ point }) => point)]
       : (fit === "waypoints" || fit === "route") && points.length
         ? [...points]
       : fit === "party" && visible.length
@@ -356,8 +369,8 @@ function Scene({
         { x: a.x + a.r, y: a.y + a.r },
       );
   }
-  const finalLeg = route?.legs.at(-1);
-  const circle = finalLeg && plottedLegs.includes(finalLeg) ? route?.training : undefined;
+  const terminal = route?.legs.at(-1)?.at(-1);
+  const circle = terminal && plottedLegs.some(({ points }) => points.at(-1) === terminal) ? route?.training : undefined;
   if (fit === "route" && circle && circle.radius != null) {
     anchors.push({ x: circle.x - circle.radius, y: circle.y - circle.radius },
       { x: circle.x + circle.radius, y: circle.y + circle.radius });
@@ -578,6 +591,12 @@ function Scene({
     const name = caveChoices?.find((choice) => choice.region === area)?.name;
     return name ? `${name} (${area})` : t("region", { id: String(area) });
   }
+  function routeCaveLegLabel({ area, leg, height }: (typeof caveLegs)[number]) {
+    return t("routeCaveLeg", { area: routeAreaLabel(area), leg: (leg + 1).toLocaleString(locale),
+      height: height.toLocaleString(locale, { maximumFractionDigits: 2 }) });
+  }
+  const inspectedLabel = inspectedCave ? routeCaveLegLabel(inspectedCave)
+    : inspectedArea === 0 ? routeAreaLabel(0) : undefined;
   const layerControls = (
     <>
       <fieldset
@@ -705,9 +724,9 @@ function Scene({
       <div className="map-heading">
         <div>
           <h2>
-            {!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea) : typeof focus.zone === "string"
+            {inspectedLabel ?? (typeof focus.zone === "string"
               ? focus.zone
-              : t("region", { id: String(focus.region) })}
+              : t("region", { id: String(focus.region) }))}
           </h2>
           <p>
             {focus.server} · {showLive
@@ -775,16 +794,16 @@ function Scene({
           </Button>
         </div>
       </div>
-      {route && routeAreas.some((area) => area !== liveArea) && <label>{t("routeArea")}{" "}
-        <select value={inspectedArea ?? ""} onChange={(event) => {
+      {route && (canInspectOutdoors || caveLegs.length > 0) && <label>{t("routeArea")}{" "}
+        <select value={inspectedArea === null ? "" : selectedView} onChange={(event) => {
           const value = event.target.value;
-          setAreaSelection(value === "" ? null : { route, area: Number(value) });
+          setAreaSelection(value === "" ? null : { route, view: value === "outdoors" ? value : Number(value) });
           setContext(null);
           center("route");
         }}>
           <option value="">{t("reporterArea")}</option>
-          {routeAreas.filter((area) => area !== liveArea).map((area) =>
-            <option key={area} value={area}>{routeAreaLabel(area)}</option>)}
+          {canInspectOutdoors && <option value="outdoors">{routeAreaLabel(0)}</option>}
+          {caveLegs.map((leg) => <option key={leg.leg} value={leg.leg}>{routeCaveLegLabel(leg)}</option>)}
         </select>
       </label>}
       {showLive && planning && context && <div className="actions map-context-bar" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
@@ -820,8 +839,7 @@ function Scene({
             onPointerCancel={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
             onPointerLeave={(event) => { if (panDrag.current?.pointer === event.pointerId && !panDrag.current.captured) panDrag.current = null; }}
             onLostPointerCapture={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
-            aria-label={!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea)
-              : t("mapLabel", { region: String(focus.region), name: focus.name })}
+            aria-label={inspectedLabel ?? t("mapLabel", { region: String(focus.region), name: focus.name })}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
             {!paused && showLive && <MapTerrain focus={terrainFocus} centerX={cx} centerY={cy} factor={factor}
@@ -858,7 +876,7 @@ function Scene({
                   </title>
                 </circle>
               ))}
-            {plottedLegs.map((leg, index) => (
+            {plottedLegs.map(({ points: leg, index }) => (
               <g
                 key={leg[0].line}
                 className="map-route"
