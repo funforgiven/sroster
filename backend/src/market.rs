@@ -385,7 +385,10 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| stall_snapshot(&db.transaction()?, viewer, id).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        stall_snapshot(&tx, viewer, id).map(Json)
+    }).await
 }
 
 pub(crate) fn stall_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {

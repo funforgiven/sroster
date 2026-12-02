@@ -736,7 +736,10 @@ pub async fn today(
     Query(query): Query<Today>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| today_snapshot(&db.transaction()?, viewer, &query.timezone, query.character).map(Json))
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        today_snapshot(&tx, viewer, &query.timezone, query.character).map(Json)
+    })
         .await
 }
 

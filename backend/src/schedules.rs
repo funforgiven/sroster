@@ -277,7 +277,7 @@ pub async fn preview(
         let selected_count = if target.is_some() {
             1
         } else {
-            tx.query_row("SELECT count(*) FROM sroster_character WHERE owner_id=?1", [actor], |row| row.get::<_,u64>(0))?
+            tx.query_row("SELECT count(*) FROM sroster_character WHERE owner_id=?1", [actor], |row| row.get::<_, i64>(0))?
         };
         let eligible = eligible_targets(&tx, actor, draft.character, account, &draft.action, now)?;
         let next = draft.enabled.then(|| next_time(now, minute, days, zone)).transpose()?;

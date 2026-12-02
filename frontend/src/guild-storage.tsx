@@ -110,7 +110,7 @@ export default function GuildStorage({
   const key = ["guild-storage", character ?? "all"];
   const live = useLiveView({ topic: "guild_storage", character: character ? Number(character) : null,
     same_guild: Boolean(character) }, key, true);
-  const query = useQuery({
+  const query = useQuery<GuildStorageResult>({
     queryKey: key,
     enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },

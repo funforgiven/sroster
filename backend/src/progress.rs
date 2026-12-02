@@ -443,7 +443,10 @@ pub async fn daily(
     let now = Utc::now();
     let day = CalendarDay::new(day, now)?;
     let measurements = app.live_measurements.clone();
-    app.db(move |db| daily_snapshot(&db.transaction()?, &measurements, viewer, day, now).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        daily_snapshot(&tx, &measurements, viewer, day, now).map(Json)
+    }).await
 }
 
 fn daily_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, day: CalendarDay, now: DateTime<Utc>)

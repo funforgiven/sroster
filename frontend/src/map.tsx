@@ -565,7 +565,7 @@ function Scene({
     }) : null;
     const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : liveObjects?.[kind];
     const focused = live ?? plotLayers?.[kind];
-    const markers = reports ? (reports.length ? reports.flat() : null) : focused;
+    const markers: Marker[] | null | undefined = reports ? (reports.length ? reports.flat() : null) : focused;
     const inView = markers?.filter((marker) => inMapArea(focus, marker) &&
       (group || marker.z == null || onMapFloor(mapFloor, marker.z)));
     // Group frames arrive newest first. Keep that sighting's reporter on a shared actor.

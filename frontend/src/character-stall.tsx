@@ -34,7 +34,7 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   const path = `/api/characters/${id}/stall`;
   const key = ["character-stall", id];
   const live = useLiveView({ topic: "stall_stock", character: id }, key, true);
-  const query = useQuery({
+  const query = useQuery<Stall>({
     queryKey: key,
     enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },

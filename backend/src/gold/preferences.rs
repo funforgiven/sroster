@@ -102,7 +102,10 @@ pub(super) fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| snapshot(&db.transaction()?, viewer).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, viewer).map(Json)
+    }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Value> {
