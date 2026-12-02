@@ -84,6 +84,10 @@ impl PetFrame {
     pub(crate) fn valid(&self) -> bool {
         valid_pets(self.rows.as_deref())
     }
+
+    pub(crate) fn job_transport_present(&self) -> Option<bool> {
+        self.rows.as_deref().and_then(transport_present)
+    }
 }
 
 fn valid_pets(rows: Option<&[Pet]>) -> bool {
@@ -326,14 +330,17 @@ fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
 }
 
 pub(crate) fn job_transport_present(db: &Connection, character: i64) -> Result<Option<bool>> {
-    let Some(pets) = current_activity(db, character)?.and_then(|frame| frame.pets) else { return Ok(None) };
-    Ok(if pets.iter().any(|pet| matches!(pet.kind, PetKind::Transport)) {
+    Ok(current_activity(db, character)?.and_then(|frame| frame.pets.as_deref().and_then(transport_present)))
+}
+
+fn transport_present(pets: &[Pet]) -> Option<bool> {
+    if pets.iter().any(|pet| matches!(pet.kind, PetKind::Transport)) {
         Some(true)
     } else if pets.iter().any(|pet| matches!(pet.kind, PetKind::Unknown)) {
         None
     } else {
         Some(false)
-    })
+    }
 }
 
 pub(crate) fn learned_cast_skills(db: &Connection, character: i64, profile: &str, group: Option<SkillGroup>)

@@ -282,6 +282,75 @@ async fn any_itinerary_validates_transport_and_level_from_the_current_report() {
 }
 
 #[tokio::test]
+async fn any_itinerary_rechecks_live_level_and_transport_without_a_full_report() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let session = "a".repeat(32);
+    let report = |at, login: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade",
+        "level":19,"game_account_id":17,"game_session":login,"region":25000,"x":6461.0,"y":1095.0,"z":0.0,
+        "job_goods":{"transport_units":8},"activity":{"pets":[{"kind":"transport"}]}});
+    let telemetry = |sequence, level, pets: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,
+        "values":{"level":level},"pets":{"rows":pets}});
+    let live = "/v1/telemetry/live";
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at, &session)).await.0, 204);
+
+    let id = Uuid::new_v4();
+    let mut payload = calculation(id, 25001, 6600.0);
+    payload["mode"] = json!("allow_teleports");
+    payload["itinerary"] = json!({});
+    assert_eq!(request(&api, Some(&viewer), "/api/characters/1/routes/calculate", Some(payload), true).await.0, 202);
+    assert_eq!(publisher(&api, &credential, live, telemetry(1, 20, json!([]))).await.0, 204);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.travel.level, Some(20));
+    assert_eq!(claimed.travel.transport, Some(false));
+    let output = planner.outcome(&claimed, Some(scripted("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0")));
+    assert_eq!(output.state, "ready");
+
+    let read_state = async || {
+        let measurements = app.live_measurements.clone();
+        app.db(move |db| {
+            let scope = scope(db, 2, 1)?.unwrap();
+            travel_state(db, &measurements, &scope, 1)
+        }).await.unwrap()
+    };
+    assert_eq!(publisher(&api, &credential, live, telemetry(2, 20, json!([{"kind":"unknown"}]))).await.0, 204);
+    assert_eq!(read_state().await.transport, None);
+    assert_eq!(publisher(&api, &credential, live, telemetry(3, 20, Value::Null)).await.0, 204);
+    assert_eq!(read_state().await.transport, None);
+    assert_eq!(publisher(&api, &credential, live, telemetry(4, 41, json!([{"kind":"horse"}]))).await.0, 204);
+    let limited = read_state().await;
+    assert_eq!(limited.level, Some(41));
+    assert_eq!(limited.transport, Some(false));
+    assert_eq!(publisher(&api, &credential, live, telemetry(5, 20, json!([{"kind":"transport"}]))).await.0, 204);
+    assert_eq!(publisher(&api, &credential, live, telemetry(4, 41, json!([]))).await.0, 204);
+    let transported = read_state().await;
+    assert_eq!(transported.level, Some(20));
+    assert_eq!(transported.transport, Some(true));
+    complete(&app, claimed, output).await.unwrap();
+    let status = request(&api, Some(&viewer), &format!("/api/characters/1/routes/calculations/{id}"), None, false).await.1;
+    assert_eq!(status["status"], "cancelled");
+    assert!(status["script"].is_null());
+    assert!(status["preview"].is_null());
+
+    assert_eq!(publisher(&api, &credential, live, telemetry(6, 20, json!([]))).await.0, 204);
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at + 2, &session)).await.0, 204);
+    let full = read_state().await;
+    assert_eq!(full.level, Some(19));
+    assert_eq!(full.transport, Some(true));
+}
+
+#[tokio::test]
 async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_floor() {
     let (root, mut app, viewer) = fixture().await;
     let caves = root.path().join("caves.json");

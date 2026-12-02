@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
 use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, publish_calculation, routes, scope};
-use crate::{db::{App, Result}, telemetry::label};
+use crate::{db::{App, Result}, live_measurements::Measurements, telemetry::label};
 
 mod inspection;
 mod replay;
@@ -611,9 +611,13 @@ fn checked_fares(dataset: &Dataset, job: &Pending, script: &str, lines: Vec<rout
     Some((fares, walk_on))
 }
 
-fn travel_state(db: &Connection, actor: &Scope, character: i64) -> Result<TravelState> {
-    let level = actor.report["level"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0);
-    let transport = if actor.report["job_goods"]["transport_units"].as_u64().is_some_and(|n| n > 0) {
+fn travel_state(db: &Connection, measurements: &Measurements, actor: &Scope, character: i64) -> Result<TravelState> {
+    let live = measurements.current_values(db, character)?;
+    let level = live.as_ref().and_then(|sample| sample.values.get("level")).and_then(serde_json::Value::as_u64)
+        .or_else(|| actor.report["level"].as_u64()).and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0);
+    let transport = if let Some((_, pets)) = measurements.current_pets(db, character)? {
+        pets.job_transport_present()
+    } else if actor.report["job_goods"]["transport_units"].as_u64().is_some_and(|n| n > 0) {
         Some(true)
     } else {
         crate::activity::job_transport_present(db, character)?
@@ -673,6 +677,7 @@ impl Stored {
 }
 
 async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
+    let measurements = app.live_measurements.clone();
     let (job, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().timestamp();
@@ -688,7 +693,7 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
         };
         let visible = scope(&tx, actor, character)?;
         let travel = match visible.as_ref().filter(|_| mode == ANY) {
-            Some(current) => travel_state(&tx, current, character)?,
+            Some(current) => travel_state(&tx, &measurements, current, character)?,
             None => TravelState::default(),
         };
         let destination = serde_json::from_str::<Destination>(&raw).ok();
@@ -726,13 +731,14 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
 
 async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
     let (actor, character) = (job.actor, job.character);
+    let measurements = app.live_measurements.clone();
     let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let valid = if let Some(current) = scope(&tx, job.actor, job.character)? {
             current.installation == job.installation && current.account == job.account && current.server == job.server
                 && current.session == job.session
                 && live_start(&current).is_some_and(|start| start.cave_region() == job.live_cave)
-                && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
+                && (job.mode != ANY || travel_state(&tx, &measurements, &current, job.character)? == job.travel)
         } else { false };
         let output = if valid { output } else { Stored::with_status("cancelled") };
         let changed = tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
