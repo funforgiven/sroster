@@ -4262,7 +4262,13 @@ def post(config, data, route="report", expected_credential=None):
     if route == "report" and len(body) > 65536 and any("code" in row for row in data.get("inventory", [])):
         # Keep the carried slots when the optional catalog codes exceed the report budget.
         inventory = [{key: value for key, value in row.items() if key != "code"} for row in data["inventory"]]
-        body = payload_bytes({**data, "inventory": inventory})
+        data = {**data, "inventory": inventory}
+        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "consignment" in data:
+        # The standalone upload can carry the complete list without blocking roster delivery.
+        data = {**data, "consignment_revision": 0}
+        data.pop("consignment")
+        body = payload_bytes(data)
     if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
         observations = data["observations"]
         players = observations["players"]
@@ -6256,12 +6262,14 @@ def consignment_returns(data):
 
 class ConsignmentObserver:
     def __init__(self):
+        self.revision = 0
+        self.observation = None
         self.reset()
 
     def reset(self):
         self.session = None
-        self.rows = None
-        self.at = None
+        if self.observation is not None and self.observation[2] is not None:
+            self.observe(None)
         self.registration_outstanding = 0
         self.registration_quote = None
 
@@ -6273,13 +6281,26 @@ class ConsignmentObserver:
             self.session = selected_session
         return self.session is not None
 
+    def observe(self, rows):
+        self.revision += 1
+        self.observation = self.revision, int(time.time()), rows
+
+    def report(self):
+        session, observation = self.session, self.observation
+        if session is None or observation is None:
+            return 0, None
+        revision, at, rows = observation
+        frame = None if rows is None else {
+            "game_session": game_session_id(session[1]), "observed_at": at, "items": [
+                {"id": listing, **item, "name": item_model(item["model"]).get("name")}
+                for listing, item in sorted(rows.items())
+            ]}
+        if self.session != session or self.observation is not observation:
+            return 0, None
+        return revision, frame
+
     def snapshot(self):
-        if self.rows is None:
-            return None
-        return {"game_session": game_session_id(self.session[1]), "observed_at": self.at, "items": [
-            {"id": listing, **item, "name": item_model(item["model"]).get("name")}
-            for listing, item in sorted(self.rows.items())
-        ]}
+        return self.report()[1]
 
     def register_request(self, session, data):
         if self.session is None or self.session != session:
@@ -6307,12 +6328,9 @@ class ConsignmentObserver:
         if opcode != CONSIGNMENT_UPDATE and data[:1] != b"\x01":
             return  # A refused request leaves the last successful observation in place.
         if opcode == CONSIGNMENT_LIST:
-            self.rows = self.listed(data)
-        elif self.rows is None:
-            return  # Deltas alone cannot establish a complete list.
-        else:
-            self.rows = self.changed(opcode, data, quote)
-        self.at = int(time.time()) if self.rows is not None else None
+            self.observe(self.listed(data))
+        elif self.observation is not None and (rows := self.observation[2]) is not None:
+            self.observe(self.changed(rows, opcode, data, quote))
 
     @staticmethod
     def listed(data):
@@ -6327,8 +6345,8 @@ class ConsignmentObserver:
                              "state": state, "expires_at": expires or None}
         return rows
 
-    def changed(self, opcode, data, quote):
-        rows = self.rows.copy()
+    def changed(self, rows, opcode, data, quote):
+        rows = rows.copy()
         if opcode == CONSIGNMENT_REGISTER:
             records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
             if records is None:
@@ -6368,6 +6386,45 @@ class ConsignmentObserver:
 
 
 consignment = ConsignmentObserver()
+
+
+class ConsignmentPublisher:
+    def __init__(self):
+        self.worker = None
+        self.sent = None
+        self.retry_at = 0
+
+    def tick(self, config, now):
+        confirmed = last_confirmed_game_frame
+        session = consignment.session
+        if (not confirmed or active_game_frame != confirmed or session != (confirmed[0], game_epoch)
+                or now < self.retry_at or (self.worker and self.worker.is_alive())):
+            return
+        observation = consignment.observation
+        if observation is None or self.sent == (session, observation[0]):
+            return
+        scope, report_at = confirmed
+        revision, frame = consignment.report()
+        if not revision or consignment.session != session or active_game_frame != confirmed:
+            return
+        body = {"name": scope[1], "server": scope[0], "at": report_at, "game_session": game_session_id(session[1]),
+                "revision": revision, "observation": frame}
+        self.worker = threading.Thread(target=self.send, args=(config, body, session), daemon=True)
+        self.worker.start()
+
+    def send(self, config, body, session):
+        try:
+            post(config, body, "telemetry/consignment", session[0][-1])
+            self.sent = (session, body["revision"])
+        except error.HTTPError as exc:
+            backoff = {404: 30, 409: 1}.get(exc.code, 2)
+            exc.close()
+            self.retry_at = time.monotonic() + backoff
+        except (OSError, ValueError):
+            self.retry_at = time.monotonic() + 2
+
+
+consignment_publisher = ConsignmentPublisher()
 
 
 EXCHANGE_ACCEPTED = 0xB081
@@ -11709,9 +11766,13 @@ def event_loop():
                     else:
                         native_vip.reset()
                     payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
-                    consignment_stock = consignment.snapshot()
-                    if consignment_stock is not None:
-                        payload["consignment"] = consignment_stock
+                    if payload["consignment_observation"]:
+                        revision, consignment_stock = consignment.report()
+                        if consignment_stock is not None and consignment_stock["observed_at"] > payload["at"]:
+                            revision, consignment_stock = 0, None
+                        payload["consignment_revision"] = revision
+                        if consignment_stock is not None:
+                            payload["consignment"] = consignment_stock
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
                     stock, stall_details = stall_sales.stock_report(active_config, me["server"])
                     if stock is not None:
@@ -11809,6 +11870,7 @@ def event_loop():
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
+    consignment_publisher.tick(active_config, now)
     native_console.tick(active_config, now)
     live_game_events.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll

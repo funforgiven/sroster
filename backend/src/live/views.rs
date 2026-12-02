@@ -1,5 +1,5 @@
 use crate::{
-    alerts, chat, commands, console, containers,
+    alerts, chat, commands, consignment, console, containers,
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run",
+    "history_head", "schedule_list", "schedule_run", "consignment",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -28,6 +28,9 @@ pub(super) enum View {
     AlertInbox {},
     ReminderInbox {},
     Character {
+        character: i64,
+    },
+    Consignment {
         character: i64,
     },
     ConsoleUniques {
@@ -77,6 +80,7 @@ pub(super) enum View {
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
     Containers(i64),
+    Consignment(i64),
     StallStock(i64),
     Overview(i64),
     Social(i64),
@@ -105,6 +109,7 @@ impl View {
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
+            | Self::Consignment { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::Social { character }
@@ -129,6 +134,7 @@ impl View {
                 })
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
+            | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
@@ -152,6 +158,7 @@ impl View {
         matches!(
             self,
             Self::Containers { .. }
+                | Self::Consignment { .. }
                 | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
                 | Self::Nearby { .. }
@@ -175,6 +182,7 @@ impl View {
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
+            Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::Containers {

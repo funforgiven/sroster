@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 118;
+const SCHEMA_VERSION: i64 = 119;
 
 #[derive(Clone)]
 pub struct App {
@@ -134,6 +134,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_stalls') WHERE name='native'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_stalls ADD COLUMN native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('consignment_frames') WHERE name='revision'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE consignment_frames ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0);
+            ALTER TABLE consignment_frames ADD COLUMN has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1));")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('sroster_friendgrant') WHERE name='permissions'")?
@@ -444,6 +448,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_118_preserves_the_confirmed_consignment_list() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE consignment_frames DROP COLUMN revision;
+            ALTER TABLE consignment_frames DROP COLUMN has_list;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO consignment_frames VALUES(1,1,1,'session',11,12,'[{\"id\":2,\"price\":\"25\"}]');
+            PRAGMA user_version=118;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM consignment_frames WHERE character=1 AND report_at=12 AND observed_at=11
+            AND revision=0 AND has_list=1 AND items->> '$[0].price'='25'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_117_preserves_inventory_without_a_sample_time() {

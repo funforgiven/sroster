@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ItemCard } from "./item-card";
 import { api } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { stallCopy } from "./lib/stall-copy";
 import { historyCopy } from "./lib/history-copy";
 import { useCopy, useLocale, type Translation } from "./lib/locale";
@@ -48,11 +49,14 @@ const copy = {
 export function StallConsignment({ id }: { id: number }) {
   const locale = useLocale();
   const t = useCopy(copy);
+  const key = ["consignment", id];
+  const live = useLiveView({ topic: "consignment", character: id }, key, true);
   const query = useQuery({
-    queryKey: ["consignment", id],
+    queryKey: key,
+    enabled: (query) => !live || query.state.data === undefined,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Consignment>(`/api/characters/${id}/consignment`, { signal }),
-    refetchInterval: 15000,
+    refetchInterval: live ? false : 15000,
   });
   const frame = query.data;
   const at = (time: number) => new Date(time * 1000).toLocaleString(locale);

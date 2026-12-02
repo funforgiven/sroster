@@ -2393,7 +2393,8 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(observe.sample(session, config, me, plugin.VSRO))
             plugin.active_game_frame = (scope, int(time.time()))
             plugin.handle_joymax(0xB50E, stock)
-            frame = observe.snapshot()
+            revision, frame = observe.report()
+            self.assertGreater(revision, 0)
             self.assertEqual(frame["game_session"], plugin.game_session_id(plugin.game_epoch))
             self.assertEqual(frame["items"], [
                 {"id": 61, "model": 731, "name": "Native item", "quantity": 5, "price": str(2**64 - 1),
@@ -2403,7 +2404,7 @@ class PublisherTests(unittest.TestCase):
             ])
             plugin.handle_joymax(0xB50C, b"\x01\x00")  # Search results are never the owner list.
             plugin.handle_joymax(0xB50E, b"\x02\x0d\x70")
-            self.assertEqual(observe.snapshot(), frame)
+            self.assertEqual(observe.report(), (revision, frame))
             plugin.handle_joymax(0x350D, update(61, 731, 1))
             self.assertEqual(observe.snapshot()["items"][0]["state"], 1)
             plugin.handle_joymax(0x350D, update(70, 999, 255))
@@ -2419,8 +2420,9 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB50E, b"\x01\x01" + listed(82, 731, 0, 3, 101))
             plugin.handle_joymax(0xB508, registration)  # A repeated acknowledgment preserves known fields.
             self.assertEqual(observe.snapshot()["items"][0]["price"], "101")
+            previous_revision, _ = observe.report()
             plugin.handle_joymax(0xB509, returned[:-1])
-            self.assertIsNone(observe.snapshot())
+            self.assertEqual(observe.report(), (previous_revision + 1, None))
 
             plugin.handle_joymax(0xB50E, stock)
             plugin.handle_joymax(0x350D, update(61, 999, 1))

@@ -547,6 +547,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/console", post(console::native_log::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/inventory", post(containers::live::ingest).layer(axum::extract::DefaultBodyLimit::max(262_144)))
+        .route("/v1/telemetry/consignment", post(consignment::ingest).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/map/radar/result",
             post(map::radar::sampling::result).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route(

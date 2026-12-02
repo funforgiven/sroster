@@ -1,7 +1,115 @@
 use crate::{auth, router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+async fn listing_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let wire: Value = serde_json::from_str(text.as_str()).unwrap();
+                if wire["type"] == "view" {
+                    assert_eq!(wire["view"], json!({"topic":"consignment","character":1}));
+                    return wire["data"].clone();
+                }
+            }
+        }
+        panic!("Consignment subscription closed");
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn native_updates_reach_open_view_and_cannot_restore_a_withdrawn_list() {
+    let (_tmp, app, friend) = fixture().await;
+    let bearer = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&bearer);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {bearer}"))
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let old = "a".repeat(32);
+    let new = "b".repeat(32);
+    let for_report = |offset: i64, session: &str, revision, enabled: bool, observation: Value| json!({
+        "version":1,"name":"Blade","server":"Legion","level":114,"at":at+offset,
+        "game_account_id":17,"game_session":session,"consignment_observation":enabled,
+        "consignment_revision":revision,"consignment":observation
+    });
+    let for_live = |offset: i64, session: &str, revision, observation: Value| json!({
+        "name":"Blade","server":"Legion","at":at+offset,"game_session":session,
+        "revision":revision,"observation":observation
+    });
+    let list = json!({"game_session":old,"observed_at":at+1,"items":[{
+        "id":2,"model":731,"name":"Native listing","state":1,"quantity":5,"price":"18446744073709551615"}]});
+    let live_path = "/v1/telemetry/consignment";
+    assert_eq!(post("/v1/report", for_report(0, &old, 0, true, Value::Null)).await, 204);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut req = format!("ws://{address}/api/live").into_client_request().unwrap();
+    req.headers_mut().insert("origin", app.origin.parse().unwrap());
+    req.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(req).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"consignment","character":1}]}).to_string().into())).await.unwrap();
+    let waiting = listing_frame(&mut socket).await;
+    assert_eq!(waiting["status"], "waiting");
+
+    assert_eq!(post(live_path, for_live(0, &new, 2, Value::Null)).await, 409);
+    assert_eq!(post(live_path, for_live(0, &old, 2, list.clone())).await, 204);
+    let sold = listing_frame(&mut socket).await;
+    assert_eq!(sold["items"][0]["state"], "sold");
+    assert_eq!(sold["items"][0]["price"], "18446744073709551615");
+    assert_eq!(sold["observed_at"], at+1);
+    assert!(sold.get("game_session").is_none());
+
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/consignment")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    assert_eq!(sold, read().await);
+    assert_eq!(post("/v1/report", for_report(1, &old, 0, true, Value::Null)).await, 204);
+    assert_eq!(sold, read().await); // Full report started before the fast own-list read.
+    assert_eq!(post(live_path, for_live(0, &old, 3, Value::Null)).await, 409);
+    assert_eq!(post(live_path, for_live(1, &old, 3, Value::Null)).await, 204);
+    assert_eq!(listing_frame(&mut socket).await, waiting);
+    assert_eq!(post(live_path, for_live(1, &old, 2, list.clone())).await, 204);
+    assert_eq!(post(live_path, for_live(1, &old, 3, list.clone())).await, 204);
+    assert_eq!(post("/v1/report", for_report(2, &old, 2, true, list)).await, 204);
+    assert_eq!(read().await, waiting);
+
+    let empty = json!({"game_session":new,"observed_at":at+3,"items":[]});
+    assert_eq!(post("/v1/report", for_report(3, &new, 1, true, Value::Null)).await, 204);
+    assert_eq!(post(live_path, for_live(3, &old, 5, Value::Null)).await, 409);
+    assert_eq!(post(live_path, for_live(3, &new, 2, empty)).await, 204);
+    assert_eq!(listing_frame(&mut socket).await,
+        json!({"status":"ready","observed_at":at+3,"fresh":true,"items":[]}));
+    assert_eq!(post("/v1/report", for_report(4, &new, 0, false, Value::Null)).await, 204);
+    assert_eq!(listing_frame(&mut socket).await["status"], "unavailable");
+    assert_eq!(post(live_path, for_live(4, &new, 3, Value::Null)).await, 409);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(listing_frame(&mut socket).await.is_null());
+    server.abort();
+}
 
 #[tokio::test]
 async fn consignment_binds_empty_and_populated_snapshots_to_the_current_game_session() {

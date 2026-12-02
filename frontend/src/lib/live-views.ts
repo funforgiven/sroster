@@ -10,7 +10,7 @@ type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
-  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }

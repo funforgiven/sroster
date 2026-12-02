@@ -1339,7 +1339,9 @@ CREATE TABLE IF NOT EXISTS consignment_frames (
     session TEXT NOT NULL,
     observed_at INTEGER NOT NULL CHECK(observed_at > 0),
     report_at INTEGER NOT NULL CHECK(report_at >= observed_at),
-    items TEXT NOT NULL CHECK(json_type(items)='array')
+    items TEXT NOT NULL CHECK(json_type(items)='array'),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+    has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1))
 );
 
 -- Retain the last confirmed guild storage even when phBot cannot currently read it.

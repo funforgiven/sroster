@@ -100,7 +100,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("consignment", "SELECT f.character,f.observed_at,f.items FROM consignment_frames f
         JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN social_frames s ON s.character=c.id AND s.installation=f.installation AND s.account IS f.account AND s.session=f.session
-        ORDER BY f.character", &["items"]),
+        WHERE f.has_list=1 ORDER BY f.character", &["items"]),
     ("events", "SELECT e.id,e.character,e.account,e.at,e.kind,e.label,e.amount,e.previous,
         l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category,d.facts AS drop_facts
         FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
