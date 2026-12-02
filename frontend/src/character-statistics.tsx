@@ -1,12 +1,14 @@
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
-import { Activity, ChartNoAxesCombined, History, Package } from "lucide-react";
-import { buttonVariants } from "./components/ui/button";
+import { Activity, ChartNoAxesCombined, Gauge, History, Package } from "lucide-react";
+import CombatStatistics from "./combat-statistics";
+import { Button, buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
 import type { Character, CharacterDetails } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
+import { combatCopy } from "./lib/combat-copy";
 import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
@@ -19,8 +21,8 @@ import { HistoryCharts, LiveExperienceChart } from "./statistics";
 import { PremiumTimer, VipTimer } from "./premium-timer";
 import { RequestErrorText } from "./request-error-text";
 
-const tabs = { Live: "live", History: "history", Events: "events", Drops: "drops" } as const;
-const tabIcons = { Live: Activity, History: ChartNoAxesCombined, Events: History, Drops: Package } as const;
+const tabs = { Live: "live", DPS: "dps", History: "history", Events: "events", Drops: "drops" } as const;
+const tabIcons = { Live: Activity, DPS: Gauge, History: ChartNoAxesCombined, Events: History, Drops: Package } as const;
 type View = keyof typeof tabs;
 
 function StatMeter({ kind, percent, label }: { kind: "hp" | "mp" | "xp" | "job"; percent?: number; label: string }) {
@@ -40,11 +42,12 @@ function activity(character: Character) {
   if (character.botting === false) return "idle";
 }
 
-function Live({ character }: { character: Character }) {
+function Live({ character, showCombat }: { character: Character; showCombat: () => void }) {
   const locale = useLocale();
   const frames = useContext(LiveMeasurementsContext);
   const position = matchingLiveFrame(character, frames.get(character.id))?.position ?? character;
   const t = copyFor(statisticsCopy, locale);
+  const combatText = copyFor(combatCopy, locale);
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";
   const currentActivity = activity(character);
@@ -97,6 +100,7 @@ function Live({ character }: { character: Character }) {
     ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
   ] as const;
   const rightDetails = [
+    ["dps", <Button variant="link" size="sm" type="button" onClick={showCombat}>{combatText("view")}</Button>],
     ["pingAverage", pingAverage ? <span title={t("pingAverageWindow", { count: number(pingAverage.samples) })}>
       {formatPing(pingAverage.ms, locale)}
     </span> : "—"],
@@ -167,6 +171,7 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
   const t = copyFor(statisticsCopy, locale);
   const [view, setView] = useCharacterTab(String(character.id), "statistics");
   const [mark, setMark] = useState<string>();
+  const dpsTab = useRef<HTMLButtonElement>(null);
   const id = character.id;
   return <div className="stack">
     <Tabs.Root value={view} onValueChange={setView} className="stack">
@@ -174,7 +179,7 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
         {(Object.keys(tabs) as View[]).map((tab) => {
           const Icon = tabIcons[tab];
           return (
-            <Tabs.Tab key={tab} value={tab}
+            <Tabs.Tab key={tab} value={tab} ref={tab === "DPS" ? dpsTab : undefined}
               className={buttonVariants({ variant: view === tab ? "default" : "outline" })}>
               <Icon aria-hidden="true" />
               {t(tabs[tab])}
@@ -182,7 +187,11 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
           );
         })}
       </Tabs.List>
-      <Tabs.Panel value="Live"><Live character={character} /></Tabs.Panel>
+      <Tabs.Panel value="Live"><Live character={character} showCombat={() => {
+        setView("DPS");
+        dpsTab.current?.focus();
+      }} /></Tabs.Panel>
+      <Tabs.Panel value="DPS">{view === "DPS" && <CombatStatistics character={character} />}</Tabs.Panel>
       <Tabs.Panel value="History" keepMounted>
         <section className="panel" lang={locale} aria-label={t("statisticsHistory")}>
           <HistoryCharts id={id} markSelection={{ id: mark, onChange: setMark }} active={view === "History"} />

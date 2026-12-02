@@ -1,7 +1,7 @@
 import { parseCharacterPanel, type CharacterPanel } from "./character-panels.ts";
 
 export const characterTabs = {
-  statistics: { live: "Live", history: "History", events: "Events", drops: "Drops" },
+  statistics: { live: "Live", dps: "DPS", history: "History", events: "Events", drops: "Drops" },
   inventory: {
     carried: "carried", equipment: "equipment", avatar: "avatar", job: "job_equipment", "job-pouch": "job_pouch",
     pet: "pickup_pet", transport: "transport", storage: "storage", guild: "guild", exchange: "exchange",

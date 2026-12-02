@@ -36,6 +36,12 @@ test("character subviews ignore URL values from other panels, unrecognized field
   assert.equal(selectedCharacterTab("pick-filter", "sell-attributes"), "Sell attributes");
 });
 
+test("the DPS view keeps its route and order among the Statistics tabs", () => {
+  assert.deepEqual(Object.keys(characterTabs.statistics), ["live", "dps", "history", "events", "drops"]);
+  assert.deepEqual(characterSearch({ panel: "statistics", tab: "dps" }), { panel: "statistics", tab: "dps" });
+  assert.equal(characterSearch({ panel: "inventory", tab: "dps" }).tab, undefined);
+});
+
 test("taxi time keeps native expiry distinct from an elapsed browser estimate", () => {
   assert.equal(taxiObservationAge(90, 100, 1.9), 11);
   assert.equal(taxiObservationAge(100, 99, -1), 0);

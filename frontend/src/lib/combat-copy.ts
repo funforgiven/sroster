@@ -1,0 +1,27 @@
+import type { Translation } from "./locale.ts";
+
+export const combatCopy = {
+  dps: ["DPS", "DPS", "DPS", "DPS", "DPS"],
+  view: ["View combat statistics", "Savaş istatistiklerini görüntüle", "Kampfstatistik anzeigen", "Ver estadísticas de combate", "Ver estatísticas de combate"],
+  directDamage: ["Direct damage observed", "Gözlemlenen doğrudan hasar", "Beobachteter direkter Schaden", "Daño directo observado", "Dano direto observado"],
+  loading: ["Loading combat statistics…", "Savaş istatistikleri yükleniyor…", "Kampfstatistik wird geladen…", "Cargando estadísticas de combate…", "Carregando estatísticas de combate…"],
+  disabled: ["Combat reporting is unavailable for this character.", "Bu karakter için savaş raporları kullanılamıyor.", "Für diesen Charakter sind keine Kampfberichte verfügbar.", "Los informes de combate no están disponibles para este personaje.", "Os relatórios de combate não estão disponíveis para este personagem."],
+  awaiting: ["Waiting for a current combat report.", "Güncel savaş raporu bekleniyor.", "Warten auf einen aktuellen Kampfbericht.", "Esperando un informe de combate actualizado.", "Aguardando um relatório de combate atualizado."],
+  empty: ["No direct hits have been observed.", "Henüz doğrudan isabet gözlemlenmedi.", "Bisher wurden keine direkten Treffer beobachtet.", "Aún no se han observado impactos directos.", "Ainda não foram observados acertos diretos."],
+  encounters: ["Recent monster encounters", "Son canavar karşılaşmaları", "Letzte Monsterbegegnungen", "Encuentros recientes con monstruos", "Encontros recentes com monstros"],
+  noEncounters: ["No monster encounters could be shown for the observed hits.", "Gözlemlenen isabetler için gösterilebilecek canavar karşılaşması yok.", "Zu den beobachteten Treffern können keine Monsterbegegnungen angezeigt werden.", "No se pueden mostrar encuentros con monstruos para los impactos observados.", "Não há encontros com monstros para exibir para os acertos observados."],
+  coverage: ["Hits without a matched monster: {unmatched}. Hits outside the recent list: {omitted}.", "Canavarla eşleştirilemeyen isabetler: {unmatched}. Son listeye dahil olmayan isabetler: {omitted}.", "Treffer ohne zugeordnetes Monster: {unmatched}. Treffer außerhalb der aktuellen Liste: {omitted}.", "Impactos sin monstruo identificado: {unmatched}. Impactos fuera de la lista reciente: {omitted}.", "Acertos sem monstro identificado: {unmatched}. Acertos fora da lista recente: {omitted}."],
+  monster: ["Monster", "Canavar", "Monster", "Monstruo", "Monstro"],
+  monsterModel: ["Monster model {model}", "Canavar modeli {model}", "Monstermodell {model}", "Modelo de monstruo {model}", "Modelo de monstro {model}"],
+  hits: ["Hits", "İsabetler", "Treffer", "Impactos", "Acertos"],
+  damage: ["Damage", "Hasar", "Schaden", "Daño", "Dano"],
+  hitSpan: ["Time between first and last hit", "İlk ve son isabet arasındaki süre", "Zeit zwischen erstem und letztem Treffer", "Tiempo entre el primer y el último impacto", "Tempo entre o primeiro e o último acerto"],
+  state: ["State", "Durum", "Status", "Estado", "Estado"],
+  observed: ["In view", "Görüş alanında", "In Sicht", "A la vista", "À vista"],
+  fatal_hit: ["Fatal hit observed", "Ölümcül isabet gözlemlendi", "Tödlicher Treffer beobachtet", "Impacto mortal observado", "Acerto fatal observado"],
+  despawned: ["Despawned", "Sahneden kaldırıldı", "Aus der Szene entfernt", "Retirado de la escena", "Removido da cena"],
+  left_view: ["Left view", "Görüş alanından çıktı", "Außer Sicht", "Fuera de la vista", "Saiu de vista"],
+  model_changed: ["Monster identity changed", "Canavar kimliği değişti", "Monsteridentität geändert", "Cambió la identidad del monstruo", "A identidade do monstro mudou"],
+  scene_changed: ["Scene changed", "Sahne değişti", "Szene gewechselt", "Cambió la escena", "A cena mudou"],
+  login_changed: ["Game login changed", "Oyun oturumu değişti", "Spielsitzung gewechselt", "Cambió la sesión del juego", "A sessão do jogo mudou"],
+} satisfies Record<string, Translation>;

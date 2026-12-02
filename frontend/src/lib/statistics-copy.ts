@@ -1,4 +1,5 @@
 import { historyCopy } from "./history-copy.ts";
+import { combatCopy } from "./combat-copy.ts";
 import { premiumCopy } from "./expiry-warning-copy.ts";
 import { dailyCopy, goldHistoryCopy } from "./history-measurement-copy.ts";
 import type { Translation } from "./locale";
@@ -6,6 +7,7 @@ import { shellCopy } from "./shell-copy.ts";
 
 export const statisticsCopy = {
   live: shellCopy.live,
+  dps: combatCopy.dps,
   history: historyCopy.history,
   events: historyCopy.events,
   drops: historyCopy.drops,

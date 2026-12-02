@@ -12,6 +12,7 @@ import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushC
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
+import { combatCopy } from "../src/lib/combat-copy.ts";
 import { commerceCopy } from "../src/lib/commerce-copy.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { travelDescription } from "../src/lib/commands.ts";
@@ -684,7 +685,7 @@ test("installation phases and rotation deadlines follow the viewer's language", 
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventFilterCopy, eventKindCopy, eventDetailCopy,
-    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
+    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy, combatCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy,
