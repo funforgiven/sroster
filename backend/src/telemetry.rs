@@ -808,7 +808,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("ping".into(), json!(ping));
     }
     let same_run = continuous.filter(|_| session.is_some());
-    if measurements["continuous_snapshot"] == true
+    if measurements.get("continuous_snapshot").and_then(Value::as_bool) == Some(true)
         && let Some(previous) = same_run.filter(|old| old.game_disconnected_at.is_none() && report.at - old.at == 1)
     {
         measurements.insert("previous_snapshot_at".into(), json!(previous.at));
