@@ -20,6 +20,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub(crate) const RECEIPT_STATUS: &str =
     "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
@@ -87,6 +88,42 @@ fn hidden() -> ApiError {
 
 fn command_access(action: &str, parameters: &Value) -> String {
     permissions::write_scope(required_permissions(action, parameters))
+}
+
+pub(crate) fn cancel_without_grant(db: &Connection, owner: i64, actor: i64) -> Result<Vec<(String, i64)>> {
+    let mut query = db.prepare(
+        "SELECT g.id,g.target,g.action,g.parameters
+         FROM sroster_character c JOIN gameplay_commands g ON g.target=c.id
+         WHERE c.owner_id=?1 AND g.actor=?2 AND g.expires>unixepoch()
+           AND (g.status='queued' OR (g.status='dispatched' AND EXISTS(
+                SELECT 1 FROM command_dispatch d WHERE d.command=g.id AND d.authorized=0)))",
+    )?;
+    let pending = query.query_map(params![owner, actor], |row| Ok((
+        row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?,
+        stored_json(row.get(3)?)?,
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut cancelled = Vec::new();
+    for (id, target, action, parameters) in pending {
+        let access = command_access(&action, &parameters);
+        let allowed: bool = db.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=?2 AND {access})"),
+            params![actor, target], |row| row.get(0),
+        )?;
+        if !allowed {
+            db.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1", [&id])?;
+            cancelled.push((id, target));
+        }
+    }
+    Ok(cancelled)
+}
+
+pub(crate) fn publish_grant_cancellations(app: &App, cancelled: Vec<(String, i64)>) {
+    let targets = cancelled.into_iter().map(|(id, target)| {
+        app.matching_passwords.discard(&id);
+        target
+    }).collect::<BTreeSet<_>>();
+    notify_changed(app, targets);
 }
 
 fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static str] {

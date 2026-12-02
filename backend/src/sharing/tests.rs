@@ -829,6 +829,109 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
 }
 
 #[tokio::test]
+async fn revoked_or_expired_permissions_cannot_restore_pending_commands() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let publisher = format!("sroster_{}", auth::random());
+    let login = "a".repeat(32);
+    let owner_hash = auth::digest(&owner);
+    let publisher_hash = auth::digest(&publisher);
+    let reported_login = login.clone();
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    let stored_code = code.clone();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_hash])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2", [stored_code])?;
+        db.execute_batch(
+            "INSERT INTO sroster_gameaccount VALUES(7,'Legion',10,1);
+             UPDATE sroster_character SET account_id=7,
+               latest=json_set(latest,'$.bot_controls',json('true'),'$.sort_controls',json('true')) WHERE id=1;",
+        )?;
+        crate::social::bind_report(db, 1, 1, Some(7), None, Some(&reported_login))?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let post = async |path: &str, session: &str, body: Value| {
+        let response = service.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let native = async |path: &str| {
+        let response = service.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":"Blade","game_session":login,
+                "authorize_dispatch":true,"success":true}).to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let queue = async |action: &str, key: uuid::Uuid| {
+        let (status, body) = post("/api/characters/1/commands", &friend,
+            json!({"action":action,"request_id":key})).await;
+        assert_eq!(status, 202);
+        body["id"].as_str().unwrap().to_owned()
+    };
+    let receipt = async |id: &str| {
+        let response = service.clone().oneshot(Request::get(format!("/api/characters/1/commands?id={id}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        body["commands"][0]["status"].as_str().unwrap().to_owned()
+    };
+    let account = json!({"scope":"account","access":"play","targets":[7],"friend_code":code,"duration_seconds":3600});
+    let narrower = json!({"scope":"character","access":"read","permissions":["run_bot"],"targets":[1],"friend_code":code});
+    assert_eq!(post("/api/grants", &owner, account.clone()).await.0, 204);
+    assert_eq!(post("/api/grants", &owner, narrower).await.0, 204);
+
+    let claim = "/v1/commands/next";
+    let authorized = queue("start_bot", uuid::Uuid::new_v4()).await;
+    assert_eq!(native(claim).await.1["command"]["id"], authorized);
+    assert_eq!(native(&format!("/v1/commands/{authorized}/authorize")).await.0, 204);
+    let waiting_for_authorization = queue("sort_inventory", uuid::Uuid::new_v4()).await;
+    assert_eq!(native(claim).await.1["command"]["id"], waiting_for_authorization);
+    let covered = queue("stop_bot", uuid::Uuid::new_v4()).await;
+    let retry_key = uuid::Uuid::new_v4();
+    let withdrawn = queue("sort_inventory", retry_key).await;
+
+    let grant = app.db(|db| Ok(db.query_row("SELECT id FROM sroster_friendgrant WHERE account_id=7 AND grantee_id=2",
+        [], |row| row.get::<_, i64>(0))?)).await.unwrap();
+    assert_eq!(post(&format!("/api/grants/{grant}/revoke"), &owner, json!({})).await.0, 204);
+    assert_eq!(receipt(&authorized).await, "dispatched");
+    assert_eq!(receipt(&covered).await, "queued");
+    assert_eq!(receipt(&waiting_for_authorization).await, "cancelled");
+    assert_eq!(receipt(&withdrawn).await, "cancelled");
+
+    assert_eq!(post("/api/grants", &owner, account.clone()).await.0, 204);
+    assert_eq!(queue("sort_inventory", retry_key).await, withdrawn);
+    assert_eq!(native(&format!("/v1/commands/{waiting_for_authorization}/authorize")).await.0, 404);
+    assert_eq!(native(&format!("/v1/commands/{authorized}/ack")).await.0, 204);
+    assert_eq!(native(claim).await.1["command"]["id"], covered);
+    assert!(native(claim).await.1["command"].is_null());
+
+    let expired = queue("sort_inventory", uuid::Uuid::new_v4()).await;
+    app.db(|db| {
+        db.execute("UPDATE friend_grant_expirations SET expires_at=unixepoch()", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(post("/api/grants", &owner, account.clone()).await.0, 204);
+    assert_eq!(receipt(&expired).await, "cancelled");
+
+    let downgraded = queue("sort_inventory", uuid::Uuid::new_v4()).await;
+    let mut read_account = account;
+    read_account["access"] = json!("read");
+    assert_eq!(post("/api/grants", &owner, read_account).await.0, 204);
+    assert_eq!(receipt(&downgraded).await, "cancelled");
+}
+
+#[tokio::test]
 async fn a_gameplay_grant_expires_independently_of_overlapping_read_access() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

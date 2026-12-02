@@ -1,5 +1,6 @@
 use crate::{
     auth,
+    commands,
     containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
     db::{ApiError, App, Result},
     live::Change,
@@ -410,9 +411,11 @@ pub async fn grant(
             "Choose a duration of up to 30 days.",
         ));
     }
-    app.db(move |db| {
+    let cancelled = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let friend = recipients::resolve(&tx, &u, req.friend_code.as_deref(), req.recipient_review.as_deref())?;
+        // Renewing an expired grant must not revive commands waiting for a publisher.
+        let mut cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
         let (source, column) = match req.scope {
             Scope::Account => ("sroster_gameaccount", "account_id"),
             Scope::Character => ("sroster_character", "character_id"),
@@ -457,11 +460,13 @@ pub async fn grant(
                 DurationChange::Keep => {}
             }
         }
+        cancelled.extend(commands::cancel_without_grant(&tx, u.id, friend)?);
         tx.commit()?;
-        Ok(())
+        Ok(cancelled)
     })
     .await?;
     app.notify();
+    commands::publish_grant_cancellations(&app, cancelled);
     Ok(StatusCode::NO_CONTENT)
 }
 pub async fn revoke_grant(
@@ -470,13 +475,20 @@ pub async fn revoke_grant(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let u = auth::writer(&app, &headers).await?;
-    app.db(move|db|{
-        if db.execute("DELETE FROM sroster_friendgrant WHERE id=?1 AND (character_id IN
+    let cancelled = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let friend: i64 = tx.query_row(
+            "DELETE FROM sroster_friendgrant WHERE id=?1 AND (character_id IN
             (SELECT id FROM sroster_character WHERE owner_id=?2) OR account_id IN (SELECT id FROM sroster_gameaccount WHERE owner_id=?2)
-            OR all_accounts_owner=?2)",params![id,u.id])?==0{return Err(missing())}
-        Ok(())
+            OR all_accounts_owner=?2) RETURNING grantee_id",
+            params![id, u.id], |row| row.get(0),
+        )?;
+        let cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
+        tx.commit()?;
+        Ok(cancelled)
     }).await?;
     app.notify();
+    commands::publish_grant_cancellations(&app, cancelled);
     Ok(StatusCode::NO_CONTENT)
 }
 

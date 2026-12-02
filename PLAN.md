@@ -3444,6 +3444,12 @@ The public link manager now follows issues, section edits and revocations from a
 
 The written regression compares HTTP with an owner subscription in a separate browser session. It checks gameplay-friend denial, section edits, revocation, character deletion and the continued validity of a separate guest link. During final verification, open two owner sessions and two guest links. Compare immediate removal of Copy and Open with the revoked guest view, and repeat with the dashboard socket unavailable.
 
+#### Pending commands after friend access changes — 2026-12-02
+
+Grant edits now cancel queued commands and staged claims that lose effective permission. The receiver checks the previous grant set before renewal, so actions from an expired grant cannot return when access is renewed before the publisher polls. Overlapping grants preserve pending actions they still cover. A start already authorized for native dispatch can settle its receipt. [Command API](docs/api.md#gameplay-commands)
+
+The written integration case queues bot and inventory actions, tests a staged claim, revokes and restores an account grant before another poll, then exercises expiry renewal and a role downgrade. It checks stable request IDs, the narrower grant and the acknowledgement of an already authorized action. During final verification, use a provisioned gameplay friend and the Blade, and compare the open receipt, publisher query and restored access.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
