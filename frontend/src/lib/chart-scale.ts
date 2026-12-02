@@ -125,6 +125,30 @@ export function pickTickIndices(count: number, maxTicks: number): number[] {
   return indices;
 }
 
+export function timeWindowTicks(start: number, end: number, maxTicks: number): number[] {
+  if (start >= end) return [start];
+  const step = niceStep((end - start) / Math.max(1, maxTicks - 1), false);
+  const ticks = [start];
+  for (let at = Math.floor(start / step) * step + step; at < end; at += step) {
+    const tick = cleanFloat(at);
+    if (tick > start && tick < end) ticks.push(tick);
+  }
+  ticks.push(end);
+  return ticks;
+}
+
+export function timeWindowFraction(at: number, start: number, end: number): number {
+  return start < end ? (at - start) / (end - start) : 0.5;
+}
+
+export function nearestTimeIndex(items: readonly { at: number }[], at: number): number {
+  let nearest = 0;
+  for (let index = 1; index < items.length; index += 1) {
+    if (Math.abs(items[index].at - at) <= Math.abs(items[nearest].at - at)) nearest = index;
+  }
+  return nearest;
+}
+
 export function formatTimeTick(
   atSeconds: number,
   spanSeconds: number,
@@ -147,7 +171,7 @@ export type LineGeometry = {
 };
 
 export function buildLineSegments(
-  points: readonly { x: number; y: number | null }[],
+  points: readonly { x: number; y: number | null; breakBefore?: boolean }[],
   baselineY: number,
 ): LineGeometry {
   const lines: string[] = [];
@@ -173,6 +197,7 @@ export function buildLineSegments(
   };
 
   for (const point of points) {
+    if (point.breakBefore) flush();
     if (point.y == null || !Number.isFinite(point.y)) {
       flush();
     } else {

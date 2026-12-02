@@ -5,8 +5,11 @@ import {
   formatCompactAxis,
   formatTimeTick,
   nearestBucketIndex,
+  nearestTimeIndex,
   niceScale,
   pickTickIndices,
+  timeWindowFraction,
+  timeWindowTicks,
 } from "../src/lib/chart-scale.ts";
 
 test("niceScale produces readable rounded bounds for flat, positive, integer and diverging series", () => {
@@ -52,6 +55,31 @@ test("buildLineSegments splits missing gaps and preserves isolated points", () =
     { x: 10, y: 40 },
     { x: 60, y: 30 },
   ]);
+});
+
+test("timed charts space subsecond observations and preserve their full time window", () => {
+  const samples = [{ at: -7000 }, { at: -750 }, { at: -500 }, { at: -500 }, { at: 0 }];
+  const start = -30_000;
+  const end = 0;
+  assert.deepEqual(timeWindowTicks(start, end, 4), [-30_000, -20_000, -10_000, 0]);
+  assert.equal(timeWindowFraction(start, start, end), 0);
+  assert.equal(timeWindowFraction(end, start, end), 1);
+  assert.equal(timeWindowFraction(samples[1].at, start, end), 0.975);
+  assert.equal(nearestTimeIndex(samples, -6900), 0);
+  assert.equal(nearestTimeIndex(samples, -700), 1);
+  assert.equal(nearestTimeIndex(samples, -500), 3);
+  assert.equal(nearestTimeIndex(samples, 0), 4);
+});
+
+test("line geometry stays disconnected over missing readings and keeps the first observed point after a gap", () => {
+  const geometry = buildLineSegments([
+    { x: 10, y: 40 },
+    { x: 155, y: 20, breakBefore: true },
+    { x: 158, y: 10 },
+    { x: 160, y: 100 },
+  ], 100);
+  assert.deepEqual(geometry.isolated, [{ x: 10, y: 40 }]);
+  assert.deepEqual(geometry.lines, ["M155.0,20.0 L158.0,10.0 L160.0,100.0"]);
 });
 
 test("tick selection, compact formatting, time ticks and nearest bucket mapping stay bounded", () => {

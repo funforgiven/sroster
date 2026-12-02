@@ -871,6 +871,9 @@ test("death recap ages, health and unavailable states use all five locales", () 
     const t = copyFor(deathRecapCopy, locale);
     assert.equal(recapAge(1250, locale), expected[locale]);
     assert.equal(recapAge(0, locale), t("atDeath"));
+    const number = (12_500).toLocaleString(locale);
+    assert.ok(t("maximumHealth", { health: number }).includes(number));
+    assert.ok(recapAge(17, locale).includes((0.017).toLocaleString(locale)));
     assert.notEqual(t("noBuffs"), t("buffsUnavailable"));
     assert.notEqual(t("noPotions"), t("potionsUnavailable"));
     assert.notEqual(t("hpPotion"), t("mpPotion"));

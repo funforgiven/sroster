@@ -23,6 +23,10 @@ export const deathRecapCopy = {
   damage: ["Damage", "Hasar", "Schaden", "Daño", "Dano"],
   fatal: ["Fatal hit", "Ölümcül darbe", "Tödlicher Treffer", "Golpe mortal", "Golpe fatal"],
   hp: ["Health (HP)", "Can (HP)", "Lebenspunkte (LP)", "Puntos de vida (PV)", "Pontos de vida (PV)"],
+  maximumHealth: [
+    "Maximum HP: {health}", "Azami can: {health}", "Maximale LP: {health}",
+    "PV máximos: {health}", "PV máximos: {health}",
+  ],
   noHealth: ["No HP readings were captured.", "Can ölçümü kaydedilmedi.", "Es wurden keine LP-Messwerte erfasst.", "No se registraron lecturas de PV.", "Nenhuma medição de PV foi registrada."],
   buffs: ["Buffs at death", "Ölüm anındaki güçlendirmeler", "Buffs beim Tod", "Beneficios activos al morir", "Bônus ativos ao morrer"],
   noBuffs: ["No active buffs.", "Etkin güçlendirme yok.", "Keine aktiven Buffs.", "No había beneficios activos.", "Nenhum bônus ativo."],

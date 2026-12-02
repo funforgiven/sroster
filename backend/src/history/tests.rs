@@ -43,7 +43,8 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
     });
     let context = json!({"hits":[{"before_ms":17,"skill":714,"skill_name":"Bite","damage":84,"fatal":true,
         "attacker":{"kind":"monster","model":1933,"name":"Wolf","native_rank":0}}],
-        "hp":[{"before_ms":500,"hp":84,"max":100},{"before_ms":0,"hp":0,"max":100}],
+        "hp":[{"before_ms":7000,"hp":100,"max":100},{"before_ms":750,"hp":71,"max":null},
+            {"before_ms":500,"hp":84,"max":100},{"before_ms":17,"hp":84,"max":100},{"before_ms":0,"hp":0,"max":100}],
         "buffs":[{"id":4,"name":"Shield"}]});
     let event = |session: &str| json!({"id":uuid::Uuid::new_v4(),"at":at+1,"kind":"death",
         "death_recap":{"session":session,"context":context}});
@@ -53,6 +54,9 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
     let mut invalid = event(&current);
     invalid["death_recap"]["context"]["hits"][0]["before_ms"] = json!(30_001);
     assert_eq!(post("/v1/events", batch(json!([invalid]))).await, 400);
+    let mut unordered_health = event(&current);
+    unordered_health["death_recap"]["context"]["hp"].as_array_mut().unwrap().swap(1, 2);
+    assert_eq!(post("/v1/events", batch(json!([unordered_health]))).await, 400);
     let mut transport = event(&current);
     transport["kind"] = json!("transport_death");
     assert_eq!(post("/v1/events", batch(json!([transport]))).await, 400);

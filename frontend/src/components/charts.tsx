@@ -4,8 +4,11 @@ import {
   formatCompactAxis,
   formatTimeTick,
   nearestBucketIndex,
+  nearestTimeIndex,
   niceScale,
   pickTickIndices,
+  timeWindowFraction,
+  timeWindowTicks,
   type AxisFormatKind,
   type ScaleOptions,
 } from "../lib/chart-scale";
@@ -73,6 +76,7 @@ export function TimeSeriesChart<T extends { at: number }>({
   toggleable = false,
   tooltipNote,
   formatTime,
+  timeWindow,
 }: {
   title: string;
   subtitle?: string;
@@ -88,6 +92,7 @@ export function TimeSeriesChart<T extends { at: number }>({
   toggleable?: boolean;
   tooltipNote?: (item: T) => string | null;
   formatTime?: (at: number) => string;
+  timeWindow?: { start: number; end: number; maxSampleGap: number; formatTick: (at: number) => string };
 }) {
   const uid = useId().replace(/:/g, "");
   const { ref, width } = useContainerWidth(520);
@@ -171,15 +176,27 @@ export function TimeSeriesChart<T extends { at: number }>({
   const plotH = Math.max(60, height - padTop - padBottom);
   const baselineY = padTop + plotH;
 
-  const xAt = (index: number) =>
-    items.length <= 1 ? padLeft + plotW / 2 : padLeft + (index / (items.length - 1)) * plotW;
+  const timeX = (at: number) => timeWindow
+    ? padLeft + timeWindowFraction(at, timeWindow.start, timeWindow.end) * plotW : padLeft;
+  const xAt = (index: number) => {
+    if (timeWindow) return timeX(items[index].at);
+    const fraction = items.length > 1 ? index / (items.length - 1) : 0.5;
+    return padLeft + fraction * plotW;
+  };
   const yAt = (value: number) => {
     const span = scale.max - scale.min || 1;
     return padTop + (1 - (value - scale.min) / span) * plotH;
   };
 
   const spanSeconds = items.length > 1 ? Math.abs(items[items.length - 1].at - items[0].at) : 0;
-  const xTickIndices = pickTickIndices(items.length, Math.max(3, Math.floor(plotW / 84)));
+  const tickCount = Math.max(3, Math.floor(plotW / 84));
+  const xTicks = timeWindow
+    ? timeWindowTicks(timeWindow.start, timeWindow.end, tickCount)
+      .map((at) => ({ x: timeX(at), label: timeWindow.formatTick(at) }))
+    : pickTickIndices(items.length, tickCount).map((index) => ({
+      x: xAt(index),
+      label: formatTime ? formatTime(items[index].at) : formatTimeTick(items[index].at, spanSeconds, locale),
+    }));
 
   function handlePointer(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -188,7 +205,10 @@ export function TimeSeriesChart<T extends { at: number }>({
       setActive(null);
       return;
     }
-    setActive(nearestBucketIndex(px, padLeft, plotW, items.length));
+    const fraction = (px - padLeft) / plotW;
+    setActive(timeWindow
+      ? nearestTimeIndex(items, timeWindow.start + fraction * (timeWindow.end - timeWindow.start))
+      : nearestBucketIndex(px, padLeft, plotW, items.length));
   }
 
   function handleKeyDown(event: KeyboardEvent<SVGSVGElement>) {
@@ -259,18 +279,17 @@ export function TimeSeriesChart<T extends { at: number }>({
             );
           })}
 
-          {xTickIndices.map((idx, pos) => {
-            const x = xAt(idx);
-            const anchor = pos === 0 ? "start" : pos === xTickIndices.length - 1 ? "end" : "middle";
+          {xTicks.map(({ x, label }, pos) => {
+            const anchor = pos === 0 ? "start" : pos === xTicks.length - 1 ? "end" : "middle";
             return (
               <text
-                key={idx}
+                key={pos}
                 x={x}
                 y={height - 6}
                 textAnchor={anchor}
                 className="chart-tick-label"
               >
-                {formatTime ? formatTime(items[idx].at) : formatTimeTick(items[idx].at, spanSeconds, locale)}
+                {label}
               </text>
             );
           })}
@@ -284,6 +303,7 @@ export function TimeSeriesChart<T extends { at: number }>({
                   return {
                     x: xAt(idx),
                     y: typeof val === "number" && Number.isFinite(val) ? yAt(val) : null,
+                    breakBefore: !!timeWindow && idx > 0 && item.at - items[idx - 1].at > timeWindow.maxSampleGap,
                   };
                 }),
                 baselineY,

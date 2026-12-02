@@ -30,6 +30,7 @@ type Recap = {
 };
 
 const windowSeconds = 30;
+const maxHealthSampleGapMs = 1000;
 const potionLabels = { hp: "hpPotion", mp: "mpPotion", vigor: "vigorPotion" } as const;
 
 export function DeathRecapDialog({ event, character }: { event: number; character: string }) {
@@ -72,18 +73,18 @@ function DeathRecapDetail({ event }: { event: number }) {
 
   const { hits, hp, buffs, potions, fatal_pvp } = recap.data;
   const threat = recapThreatHint(hits, fatal_pvp);
-  const hpBySecond = new Map(hp.map((sample) => [Math.ceil(sample.before_ms / 1000), sample.hp]));
-  const samples = Array.from({ length: windowSeconds + 1 }, (_, index) => ({
-    at: index - windowSeconds,
-    hp: hpBySecond.get(windowSeconds - index),
-  }));
+  const samples = hp.map((sample) => ({ at: -sample.before_ms, hp: sample.hp, max: sample.max }));
   return <>
     {threat && <p>{t(threat)}</p>}
     <TimeSeriesChart title={t("hp")} ariaLabel={t("hp")} locale={locale} items={samples}
-      formatTime={(at) => t("seconds", { seconds: at.toLocaleString(locale) })}
+      formatTime={(at) => recapAge(-at, locale)}
+      timeWindow={{ start: -windowSeconds * 1000, end: 0, maxSampleGap: maxHealthSampleGapMs,
+        formatTick: (at) => t("seconds", { seconds: (at / 1000).toLocaleString(locale) }) }}
       series={[{ key: "hp", label: t("hp"), color: "var(--chart-1)", value: (sample) => sample.hp,
         format: (value) => value?.toLocaleString(locale) ?? "—" }]}
-      emptyMessage={t("noHealth")} scaleOptions={{ zeroFloor: true }} />
+      tooltipNote={(sample) => sample.max === null ? null
+        : t("maximumHealth", { health: sample.max.toLocaleString(locale) })}
+      emptyMessage={t("noHealth")} scaleOptions={{ zeroFloor: true, integer: true }} />
     <section className="stack">
       <h2>{t("hits")}</h2>
       {hits.length ? <div className="table-scroll" tabIndex={0} role="region" aria-label={t("hits")}>
