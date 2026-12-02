@@ -422,6 +422,7 @@ async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_t
         assert!(publish(35, 1141, vec![first, sale(15, 19, &session, None)])?);
         // The native sample at +44 never reached the backend. Its sale still
         // falls inside the wallet reports the server accepted at +35 and +55.
+        // The other delayed receipt belongs to the already closed +15 to +35 window.
         assert!(publish(55, 1331, vec![
             sale(44, 50, &session, Some(201)), sale(15, 20, &session, Some(800)),
         ])?);
@@ -429,17 +430,17 @@ async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_t
         let credits = db.prepare("SELECT from_at,at,amount FROM gold_stall_credits ORDER BY at")?
             .query_map([], |r| Ok((r.get::<_, i64>(0)? - midnight, r.get::<_, i64>(1)? - midnight,
                 r.get::<_, String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        assert_eq!(credits, vec![(-4, 15, "101".to_owned()), (35, 55, "201".to_owned())]);
+        assert_eq!(credits, vec![(-4, 15, "101".to_owned()), (15, 35, "800".to_owned()), (35, 55, "201".to_owned())]);
         assert!(!db.prepare("SELECT 1 FROM gold_town_estimates WHERE at=?1")?.exists([midnight + 35])?);
         let history = || summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected);
-        let breakdown = json!({"picked_up":0,"stall_sales":302,"town_sales":0,"town_spend":-41,"other":70});
+        let breakdown = json!({"picked_up":0,"stall_sales":1102,"town_sales":0,"town_spend":-41,"other":-730});
         let all = history()?;
         assert_eq!(all["summary"]["today"], 331);
         assert_eq!(all["days"][6]["components"], breakdown);
         assert_eq!(all["days"][5]["components"]["stall_sales"], Value::Null);
         let today = || for_day(db, 2, calendar.dates[7], chrono_tz::UTC, (midnight, now.timestamp()), now.timestamp(), Some(1));
         assert_eq!(today()?["components"], breakdown);
-        for (count, expected) in [(false, 29), (true, 331)] {
+        for (count, expected) in [(false, -771), (true, 331)] {
             db.execute("INSERT INTO gold_preferences(player,revision,aggregation,excluded,components)
                 VALUES(2,1,'summed','[]',?1) ON CONFLICT(player) DO UPDATE SET components=excluded.components",
                 [json!({"stall_sales":count}).to_string()])?;

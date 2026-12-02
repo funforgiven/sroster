@@ -83,7 +83,10 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
     let mut sent = BTreeMap::<View, Value>::new();
     let mut last_ping = Instant::now();
     loop {
-        let wake = tokio::select! {
+        // Establish the access baseline before serving queued subscriptions.
+        let wake = if last_scope.is_none() {
+            Wake::Roster { refresh: false }
+        } else { tokio::select! {
             _ = ticker.tick() => Wake::Roster { refresh: false },
             version = changed.changed() => {
                 if version.is_err() { return; }
@@ -116,7 +119,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 _ => return,
             }
-        };
+        }};
         if let Wake::Subscribe(next) = &wake {
             views = next.iter().cloned().collect();
             sent.retain(|view, _| views.contains(view));

@@ -1064,7 +1064,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
-        "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
+        "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,"botting_seconds":null,
             "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9,"vigor":7},"scrolls":0,
             "weapon":"Native blade +7","shield":null}}]));
     assert_eq!(read("Other").await, json!([]));

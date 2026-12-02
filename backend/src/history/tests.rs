@@ -114,10 +114,10 @@ async fn live_job_levels_and_full_reports_share_one_durable_history() {
     assert_eq!(read["events"].as_array().unwrap().len(), 2);
     assert_eq!(read["events"][0]["elapsed_seconds"], 1);
 
-    assert_eq!(call(&api, upload, Some(live(4, 5, &first, 1, "Trader", 9))).await.0, 204);
-    assert_eq!(call(&api, upload, Some(live(4, 6, &first, 2, "Trader", 10))).await.0, 204);
-    assert_eq!(call(&api, upload, Some(live(4, 7, &first, 3, "Trader", 8))).await.0, 204);
-    let mut incomplete = live(4, 7, &first, 4, "Trader", 30);
+    assert_eq!(call(&api, upload, Some(live(4, 5, &first, 3, "Trader", 9))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(4, 6, &first, 4, "Trader", 10))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(4, 7, &first, 5, "Trader", 8))).await.0, 204);
+    let mut incomplete = live(4, 7, &first, 6, "Trader", 30);
     incomplete["values"].as_object_mut().unwrap().remove("job_type");
     assert_eq!(call(&api, upload, Some(incomplete)).await.0, 204);
     assert_eq!(call(&api, report, Some(reported(8, &second, 17, "Trader", 8))).await.0, 204);

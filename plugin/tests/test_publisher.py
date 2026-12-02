@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import unittest
 import urllib.request
 import json
@@ -62,6 +63,7 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Console-Navigation": "1",
+            "X-Sroster-Console-Script-Teleport": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
             "X-Sroster-Quest-Objectives": "1",
@@ -80,7 +82,8 @@ class PublisherTests(unittest.TestCase):
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
-                                                                    training_script_assignments=True, quest_objectives=True))
+                                                                    training_script_assignments=True, quest_objectives=True,
+                                                                    console_script_teleport=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -2757,6 +2760,21 @@ class PublisherTests(unittest.TestCase):
         self.plugin.observe_game_frame(config, report)
         return config, key, key_path, report
 
+    @unittest.skipUnless(sys.platform == "win32", "Requires Windows CNG")
+    def test_windows_chat_cipher_matches_aes_256_gcm_and_authenticates_messages(self):
+        cipher = self.plugin.WindowsChatCipher(bytes(32))
+        nonce, plain = bytes(12), bytes(16)
+        expected = bytes.fromhex("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+        self.assertEqual(cipher.encrypt(nonce, plain, b""), expected)
+        self.assertEqual(cipher.decrypt(nonce, expected, b""), plain)
+
+        nonce = bytes(range(12))
+        aad = b"sroster-chat-v1\nreceived\nfixture"
+        sealed = cipher.encrypt(nonce, b"synthetic message", aad)
+        self.assertEqual(cipher.decrypt(nonce, sealed, aad), b"synthetic message")
+        with self.assertRaises(ValueError):
+            cipher.decrypt(nonce, sealed, aad + b"changed")
+
     def test_chat_capture_seals_received_text_and_retries_without_reencrypting(self):
         from uuid import uuid4
 
@@ -5064,7 +5082,8 @@ class PublisherTests(unittest.TestCase):
             initial_frame = publisher.frame
             with path.open("ab") as stream:
                 stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n"
-                             b"[09:00:01] Stuck: Attempting to move out of obstacle\n")
+                             b"[09:00:01] Stuck: Attempting to move out of obstacle\n"
+                             b"[09:00:01] Script: Teleporting\n")
             post.side_effect = OSError("reply lost")
             publisher.publish(self.config, initial_frame)
             sent = post.call_args.args[1]
@@ -5080,13 +5099,16 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(plugin.gold_log.read(str(logs), scope, source[1], next_report, console=False),
                              {"gold_pickup": {"from_at": 100, "amount": 25}})
             plugin.last_confirmed_game_frame = (scope, 120)
-            publisher.accept(scope, source, next_report, {}, True, navigation=True)
+            publisher.accept(scope, source, next_report, {}, True, navigation=True, script_teleport=True)
             self.assertIs(publisher.frame.capture, initial_frame.capture)
             with path.open("ab") as stream:
                 stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n"
                              b"[09:00:23] Stuck: Attempting to move out of obstacle\r\n"
                              b"[09:00:24] Stuck: Attempting to move out of obstacle extra text\n"
-                             b"[09:00:25] Plugin: Stuck: Attempting to move out of obstacle\n")
+                             b"[09:00:25] Plugin: Stuck: Attempting to move out of obstacle\n"
+                             b"[09:00:26] Script: Teleporting\r\n"
+                             b"[09:00:27] Script: Teleporting to arbitrary text\n"
+                             b"[09:00:28] Plugin: Script: Teleporting\n")
             clock.return_value = 121
             post.side_effect = None
             publisher.publish(self.config, publisher.frame)
@@ -5095,15 +5117,19 @@ class PublisherTests(unittest.TestCase):
             publisher.publish(self.config, publisher.frame)
             navigation_batch = post.call_args.args[1]
             gain = {"kind": "experience_gain", "amount": 15, "sp": 0}
-            self.assertEqual(navigation_batch["entries"], [gain, {"kind": "movement_obstacle"}])
+            obstacle = {"kind": "movement_obstacle"}
+            self.assertEqual(navigation_batch["entries"], [gain, obstacle, {"kind": "script_teleport"}])
             self.assertNotEqual(navigation_batch["batch_id"], sent["batch_id"])
+            publisher.accept(scope, source, next_report, {}, True, navigation=True)
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_args.args[1], dict(navigation_batch, entries=[gain, obstacle]))
             publisher.accept(scope, source, next_report, {}, True)
             post.side_effect = None
             publisher.publish(self.config, publisher.frame)
             self.assertEqual(post.call_args.args[1], dict(navigation_batch, entries=[gain]))
             plugin.game_epoch += 1
             publisher.publish(self.config, publisher.frame)
-            self.assertEqual(post.call_count, 4)
+            self.assertEqual(post.call_count, 5)
             publisher.accept(scope, source, next_report, {}, False)
             self.assertFalse(publisher.active(scope, source))
 

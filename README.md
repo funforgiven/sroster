@@ -309,7 +309,7 @@ On Windows with a direct IPv4 vSRO connection, **Statistics → Live** shows the
 
 ### Enable encrypted incoming chat
 
-Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.
+On Windows phBot, chat uses the operating system's AES-GCM provider through Python's standard library. Hosts without that provider can use a compatible build of Python `cryptography`. Telemetry remains available when chat encryption is unavailable. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.
 
 Add a `chat_characters` array to `Config/Sroster.json` and specify exactly one entry per enabled character. The character must also be selected for telemetry. Relative key paths resolve from the config directory.
 

@@ -43,6 +43,9 @@
   --sro-tip-border: rgb(154 166 214 / .58);
   --sro-tip-divider: rgb(154 166 214 / .24);
   --sro-tip-shadow: rgb(0 0 0 / .85);
+  --sro-tip-panel-shadow: rgb(0 0 0 / .42);
+  --sro-tip-highlight: rgb(255 255 255 / .05);
+  --sro-tip-action-hover: rgb(255 255 255 / .12);
   --sro-tip-text: #f0f0f0;
   --sro-tip-meta: #e8cf94;
   --sro-tip-rare: #f6c94a;
@@ -51,6 +54,7 @@
   --sro-sox-edge: #e5a31a;
   --sro-sox-glow: #ffd85a;
   --sro-sox-spark: #fff8d6;
+  --sro-sox-mask: #000;
   --sro-slot-plus: #b86c08;
   --world3d-stage-bg: #0f1419;
   --world3d-hud-bg: rgb(16 19 23 / 82%);
@@ -73,6 +77,13 @@
   --control-height: 2.25rem;
   --control-radius: 0.5rem;
   --panel-radius: 0.7rem;
+  --popover-shadow: rgb(0 0 0 / .14);
+  --menu-shadow: rgb(0 0 0 / .16);
+  --bell-shadow: #0004;
+  --dialog-scrim: #080d11ac;
+  --segmented-shadow: rgb(0 0 0 / .06);
+  --z-local-overlay: 1;
+  --z-local-label: 2;
   --z-sticky: 10;
   --z-skip: 15;
   --z-popover: 30;
@@ -86,6 +97,29 @@
   font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
+}
+
+/* The selected OBS theme is independent of the dashboard's color scheme. */
+.stream-stage {
+  --stream-background: #101b20ee;
+  --stream-foreground: #f2f7f5;
+  --stream-secondary: #cdd9d8;
+  --stream-blue: #a9cafa;
+  --stream-border: #415458;
+  --stream-hp: #ee9683;
+  --stream-mp: #85a8df;
+  --soft: var(--stream-secondary);
+  --mint: #86d6b7;
+  --gold: #f1c889;
+}
+
+.stream-stage.light {
+  --stream-background: #f6faf8f2;
+  --stream-foreground: #152326;
+  --stream-secondary: #334a49;
+  --stream-blue: #254f88;
+  --mint: #236b53;
+  --gold: #916417;
 }
 
 :root[data-theme="dark"] {
@@ -927,7 +961,7 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   border-color: var(--line);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
+  box-shadow: 0 1px 2px var(--segmented-shadow);
 }
 
 /* KPI tiles: label, large value, optional caption. */

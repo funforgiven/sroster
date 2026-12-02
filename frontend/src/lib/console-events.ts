@@ -29,6 +29,7 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
   switch (entry.kind) {
     case "walk": return t("walk", { x: number(entry.x), y: number(entry.y) });
     case "movement_obstacle": return t("movementObstacle");
+    case "script_teleport": return t("scriptTeleport");
     case "gold_pickup": return t("goldPickup", { amount: number(entry.amount) });
     case "gold_deposit": return t("goldDeposit", { amount: number(entry.amount) });
     case "experience_gain": return t("experience", { xp: number(entry.amount), sp: number(entry.sp) });

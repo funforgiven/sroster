@@ -777,6 +777,7 @@ async fn schedule_api_and_clock_check_scope_once_per_occurrence() {
         400
     );
     body["scope"] = json!("all_owned");
+    body.as_object_mut().unwrap().remove("target_binding");
     assert_eq!(
         api.clone()
             .oneshot(save(&friend, body))

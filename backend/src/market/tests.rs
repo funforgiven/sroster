@@ -168,7 +168,7 @@ async fn private_stall_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStre
 #[tokio::test]
 async fn public_market_icons_require_a_current_matched_listing_and_public_art() {
     use sha2::{Digest, Sha256};
-    use tiny_skia::{Color, Pixmap};
+    use resvg::tiny_skia::{Color, Pixmap};
 
     let mut t = MarketTest::new().await;
     let art_dir = tempfile::tempdir().unwrap();
@@ -609,10 +609,13 @@ async fn native_stock_preserves_exact_stack_prices_and_withdraws_without_losing_
     assert_eq!(t.native(5, "", stock).await, 204);
     assert_eq!(t.get(STALL, &t.owner).await.1["latest"], Value::Null);
 
-    let legacy = json!({"server":"Legion","name":"Blade","at":t.at+5,
+    // Reestablish an active login before recording the legacy quote. A login
+    // boundary closes all direct stock, regardless of its publication source.
+    assert_eq!(t.native(6, &session, Value::Null).await, 204);
+    let legacy = json!({"server":"Legion","name":"Blade","at":t.at+6,
         "open":true,"items":[item(1,"Legacy quote","other",100)]});
     assert_eq!(t.report(&legacy, &t.publisher).await, 204);
-    assert_eq!(t.native(6, &session, Value::Null).await, 204);
+    assert_eq!(t.native(7, &session, Value::Null).await, 204);
     assert_eq!(t.get(STALL, &t.owner).await.1["items"], legacy["items"]);
 }
 

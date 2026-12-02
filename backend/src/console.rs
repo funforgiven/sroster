@@ -2,6 +2,7 @@ use crate::{
     auth,
     commands::{SHARED_PICK_RECEIPT, receipt_status_sql},
     db::{ApiError, App, Result},
+    history::EVENT_ACCOUNT,
     items::DROP_EVENT_KIND,
     live::{Change, send},
     roster::VISIBLE,
@@ -163,7 +164,7 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         LEFT JOIN drop_items d ON d.event=e.id
-        WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
+        WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND {EVENT_ACCOUNT} AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending','party_loot')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
@@ -417,6 +418,7 @@ mod tests {
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
         assert_eq!(now.headers().get(native_log::NAVIGATION_HEADER).unwrap(), "1");
+        assert_eq!(now.headers().get(native_log::SCRIPT_TELEPORT_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -476,12 +478,20 @@ mod tests {
         batch["batch_id"] = json!("d".repeat(32));
         batch["entries"] = json!([{"kind":"movement_obstacle","text":"unqualified text"}]);
         assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        batch["entries"] = json!([{"kind":"movement_obstacle"}]);
+        batch["entries"] = json!([{"kind":"script_teleport","label":"Unverified destination"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        batch["entries"] = json!([{"kind":"movement_obstacle"},{"kind":"script_teleport"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
         assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
         let walking = read("source=log&character=1&log_categories=walking").await;
-        assert_eq!(walking.len(), 2);
-        assert_eq!((walking[0]["kind"].as_str(), walking[1]["kind"].as_str()), (Some("movement_obstacle"), Some("walk")));
+        assert_eq!(walking.len(), 3);
+        assert_eq!(walking[0]["kind"], "script_teleport");
         assert!(walking[0]["label"].is_null());
+        assert!(walking[0]["x"].is_null());
+        assert!(walking[0]["y"].is_null());
+        assert_eq!(walking[1]["kind"], "movement_obstacle");
+        assert_eq!(walking[2]["kind"], "walk");
+        assert_eq!(read("source=log&character=1&log_categories=gold").await, vec![rows[0].clone()]);
         assert_eq!(snapshot(&mut stream).await, json!({"events":walking}));
 
         app.db(|db| {
@@ -724,9 +734,22 @@ mod tests {
             read(&friend, "/api/console?source=events").await["events"][0]["kind"],
             "rare_drop"
         );
+        app.db(|db| {
+            db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(6,'Legion',17,1);
+             UPDATE sroster_character SET account_id=6 WHERE id=1;
+             INSERT INTO character_events(character,account,event_key,at,kind,amount)
+             VALUES(1,6,'queue:fixture',unixepoch(),'login_queue',60);")?;
+            Ok(())
+        }).await.unwrap();
+        for viewer in [&owner, &friend] {
+            assert_eq!(read(viewer, "/api/console?source=events").await["events"][0]["kind"], "login_queue");
+        }
         app.db(|db|{db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES (7,'Legion',8,1);
              UPDATE sroster_character SET account_id=7 WHERE id=1")?;Ok(())}).await.unwrap();
         assert_eq!(read(&friend, "/api/console").await["events"], json!([]));
+        let owner_events = read(&owner, "/api/console?source=events").await;
+        assert_eq!(owner_events["events"].as_array().unwrap().len(), 1);
+        assert_eq!(owner_events["events"][0]["kind"], "rare_drop");
         assert_eq!(
             read(&friend, "/api/characters/1/commands").await["commands"],
             json!([])

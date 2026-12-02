@@ -45,7 +45,7 @@ import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
-import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { formatRouteDuration, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
@@ -383,6 +383,10 @@ test("request error text resolves against the current language and preserves dia
   assert.equal(unknown.message, "Unknown server diagnostic.");
   assert.deepEqual(requestErrorText(new Error("Internal client diagnostic."), "de"),
     { text: "Anfrage fehlgeschlagen.", locale: "de" });
+  assert.deepEqual(requestErrorText(new Error("Monster location unavailable."), "tr"),
+    { text: "Canavar konumu kullanılamıyor.", locale: "tr" });
+  assert.deepEqual(requestErrorText(new Error("Select a character to browse its guild storage."), "es"),
+    { text: "Selecciona un personaje para ver el almacén de su gremio.", locale: "es" });
 });
 
 test("every literal API error and publisher admission reason has dashboard translations", () => {
@@ -650,6 +654,15 @@ test("route text localizes calculation and library feedback while preserving ser
   assert.equal(copyFor(routeStatusCopy, "pt-BR")("running"), "O phBot está calculando a rota.");
 });
 
+test("route duration localizes complete units at the second, minute and hour boundaries", () => {
+  assert.equal(formatRouteDuration(0, "tr"), "0 sn.");
+  assert.equal(formatRouteDuration(59.4, "es"), "59 s");
+  assert.equal(formatRouteDuration(59.6, "de"), "1 Min. 00 Sek.");
+  assert.equal(formatRouteDuration(65, "en"), "1m 05s");
+  assert.equal(formatRouteDuration(3660, "pt-BR"), "1 h 01 min");
+  assert.equal(formatRouteDuration(3600000, "de"), "1.000 Std. 00 Min.");
+});
+
 test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {
   const map = copyFor(mapCopy, "tr");
   assert.equal(map("mapLabel", { region: "32769", name: "Scout $& {region}" }),
@@ -824,6 +837,8 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
     label: null, amount: 12345, sp: 0, x: null, y: null,
   };
   assert.equal(consoleMessage(log, "de"), "12.345 EXP und 0 SP erhalten");
+  assert.equal(consoleMessage({ ...log, category: "walking", kind: "script_teleport" }, "pt-BR"),
+    "O script está tentando um teletransporte.");
   assert.equal(consoleMessage({ ...log, category: "skills", kind: "mastery_level_up", label: "冷気 $& {level}", amount: 120 }, "de"),
     "冷気 $& {level} hat Stufe 120 erreicht");
   assert.equal(consoleMessage({ ...log, category: "plugins", kind: "plugin_loaded", label: "Embedded Agent",

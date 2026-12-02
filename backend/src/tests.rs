@@ -1571,8 +1571,9 @@ async fn roster_time_boundaries_and_identity_survive_the_receiver_migration() {
         submit(db,now,now,"B",70)?;
         submit(db,now+60,now+60,"A",25)?;
         assert!(!submit(db,now+60,now+70,"A",90)?);
+        let measurements = super::live_measurements::Measurements::default();
         let entries=|db:&rusqlite::Connection,t|->super::db::Result<Vec<Value>>{
-            Ok(snapshot(db,1,t)?["members"].as_array().unwrap().iter().filter(|v|v["name"]=="Twin").cloned().collect())
+            Ok(snapshot(db,&measurements,1,t)?["members"].as_array().unwrap().iter().filter(|v|v["name"]=="Twin").cloned().collect())
         };
         let twins=entries(db,now+150)?;
         assert_eq!(twins.len(),2);assert_ne!(twins[0]["id"],twins[1]["id"]);
@@ -1583,7 +1584,7 @@ async fn roster_time_boundaries_and_identity_survive_the_receiver_migration() {
         assert_eq!(entries(db,now+86400)?.len(),2);
         assert_eq!(entries(db,now+86401)?.len(),1);
         assert!(entries(db,now+86561)?.is_empty());
-        assert!(!snapshot(db,2,now)?["members"].to_string().contains("Twin"));
+        assert!(!snapshot(db,&measurements,2,now)?["members"].to_string().contains("Twin"));
         Ok(())
     }).await.unwrap();
 }

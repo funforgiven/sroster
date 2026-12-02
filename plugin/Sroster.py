@@ -4785,8 +4785,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments quest_objectives",
-                                defaults=(False,) * 15)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments quest_objectives console_script_teleport",
+                                defaults=(False,) * 16)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4968,7 +4968,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Condition-Functions") == "1",
                                           response.getheader("X-Sroster-Condition-Job-Suit") == "1",
                                           response.getheader("X-Sroster-Training-Script-Assignments") == "1",
-                                          response.getheader("X-Sroster-Quest-Objectives") == "1")
+                                          response.getheader("X-Sroster-Quest-Objectives") == "1",
+                                          response.getheader("X-Sroster-Console-Script-Teleport") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -5069,8 +5070,107 @@ def read_chat_key(path):
     return raw
 
 
+class WindowsChatCipher:
+    """AES-256-GCM via Windows CNG, with the same wire format as Web Crypto."""
+
+    def __init__(self, key):
+        self.key = key
+        self.api, self.auth_info = windows_chat_crypto()
+
+    def encrypt(self, nonce, data, aad):
+        return self.crypt(nonce, data, aad)
+
+    def decrypt(self, nonce, data, aad):
+        return self.crypt(nonce, data, aad, decrypt=True)
+
+    def crypt(self, nonce, data, aad, decrypt=False):
+        import ctypes
+
+        if len(nonce) != 12 or (decrypt and len(data) < 16):
+            raise ValueError("Invalid sealed chat.")
+        data, tag = (data[:-16], data[-16:]) if decrypt else (data, bytes(16))
+        tag_buffer = ctypes.create_string_buffer(tag, 16)
+        info = self.auth_info()
+        info.size = ctypes.sizeof(info)
+        info.version = 1
+        info.nonce, info.nonce_size = nonce, len(nonce)
+        info.aad, info.aad_size = aad, len(aad)
+        info.tag, info.tag_size = ctypes.cast(tag_buffer, ctypes.c_void_p), len(tag)
+        output = ctypes.create_string_buffer(max(1, len(data)))
+        written = ctypes.c_ulong()
+        algorithm = ctypes.c_void_p()
+        key = ctypes.c_void_p()
+        api = self.api
+
+        def check(status):
+            if status:
+                raise ValueError("Windows chat encryption failed.")
+
+        check(api.BCryptOpenAlgorithmProvider(ctypes.byref(algorithm), "AES", None, 0))
+        try:
+            mode = ctypes.create_unicode_buffer("ChainingModeGCM")
+            check(api.BCryptSetProperty(algorithm, "ChainingMode", ctypes.byref(mode), ctypes.sizeof(mode), 0))
+            # Current Windows versions allocate and clear the key object for this handle.
+            check(api.BCryptGenerateSymmetricKey(algorithm, ctypes.byref(key), None, 0, self.key, len(self.key), 0))
+            try:
+                operation = api.BCryptDecrypt if decrypt else api.BCryptEncrypt
+                check(operation(key, data, len(data), ctypes.byref(info), None, 0,
+                                output, len(output), ctypes.byref(written), 0))
+                if written.value != len(data):
+                    raise ValueError("Invalid sealed chat length.")
+                return output.raw[:written.value] + (b"" if decrypt else tag_buffer.raw)
+            finally:
+                api.BCryptDestroyKey(key)
+        finally:
+            api.BCryptCloseAlgorithmProvider(algorithm, 0)
+
+
+@lru_cache(maxsize=1)
+def windows_chat_crypto():
+    import ctypes
+
+    pointer, handle, length = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_ulong
+    string = ctypes.c_wchar_p
+
+    class AuthInfo(ctypes.Structure):
+        # BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO uses the process's native pointer size.
+        _fields_ = [
+            ("size", length), ("version", length),
+            ("nonce", ctypes.c_char_p), ("nonce_size", length),
+            ("aad", ctypes.c_char_p), ("aad_size", length),
+            ("tag", pointer), ("tag_size", length),
+            ("mac_context", pointer), ("mac_context_size", length),
+            ("aad_processed", length), ("data_processed", ctypes.c_ulonglong), ("flags", length),
+        ]
+
+    # Search System32 only, including when phBot's working directory changes.
+    api = ctypes.WinDLL("bcrypt.dll", winmode=0x800)
+    operation = [pointer, pointer, length, ctypes.POINTER(AuthInfo), pointer, length,
+                 pointer, length, ctypes.POINTER(length), length]
+    signatures = {
+        "BCryptOpenAlgorithmProvider": [handle, string, string, length],
+        "BCryptSetProperty": [pointer, string, pointer, length, length],
+        "BCryptGenerateSymmetricKey": [pointer, handle, pointer, length, pointer, length, length],
+        "BCryptEncrypt": operation,
+        "BCryptDecrypt": operation,
+        "BCryptDestroyKey": [pointer],
+        "BCryptCloseAlgorithmProvider": [pointer, length],
+    }
+    for name, arguments in signatures.items():
+        function = getattr(api, name)
+        function.argtypes = arguments
+        function.restype = ctypes.c_long
+    return api, AuthInfo
+
+
 def chat_cipher(key):
-    # The ordinary telemetry publisher works in phBot without this optional dependency.
+    if len(key) != 32:
+        raise ValueError("Invalid chat key.")
+    if sys.platform == "win32":
+        try:
+            return WindowsChatCipher(key)
+        except (ImportError, OSError):
+            pass
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     return AESGCM(key)
 
@@ -9664,6 +9764,7 @@ class GoldLog:
     pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
     walk = re.compile(timestamp + rb"Script: Walking to (-?\d{1,7}), (-?\d{1,7})")
     movement_obstacle = re.compile(timestamp + rb"Stuck: Attempting to move out of obstacle")
+    script_teleport = re.compile(timestamp + rb"Script: Teleporting")
     decimal = rb"(0|[1-9]\d{0,2}(?:,\d{3}){1,5}|[1-9]\d{0,15})"
     bracketed_name = rb"\[([^\[\]\r\n]{1,480})\]"
     experience = re.compile(timestamp + rb"Gained " + decimal + rb" experience and " + decimal + rb" SP experience")
@@ -9696,7 +9797,7 @@ class GoldLog:
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def gameplay_line(self, line, report, plugin_names, containers, navigation=False):
+    def gameplay_line(self, line, report, plugin_names, containers, navigation=False, script_teleport=False):
         match = self.walk.fullmatch(line)
         if match:
             x, y = map(int, match.groups())
@@ -9704,6 +9805,8 @@ class GoldLog:
                 return {"kind": "walk", "x": x, "y": y}
         if navigation and self.movement_obstacle.fullmatch(line):
             return {"kind": "movement_obstacle"}
+        if script_teleport and self.script_teleport.fullmatch(line):
+            return {"kind": "script_teleport"}
         match = self.experience.fullmatch(line)
         if match:
             amount, sp = (int(field.replace(b",", b"")) for field in match.groups())
@@ -9752,7 +9855,8 @@ class GoldLog:
                 return {"kind": "plugin_connected", "label": console_plugin_name(name, plugin_names)}
         return None
 
-    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None, navigation=False):
+    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None,
+             navigation=False, script_teleport=False):
         server, name = report["server"], report["name"]
         at = report["at"]
         capture = console and self.console
@@ -9815,7 +9919,7 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        entry = self.gameplay_line(line, report, plugin_names, containers or {}, navigation)
+                        entry = self.gameplay_line(line, report, plugin_names, containers or {}, navigation, script_teleport)
                         if entry is not None:
                             entries.append(entry)
                 result = {}
@@ -9834,7 +9938,7 @@ class GoldLog:
 gold_log = GoldLog()
 
 
-ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture navigation")
+ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture navigation script_teleport")
 
 
 class ConsoleCapture:
@@ -9854,12 +9958,12 @@ class NativeConsolePublisher:
         frame = self.frame
         return frame is not None and frame.scope == scope and frame.source == source
 
-    def accept(self, scope, source, report, containers, enabled, navigation=False):
+    def accept(self, scope, source, report, containers, enabled, navigation=False, script_teleport=False):
         if not enabled or source is None or not source[0] or not report.get("game_session"):
             self.frame = None
             return
         capture = self.frame.capture if self.active(scope, source) else ConsoleCapture()
-        self.frame = ConsoleFrame(scope, source, report, containers, capture, navigation)
+        self.frame = ConsoleFrame(scope, source, report, containers, capture, navigation, script_teleport)
 
     def current(self, frame):
         return (self.frame is frame and frame.source[1] == game_epoch
@@ -9888,7 +9992,8 @@ class NativeConsolePublisher:
                 return
             evidence = capture.reader.read(frame.source[0], frame.scope, frame.source[1], dict(frame.report, at=at),
                                            console=True, plugin_names=config.get("native_log_plugin_names"),
-                                           containers=frame.containers, navigation=frame.navigation)
+                                           containers=frame.containers, navigation=frame.navigation,
+                                           script_teleport=frame.script_teleport)
             entries = (evidence or {}).get("native_log")
             if not entries:
                 return
@@ -9896,11 +10001,12 @@ class NativeConsolePublisher:
         if not self.current(frame):
             return
         _, batch_id, entries = capture.pending
-        if not frame.navigation:
-            entries = [entry for entry in entries if entry["kind"] != "movement_obstacle"]
-            if not entries:
-                capture.pending = None
-                return
+        entries = [entry for entry in entries
+                   if (frame.navigation or entry["kind"] != "movement_obstacle")
+                   and (frame.script_teleport or entry["kind"] != "script_teleport")]
+        if not entries:
+            capture.pending = None
+            return
         body = {key: frame.report[key] for key in ("server", "name", "at", "game_session")}
         body.update(batch_id=batch_id, entries=entries)
         try:
@@ -10244,7 +10350,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,
-                          navigation=live_console and capabilities.console_navigation)
+                          navigation=live_console and capabilities.console_navigation,
+                          script_teleport=live_console and capabilities.console_script_teleport)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):
