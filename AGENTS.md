@@ -2,7 +2,7 @@
 
 Sroster is a free Silkroad Online dashboard and phBot integration. The public deployment will serve provisioned players and people viewing shared characters. Every gameplay feature is available to every player. Omit billing, subscriptions, commercial feature gates, News, Changelog, and first-visit page guides.
 
-Include 3D in feature parity. Use the 3D catalog for planning while the non-3D gate is open. Start or resume 3D implementation, asset integration, and parity verification only after every applicable non-3D behavior and legacy PartyStats regression passes `RELEASE-NON3D` and the dated decision and evidence are recorded in [PLAN.md](PLAN.md).
+Include 3D in feature parity. Use the 3D catalog for planning while the non-3D gate is open. Start or resume 3D implementation, asset integration, and parity verification only after every applicable non-3D behavior and legacy PartyStats regression passes `RELEASE-NON3D` and the dated decision and evidence are recorded in [PLAN.md](PLAN.md). Apply this sequence to the existing renderer and to work on branches and previews.
 
 ## 3D fidelity
 
