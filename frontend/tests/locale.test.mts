@@ -383,6 +383,10 @@ test("request error text resolves against the current language and preserves dia
   assert.equal(unknown.message, "Unknown server diagnostic.");
   assert.deepEqual(requestErrorText(new Error("Internal client diagnostic."), "de"),
     { text: "Anfrage fehlgeschlagen.", locale: "de" });
+  assert.deepEqual(requestErrorText(new Error("Monster location unavailable."), "tr"),
+    { text: "Canavar konumu kullanılamıyor.", locale: "tr" });
+  assert.deepEqual(requestErrorText(new Error("Select a character to browse its guild storage."), "es"),
+    { text: "Selecciona un personaje para ver el almacén de su gremio.", locale: "es" });
 });
 
 test("every literal API error and publisher admission reason has dashboard translations", () => {

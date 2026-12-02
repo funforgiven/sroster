@@ -432,6 +432,8 @@ Character command controls translate bot and trade actions, radius changes, nati
 
 The 2026-12-02 static source scan found no untranslated visible or accessible JSX literals after resolving the PIN and party vitals captions. It found matching placeholders and nonempty translations in 4,128 five-language message tuples in the frontend copy files and catalog entries for all 370 distinct literal API error messages. Product names, IANA identifiers, and literal time and route-script examples remain verbatim. The JSX scan now has a regression alongside the known backend catalogs and placeholder tests. Account export keys and phBot script contents retain their documented machine formats.
 
+The December 2 commit audit found 20 newer Axum error messages missing from the shared dictionary. It added all five translations and aligned the installation rotation message with the exact API error key. A source comparison of the current Axum error literals against the dictionary found no missing or duplicate keys. The written locale regressions exercise specific Turkish and Spanish error rendering. In final verification, also compare expired or revoked command access, a missing monster location, guild storage selection and a stale installation rotation in the browser. [Localization requirement](FEATURES.md#product-architecture-and-authorization)
+
 In the final pass, review dynamically assembled copy, all routes and available conditional states on desktop and phone, translated errors, delivered notifications, and the phBot panel. Confirm switching locale preserves a draft, an open modal, active filters, permissions and native values. Run the written locale and publisher regressions as part of that pass.
 
 #### Social roster localization — 2026-12-02
