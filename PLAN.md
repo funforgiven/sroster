@@ -3858,6 +3858,12 @@ For a disconnect carrying an opaque session, the receiver now qualifies the curr
 
 Written regressions arm an offline reminder on each of two logins, compare History and Alerts with the first disconnect, replay its UUID under the new login, and send a retired-login callback carrying a timestamp past the new reminder’s cutoff. A fresh callback for the new login then delivers the second reminder. During final verification, compare the matching native phBot disconnect and relog with the open roster, journal, alert and notification inbox, including an authorized outbound delivery destination. [phBot events](https://plugins.phbot.org/phbot-api/events)
 
+#### Scope recovery receipts to the native login — 2026-12-02
+
+After a native disconnect, the first populated report for the same reporter following character selection binds the recovery receipt to the new login. When the report is accepted, the publisher can deliver or retry the receipt between full reports. The receiver accepts one receipt for the current connected login and keeps the opaque login identifier out of History and Alerts. Older publishers retain report-based handling. [Game event contract](docs/api.md#character-history)
+
+Written cases cover a failed first upload, a second relog with the same account, a receipt received before its report, a late receipt after disconnect, same-login retries with different UUIDs and an opted-in read friend whose grant is withdrawn. During final verification, delay event delivery through two reversible Blade relogs and check the window between phBot character selection and the first accepted full report. Compare the live History and Alerts outcomes against SROverseer and verify that the retired recovery stays absent. [phBot events](https://plugins.phbot.org/phbot-api/events)
+
 #### Arm offline reminders from an online login — 2026-12-02
 
 An offline reminder created during a confirmed native logout waits for the next connected report. A delayed full report from the disconnected login preserves the pending state. The timeout check uses the same presence source and leaves a reminder pending if a confirmed logout happened before its arming cutoff. A later connected login can still trigger one native disconnect or report-timeout delivery. [Reminder contract](docs/api.md#note-reminders-and-notifications)

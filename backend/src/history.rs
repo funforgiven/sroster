@@ -122,6 +122,7 @@ struct Event {
     level_session: Option<String>,
     alchemy_session: Option<String>,
     disconnect_session: Option<String>,
+    reconnect_session: Option<String>,
     pet_session: Option<String>,
 }
 
@@ -390,6 +391,9 @@ pub async fn ingest(
                 || e.disconnect_session.as_deref().is_some_and(|session| {
                     e.kind != "game_disconnect" || !crate::social::valid_session(session)
                 })
+                || e.reconnect_session.as_deref().is_some_and(|session| {
+                    e.kind != "back_in_game" || !crate::social::valid_session(session)
+                })
                 || e.pet_session.as_deref().is_some_and(|session| {
                     e.kind != "transport_death" || e.amount.is_some() || !crate::social::valid_session(session)
                 })
@@ -498,10 +502,12 @@ pub async fn ingest(
                 && !watches_items(&tx, target, installation, account, session)? {
                 continue;
             }
-            if let Some(session) = e.alchemy_session.as_deref().or(e.pet_session.as_deref())
+            let reconnect = e.reconnect_session.as_deref();
+            if let Some(session) = e.alchemy_session.as_deref().or(e.pet_session.as_deref()).or(reconnect)
                 && !tx.prepare(
-                    "SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4",
-                )?.exists(params![target, installation, account, session])? {
+                    "SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4
+                     AND (NOT ?5 OR game_disconnected_at IS NULL)",
+                )?.exists(params![target, installation, account, session, reconnect.is_some()])? {
                 continue;
             }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
@@ -519,7 +525,10 @@ pub async fn ingest(
             } else {
                 None
             };
-            let event_key = e.id.to_string();
+            let event_key = match reconnect {
+                Some(session) => format!("presence:back_in_game:{session}"),
+                None => e.id.to_string(),
+            };
             let disconnect = e.disconnect_session.as_deref();
             // Qualify the native transition before journaling or delivering it.
             // The immediate transaction keeps the UUID check and insert atomic.

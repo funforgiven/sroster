@@ -9262,7 +9262,9 @@ def observe_game_frame(config, report):
     report["session_events"] = observed_session_events(scope, report["at"]).copy()
     active_game_frame = (scope, report["at"])
     if lost_game_scope == scope:
-        buffer_event(scope, connection_event("back_in_game"))
+        event = connection_event("back_in_game")
+        event["reconnect_session"] = report["game_session"]
+        buffer_event(scope, event)
     lost_game_scope = None
 
 
@@ -9463,6 +9465,9 @@ def publish_events(config, report=None, target=None):
             continue
         if "alchemy_session" in event and (scope != target or not allows_alchemy_attempt(config, scope, session, event)):
             continue
+        if ("reconnect_session" in event
+                and (scope != target or event["reconnect_session"] != session or session != game_session_id(game_epoch))):
+            continue
         if scope == target:
             at = report["at"]
         elif anchor is not None and event_reporter_selected(config, scope):
@@ -9541,6 +9546,8 @@ class LiveGameEvents:
             return self.stall_sale_frame == frame and event.get("sale_session") == session
         if kind == "alchemy_attempt":
             return self.alchemy_frame == frame and allows_alchemy_attempt(config, frame[0], session, event)
+        if kind == "back_in_game":
+            return event.get("reconnect_session") == session
         field = scoped_fields.get(kind)
         return field is not None and event.get(field) == session
 

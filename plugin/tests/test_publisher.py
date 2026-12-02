@@ -3056,7 +3056,11 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish_events(self.config)
             self.plugin.connected()
             self.plugin.joined_game()
+            previous_at = data["at"]
+            data = self.plugin.collect(self.plugin.get_character_data())
+            data["at"] = max(data["at"], previous_at + 1)
             self.plugin.observe_game_frame(self.config,data)
+            post_events(self.config, data, "report", hashlib.sha256(self.token.encode()).digest())
             self.plugin.publish_events(self.config,data)
         self.assertEqual(db.execute("SELECT kind,count(*) FROM gameplay_alerts GROUP BY kind ORDER BY kind").fetchall(),
                          [("back_in_game",1),("game_disconnect",1),("hunter",1),("thief",1)])
@@ -10394,10 +10398,13 @@ class PublisherTests(unittest.TestCase):
             plugin.joined_game()
             plugin.publish_events(self.config)
             post.assert_called_once()
+            report = dict(report, at=report["at"] + 1, game_session=plugin.game_session_id(plugin.game_epoch))
             plugin.observe_game_frame(self.config, report)
             plugin.observe_game_frame(self.config, report)
             plugin.publish_events(self.config, report)
-            self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["back_in_game"])
+            events = post.call_args.args[1]["events"]
+            self.assertEqual([e["kind"] for e in events], ["back_in_game"])
+            self.assertEqual(events[0]["reconnect_session"], report["game_session"])
             plugin.disconnected()
             plugin.connected()
             plugin.joined_game()
@@ -10407,3 +10414,37 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["game_disconnect"])
             self.assertEqual(post.call_count,3)
         self.assertFalse(plugin.event_buffer)
+
+    def test_a_buffered_recovery_can_retry_only_with_the_login_that_produced_it(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        initial = plugin.collect(me)
+        plugin.observe_game_frame(self.config, initial)
+
+        def rejoin(at):
+            plugin.disconnected()
+            plugin.connected()
+            plugin.joined_game()
+            report = dict(plugin.collect(me), at=at)
+            plugin.observe_game_frame(self.config, report)
+            return report
+
+        first = rejoin(initial["at"] + 1)
+        with patch.object(plugin, "post", side_effect=OSError) as post:
+            plugin.publish_events(self.config, first)
+            first_event = next(e for e in post.call_args.args[1]["events"] if e["kind"] == "back_in_game")
+            self.assertEqual(first_event["reconnect_session"], first["game_session"])
+        second = rejoin(first["at"] + 1)
+        current = plugin.active_game_frame
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(self.config, second)
+            recovered = [e for e in post.call_args.args[1]["events"] if e["kind"] == "back_in_game"]
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0]["reconnect_session"], second["game_session"])
+            self.assertNotEqual(recovered[0]["id"], first_event["id"])
+        self.assertFalse(plugin.live_game_events.allows_live_event(
+            self.config, first_event, current, second["game_session"], {},
+        ))
+        self.assertTrue(plugin.live_game_events.allows_live_event(
+            self.config, recovered[0], current, second["game_session"], {},
+        ))
