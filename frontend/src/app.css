@@ -612,6 +612,15 @@
   border: 0;
   padding: 0;
   margin: 0 0 1rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.map-radar-source select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 .map-viewer-settings { margin-block-end: .75rem; }
 .map-viewer-settings [role="status"] { margin: 0; }

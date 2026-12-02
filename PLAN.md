@@ -1178,9 +1178,9 @@ Regressions cover the actual publisher HTTP response decoder, native outdoor sec
 
 #### Map controls and events in the saved language — 2026-12-01
 
-The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)
+The World map, character map and roster Live panel use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)
 
-In final verification, change language on the same World map, character map and Live panel with a selected character, open event list, group radar and route draft. Check focus and retained draft text, empty and unavailable layers, capture timestamps, decimal-comma coordinates, Unicode names and screen reader labels on desktop and phone. Server-provided error descriptions retain their original language.
+In final verification, change language on the same World map, character map and Live panel with a selected character, open event list, group radar and route draft. Check focus and retained draft text, empty and unavailable layers, capture timestamps, decimal-comma coordinates, Unicode names and screen reader labels on desktop and phone. Verify the shared localized request error text for known and unknown server errors.
 
 Route calculation, the waypoint editor, route preview and the script library likewise use the saved language. Calculation receipts and clipboard feedback are translated at render time. Request modes, script bytes, server and script names stay as stored. Verify in each language with an open calculation, selected library entry and unsaved script name. Compare pending, complete, unavailable and stale results, paid, free and unknown fares, and copied and downloaded scripts across a language change. [Route preview API](docs/api.md#private-2d-map)
 
@@ -1189,6 +1189,12 @@ Route calculation, the waypoint editor, route preview and the script library lik
 The World map can switch between its focus character and a named roster group. The backend reads the group from the viewer’s roster organization and returns fresh phBot frames for characters they can still access in the selected server and map area. The map labels observations by reporter and shows each contributor’s report time. **Request live radar** issues demand every ten seconds while the page is visible. An opted-in publisher reads phBot on its native thread once per valid claim. Schema v83 stores demand and its latest sample separately from the regular map frame. The receiver rechecks account and viewer scope before accepting a response. [Private map API](docs/api.md#private-2d-map) · [Reference walkthrough](FEATURES.md#contextual-website-settings)
 
 During the final pass, verify the v82 upgrade and compare the regular cadence with the opted-in cadence on the Blade. Set two distinct reporters in one group, open the same group in two browsers, and switch back to the focus. Hide a member, move a member to another region, background the browser, expire a claim and revoke a friend grant with a sample pending. Compare empty, unavailable and stale layers, the 16-reporter limit, report timestamps, passive fallback and marker labels on desktop and phone.
+
+#### Radar layout and map copy — 2026-12-03
+
+The radar source selector has a bound label and fits its sidebar or Layers popover with a long roster-group name. Reporter counts and actor and drop tooltips use complete templates in English, Turkish, German, Spanish and Brazilian Portuguese. The truncation notice follows the API flag. Map coordinates use the display locale and native names remain verbatim. Radar request errors retain the response status for the shared error formatter. [Map language regressions](frontend/tests/locale.test.mts)
+
+In the final browser pass, open Layers at phone width and on desktop with the rail expanded and collapsed in light and dark themes. Check select containment, keyboard focus and the bound label with long group names. Cycle all five locales with a group, an open route draft and a populated drop layer. Verify the selected group, route and native marker names persist. Include empty, truncated and failed radar reads in `PRODUCT-UI` and `PRODUCT-LOCALIZATION`.
 
 #### Outdoor map sections — 2026-12-01
 

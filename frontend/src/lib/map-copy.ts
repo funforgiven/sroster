@@ -80,6 +80,10 @@ export const mapCopy = {
   players: ["Nearby players", "Yakındaki oyuncular", "Spieler in der Nähe", "Jugadores cercanos", "Jogadores próximos"],
   monsters: ["Monsters", "Canavarlar", "Monster", "Monstruos", "Monstros"],
   npcs: ["NPCs", "NPC'ler", "NSCs", "PNJ", "NPCs"],
+  actorPosition: ["{layer} · {name} · {point}", "{layer} · {name} · {point}", "{layer} · {name} · {point}",
+    "{layer} · {name} · {point}", "{layer} · {name} · {point}"],
+  enhancedDropPosition: ["{layer} · {name} +{plus} · {point}", "{layer} · {name} +{plus} · {point}",
+    "{layer} · {name} +{plus} · {point}", "{layer} · {name} +{plus} · {point}", "{layer} · {name} +{plus} · {point}"],
   unavailable: ["Unavailable", "Kullanılamıyor", "Nicht verfügbar", "No disponible", "Indisponível"],
   characters: ["Characters", "Karakterler", "Charaktere", "Personajes", "Personagens"],
   west: ["West", "Batı", "West", "Oeste", "Oeste"],
@@ -90,6 +94,22 @@ export const mapCopy = {
   centerGrid: ["Center {point} · Grid {step} units", "Merkez {point} · Izgara aralığı {step} birim", "Mitte {point} · Rasterabstand {step} Einheiten", "Centro {point} · Cuadrícula de {step} unidades", "Centro {point} · Grade de {step} unidades"],
   trainingCenter: ["Training center", "Antrenman merkezi", "Trainingsmittelpunkt", "Centro de entrenamiento", "Centro de treinamento"],
   radius: ["Radius", "Yarıçap", "Radius", "Radio", "Raio"],
+} satisfies Record<string, Translation>;
+
+export const mapRadarCopy = {
+  radar: ["Radar", "Radar", "Radar", "Radar", "Radar"],
+  source: ["Radar source", "Radar kaynağı", "Radarquelle", "Fuente del radar", "Fonte do radar"],
+  focus: ["Focused character", "Odaktaki karakter", "Ausgewählte Figur", "Personaje enfocado", "Personagem em foco"],
+  loading: ["Loading group observations…", "Grup gözlemleri yükleniyor…", "Gruppenbeobachtungen werden geladen…", "Cargando observaciones del grupo…", "Carregando observações do grupo…"],
+  empty: ["No recent group reports in this region.", "Bu bölgede güncel grup raporu yok.", "Keine aktuellen Gruppenmeldungen in dieser Region.", "No hay informes recientes del grupo en esta región.", "Sem relatórios recentes do grupo nesta região."],
+  recent: ["Reporting characters ({count})", "Rapor gönderen karakterler ({count})", "Meldende Figuren ({count})",
+    "Personajes que informan ({count})", "Personagens que enviam dados ({count})"],
+  limited: ["Older reports are omitted.", "Daha eski raporlar gösterilmiyor.", "Ältere Meldungen werden ausgeblendet.",
+    "Se omiten los informes más antiguos.", "Os relatórios mais antigos foram omitidos."],
+  reportedBy: ["Reported by {name}", "Raporlayan: {name}", "Gemeldet von {name}", "Informado por {name}", "Informado por {name}"],
+  estimated: ["Estimated position", "Tahmini konum", "Geschätzte Position", "Posición estimada", "Posição estimada"],
+  sample: ["Request live radar", "Canlı radar iste", "Live-Radar anfordern", "Solicitar radar en directo", "Solicitar radar ao vivo"],
+  unavailable: ["Live radar is unavailable for this source.", "Bu kaynak için canlı radar kullanılamıyor.", "Für diese Quelle ist kein Live-Radar verfügbar.", "Esta fuente no ofrece radar en directo.", "O radar ao vivo está indisponível para esta fonte."],
 } satisfies Record<string, Translation>;
 
 export const mapEventCopy = {
@@ -112,6 +132,11 @@ export function mapPointFormatter(locale: Locale, withHeight = false) {
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: withHeight ? 2 : 1 });
   return ({ x, y, z }: { x: number; y: number; z?: number | null }) =>
     `X ${format.format(x)} · Y ${format.format(y)}${withHeight && z != null ? ` · Z ${format.format(z)}` : ""}`;
+}
+
+export function mapActorPositionLabel(locale: Locale, values: { layer: string; name: string; point: string }, plus?: number) {
+  const t = copyFor(mapCopy, locale);
+  return plus ? t("enhancedDropPosition", { ...values, plus: plus.toLocaleString(locale) }) : t("actorPosition", values);
 }
 
 export function mapWaypointLabel(id: string, index: number, locale: Locale) {

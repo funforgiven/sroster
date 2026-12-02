@@ -36,7 +36,7 @@ import { admissionCopy, installationCopy, installationStatusCopy } from "../src/
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy, rosterBlockCopy } from "../src/lib/layout-copy.ts";
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
-import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
+import { mapActorPositionLabel, mapCopy, mapEventCopy, mapPointFormatter, mapRadarCopy, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { masteryCopy } from "../src/lib/mastery-copy.ts";
 import { notesCopy, reminderDescription } from "../src/lib/notes-copy.ts";
@@ -1066,6 +1066,25 @@ test("map labels preserve native names and region IDs while formatting human-rea
   assert.equal(mapWaypointLabel("destination", 2, "es"), "Destino");
   assert.equal(mapWaypointLabel("stop-id", 3, "tr"), "Ara durak 3");
   assert.equal(copyFor(mapEventCopy, "tr")("hours", { number: "6" }), "6 sa.");
+});
+
+test("map radar and actor tooltips use complete messages for the active language", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  assert.deepEqual(locales.map((locale) => copyFor(mapRadarCopy, locale)("recent", { count: (12345).toLocaleString(locale) })), [
+    "Reporting characters (12,345)", "Rapor gönderen karakterler (12.345)", "Meldende Figuren (12.345)",
+    "Personajes que informan (12.345)", "Personagens que enviam dados (12.345)",
+  ]);
+  const name = "Native $& {point}";
+  for (const locale of locales) {
+    const t = copyFor(mapCopy, locale);
+    const point = mapPointFormatter(locale)({ x: 1234.75, y: -100 });
+    const layer = t("drops");
+    const values = { layer, name, point };
+    assert.equal(mapActorPositionLabel(locale, values), `${layer} · ${name} · ${point}`);
+    assert.equal(mapActorPositionLabel(locale, values, 0), `${layer} · ${name} · ${point}`);
+    assert.equal(mapActorPositionLabel(locale, values, 12), `${layer} · ${name} +12 · ${point}`);
+    assert.ok(copyFor(mapRadarCopy, locale)("limited").length > 0);
+  }
 });
 
 test("the journal exposes the audited categories in order and preserves exact event IDs", () => {

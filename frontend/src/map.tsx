@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
@@ -20,7 +20,7 @@ import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, o
   type CaveMapScope } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
-import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { mapActorPositionLabel, mapCopy, mapPointFormatter, mapRadarCopy, mapWaypointLabel } from "./lib/map-copy";
 import { characterCopy } from "./lib/character-copy";
 import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
@@ -79,19 +79,6 @@ const dropCopy = {
   blue: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   pickable: ["Can pick up", "Alınabilir", "Kann aufgehoben werden", "Se puede recoger", "Pode ser recolhido"],
   unavailable: ["Pickup unavailable", "Alınamıyor", "Kann nicht aufgehoben werden", "No se puede recoger", "Coleta indisponível"],
-} as const;
-const radarCopy = {
-  radar: ["Radar", "Radar", "Radar", "Radar", "Radar"],
-  source: ["Radar source", "Radar kaynağı", "Radarquelle", "Fuente del radar", "Fonte do radar"],
-  focus: ["Focused character", "Odaktaki karakter", "Ausgewählte Figur", "Personaje enfocado", "Personagem em foco"],
-  loading: ["Loading group observations…", "Grup gözlemleri yükleniyor…", "Gruppenbeobachtungen werden geladen…", "Cargando observaciones del grupo…", "Carregando observações do grupo…"],
-  empty: ["No recent group reports in this region.", "Bu bölgede güncel grup raporu yok.", "Keine aktuellen Gruppenmeldungen in dieser Region.", "No hay informes recientes del grupo en esta región.", "Sem relatórios recentes do grupo nesta região."],
-  recent: ["Reporting characters", "Rapor gönderen karakterler", "Meldende Figuren", "Personajes que informan", "Personagens que enviam dados"],
-  limited: ["Showing the 16 latest reporters.", "En yeni raporu gönderen 16 karakter gösteriliyor.", "Die 16 zuletzt meldenden Figuren werden angezeigt.", "Se muestran los 16 informantes más recientes.", "Exibindo os 16 relatores mais recentes."],
-  reportedBy: ["Reported by {name}", "Raporlayan: {name}", "Gemeldet von {name}", "Informado por {name}", "Informado por {name}"],
-  estimated: ["Estimated position", "Tahmini konum", "Geschätzte Position", "Posición estimada", "Posição estimada"],
-  sample: ["Request live radar", "Canlı radar iste", "Live-Radar anfordern", "Solicitar radar en directo", "Solicitar radar ao vivo"],
-  unavailable: ["Live radar is unavailable for this source.", "Bu kaynak için canlı radar kullanılamıyor.", "Für diese Quelle ist kein Live-Radar verfügbar.", "Esta fuente no ofrece radar en directo.", "O radar ao vivo está indisponível para esta fonte."],
 } as const;
 
 function located(c: Character): c is Located {
@@ -156,7 +143,8 @@ function Scene({
   const portalCoordinates = mapPointFormatter(locale, true);
   const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   const dropText = useCopy(dropCopy);
-  const radarText = useCopy(radarCopy);
+  const radarText = useCopy(mapRadarCopy);
+  const radarSourceId = useId();
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
@@ -271,7 +259,7 @@ function Scene({
     : focus.online && focus.radar_sampling === true;
   const sampling = !paused && showLive && radar?.sampling === true && canSample;
   const csrf = session.data?.csrf_token;
-  const [radarRequestError, setRadarRequestError] = useState<string>();
+  const [radarRequestError, setRadarRequestError] = useState<Error>();
   useEffect(() => {
     if (!sampling || !csrf) return;
     let request: AbortController | undefined;
@@ -285,7 +273,7 @@ function Scene({
         body: JSON.stringify({ group: group || null }),
         signal: current.signal,
       }).then(() => setRadarRequestError(undefined), (error: Error) => {
-        if (!current.signal.aborted) setRadarRequestError(error.message);
+        if (!current.signal.aborted) setRadarRequestError(error);
       }).finally(() => { request = undefined; });
     };
     refresh();
@@ -573,9 +561,8 @@ function Scene({
     return inView && (kind === "players" || kind === "party") ? distinctMapActors(inView, rosterNames) : inView;
   }
   function markerTitle(kind: Layer, marker: Marker) {
-    const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus.toLocaleString(locale)}` : "";
-    const title = `${t(kind)} · ${marker.name}${enhancement} · ${coordinatesLabel(marker)}`;
-    const info = [title];
+    const label = { layer: t(kind), name: marker.name, point: coordinatesLabel(marker) };
+    const info = [mapActorPositionLabel(locale, label, kind === "drops" ? marker.plus : undefined)];
     if (kind === "drops") {
       if (marker.blue === true) info.push(dropText("blue"));
       if (marker.can_pick != null) info.push(dropText(marker.can_pick ? "pickable" : "unavailable"));
@@ -682,12 +669,13 @@ function Scene({
         update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
       {radar && <fieldset>
         <legend>{radarText("radar")}</legend>
-        {radar.groups.length > 0 && <label>{radarText("source")}
-          <select value={group} onChange={(event) => radar.select(event.target.value)}>
+        {radar.groups.length > 0 && <div className="map-radar-source">
+          <label htmlFor={radarSourceId}>{radarText("source")}</label>
+          <select id={radarSourceId} value={group} onChange={(event) => radar.select(event.target.value)}>
             <option value="">{radarText("focus")}</option>
             {radar.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
-        </label>}
+        </div>}
         <label title={!canSample ? radarText("unavailable") : undefined}>
           <input type="checkbox" checked={sampling} disabled={!canSample || !csrf}
             onChange={(event) => radar.setSampling(event.target.checked)} />
@@ -698,7 +686,7 @@ function Scene({
         {group && (groupRadar.isError ? <p role="alert"><RequestErrorText error={groupRadar.error} /></p>
           : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
           : radarReporters.length ? <details>
-            <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
+            <summary>{radarText("recent", { count: radarReporters.length.toLocaleString(locale) })}</summary>
             <ul>{radarReporters.map(({ id, name, at }) => <li key={id}>
               {name} · <time dateTime={new Date(at * 1000).toISOString()}>
                 {new Date(at * 1000).toLocaleTimeString(locale)}
