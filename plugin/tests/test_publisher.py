@@ -2946,6 +2946,74 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
 
+    def test_consignment_transfers_preserve_unrelated_rolls_and_restore_returned_equipment(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        models = {
+            731: {"name": "Native blade", "servername": "ITEM_NATIVE_BLADE", "tid1": 1, "tid2": 6},
+            739: {"name": "Native potion", "tid1": 3, "tid2": 3},
+        }
+
+        def gear(variance):
+            return (struct.pack("<IIBQIBII", 0, 731, 7, variance, 92, 1, 321, 4)
+                    + b"\x01\x00\x02\x00")
+
+        def registration(slot, listing, model=731):
+            return struct.pack("<BBIIQQI", slot, 0, listing, model, 5, 15, 1_800_000_001)
+
+        def returned(listing, slot, record):
+            return struct.pack("<IB", listing, slot) + record
+
+        def variances():
+            return {slot: roll.variance for slot, roll in plugin.character_inventory.rolls.items()}
+
+        def listings():
+            return [row["id"] for row in plugin.consignment.snapshot()["items"]]
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+            header = struct.pack("<II", 0, me["model"]) + bytes(52)
+            bag = b"\x11\x04\x06" + gear(5) + b"\x0d" + gear(7) + b"\x0e" + gear(9) + b"\x10" + gear(11)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, header + bag + b"\x05\x00\x00")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.consignment.sample((scope, plugin.game_epoch), self.config, me, plugin.VSRO)
+            plugin.handle_joymax(plugin.CONSIGNMENT_LIST, b"\x01\x00")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9, 16: 11})
+
+            register = b"\x01\x02" + registration(13, 82) + registration(15, 83, 739)
+            pickup = (b"\x01\x02" + returned(82, 14, gear(7))
+                      + returned(83, 13, struct.pack("<IIH", 0, 739, 3)))
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, b"\x02\x00\x00")
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, b"\x02\x00\x00")
+            self.assertEqual(variances(), {6: 5, 13: 7, 14: 9, 16: 11})
+            self.assertEqual(listings(), [])
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, register)
+            self.assertEqual(variances(), {6: 5, 14: 9, 16: 11})
+            self.assertEqual(listings(), [82, 83])
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, pickup)
+            self.assertEqual(variances(), {6: 5, 14: 7, 16: 11})
+            self.assertEqual(plugin.character_inventory.rolls[14].blue_records, ((321, 4),))
+            self.assertEqual(listings(), [])
+            self.assertFalse(plugin.event_buffer)
+
+            plugin.consignment.reset()
+            plugin.get_character_data.return_value = dict(me, account_id=18)
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, b"\x01\x01" + returned(84, 14, gear(13)))
+            plugin.get_character_data.return_value = dict(me, locale=plugin.ISRO)
+            plugin.handle_joymax(plugin.CONSIGNMENT_REGISTER, b"\x01\x01" + registration(16, 84))
+            self.assertEqual(variances(), {6: 5, 14: 7, 16: 11})
+
+            plugin.get_character_data.return_value = me
+            ambiguous = b"\x01\x02" + returned(85, 14, gear(17)) + returned(86, 14, gear(19))
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, ambiguous)
+            self.assertEqual(variances(), {6: 5, 16: 11})
+            plugin.handle_joymax(plugin.CONSIGNMENT_RETURN, pickup[:-1])
+            self.assertEqual(variances(), {6: 5})
+
     def test_consignment_purchase_uses_the_confirmed_bag_slot_and_native_item(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)

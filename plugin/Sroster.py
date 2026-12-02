@@ -5890,7 +5890,27 @@ class CharacterInventory:
                 rolls[slot] = roll
         return rolls
 
-    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None, consignment_item=None):
+    def rolls_match_reporter(self, scope, me):
+        return (self.model == me.get("model") and self.roll_publisher == scope[3:]
+                and self.roll_scope in (None, scope))
+
+    @staticmethod
+    def apply_consignment_transfer(rolls, opcode, transfers):
+        if transfers is None:
+            return {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+        if opcode == CONSIGNMENT_REGISTER:
+            for slot, _, _, _, _ in transfers:
+                rolls.pop(slot, None)
+        else:
+            destinations = Counter(slot for _, slot, _ in transfers)
+            for _, slot, item in transfers:
+                rolls.pop(slot, None)
+                if destinations[slot] == 1 and (roll := rolled_item(item)) is not None:
+                    rolls[slot] = roll
+        return rolls
+
+    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None, *,
+                      consignment_item=None, consignment_transfers=None):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
             return
@@ -5966,6 +5986,8 @@ class CharacterInventory:
                 rolls.pop(slot, None)
                 if (roll := rolled_item(consignment_item)) is not None:
                     rolls[slot] = roll
+        elif opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN) and data[:1] == b"\x01":
+            rolls = self.apply_consignment_transfer(rolls, opcode, consignment_transfers)
         elif opcode in INVENTORY_ROLL_BAG_CHANGES and (opcode != 0xB0B4 or data[:1] == b"\x01"):
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
@@ -5987,9 +6009,9 @@ INVENTORY_ROLL_MOVE_OFFSETS = {
 # Own and other inventories can change independently. These operations affect
 # only gold or the chest, pet, specialty bag or Job transport.
 NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
-# Exchange, stall purchase, consignment returns and alchemy can replace a carried
+# Exchange, stall purchase and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
-INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509))
+INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152))
 INVENTORY_FUSE_RESULTS = frozenset((0xB150, 0xB151))
 INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C, AVATAR_OPTION_RESULT}
 
@@ -6460,20 +6482,34 @@ def consignment_records(data, start, row):
     return row.iter_unpack(memoryview(data)[start:])
 
 
+def consignment_registrations(data):
+    records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
+    if records is None:
+        return None
+    rows = list(records)
+    if (len({listing for _, _, listing, _, _ in rows}) == len(rows)
+            and all(BAG_START <= slot < 0xFE and model for slot, _, _, model, _ in rows)):
+        return rows
+
+
 def consignment_returns(data):
     if len(data) < 2:
         return None
     offset = 2
     rows = []
+    listings = set()
     for _ in range(data[1]):
-        if offset + 5 > len(data) or data[offset + 4] < BAG_START:
+        if offset + 5 > len(data) or not BAG_START <= (slot := data[offset + 4]) < 0xFE:
             return None
         listing = int.from_bytes(data[offset:offset + 4], "little")
-        read = read_vsro_listing_item(data, offset + 5)
+        if listing in listings:
+            return None
+        read = read_vsro_item_record(data, offset + 5, equipment_options=True)
         if read is None:
             return None
         offset, item = read
-        rows.append((listing, item["model"], 0xFF))
+        listings.add(listing)
+        rows.append((listing, slot, item))
     return rows if offset == len(data) else None
 
 
@@ -6542,7 +6578,7 @@ class ConsignmentObserver:
             self.registration_quote = (slot, model, quantity, str(price),
                                        time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
 
-    def capture(self, session, opcode, data):
+    def capture(self, session, opcode, data, transfers=None):
         if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
             return
         quote = None
@@ -6555,7 +6591,7 @@ class ConsignmentObserver:
         if opcode == CONSIGNMENT_LIST:
             self.observe(self.listed(data))
         elif self.observation is not None and (rows := self.observation[2]) is not None:
-            self.observe(self.changed(rows, opcode, data, quote))
+            self.observe(self.changed(rows, opcode, data, quote, transfers))
 
     @staticmethod
     def listed(data):
@@ -6570,14 +6606,13 @@ class ConsignmentObserver:
                              "state": state, "expires_at": expires or None}
         return rows
 
-    def changed(self, rows, opcode, data, quote):
+    def changed(self, rows, opcode, data, quote, transfers):
         rows = rows.copy()
         if opcode == CONSIGNMENT_REGISTER:
-            records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
-            if records is None:
+            if transfers is None:
                 return None
-            for slot, state, listing, model, expires in records:
-                if model == 0 or (listing in rows and rows[listing]["model"] != model):
+            for slot, state, listing, model, expires in transfers:
+                if listing in rows and rows[listing]["model"] != model:
                     return None
                 quantity = price = None
                 if (data[1] == 1 and quote is not None and (slot, model) == quote[:2]
@@ -6593,8 +6628,12 @@ class ConsignmentObserver:
             for (listing,) in records:
                 rows.pop(listing, None)
             return rows
-        records = (consignment_returns(data) if opcode == CONSIGNMENT_RETURN
-                   else consignment_records(data, 1, CONSIGNMENT_UPDATE_ROW))
+        if opcode == CONSIGNMENT_RETURN:
+            if transfers is None:
+                return None
+            records = ((listing, item["model"], 0xFF) for listing, _, item in transfers)
+        else:
+            records = consignment_records(data, 1, CONSIGNMENT_UPDATE_ROW)
         if records is None:
             return None
         for listing, model, state in records:
@@ -8152,9 +8191,7 @@ def handle_joymax(opcode, data):
     elif opcode == CONSIGNMENT_BUY_RESULT:
         observe_consignment_purchase(data, frame)
     elif opcode in CONSIGNMENT_OPCODES:
-        session = consignment_packet_session(opcode, data, frame)
-        if session is not None:
-            consignment.capture(session, opcode, data)
+        observe_consignment(opcode, data, frame)
     elif opcode in EXCHANGE_OPCODES:
         observe_exchange_acquisitions(opcode, data, frame)
     elif opcode == PREMIUM_OPCODE and isinstance(data, (bytes, bytearray)) and data[:2] == b"\x03\x01":
@@ -8201,6 +8238,30 @@ def consignment_packet_session(opcode, data, frame):
             session, config, me = native
             if consignment.sample(session, config, me, native_pick_locale(me)):
                 return session
+
+
+def observe_consignment(opcode, data, frame):
+    if not isinstance(data, (bytes, bytearray)):
+        return
+    session = consignment_packet_session(opcode, data, frame)
+    observe_list = session is not None and session == consignment.session
+    transfers = None
+    if opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN) and data[:1] == b"\x01":
+        update_bag = False
+        native = native_economy_session() if character_inventory.roll_state is not None else None
+        if native is not None:
+            (scope, _), config, me = native
+            update_bag = (scope[2] is not None and native_pick_locale(me) == VSRO
+                          and reports_character(config, me, "equipment_roll_characters")
+                          and (frame is None or frame[0] == scope)
+                          and character_inventory.rolls_match_reporter(scope, me))
+        if observe_list or update_bag:
+            transfers = (consignment_registrations(data) if opcode == CONSIGNMENT_REGISTER
+                         else consignment_returns(data))
+        if update_bag:
+            character_inventory.capture_rolls(opcode, data, consignment_transfers=transfers)
+    if observe_list:
+        consignment.capture(session, opcode, data, transfers)
 
 
 def item_watch_context(frame):
@@ -8252,8 +8313,7 @@ def observe_consignment_purchase(data, frame):
         if not consignment_purchases.accept(session, listing, item["model"]):
             return
     shop_purchases.reset()
-    if (character_inventory.model == me.get("model") and character_inventory.roll_publisher == session[0][3:]
-            and character_inventory.roll_scope in (None, session[0])):
+    if character_inventory.rolls_match_reporter(session[0], me):
         character_inventory.capture_rolls(CONSIGNMENT_BUY_RESULT, data, consignment_item=item)
     if (item is not None and item["name"] is not None and frame is not None
             and item_watch_enabled(config, me, locale)):
