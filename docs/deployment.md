@@ -34,6 +34,31 @@ Run one API replica with a `Recreate` update strategy and a `ReadWriteOnce` volu
 3. Reconcile Sroster through the infra Flux dependency graph. Verify TLS and provisioned ZITADEL login from outside the LAN. Test owner access, read-only and gameplay friend access, unrelated provisioned access, anonymous links and revocation on already-open views. Verify publisher credential rotation and reconnects on the private path. [Flux stages](../../infra/deployments/homelab/cluster/waves/stages.yaml)
 4. Keep both monitors running through side-by-side acceptance. If a cutover check fails, remove the Sroster public route and point any switched Sroster publishers back to the verified receiver. Retire `phbot.fahrican.com` through infra after all six Sroster production reporters and public views pass.
 
+### Review non-3D verification coverage
+
+During final verification, use `check_non3d.py` to compare a result register with the catalog in the exact committed candidate. Include every applicable non-3D catalog ID, including individual native configuration fields, the Conditions builder, access checks, and legacy PartyStats regressions. For catalog rows that cover both the 2D map and the 3D viewer, record the applicable non-3D checks here. Record the 3D checks after the gate passes.
+
+Use an array named `checks`. Each entry lists one or more exact `ids`, a `result`, and a short `detail` describing the exercised scope or remaining work. An outcome can cover several IDs when its evidence covers every listed acceptance case. Use `passed`, `failed`, `pending`, or `excluded`. For a pass, `evidence` points to the dated result with roles, fixture or live state, and outcome. For an exclusion it points to the approved scope decision. When several checks apply to one ID, record their combined outcome and link the individual results from its evidence. Keep raw credentials and private captures out of the register.
+
+```json
+{
+  "revision": "<full commit hash>",
+  "checks": [
+    {
+      "ids": ["LEGACY-PARTYSTATS-20-SECOND-REPORTS"],
+      "result": "pending",
+      "detail": "Awaiting the simultaneous six-reporter canary."
+    }
+  ]
+}
+```
+
+```sh
+python3 -B backend/tools/check_non3d.py /path/to/verification.json --revision "$(git rev-parse HEAD)"
+```
+
+Exit code `0` means every required ID has a passed or approved-excluded entry. Exit code `1` lists failed, pending and missing IDs. Exit code `2` indicates invalid input, including duplicate IDs or evidence from another revision. Review the linked evidence against the actual acceptance cases, then record the dated gate decision and candidate revision in `PLAN.md`. [Non-3D release gate](../PLAN.md#non-3d-gate-and-3d-visual-reference--2026-12-02)
+
 ### Compare the two rosters
 
 During the final pass, save the `GET /api/party` JSON response body from each dashboard in the same observation window. Use the Sroster owner's signed-in browser and a private local directory for the captures. Save only the response bodies. Use the current server and character names from the owned fleet. For the six Legion reporters, run the comparison from the repository root.
