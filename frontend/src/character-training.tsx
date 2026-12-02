@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { characterTabs } from "./lib/character-tabs";
@@ -8,7 +8,8 @@ import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel, trainingAreaChoices, type TrainingAreaSelection } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
-import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
+import { previewTrainingCoordinates, TrainingAreaEditor, useTrainingPosition,
+  type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
 import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } from "./training-area-management";
 import { TrainingAreaMap } from "./training-area-map";
 import { TrainingConditions } from "./training-conditions";
@@ -43,7 +44,12 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
   const scriptWritable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
-  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked;
+  const capturePosition = useMutation({
+    mutationFn: (target: TrainingAreaTarget) => previewTrainingCoordinates(id, csrf, target, { current: true }),
+    onSuccess: (position, target) => setEdit({ ...target, position }),
+  });
+  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked
+    || capturePosition.isPending;
   const activation = canWrite && !query.error && character.online && profile != null && profile === character.profile
     ? trainingAreaChoices(character) : undefined;
   const liveChoice = enableArea && activation?.get(enableArea.area);
@@ -52,7 +58,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const activeArea = areas?.find((area) => area.name === character.camp);
   const selectedArea = (mapSelection && mapSelection.profile === profile
     ? areas?.find((area) => area.name === mapSelection.camp) : undefined) ?? activeArea ?? areas?.[0];
-  const livePosition = reportedPosition(character);
+  const livePosition = useTrainingPosition(character);
   const canUseCurrent = !!livePosition && (activeArea?.radius_based === true
     || (!character.camp && areas != null && areas.length < 128 && areas.every((area) => !area.enabled)));
   const managedArea = areas?.find((area) => area.name === manage?.area.name);
@@ -76,15 +82,19 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
           <div className="actions">
             {editable && areas && <>
               {areas.length < 128 && <Button type="button" size="sm" disabled={busy}
-                onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>{t("add")}</Button>}
+                onClick={() => {
+                  capturePosition.reset();
+                  setEdit({ area: null, profile, revision, position: livePosition });
+                }}>{t("add")}</Button>}
               <Button type="button" size="sm" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
-                if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
+                if (canUseCurrent) capturePosition.mutate({ area: activeArea ?? null, profile, revision });
               }}>{t("current")}</Button>
             </>}
           </div>
           {sample.profile !== null && <small className="muted">{profileLabel(sample.profile, locale)}
             {sample.at !== null && ` · ${t("sampled", { time: new Date(sample.at * 1000).toLocaleString(locale) })}`}</small>}
         </div>
+        {capturePosition.error && <p role="alert"><RequestErrorText error={capturePosition.error} /></p>}
         {areas == null ? <section className="panel empty"><p>{t("unavailable")}</p></section>
           : !areas.length ? <section className="panel empty"><p>{t("empty")}</p></section>
           : <div className="stack" role="list" aria-label={t("title")}>

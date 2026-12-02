@@ -122,9 +122,11 @@ pub(crate) struct Position {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CoordinatePreview {
     profile: String,
-    area: String,
+    area: Option<String>,
     expected_revision: String,
-    text: String,
+    text: Option<String>,
+    #[serde(default)]
+    current: bool,
 }
 
 fn position_from_text(input: &str, area: &SavedArea) -> Result<Position> {
@@ -156,25 +158,45 @@ pub(crate) async fn coordinate_preview(
     State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Json(input): Json<CoordinatePreview>,
 ) -> Result<Json<Position>> {
     let player = auth::writer(&app, &headers).await?;
-    if !profile_name(&input.profile) || !label(&input.area, 120) || !hex_revision(&input.expected_revision)
-        || input.text.len() > 160 || input.text.contains(['\r', '\n'])
+    let valid_source = match (&input.text, input.current) {
+        (Some(text), false) => input.area.is_some() && text.len() <= 160 && !text.contains(['\r', '\n']),
+        (None, true) => true,
+        _ => false,
+    };
+    if !profile_name(&input.profile) || input.area.as_deref().is_some_and(|name| !label(name, 120))
+        || !hex_revision(&input.expected_revision) || !valid_source
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training coordinate draft."));
     }
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
-        let available: bool = db.query_row(&format!("SELECT coalesce(
-             i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-                AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4,0)
+        let tx = db.transaction()?;
+        let latest: Option<String> = tx.query_row(&format!("SELECT CASE WHEN i.revoked_at IS NULL
+                AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4
+                THEN c.latest END
              FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
              WHERE c.id=?2 AND {edit_scope}", edit_scope=permissions::write_scope(&[permissions::TRAINING])),
              params![player.id, id, input.profile, input.expected_revision], |row| row.get(0))?;
-        let area = if available {
-            saved_areas(db, id, &input.profile, &input.expected_revision)?.and_then(|areas| areas.into_iter()
-                .find(|area| area.name == input.area && area.radius_based == Some(true)))
-        } else {
-            None
-        }.ok_or(ApiError(StatusCode::CONFLICT, "A fresh matching circular training area is required."))?;
-        Ok(Json(position_from_text(&input.text, &area)?))
+        let unavailable = ApiError(StatusCode::CONFLICT, "A fresh matching circular training area is required.");
+        let Some(latest) = latest else { return Err(unavailable) };
+        let Some(areas) = saved_areas(&tx, id, &input.profile, &input.expected_revision)? else {
+            return Err(unavailable);
+        };
+        let area = match input.area {
+            Some(name) => Some(areas.into_iter().find(|area| area.name == name && area.radius_based == Some(true))
+                .ok_or(unavailable)?),
+            None if areas.len() < 128 => None,
+            None => return Err(ApiError(StatusCode::CONFLICT, "The saved training area list is full.")),
+        };
+        if let Some((text, area)) = input.text.as_deref().zip(area.as_ref()) {
+            return position_from_text(text, area).map(Json);
+        }
+        let position = measurements.current_position(&tx, id)?
+            .or_else(|| serde_json::from_str(&latest).ok())
+            .filter(|point| point.valid())
+            .ok_or(ApiError(StatusCode::CONFLICT, "Current character position unavailable."))?;
+        Ok(Json(Position { region: position.region, x: position.x, y: position.y, z: position.z }))
     }).await
 }
 

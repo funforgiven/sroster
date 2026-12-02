@@ -529,6 +529,88 @@ async fn training_coordinate_previews_resolve_outdoor_and_cave_forms_without_enq
 }
 
 #[tokio::test]
+async fn training_current_position_is_previewed_for_the_exact_report_and_edit_scope() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let session = "c".repeat(32);
+    let observed_session = session.clone();
+    let revision = "a".repeat(64);
+    let expected = revision.clone();
+    let at = chrono::Utc::now().timestamp() - 1;
+    let previous = json!({"region":23686,"x":-192.0,"y":0.0,"z":-6.5});
+    let saved = json!([
+        {"name":"Field","enabled":true,"radius_based":true,"region":23686,"z":-6.5},
+        {"name":"Polygon","enabled":false,"region":23686},
+    ]);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?2,latest=json_set(latest,
+            '$.profile','Hunt','$.training_area_edit_revision',?1,'$.region',23686,'$.x',-192.0,'$.y',0.0,'$.z',-6.5)
+            WHERE id=1", params![expected, at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&observed_session))?;
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,areas,area_revision)
+            SELECT id,installation_id,account_id,'Hunt',reported_at,?1,?2 FROM sroster_character WHERE id=1",
+            params![saved.to_string(), expected])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let preview = async |input: &Value| {
+        let response = api.clone().oneshot(Request::post("/api/characters/1/training/coordinates")
+            .header("cookie", format!("sroster_session={friend}")).header("content-type", "application/json")
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::from(input.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let create = json!({"profile":"Hunt","expected_revision":revision,"current":true});
+    assert_eq!(preview(&create).await.0, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await, (StatusCode::OK, previous.clone()));
+    let current = json!({"region":32769,"x":23.0,"y":-7.0,"z":0.0});
+    let live = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"teleport":1,"position":current});
+    let response = api.clone().oneshot(Request::post("/v1/telemetry/live")
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(live.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(preview(&create).await, (StatusCode::OK, current.clone()));
+    let mut edit = create.clone();
+    edit["area"] = json!("Field");
+    assert_eq!(preview(&edit).await, (StatusCode::OK, current));
+    for area in ["field", "Polygon", "Missing"] {
+        edit["area"] = json!(area);
+        assert_eq!(preview(&edit).await.0, 409);
+    }
+    edit["area"] = json!("Field");
+    edit["text"] = json!("32769,1,2,3");
+    assert_eq!(preview(&edit).await.0, 400);
+    let mut stale = create.clone();
+    stale["expected_revision"] = json!("b".repeat(64));
+    assert_eq!(preview(&stale).await.0, 409);
+    app.db(move |db| {
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await, (StatusCode::OK, previous));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.z') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await.0, 409);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview(&create).await.0, 404);
+}
+
+#[tokio::test]
 async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

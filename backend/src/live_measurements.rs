@@ -73,6 +73,10 @@ impl Point {
     pub(crate) fn area(self) -> MapArea {
         MapArea::new(self.region, Some(self.x), Some(self.y))
     }
+
+    pub(crate) fn valid(self) -> bool {
+        self.region != 0 && [self.x, self.y, self.z].into_iter().all(|value| value.abs() <= 1_000_000.0)
+    }
 }
 
 pub(crate) struct MapObservation {
@@ -472,7 +476,7 @@ pub async fn ingest(
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
             && upload.players.is_none())
-        || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
+        || point.is_some_and(|point| !point.valid())
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
         || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
