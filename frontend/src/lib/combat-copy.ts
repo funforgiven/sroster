@@ -1,4 +1,5 @@
 import type { Translation } from "./locale.ts";
+import { historyCopy } from "./history-copy.ts";
 
 export const combatCopy = {
   dps: ["DPS", "DPS", "DPS", "DPS", "DPS"],
@@ -9,6 +10,11 @@ export const combatCopy = {
   awaiting: ["Waiting for a current combat report.", "Güncel savaş raporu bekleniyor.", "Warten auf einen aktuellen Kampfbericht.", "Esperando un informe de combate actualizado.", "Aguardando um relatório de combate atualizado."],
   empty: ["No direct hits have been observed.", "Henüz doğrudan isabet gözlemlenmedi.", "Bisher wurden keine direkten Treffer beobachtet.", "Aún no se han observado impactos directos.", "Ainda não foram observados acertos diretos."],
   encounters: ["Recent monster encounters", "Son canavar karşılaşmaları", "Letzte Monsterbegegnungen", "Encuentros recientes con monstruos", "Encontros recentes com monstros"],
+  recent: ["Recent", "Son karşılaşmalar", "Letzte", "Recientes", "Recentes"],
+  encounterHistory: ["Encounter history", "Karşılaşma geçmişi", "Verlauf der Begegnungen", "Historial de encuentros", "Histórico de encontros"],
+  noCompletedEncounters: ["No completed encounters yet.", "Henüz biten karşılaşma yok.", "Noch keine Begegnungen abgeschlossen.", "Aún no hay encuentros completados.", "Ainda não há encontros concluídos."],
+  newer: historyCopy.newer,
+  older: historyCopy.older,
   noEncounters: ["No monster encounters could be shown for the observed hits.", "Gözlemlenen isabetler için gösterilebilecek canavar karşılaşması yok.", "Zu den beobachteten Treffern können keine Monsterbegegnungen angezeigt werden.", "No se pueden mostrar encuentros con monstruos para los impactos observados.", "Não há encontros com monstros para exibir para os acertos observados."],
   coverage: ["Hits without a matched monster: {unmatched}. Hits outside the recent list: {omitted}.", "Canavarla eşleştirilemeyen isabetler: {unmatched}. Son listeye dahil olmayan isabetler: {omitted}.", "Treffer ohne zugeordnetes Monster: {unmatched}. Treffer außerhalb der aktuellen Liste: {omitted}.", "Impactos sin monstruo identificado: {unmatched}. Impactos fuera de la lista reciente: {omitted}.", "Acertos sem monstro identificado: {unmatched}. Acertos fora da lista recente: {omitted}."],
   monster: ["Monster", "Canavar", "Monster", "Monstruo", "Monstro"],
