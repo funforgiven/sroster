@@ -10,6 +10,8 @@ Character shortcuts and Daily Summary use the signed-in player’s roster groupi
 
 Final verification is pending. Test two players who can see the same shared character and assign different groups and orders. Compare their displays after renaming, moving and revoking access, after a reload, with WebSocket fallback and after switching accounts in one browser. Check Daily Summary on a past date with activity for only some characters. While a picker is open, change grouping in another tab and check that its selected character and draft remain intact. Inspect long roster titles, sidebar disclosures, filter controls and group cards on desktop and phone in light and dark themes. Run the frontend grouping and backend organization regressions in the final pass.
 
+Production smoke check on 2026-12-02. Web revision [`5878c20`](https://github.com/funforgiven/sroster/commit/5878c205b60e3b1f01e07af44e0eafcb211d6f69) applies the grouping feature to the deployed `b695c88` source. Its three grouping tests and TypeScript/Vite build passed. Infra revision [`d4c6a70`](https://github.com/funforgiven/infra/commit/d4c6a70a6f899c60d2f0e81f923b9215d9b515ab) reconciled both web replicas against the new image. The public dashboard HTML matched the built index and both private roster endpoints returned 401 anonymously. The signed-in dashboard showed six shared characters in the same order in Character Shortcuts and Daily Summary. The roster group title computed to `nowrap` and `ellipsis`. The API stayed on `b695c88`. The broader acceptance cases above remain pending.
+
 ## Setup record — 2026-11-30
 
 | Check | Finding | Next verification |
