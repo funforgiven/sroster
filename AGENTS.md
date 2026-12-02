@@ -7,8 +7,8 @@ Include 3D in feature parity. Audit its requirements while working on non-3D par
 ## 3D fidelity
 
 - Use the actual Silkroad client as the visual reference and SROverseer as the feature reference. Render native meshes, textures, animations, effects and game artwork from a matching, authorized client. Use artwork and fonts whose license or permission covers the viewer. Preserve their original proportions, colors, typography and motion where used.
-- Use the client's viewport composition, relative placement, proportions, palette and typography as visual guidance for the HUD and overlays. Keep their interface recognizably Sroster's. Exact reproduction of the proprietary interface requires permission to reproduce the design.
-- Research the native asset files, formats and applicable game builds as each behavior is implemented. Record sources, unsupported variants, any approximations and the evidence needed to close each gap in [FEATURES.md](FEATURES.md) and [PLAN.md](PLAN.md).
+- Use the client's HUD and overlay layout, anchors, proportions, colors and typography as the comparison baseline. Preserve these properties for native artwork used in the viewer. Reproduce the interface layout exactly where permission covers the design. Use a recognizable Sroster composition where that permission is unavailable and document the resulting differences.
+- Research the native asset files, formats and applicable game builds as each behavior is implemented. Record the client version, asset source and format, supported variants, visible differences and the acceptance check needed to close each gap in [FEATURES.md](FEATURES.md) and [PLAN.md](PLAN.md).
 - Verify visuals against matching in-game scenes. Record the server and client build, region and floor, camera and viewport, time and lighting, character and equipment, animation or effect state, and which HUD panels and overlays are open. Verify SROverseer behavior separately. Record each fidelity difference and its acceptance check.
 
 ## Application architecture
