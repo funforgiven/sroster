@@ -126,7 +126,8 @@ function Scene({
 }) {
   const session = useSession();
   const { preferences, paused, isActive } = viewer;
-  const positions = useMapPositions(reportedFocus.server, session.data?.cache_scope ?? null, !paused, [reportedFocus, ...reportedMembers]);
+  const cacheScope = session.data?.cache_scope ?? null;
+  const positions = useMapPositions(reportedFocus.server, cacheScope, !paused, [reportedFocus, ...reportedMembers]);
   const latestFocus = reportedFocus.online ? positions.targets.get(reportedFocus.id) : undefined;
   const focus: Located = latestFocus ? {
     ...reportedFocus,
@@ -182,12 +183,12 @@ function Scene({
   const [panning, setPanning] = useState(false);
   const moved = useRef(false);
   const canInspectRoutes =
-    focus.online && !!session.data?.user && !session.data.user.locked &&
+    focus.online && cacheScope !== null && !!session.data?.user && !session.data.user.locked &&
     (focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region) && typeof focus.z === "number";
   const routeCapabilities = useQuery({
-    queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
+    queryKey: ["route-capabilities", cacheScope, focus.id, focus.server, focus.region],
     enabled: !paused && canInspectRoutes,
-    queryFn: ({ signal }) => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`, { signal }),
+    queryFn: ({ signal }) => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`, { signal, cacheScope }),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,

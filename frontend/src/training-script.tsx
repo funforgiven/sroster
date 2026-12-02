@@ -1,11 +1,12 @@
 import { useEffect, useId, useState, type Ref } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingScriptCopy } from "./lib/profile-workflow-copy";
+import { useSession } from "./lib/session";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { useRouteLibrary } from "./route-library";
@@ -33,6 +34,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
   const [selected, setSelected] = useState("");
   const [review, setReview] = useState<Review>();
   const client = useQueryClient();
+  const cacheScope = useSession(false).data?.cache_scope;
   const save = useProfileSave<Request>(id, csrf, canWrite);
   const profile = typeof character.profile === "string" ? character.profile : null;
   const advertised = typeof character.saved_training_script_revision === "string" ? character.saved_training_script_revision : null;
@@ -61,12 +63,12 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
   const savedArea = savedAreaChoices.find((choice) => `area:${choice.id}` === selected);
   const nativeChoice = local ?? savedArea;
   const route = useQuery({
-    queryKey: ["training-script-source", character.id, entry?.id, character.training_named_gates === true],
+    queryKey: ["training-script-source", cacheScope, character.id, entry?.id, character.training_named_gates === true],
     meta: { characterAccess: true },
-    enabled: eligible && !!entry,
-    queryFn: ({ signal }) => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
-      `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`, { signal },
-    ),
+    enabled: eligible && !!entry && !!cacheScope,
+    queryFn: entry && cacheScope ? ({ signal }) => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
+      `/api/characters/${encodeURIComponent(id)}/routes/${entry.id}`, { signal, cacheScope },
+    ) : skipToken,
   });
 
   useEffect(() => {

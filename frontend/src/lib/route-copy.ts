@@ -91,7 +91,7 @@ export const routeCopy = {
   loadScript: ["Load script", "Betiği yükle", "Skript laden", "Cargar script", "Carregar script"],
   confirmDelete: ["Confirm delete", "Silmeyi onayla", "Löschen bestätigen", "Confirmar eliminación", "Confirmar exclusão"],
   cancel: accountCopy.cancel,
-  deleteScript: ["Delete script", "Betiği sil", "Skript löschen", "Eliminar script", "Excluir script"],
+  deleteNamedScript: ["Delete script {name}", "{name} betiğini sil", "Skript {name} löschen", "Eliminar el script {name}", "Excluir o script {name}"],
   noScripts: ["No saved scripts for this server.", "Bu sunucu için kayıtlı betik yok.", "Keine gespeicherten Skripte für diesen Server.", "No hay scripts guardados para este servidor.", "Nenhum script salvo para este servidor."],
   scriptSaved: ["Script saved.", "Betik kaydedildi.", "Skript gespeichert.", "Script guardado.", "Script salvo."],
   scriptDeleted: ["Script deleted.", "Betik silindi.", "Skript gelöscht.", "Script eliminado.", "Script excluído."],

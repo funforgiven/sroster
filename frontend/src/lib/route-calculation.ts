@@ -5,6 +5,11 @@ export type NativeRouteAttempt = { key: string; id: string; startedAt: number };
 export const slotRetryDelay = 5_000;
 const slotWaitLimit = 50_000;
 
+export function routeReceiptInFlight(status: string | undefined, httpStatus?: number) {
+  if (httpStatus !== undefined && httpStatus !== 429 && httpStatus < 500) return false;
+  return status === undefined || status === "queued" || status === "running";
+}
+
 export function nextRouteDispatch({ key, lastDispatched, native, active, blocked, rateLimited, attempt, slotAvailableAt, now }: {
   key: string | null;
   lastDispatched: string | null;

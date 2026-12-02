@@ -14,6 +14,63 @@ use tokio_tungstenite::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn route_requests_check_the_initiating_browser_session() {
+    let (_tmp, app, first) = fixture().await;
+    let second = auth::random();
+    let digest = auth::digest(&second);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600)", [digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let request = async |method, path: &str, cookie: &str, scope: Option<&str>, body: Option<Value>| {
+        let mut request = Request::builder()
+            .method(method).uri(path)
+            .header("cookie", format!("sroster_session={cookie}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json");
+        if let Some(scope) = scope {
+            request = request.header("x-sroster-cache-scope", scope);
+        }
+        api.clone().oneshot(request.body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
+            .unwrap()).await.unwrap()
+    };
+    let session = request("GET", "/api/session", &first, None, None).await;
+    assert_eq!(session.status(), 200);
+    let session: Value = serde_json::from_slice(&to_bytes(session.into_body(), 8192).await.unwrap()).unwrap();
+    let scope = session["cache_scope"].as_str();
+    assert!(scope.is_some());
+    let script = "walk,0,0,0\nwalk,3,4,0";
+    let library = "/api/characters/1/routes";
+    let draft = json!({"name":"Rally","script":script});
+    let saved = request("POST", library, &first, scope, Some(draft.clone())).await;
+    assert_eq!(saved.status(), 200);
+    let entry: Value = serde_json::from_slice(&to_bytes(saved.into_body(), 8192).await.unwrap()).unwrap();
+    let detail = format!("{library}/{}", entry["id"].as_i64().unwrap());
+    let receipt = uuid::Uuid::new_v4();
+    let endpoints = [
+        ("GET", library.to_owned(), None),
+        ("GET", detail.clone(), None),
+        ("GET", format!("{library}/capabilities"), None),
+        ("GET", format!("{library}/calculations/{receipt}"), None),
+        ("POST", library.to_owned(), Some(draft)),
+        ("POST", format!("{library}/preview"), Some(json!({"script":script}))),
+        ("POST", format!("{library}/draft"), Some(json!({"region":25000,"points":[{"x":0,"y":0,"z":0},{"x":3,"y":4,"z":0}]}))),
+        ("POST", format!("{library}/reverse"), Some(json!({"script":script}))),
+        ("POST", format!("{library}/calculate"), Some(json!({"request_id":receipt,"mode":"walking",
+            "destination":{"region":25000,"x":3,"y":4,"z":0}}))),
+        ("DELETE", detail.clone(), None),
+    ];
+    for (method, path, body) in endpoints {
+        let response = request(method, &path, &second, scope, body).await;
+        assert_eq!(response.status(), 409, "{method} {path}");
+        let error: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(error["error"], "The browser session changed. Try again.");
+    }
+    assert_eq!(request("GET", &detail, &first, scope, None).await.status(), 200);
+}
+
+#[tokio::test]
 async fn script_libraries_follow_the_player_and_server_and_recheck_each_grant() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

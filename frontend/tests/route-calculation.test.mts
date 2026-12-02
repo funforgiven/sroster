@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextRouteDispatch, slotRetryDelay } from "../src/lib/route-calculation.ts";
+import { nextRouteDispatch, routeReceiptInFlight, slotRetryDelay } from "../src/lib/route-calculation.ts";
 
 const first = { key: "first draft", id: "first request", startedAt: 1_000 };
 const defaults = {
@@ -14,6 +14,21 @@ const defaults = {
   slotAvailableAt: 0,
   now: 2_000,
 };
+
+test("a route receipt keeps polling before its first snapshot and during transient failures", () => {
+  for (const status of [undefined, "queued", "running"]) {
+    for (const failure of [undefined, 429, 502, 503]) {
+      assert.equal(routeReceiptInFlight(status, failure), true);
+    }
+    for (const failure of [400, 401, 403, 404, 409]) {
+      assert.equal(routeReceiptInFlight(status, failure), false);
+    }
+  }
+  for (const status of ["ready", "cancelled", "expired", "unavailable"]) {
+    assert.equal(routeReceiptInFlight(status), false);
+    assert.equal(routeReceiptInFlight(status, 503), false);
+  }
+});
 
 test("route edits coalesce while the previous request owns the calculation slot", () => {
   const queued = { ...defaults, blocked: true };

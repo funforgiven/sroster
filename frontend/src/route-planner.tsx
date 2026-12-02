@@ -87,6 +87,7 @@ export function RoutePlanner({
   onClose: () => void;
 }) {
   const session = useSession();
+  const cacheScope = session.data?.cache_scope;
   const locale = useLocale();
   const t = useCopy(routeCopy);
   const mapText = useCopy(mapCopy);
@@ -119,32 +120,31 @@ export function RoutePlanner({
 
   const compile = useMutation({
     mutationFn: ({ body }: { key: string; body: DraftRequest }) =>
-      post<ScriptPreview>(`${url}/draft`, csrf, body),
+      post<ScriptPreview>(`${url}/draft`, csrf, body, { cacheScope }),
   });
 
   const importScript = useMutation({
     mutationFn: async ({ source, signal }: { source: string | number; signal: AbortSignal }): Promise<ScriptPreview> => {
       let script: string;
       if (typeof source === "number") {
-        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`, { signal });
+        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`, { signal, cacheScope });
         if (saved.preview) return { script: saved.script, preview: saved.preview };
         script = saved.script;
       } else {
         script = source;
       }
-      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, { signal });
+      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, { signal, cacheScope });
       return { script, preview };
     },
   });
 
   const reverse = useMutation({
     mutationFn: (input: { script: string; fare_source?: FareSource; request_id?: string }) =>
-      post<ScriptPreview | { id: string }>(`${url}/reverse`, csrf, input),
+      post<ScriptPreview | { id: string }>(`${url}/reverse`, csrf, input, { cacheScope }),
   });
   const returnRoute = useRouteResult(character, queuedReverse?.id, active);
   const returnStatus = returnRoute.data?.status;
-  const waitingForReturn = !!queuedReverse && !returnRoute.isError
-    && (returnRoute.isPending || returnStatus === "queued" || returnStatus === "running");
+  const waitingForReturn = returnRoute.awaitingReceipt;
 
   const activeAttempt = useRef<NativeRouteAttempt | null>(null);
   const appliedCalculation = useRef<{ result: object; plan: WaypointPlan } | null>(null);
@@ -152,11 +152,11 @@ export function RoutePlanner({
 
   const payload = style === "manual" ? manualBody : routedBody;
   const planKey = current.destination && payload
-    ? JSON.stringify([session.data?.cache_scope, character, style, payload]) : null;
+    ? JSON.stringify([cacheScope, character, style, payload]) : null;
   const displayedRoute = useRef({ script, route, key: planKey });
   displayedRoute.current = { script, route, key: planKey };
   const native = style !== "manual";
-  const canCalculate = Boolean(csrf && session.data?.user && !session.data.user.locked);
+  const canCalculate = Boolean(cacheScope && csrf && session.data?.user && !session.data.user.locked);
   const blocked = importScript.isPending || reverse.isPending || waitingForReturn
     || (native ? calculation.pending : compile.isPending);
   const dispatchableKey = useRef<string | null>(null);
@@ -234,7 +234,7 @@ export function RoutePlanner({
   }
 
   function loadOrPreview(source: string | number) {
-    if (!isActive() || busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
+    if (!cacheScope || !isActive() || busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
     const request = new AbortController();
     activeImport.current = request;
     importScript.mutate({ source, signal: request.signal }, {
@@ -284,7 +284,7 @@ export function RoutePlanner({
   }
 
   function reverseExternalRoute() {
-    if (!isActive() || !route || !exportable) return;
+    if (!cacheScope || !isActive() || !route || !exportable) return;
     setQueuedReverse(null);
     const recorded = route.teleport_steps?.some((step) => step.walk_on_trigger);
     reverse.mutate({

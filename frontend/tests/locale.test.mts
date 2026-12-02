@@ -76,6 +76,14 @@ function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
 
+test("named route deletion keeps the exact saved name in every locale", () => {
+  const name = "İpek Yolu {name}";
+  const labels = (Object.keys(localeNames) as Locale[]).map((locale) =>
+    copyFor(routeCopy, locale)("deleteNamedScript", { name }));
+  assert.equal(new Set(labels).size, 5);
+  assert.ok(labels.every((label) => label.includes(name)));
+});
+
 test("profile workflow copy preserves native targets, script names and filename dates", () => {
   const locales = Object.keys(localeNames) as Locale[];
   for (const dictionary of [trainingScriptCopy, trainingConditionCopy, profileBackupCopy]) {

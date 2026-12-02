@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2, X } from "lucide-react";
 import { api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
@@ -15,13 +15,15 @@ type Library = { server: string; scripts: Entry[] };
 export type FareSource = { calculation: string } | { library: number };
 
 export function useRouteLibrary(character: number, enabled = true) {
-  const queryKey = ["route-library", character];
-  const live = useLiveView({ topic: "route_library", character }, queryKey, enabled);
+  const cacheScope = useSession(false).data?.cache_scope;
+  const queryKey = ["route-library", cacheScope, character];
+  const observe = enabled && !!cacheScope;
+  const live = useLiveView({ topic: "route_library", character }, queryKey, observe);
   return useQuery({
     queryKey,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Library>(`/api/characters/${character}/routes`, { signal }),
-    enabled,
+    queryFn: observe ? ({ signal }) => api<Library>(`/api/characters/${character}/routes`, { signal, cacheScope }) : skipToken,
+    enabled: observe,
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
@@ -46,17 +48,18 @@ export function SaveRouteDialog({
 }) {
   const locale = useLocale();
   const t = useCopy(routeCopy);
-  const session = useSession();
+  const session = useSession(false);
   const csrf = session.data?.csrf_token ?? "";
-  const editable = !!csrf && !session.data?.user?.locked;
+  const cacheScope = session.data?.cache_scope;
+  const editable = !!cacheScope && !!csrf && !session.data?.user?.locked;
   const [name, setName] = useState("");
   const cache = useQueryClient();
   const url = `/api/characters/${character}/routes`;
   const save = useMutation({
-    mutationFn: () => post<Entry>(url, csrf, { name: name.trim(), script, fare_source: fareSource }),
+    mutationFn: () => post<Entry>(url, csrf, { name: name.trim(), script, fare_source: fareSource }, { cacheScope }),
     onSuccess: async () => {
       setName("");
-      await cache.invalidateQueries({ queryKey: ["route-library"] });
+      await cache.invalidateQueries({ queryKey: ["route-library", cacheScope] });
     },
   });
   const pending = save.isPending || busy;
@@ -133,9 +136,10 @@ export function LoadRouteDialog({
 }) {
   const locale = useLocale();
   const t = useCopy(routeCopy);
-  const session = useSession();
+  const session = useSession(false);
   const csrf = session.data?.csrf_token ?? "";
-  const editable = !!csrf && !session.data?.user?.locked;
+  const cacheScope = session.data?.cache_scope;
+  const editable = !!cacheScope && !!csrf && !session.data?.user?.locked;
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const cache = useQueryClient();
   const url = `/api/characters/${character}/routes`;
@@ -145,10 +149,11 @@ export function LoadRouteDialog({
       api<void>(`${url}/${id}`, {
         method: "DELETE",
         headers: { "X-CSRF-Token": csrf },
+        cacheScope,
       }),
     onSuccess: async () => {
       setConfirmId(null);
-      await cache.invalidateQueries({ queryKey: ["route-library"] });
+      await cache.invalidateQueries({ queryKey: ["route-library", cacheScope] });
     },
   });
   const pending = remove.isPending || busy;
@@ -197,7 +202,7 @@ export function LoadRouteDialog({
                           type="button"
                           size="sm"
                           variant="destructive"
-                          disabled={pending}
+                          disabled={pending || !editable}
                           onClick={() => remove.mutate(entry.id)}
                         >
                           {t("confirmDelete")}
@@ -233,7 +238,7 @@ export function LoadRouteDialog({
                             size="icon-sm"
                             variant="ghost"
                             disabled={pending}
-                            aria-label={`${t("deleteScript")}: ${entry.name}`}
+                            aria-label={t("deleteNamedScript", { name: entry.name })}
                             onClick={() => {
                               remove.reset();
                               setConfirmId(entry.id);
@@ -278,7 +283,7 @@ export function PasteRouteDialog({
 }) {
   const locale = useLocale();
   const t = useCopy(routeCopy);
-  const session = useSession();
+  const session = useSession(false);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -313,7 +318,7 @@ export function PasteRouteDialog({
             </label>
             {error && <p role="alert"><RequestErrorText error={error} /></p>}
             <div className="actions">
-              <Button type="submit" disabled={!script.trim() || busy || !session.data?.csrf_token}>
+              <Button type="submit" disabled={!script.trim() || busy || !session.data?.csrf_token || !session.data.cache_scope}>
                 {t("showOnMap")}
               </Button>
               {script && (
