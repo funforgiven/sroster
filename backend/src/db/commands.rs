@@ -301,7 +301,8 @@ mod tests {
                 VALUES(162,'previous-notifications','req-37',1,1,1,'set_bot_notifications','dispatched',0,60);").unwrap();
         }
         if version == 57 {
-            db.execute_batch("INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','area-revision');
+            db.execute_batch("INSERT INTO training_frames(character,installation,account,profile,at,settings,revision,areas,area_revision)
+                VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','area-revision');
                 INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules) VALUES(1,1,2,1,'pick-revision','[]');
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(163,'previous-pick-filter','req-39',1,1,1,'set_pick_filter','dispatched',0,60);").unwrap();
