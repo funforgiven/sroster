@@ -158,7 +158,7 @@ pub fn record_pickup(
     Ok(())
 }
 
-#[derive(Copy, Clone, Default, Deserialize, Serialize)]
+#[derive(Copy, Clone, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Basis {
     #[default]
@@ -210,7 +210,7 @@ pub fn backfill(db: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Filter {
     timezone: String,
     days: Option<usize>,
@@ -219,6 +219,26 @@ pub struct Filter {
     character: Option<i64>,
     #[serde(default)]
     basis: Basis,
+}
+
+impl Filter {
+    fn period(&self) -> Result<(Tz, NaiveTime, usize)> {
+        if self.character.is_some() && self.group.is_some() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a character or a group."));
+        }
+        let zone = self.timezone.parse().map_err(|_| bad_filter())?;
+        let start = self.start.as_deref().unwrap_or("00:00");
+        let time = NaiveTime::parse_from_str(start, "%H:%M").map_err(|_| bad_filter())?;
+        let days = self.days.unwrap_or(30);
+        if time.format("%H:%M").to_string() != start || !matches!(days, 7 | 14 | 30) {
+            return Err(bad_filter());
+        }
+        Ok((zone, time, days))
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.character.is_none_or(|id| id > 0) && self.period().is_ok()
+    }
 }
 
 #[derive(Default)]
@@ -717,28 +737,24 @@ pub async fn today(
 pub async fn history(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(f): Query<Filter>,
+    Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    if f.character.is_some() && f.group.is_some() {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a character or a group."));
-    }
-    let zone: Tz = f.timezone.parse().map_err(|_| bad_filter())?;
-    let start = f.start.as_deref().unwrap_or("00:00");
-    let time = NaiveTime::parse_from_str(start, "%H:%M").map_err(|_| bad_filter())?;
-    if time.format("%H:%M").to_string() != start {
-        return Err(bad_filter());
-    }
-    let now = Utc::now();
-    let calendar = Calendar::new(now, zone, time, f.days.unwrap_or(30))?;
     let data = app
         .db(move |db| {
             let tx = db.transaction()?;
-            let scope = Scope { group: f.group, character: f.character };
-            summarize(&tx, viewer, scope, &calendar, now.timestamp(), f.basis)
+            history_snapshot(&tx, viewer, &filter)
         })
         .await?;
     Ok(Json(data))
+}
+
+pub(crate) fn history_snapshot(db: &Connection, viewer: i64, filter: &Filter) -> Result<Value> {
+    let (zone, time, days) = filter.period()?;
+    let now = Utc::now();
+    let calendar = Calendar::new(now, zone, time, days)?;
+    let scope = Scope { group: filter.group, character: filter.character };
+    summarize(db, viewer, scope, &calendar, now.timestamp(), filter.basis)
 }
 
 #[cfg(test)]

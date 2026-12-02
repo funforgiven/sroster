@@ -42,6 +42,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
+| `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
 | `schedule_list` | | `/api/schedules` |
 | `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
 | `alert_inbox` | | `/api/alerts` |
@@ -1700,6 +1701,8 @@ The active-area contract remains available to publishers advertising `training_s
 ## Gold history
 
 `GET /api/history/gold?timezone=Europe%2FIstanbul&days=30&start=00%3A00` returns included character rows, daily fleet totals and a period summary. Supply an IANA time zone. The period accepts 7, 14 or 30 days (default 30). The optional day start is a local `HH:MM` (default midnight). An optional `group` UUID restricts results to the caller’s own roster group and current grants. Fleet and group reads omit characters excluded by the viewer. To read one accessible character independently of those exclusions, supply `character=<id>` with no `group`. An unavailable character returns 404. Only samples for the character’s current game account contribute. Anonymous requests require sign-in.
+
+The authenticated `gold_history` WebSocket view returns the same projection. Supply `filter` with `timezone` and the same optional `days`, `start` and `basis` values. Omit `character` and `group` or set them to null for the fleet. Accepted reports, the viewer’s gold preferences or group edits, and the local day boundary can change an open view. The receiver sends a fresh projection on subscription or reconnect and suppresses identical results. An unavailable selected character or group sends `data: null`. The browser keeps using the HTTP read while awaiting the subscription or when the live topic is unavailable.
 
 The receiver takes the first accepted nonnegative carried balance in each five-minute UTC interval for each character and account. It retains these samples for 30 days. At upgrade it reconstructs earlier observations only where the existing measurements establish a balance. Daily totals use each day’s last observed balance less the previous day’s closing observation. When the preceding day has no observation, two samples inside the current day can establish a partial change. A missing change is `null`. A measured zero is `0`. Days follow local calendar boundaries, including clock changes.
 

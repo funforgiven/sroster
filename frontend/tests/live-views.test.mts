@@ -122,6 +122,32 @@ test("map event subscriptions isolate the period and each category", () => {
   assert.deepEqual(rare, [{ markers: [{ kind: "rare_drop" }] }]);
 });
 
+test("Gold History scopes, day boundaries and measures have independent subscriptions", () => {
+  const views = new LiveViews();
+  const filter = { timezone: "UTC", days: 7, start: "00:00", basis: "selected", character: null, group: null } as const;
+  const fleet = { topic: "gold_history", filter } as const;
+  const targets = [
+    fleet,
+    { ...fleet, filter: { ...filter, character: 42 } },
+    { ...fleet, filter: { ...filter, group: "c276af03-c87d-40ba-b107-76a09fa2ae04" } },
+    { ...fleet, filter: { ...filter, timezone: "Europe/Istanbul" } },
+    { ...fleet, filter: { ...filter, days: 14 } },
+    { ...fleet, filter: { ...filter, start: "04:15" } },
+    { ...fleet, filter: { ...filter, basis: "adjusted" as const } },
+  ];
+  const requested: unknown[] = [];
+  const received = targets.map(() => [] as unknown[]);
+  const close = targets.map((target, index) => views.add(target, (data) => received[index].push(data)));
+  views.connect((subscriptions) => requested.push(subscriptions));
+  assert.deepEqual(requested.at(-1), []);
+  views.connect((subscriptions) => requested.push(subscriptions), ["gold_history"]);
+  assert.deepEqual(requested.at(-1), targets);
+  targets.forEach((target, index) => views.receive(target, { summary: { today: index } }));
+  assert.deepEqual(received, targets.map((_, index) => [{ summary: { today: index } }]));
+  close[1]();
+  assert.deepEqual(requested.at(-1), targets.filter((_, index) => index !== 1));
+});
+
 test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
   const views = new LiveViews();
   const all = { topic: "history_head", character: null } as const;

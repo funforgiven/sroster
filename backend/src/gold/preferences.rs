@@ -131,7 +131,7 @@ pub async fn save(
     if excluded.len() != input.excluded.len() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Repeated character."));
     }
-    Ok(Json(app.db(move |db| {
+    let saved = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous = load(&tx, viewer)?;
         if previous.revision != input.revision {
@@ -158,5 +158,7 @@ pub async fn save(
         )?;
         tx.commit()?;
         Ok(saved)
-    }).await?))
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::GoldHistorySettings(viewer));
+    Ok(Json(saved))
 }

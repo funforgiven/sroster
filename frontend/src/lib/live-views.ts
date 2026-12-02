@@ -7,9 +7,18 @@ export type StallInventoryFilter = {
   sort: "slot" | "name" | "quantity" | "stall" | "consignment" | "stall_price" | "consignment_price";
   descending: boolean;
 };
+export type GoldHistoryFilter = {
+  timezone: string;
+  days: number;
+  start: string;
+  basis: "selected" | "carried" | "adjusted";
+  character: number | null;
+  group: string | null;
+};
 
 type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "schedule_run"; schedule: string }
+  | { topic: "gold_history"; filter: GoldHistoryFilter }
   | { topic: "console_uniques" | "history_head"; character: number | null }
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
@@ -26,6 +35,10 @@ type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
+  if (view.topic === "gold_history") {
+    const { timezone, days, start, basis, character, group } = view.filter;
+    return JSON.stringify([view.topic, timezone, days, start, basis, character, group?.toLowerCase()]);
+  }
   return [view.topic, "character" in view ? view.character : null,
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()

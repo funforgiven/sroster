@@ -21,6 +21,138 @@ fn shifted_days_follow_dst_gaps_and_the_first_repeated_hour() {
 }
 
 #[tokio::test]
+async fn open_gold_history_tracks_reports_and_private_scope_changes() {
+    use crate::auth;
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn frames(socket: &mut Socket, count: usize) -> Vec<Value> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut found = Vec::new();
+            while found.len() < count {
+                let message = socket.next().await.expect("Gold History socket closed").unwrap();
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(frame["view"]["topic"], "gold_history");
+                        found.push(frame);
+                    }
+                }
+            }
+            found
+        }).await.unwrap()
+    }
+
+    fn projection<'a>(frames: &'a [Value], view: &Value) -> &'a Value {
+        &frames.iter().find(|frame| &frame["view"] == view).expect("scoped Gold History frame")["data"]
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let now = Utc::now();
+    let at = now.timestamp() - 10;
+    let start = (now - chrono::Duration::hours(4)).format("%H:%M").to_string();
+    let group = Uuid::new_v4();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                    VALUES(2,'Private','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({
+            "revision": 1, "order": [], "groups": [{"id": group, "name": "Party", "members": [1], "collapsed": false}]
+        }).to_string()])?;
+        sample(db, 1, None, at - 86400, 1000)?;
+        sample(db, 2, None, at - 86400, 8000)?;
+        sample(db, 2, None, at, 9000)?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let publish = async |at: i64, balance: i64| {
+        let report = json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,"gold":balance});
+        let reply = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(report.to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 204);
+    };
+    let read = async |scope: &str| {
+        let uri = format!("/api/history/gold?timezone=UTC&days=7&basis=selected&start={start}{scope}");
+        let response = api.clone().oneshot(Request::get(uri)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap()
+    };
+    let save = async |path: &str, settings: Value| {
+        let response = api.clone().oneshot(Request::put(path)
+            .header("origin", &*app.origin)
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(settings.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+    };
+    publish(at, 1000).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let roster: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_history")));
+
+    let scope = |character: Option<i64>, group: Option<Uuid>| json!({"topic":"gold_history","filter":{
+        "timezone":"UTC","days":7,"start":start,"basis":"selected","character":character,"group":group,
+    }});
+    let fleet = scope(None, None);
+    let blade = scope(Some(1), None);
+    let party = scope(None, Some(group));
+    let private = scope(Some(2), None);
+    socket.send(Message::Text(json!({"type":"subscribe","views":[fleet,blade,party,private]}).to_string().into())).await.unwrap();
+    let initial = frames(&mut socket, 4).await;
+    assert_eq!(projection(&initial, &fleet), &read("").await);
+    assert_eq!(projection(&initial, &fleet)["summary"]["today"], 0);
+    assert_eq!(projection(&initial, &fleet)["characters"].as_array().unwrap().len(), 1);
+    assert!(projection(&initial, &private).is_null());
+
+    publish(at + 1, 1075).await;
+    let changed = frames(&mut socket, 3).await;
+    assert_eq!(projection(&changed, &fleet)["summary"]["today"], 75);
+    assert_eq!(projection(&changed, &blade), &read("&character=1").await);
+    assert_eq!(projection(&changed, &party), &read(&format!("&group={group}")).await);
+
+    save("/api/preferences/gold", json!({"revision":0,"aggregation":"summed","excluded":[1]})).await;
+    let excluded = frames(&mut socket, 2).await;
+    assert_eq!(projection(&excluded, &fleet)["characters"], json!([]));
+    assert_eq!(projection(&excluded, &party)["characters"], json!([]));
+    assert_eq!(read("&character=1").await["summary"]["today"], 75);
+    save("/api/roster/organization", json!({"revision":1,"order":[],"groups":[]})).await;
+    assert!(projection(&frames(&mut socket, 1).await, &party).is_null());
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let revoked = frames(&mut socket, 4).await;
+    assert!(projection(&revoked, &blade).is_null());
+    assert_eq!(projection(&revoked, &fleet)["characters"], json!([]));
+    server.abort();
+}
+
+#[tokio::test]
 async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days() {
     let (_tmp, app, friend) = fixture().await;
     let group = Uuid::new_v4();

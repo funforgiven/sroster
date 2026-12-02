@@ -1,7 +1,7 @@
 use crate::{
     activity, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, Result},
-    history::{self, AlchemyRange},
+    gold, history::{self, AlchemyRange},
     live_measurements::Measurements,
     map, market, progress, reminders, roster, schedules, social, stall_rules,
 };
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "taxi", "guild_roster", "academy", "active_quests", "nearby_players",
 ];
 
@@ -71,6 +71,9 @@ pub(super) enum View {
     },
     HistoryHead {
         character: Option<i64>,
+    },
+    GoldHistory {
+        filter: gold::Filter,
     },
     Containers {
         character: i64,
@@ -130,6 +133,7 @@ pub(crate) enum Change {
     Position(i64),
     NewMapEvent,
     HistoryEvents(i64),
+    GoldHistorySettings(i64),
     Radar(i64),
     Commands(i64),
     Schedules(i64),
@@ -150,6 +154,7 @@ impl View {
         match *self {
             Self::AlertInbox {} | Self::ReminderInbox {} | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
+            Self::GoldHistory { ref filter } => filter.valid(),
             Self::GuildStorage { character, same_guild } => {
                 character.map_or(!same_guild, |id| id > 0)
             }
@@ -183,6 +188,7 @@ impl View {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
+            (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
             }
@@ -285,6 +291,7 @@ impl View {
             Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
+            Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
             Self::Containers {
                 character,
                 carried_and_worn,

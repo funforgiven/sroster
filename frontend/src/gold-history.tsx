@@ -7,6 +7,7 @@ import { api } from "./lib/api";
 import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib/gold";
 import { formatHistoryDay } from "./lib/history-day";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
+import { useLiveView, type GoldHistoryFilter } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { RequestErrorText } from "./request-error-text";
 
@@ -45,7 +46,7 @@ const measures = {
     description: "adjustedExplanation",
   },
 } as const;
-type Basis = keyof typeof measures;
+type Basis = GoldHistoryFilter["basis"];
 
 function GoldByDay({ days }: Pick<GoldHistory, "days">) {
   const locale = useLocale();
@@ -124,11 +125,16 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   const activeGroup = org.data?.groups.some((g) => g.id === group) ? group : "";
   if (character !== undefined) params.set("character", String(character));
   else if (activeGroup) params.set("group", activeGroup);
+  const queryKey = ["gold-history", timezone, period, start, activeGroup, basis, character];
+  const live = useLiveView({
+    topic: "gold_history",
+    filter: { timezone, days: period, basis, start, character: character ?? null, group: activeGroup || null },
+  }, queryKey, character === undefined || (Number.isSafeInteger(character) && character > 0));
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["gold-history", timezone, period, start, activeGroup, basis, character],
+    queryKey,
     queryFn: () => api<GoldHistory>("/api/history/gold?" + params),
-    refetchInterval: 15000,
+    refetchInterval: live ? false : 15000,
   });
   const data = result.data;
   const today = data?.days.at(-1)?.components;

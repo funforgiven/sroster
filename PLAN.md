@@ -720,6 +720,12 @@ Today and History → Summary share the current-day HTTP and live WebSocket snap
 
 Written regressions cover the same JSON through HTTP and the socket, a rollover and local-midnight clipping, quiet expiry and recovery, replacement by a full report, a rare event and its replay, a hidden reporter, and loss of the grant and browser session. In the final pass, compare a matched native day with SROverseer and both Sroster views. Time EXP, SP and kills between full reports, check the daily accounting across a reconnect and midnight, and verify the HTTP fallback, adjusted Gold preferences and the 23- and 25-hour day edges.
 
+#### Live Gold History — 2026-12-02
+
+Gold History subscribes to the same authorized projection as its HTTP endpoint for fleet, private group and character scopes. The chart and totals use the existing five-minute samples and accepted-report component reconciliation. The selected-components view can include the latest accepted report after its bucket’s stored sample. Saving Gold preferences or roster group changes wakes only that viewer’s Gold subscriptions. An unavailable group or revoked character clears its projection. The browser uses its existing 15-second HTTP fallback until the subscription is available. [Gold API](docs/api.md#gold-history)
+
+The written socket regression compares accepted balances with the HTTP results, tests group deletion and viewer exclusions, and checks that an unshared character and a revoked character stay inaccessible. The browser regression isolates every filter in the subscription. During final verification, compare the Blade’s open Gold chart and summary after a settled receipt with SROverseer and the direct API. Change basis, local day start, period and scope, then exercise reconnect, grant restoration, and a day rollover. Measure the cost and delivery cadence with all six reporters and a 30-day view.
+
 #### Live World Map event layers — 2026-12-02
 
 World Map event pins now use the same scoped fast position as the selected reporter. A new positioned event or a change to the focus area refreshes the filtered layer on the dashboard socket. The HTTP read uses the same projection and falls back to the full report when a fast observation is unavailable. Pins retain the location and native zone name captured at the event. Windows, category choices and current reporter access apply on every refresh. [Map event API](docs/api.md#world-map-events) · [phBot position API](https://plugins.phbot.org/phbot-api/character#get_position)
