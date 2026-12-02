@@ -11,8 +11,10 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Datelike, Days, NaiveTime, Offset, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
+use ring::hmac;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +32,7 @@ pub struct Edit {
 pub struct Draft {
     scope: String,
     character: Option<i64>,
+    target_binding: Option<String>,
     action: String,
     time: String,
     days: Vec<u8>,
@@ -50,17 +53,57 @@ fn hidden() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Schedule unavailable.")
 }
 
+fn target_changed() -> ApiError {
+    ApiError(StatusCode::CONFLICT, "Select the current character again before saving the schedule.")
+}
+
 fn target_scope() -> String {
     write_scope(&[RUN_BOT])
 }
 
-fn require_target(db: &Connection, actor: i64, target: Option<i64>) -> Result<Option<(Value, Option<i64>)>> {
+struct Target {
+    id: i64,
+    account: Option<i64>,
+    name: String,
+    server: String,
+}
+
+impl Target {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self { id: row.get(0)?, account: row.get(1)?, name: row.get(2)?, server: row.get(3)? })
+    }
+
+    fn binding_input(&self, actor: i64) -> [u8; 25] {
+        let mut bytes = [0; 25];
+        bytes[..8].copy_from_slice(&actor.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.id.to_le_bytes());
+        bytes[16..24].copy_from_slice(&self.account.unwrap_or_default().to_le_bytes());
+        bytes[24] = u8::from(self.account.is_some());
+        bytes
+    }
+
+    fn choice(&self, actor: i64, signer: &hmac::Key) -> Value {
+        let signature = hmac::sign(signer, &self.binding_input(actor));
+        let binding = URL_SAFE_NO_PAD.encode(signature.as_ref());
+        json!({"id":self.id,"name":self.name,"server":self.server,"binding":binding})
+    }
+
+    fn verify(&self, actor: i64, signer: &hmac::Key, binding: &str) -> Result<()> {
+        if binding.len() != 43 {
+            return Err(target_changed());
+        }
+        let tag = URL_SAFE_NO_PAD.decode(binding).map_err(|_| target_changed())?;
+        hmac::verify(signer, &self.binding_input(actor), &tag).map_err(|_| target_changed())
+    }
+}
+
+fn require_target(db: &Connection, actor: i64, target: Option<i64>) -> Result<Option<Target>> {
     let Some(id) = target else { return Ok(None) };
     let scope = target_scope();
     let target = db.query_row(
-        &format!("SELECT c.name,c.server,c.account_id FROM sroster_character c WHERE {scope} AND c.id=?2"),
+        &format!("SELECT c.id,c.account_id,c.name,c.server FROM sroster_character c WHERE {scope} AND c.id=?2"),
         params![actor, id],
-        |row| Ok((json!({"id":id,"name":row.get::<_,String>(0)?,"server":row.get::<_,String>(1)?}), row.get(2)?)),
+        Target::read,
     )?;
     Ok(Some(target))
 }
@@ -74,6 +117,7 @@ impl Draft {
         ) || time.format("%H:%M").to_string() != self.time
             || self.days.is_empty()
             || self.days.len() > 7
+            || self.character.is_none() && self.target_binding.is_some()
             || !matches!(
                 self.action.as_str(),
                 "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
@@ -120,20 +164,17 @@ fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
+    let signer = app.schedule_target_signer.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        list_snapshot(&tx, user.id).map(Json)
+        list_snapshot(&tx, user.id, &signer).map(Json)
     }).await
 }
 
-pub(crate) fn list_snapshot(db: &Connection, actor: i64) -> Result<Value> {
+pub(crate) fn list_snapshot(db: &Connection, actor: i64, signer: &hmac::Key) -> Result<Value> {
     let scope = target_scope();
     let mut targets = db.prepare(&format!("SELECT c.id,c.account_id,c.name,c.server FROM sroster_character c WHERE {scope} ORDER BY c.server,c.name"))?;
-    let characters = targets.query_map([actor], |r| {
-        let id = r.get::<_, i64>(0)?;
-        let account = r.get::<_, Option<i64>>(1)?;
-        Ok((id, account, json!({"id":id,"name":r.get::<_,String>(2)?,"server":r.get::<_,String>(3)?})))
-    })?
+    let characters = targets.query_map([actor], Target::read)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut q = db.prepare("SELECT s.id,s.character,s.action,s.minute,s.weekdays,s.timezone,s.enabled,
             s.revision,s.next_at,s.last_at,s.last_count,a.account
@@ -144,14 +185,14 @@ pub(crate) fn list_snapshot(db: &Connection, actor: i64) -> Result<Value> {
         let enabled: bool = r.get(6)?;
         let target: Option<i64> = r.get(1)?;
         let account: Option<i64> = r.get(11)?;
-        let available = target.is_none_or(|id| characters.iter().any(|(character, current, _)| *character == id && *current == account));
+        let available = target.is_none_or(|id| characters.iter().any(|choice| choice.id == id && choice.account == account));
         Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
             "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
             "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":r.get::<_,String>(5)?,
             "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":enabled.then_some(r.get::<_,i64>(8)?),
             "last_at":r.get::<_,Option<i64>>(9)?,"last_count":r.get::<_,Option<u32>>(10)?}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let choices = characters.into_iter().map(|(_, _, choice)| choice).collect::<Vec<_>>();
+    let choices = characters.iter().map(|choice| choice.choice(actor, signer)).collect::<Vec<_>>();
     Ok(json!({"schedules":rows,"characters":choices}))
 }
 
@@ -224,11 +265,15 @@ pub async fn preview(
 ) -> Result<Json<Value>> {
     let actor = auth::writer(&app, &headers).await?.id;
     let (minute, days, zone) = draft.recurrence()?;
+    let signer = app.schedule_target_signer.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
         let now = Utc::now().timestamp();
         let target = require_target(&tx, actor, draft.character)?;
-        let account = target.as_ref().and_then(|(_, account)| *account);
+        if let (Some(target), Some(binding)) = (&target, draft.target_binding.as_deref()) {
+            target.verify(actor, &signer, binding)?;
+        }
+        let account = target.as_ref().and_then(|choice| choice.account);
         let selected_count = if target.is_some() {
             1
         } else {
@@ -238,7 +283,7 @@ pub async fn preview(
         let next = draft.enabled.then(|| next_time(now, minute, days, zone)).transpose()?;
         let utc_offset = next.and_then(|at| DateTime::from_timestamp(at, 0))
             .map(|time| time.with_timezone(&zone).offset().fix().local_minus_utc());
-        Ok(Json(json!({"scope":draft.scope,"character":target.map(|(choice, _)| choice),"timezone":zone.name(),
+        Ok(Json(json!({"scope":draft.scope,"character":target.map(|choice| choice.choice(actor, &signer)),"timezone":zone.name(),
             "selected_count":selected_count,"eligible_now":eligible.len(),"next_at":next,"utc_offset_seconds":utc_offset})))
     }).await
 }
@@ -252,12 +297,17 @@ pub async fn save(
     let actor = auth::writer(&app, &headers).await?.id;
     let id = id.to_string();
     let (minute, mask, zone) = draft.recurrence()?;
+    let signer = app.schedule_target_signer.clone();
     let (revision, cancelled) = app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior:Option<(i64,u32)>=tx.query_row("SELECT actor,revision FROM schedules WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if prior.is_some_and(|(owner,_)|owner!=actor){return Err(hidden());}
         if prior.map_or(0,|(_,r)|r)!=revision{return Err(conflict());}
-        let account = require_target(&tx, actor, draft.character)?.and_then(|(_, account)| account);
+        let target = require_target(&tx, actor, draft.character)?;
+        if let Some(target) = &target {
+            target.verify(actor, &signer, draft.target_binding.as_deref().ok_or_else(target_changed)?)?;
+        }
+        let account = target.and_then(|choice| choice.account);
         let revision=revision.checked_add(1).ok_or_else(conflict)?;
         let next = next_time(Utc::now().timestamp(), minute, mask, zone)?;
         let cancelled = cancel_pending(&tx, &id)?;
@@ -308,7 +358,7 @@ pub async fn set_enabled(
             return Err(conflict());
         }
         let next = if change.enabled {
-            if require_target(&tx, actor, target)?.is_some_and(|(_, current)| current != account) {
+            if require_target(&tx, actor, target)?.is_some_and(|choice| choice.account != account) {
                 return Err(hidden());
             }
             next_time(Utc::now().timestamp(), minute, days, zone.parse().map_err(|_| invalid())?)?

@@ -33,6 +33,7 @@ pub struct App {
     pub(crate) native_assets: Option<Arc<crate::native_assets::Assets>>,
     pub(crate) public_market_servers: Arc<[String]>,
     pub(crate) market_listing_signer: Arc<ring::hmac::Key>,
+    pub(crate) schedule_target_signer: Arc<ring::hmac::Key>,
     pub(crate) live_measurements: Arc<crate::live_measurements::Measurements>,
     pub(crate) matching_passwords: Arc<crate::commands::matching_password::Secrets>,
     pub(crate) world3d: Arc<crate::world3d::World3d>,
@@ -479,6 +480,9 @@ impl App {
             native_assets: None,
             public_market_servers: Arc::default(),
             market_listing_signer: Arc::new(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256, crate::auth::random().as_bytes(),
+            )),
+            schedule_target_signer: Arc::new(ring::hmac::Key::new(
                 ring::hmac::HMAC_SHA256, crate::auth::random().as_bytes(),
             )),
             live_measurements: Arc::new(crate::live_measurements::Measurements::default()),

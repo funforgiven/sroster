@@ -29,6 +29,7 @@ export const scheduleCopy = {
   chooseTarget: ["Choose a target", "Hedef seç", "Ziel auswählen", "Elige un destinatario", "Escolha um alvo"],
   everyOwned: ["Every owned character", "Sahip olduğun tüm karakterler", "Alle eigenen Charaktere", "Todos tus personajes", "Todos os seus personagens"],
   controlTarget: ["Choose a character you have permission to control.", "Kontrol etme iznin olan bir karakter seç.", "Wähle einen Charakter, den du steuern darfst.", "Elige un personaje que tengas permiso para controlar.", "Escolha um personagem que você tenha permissão para controlar."],
+  reviewTarget: ["Select the current character again.", "Güncel karakteri tekrar seç.", "Wähle den aktuellen Charakter erneut aus.", "Vuelve a seleccionar el personaje actual.", "Selecione o personagem atual novamente."],
   what: ["What", "İşlem", "Aktion", "Acción", "Ação"],
   at: ["At", "Saat", "Uhrzeit", "A las", "Às"],
   hourFormat: ["24-hour time, HH:MM", "24 saat biçimi, HH:MM", "24-Stunden-Format, HH:MM", "Hora en formato de 24 horas, HH:MM", "Horário no formato de 24 horas, HH:MM"],

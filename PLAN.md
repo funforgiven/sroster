@@ -3908,6 +3908,10 @@ Schema 139 records the linked game account on each individual schedule, includin
 
 Written regressions cover the v138 upgrade, an unlinked or fleet schedule, a shared character's account handoff, a withdrawn command, stale edit and Resume refusal, and explicit retargeting followed by a scheduled run. In final verification, keep the editor and receipt view open in two provisioned browsers. Compare account rebinding with an ordinary relog, publisher reconnect and grant downgrade. Verify the older authorized command outcome, a disabled schedule, unchanged fleet scope and the localized stale-edit message.
 
+An individual draft now retains the opaque binding issued with its selected target, including when creating a new schedule. The binding matches the actor, character and internal game account. The live target list and HTTP preview detect a changed account, and the save transaction refuses an obsolete selection even before the browser receives the update. A new schedule keeps its entered action, recurrence and time zone while the creator reselects the target. A saved schedule requires a review of the new revision.
+
+Written cases cover the binding shared by HTTP and WebSocket, another actor’s binding, a missing binding, a relog on the same account, and both stale creates and stale edits after a report for the replacement account. In final browser verification, open Add and Edit in separate sessions, switch the fixture’s native account and race Save before and after the live update. Check the retained fields, fresh selection, receiver restart and HTTP fallback. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
 #### Preserve the selected reminder target — 2026-12-02
 
 The Notes editor keeps an in-progress reminder on its selected character when links are reordered or refreshed. A required trigger defaults to the sole eligible linked character at first. When that character is unlinked or withdrawn, Add reminder waits for the author to select a valid target. A timed reminder can explicitly select No character. The author’s entered threshold or time stays in the editor. [Reminders API](docs/api.md#note-reminders-and-notifications)

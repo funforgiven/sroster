@@ -14,6 +14,15 @@ fn secs(iso: &str) -> i64 {
     DateTime::parse_from_rfc3339(iso).unwrap().timestamp()
 }
 
+fn target_binding(snapshot: &Value, character: i64) -> Value {
+    let target = snapshot["characters"].as_array().unwrap().iter()
+        .find(|choice| choice["id"] == character).unwrap();
+    let binding = target["binding"].as_str().unwrap();
+    assert_eq!(binding.len(), 43);
+    assert_eq!(target.as_object().unwrap().len(), 4);
+    json!(binding)
+}
+
 #[test]
 fn recurrence_handles_weekends_and_clock_changes() {
     let zone = "America/New_York".parse().unwrap();
@@ -102,7 +111,16 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     }).await.unwrap();
     let (status, shared) = request_preview(&friend, individual.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(shared["character"], json!({"id":1,"server":"Legion","name":"Blade"}));
+    let (_, choices) = send("GET", "/api/schedules", &friend, false, Value::Null).await;
+    let friend_binding = target_binding(&choices, 1);
+    assert_eq!(shared["character"], json!({"id":1,"server":"Legion","name":"Blade","binding":friend_binding}));
+    let (_, choices) = send("GET", "/api/schedules", &owner, false, Value::Null).await;
+    let owner_binding = target_binding(&choices, 1);
+    assert_ne!(owner_binding, friend_binding);
+    individual["target_binding"] = owner_binding;
+    assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::CONFLICT);
+    individual["target_binding"] = friend_binding;
+    assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::OK);
     assert_eq!(shared["selected_count"], 1);
     assert_eq!(shared["eligible_now"], 1);
     assert!(shared["next_at"].is_null());
@@ -166,7 +184,7 @@ async fn a_single_character_schedule_requires_review_after_an_account_change() {
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         (status, body)
     };
-    let edit = |revision| json!({"revision":revision,"scope":"character","character":1,
+    let edit = |revision, binding: &Value| json!({"revision":revision,"scope":"character","character":1,"target_binding":binding,
         "action":"stop_bot","time":"00:00","days":[1,2,3,4,5,6,7],"timezone":"UTC","enabled":true});
     let state = async || {
         let (status, state) = call("GET", "/api/schedules", Value::Null).await;
@@ -190,7 +208,9 @@ async fn a_single_character_schedule_requires_review_after_an_account_change() {
     };
 
     report(0, 17, &"a".repeat(32)).await;
-    assert_eq!(call("PUT", &path, edit(0)).await.0, StatusCode::OK);
+    let original_binding = target_binding(&state().await, 1);
+    assert_eq!(call("PUT", &path, edit(0, &Value::Null)).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("PUT", &path, edit(0, &original_binding)).await.0, StatusCode::OK);
     assert_eq!(account().await, 17);
     assert_eq!(run(0).await.into_iter().collect::<Vec<_>>(), [1]);
 
@@ -199,6 +219,7 @@ async fn a_single_character_schedule_requires_review_after_an_account_change() {
     assert_eq!(same_account["schedules"][0]["revision"], 1);
     assert_eq!(same_account["schedules"][0]["enabled"], true);
     assert_eq!(same_account["schedules"][0]["available"], true);
+    assert_eq!(target_binding(&same_account, 1), original_binding);
 
     report(2, 18, &"c".repeat(32)).await;
     let paused = state().await;
@@ -206,17 +227,26 @@ async fn a_single_character_schedule_requires_review_after_an_account_change() {
     assert_eq!(paused["schedules"][0]["enabled"], false);
     assert_eq!(paused["schedules"][0]["available"], false);
     assert!(paused["schedules"][0]["character"].is_null());
-    assert_eq!(paused["characters"], json!([{"id":1,"name":"Blade","server":"Legion"}]));
+    let current_binding = target_binding(&paused, 1);
+    assert_ne!(current_binding, original_binding);
+    assert_eq!(paused["characters"], json!([{"id":1,"name":"Blade","server":"Legion","binding":current_binding}]));
     assert_eq!(account().await, 17);
     assert!(run(1).await.is_empty());
-    assert_eq!(call("PUT", &path, edit(1)).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("PUT", &path, edit(1, &original_binding)).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("PUT", &path, edit(2, &original_binding)).await.0, StatusCode::CONFLICT);
+    let new_path = format!("/api/schedules/{}", Uuid::new_v4());
+    assert_eq!(call("PUT", &new_path, edit(0, &original_binding)).await.0, StatusCode::CONFLICT);
+    let mut stale_preview = edit(0, &original_binding);
+    stale_preview.as_object_mut().unwrap().remove("revision");
+    assert_eq!(call("POST", "/api/schedules/preview", stale_preview).await.0, StatusCode::CONFLICT);
+    assert_eq!(state().await["schedules"].as_array().unwrap().len(), 1);
     assert_eq!(call("PATCH", &path, json!({"revision":2,"enabled":true})).await.0, StatusCode::NOT_FOUND);
     app.db(|db| {
         assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE status='cancelled' AND target=1")?.exists([])?);
         Ok(())
     }).await.unwrap();
 
-    assert_eq!(call("PUT", &path, edit(2)).await.0, StatusCode::OK);
+    assert_eq!(call("PUT", &path, edit(2, &current_binding)).await.0, StatusCode::OK);
     assert_eq!(state().await["schedules"][0]["available"], true);
     assert_eq!(account().await, 18);
     assert_eq!(run(2).await.into_iter().collect::<Vec<_>>(), [1]);
@@ -418,12 +448,17 @@ async fn open_schedule_views_follow_runs_and_current_author_access() {
     };
     let mut author = watch(&friend).await;
     let mut other = watch(&owner).await;
-    assert_eq!(projection(&mut author, "schedule_list").await["schedules"], json!([]));
+    let author_list = projection(&mut author, "schedule_list").await;
+    assert_eq!(author_list["schedules"], json!([]));
     assert!(projection(&mut author, "schedule_run").await.is_null());
     assert_eq!(projection(&mut other, "schedule_list").await["schedules"], json!([]));
     assert!(projection(&mut other, "schedule_run").await.is_null());
 
-    let create = json!({"revision":0,"scope":"character","character":1,"action":"start_bot",
+    let http = browser("GET", "/api/schedules", &friend, Value::Null).await;
+    let list: Value = serde_json::from_slice(&to_bytes(http.into_body(), 8192).await.unwrap()).unwrap();
+    let binding = target_binding(&author_list, 1);
+    assert_eq!(target_binding(&list, 1), binding);
+    let create = json!({"revision":0,"scope":"character","character":1,"target_binding":binding,"action":"start_bot",
         "days":[1,2,3,4,5,6,7],"time":"08:00","timezone":"UTC","enabled":true});
     assert_eq!(browser("PUT", &path, &friend, create).await.status(), StatusCode::OK);
     let saved = projection(&mut author, "schedule_list").await;
@@ -509,7 +544,7 @@ async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
         let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
         (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
     };
-    let draft = json!({"revision":0,"scope":"character","character":1,"action":"stop_bot",
+    let mut draft = json!({"revision":0,"scope":"character","character":1,"action":"stop_bot",
         "days":[1,2,3,4,5,6,7],"time":"08:00","timezone":"UTC","enabled":true});
     let list = "/api/schedules";
     let receipts = format!("{path}/receipts");
@@ -519,7 +554,8 @@ async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
         db.execute(r#"UPDATE sroster_friendgrant SET permissions='["run_bot","training_area"]'"#, [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(request("GET", list, &friend, Value::Null).await.1["characters"][0]["id"], 1);
+    let choices = request("GET", list, &friend, Value::Null).await.1;
+    draft["target_binding"] = target_binding(&choices, 1);
     assert_eq!(request("PUT", &path, &friend, draft).await.0, 200);
     let now = chrono::Utc::now().timestamp();
     let login = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -624,6 +660,11 @@ async fn schedule_api_and_clock_check_scope_once_per_occurrence() {
     })
     .await
     .unwrap();
+    let response = api.clone().oneshot(Request::get("/api/schedules")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let choices: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    body["target_binding"] = target_binding(&choices, 1);
     assert_eq!(
         api.clone()
             .oneshot(save(&friend, body.clone()))

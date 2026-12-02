@@ -549,7 +549,7 @@ impl View {
             Self::RouteCalculation { character, request } => map::native::calculation_snapshot(db, viewer, character, request),
             Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),
             Self::PublicLinks { character } => sharing::link_snapshot(db, viewer, character),
-            Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
+            Self::ScheduleList {} => schedules::list_snapshot(db, viewer, &app.schedule_target_signer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::TrainingSummary {} => roster::training_snapshot(db, live_data, viewer, chrono::Utc::now().timestamp()),

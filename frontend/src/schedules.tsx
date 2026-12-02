@@ -17,6 +17,7 @@ interface Target {
   id: number;
   name: string;
   server: string;
+  binding: string;
 }
 interface Schedule {
   id: string;
@@ -45,7 +46,7 @@ interface SchedulePreview {
 type Draft = Pick<
   Schedule,
   "id" | "revision" | "action" | "time" | "days" | "timezone" | "enabled"
-> & { target: string };
+> & { target: string; targetBinding: string | null };
 type ScheduleNotice = "removed" | "paused" | "resumed" | "updated" | "added";
 const actions = botActions;
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -59,9 +60,10 @@ function blank(): Draft {
     days: [...schedulePresets.everyDay],
     enabled: true,
     target: "all",
+    targetBinding: null,
   };
 }
-function fromSchedule(s: Schedule): Draft {
+function fromSchedule(s: Schedule, target: Target | undefined): Draft {
   return {
     id: s.id,
     revision: s.revision,
@@ -70,17 +72,15 @@ function fromSchedule(s: Schedule): Draft {
     days: s.days,
     timezone: s.timezone,
     enabled: s.enabled,
-    target: s.all_owned
-      ? "all"
-      : s.character === null
-        ? ""
-        : String(s.character),
+    target: s.all_owned ? "all" : target ? String(target.id) : "",
+    targetBinding: target?.binding ?? null,
   };
 }
 function scheduleFields(draft: Draft) {
   return {
     scope: draft.target === "all" ? "all_owned" : "character",
     character: draft.target === "all" ? null : Number(draft.target),
+    target_binding: draft.targetBinding,
     action: draft.action,
     time: draft.time,
     days: draft.days,
@@ -233,8 +233,10 @@ export function Schedules({ csrf }: { csrf: string }) {
     setNotice(null);
     if (values.time !== undefined) setInvalidTime(false);
   }
+  const currentTarget = result.data?.characters.find((target) => String(target.id) === draft.target);
+  const targetChanged = currentTarget !== undefined && currentTarget.binding !== draft.targetBinding;
   const targetAllowed = draft.target === "all" || (!result.isError
-    && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
+    && draft.targetBinding !== null && currentTarget?.binding === draft.targetBinding);
   const editChanged = draft.revision > 0 && result.data != null
     && result.data.schedules.find((saved) => saved.id === draft.id)?.revision !== draft.revision;
   const draftBody = JSON.stringify(scheduleFields(draft));
@@ -281,7 +283,11 @@ export function Schedules({ csrf }: { csrf: string }) {
             <select
               value={targetAllowed ? draft.target : ""}
               required
-              onChange={(e) => patch({ target: e.target.value })}
+              onChange={(e) => {
+                const target = e.target.value;
+                const choice = result.data?.characters.find((candidate) => String(candidate.id) === target);
+                patch({ target, targetBinding: choice?.binding ?? null });
+              }}
             >
               <option value="">{t("chooseTarget")}</option>
               <option value="all">{t("everyOwned")}</option>
@@ -292,8 +298,8 @@ export function Schedules({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          {draft.target && !targetAllowed && result.isSuccess &&
-            <p role="status">{t("controlTarget")}</p>}
+          {draft.target && !targetAllowed && !editChanged && result.isSuccess &&
+            <p role="status">{t(targetChanged ? "reviewTarget" : "controlTarget")}</p>}
           {editChanged && <p role="status">{t("editChanged")}</p>}
           <label>
             {t("what")}
@@ -479,7 +485,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                           variant="outline"
                           disabled={!canWrite || change.isPending}
                           onClick={() => {
-                            setDraft(fromSchedule(s));
+                            setDraft(fromSchedule(s, c));
                             setNotice(null);
                             setInvalidTime(false);
                           }}
