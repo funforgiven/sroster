@@ -22,6 +22,38 @@ export interface OverlayDraft {
   settings: OverlaySettings;
 }
 
+export function moveOverlayCharacter(characters: number[], id: number, offset: -1 | 1): number[] {
+  const from = characters.indexOf(id);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= characters.length) return characters;
+  const ordered = [...characters];
+  [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+  return ordered;
+}
+
+function refreshCharacterSelection(base: number[], edited: number[], current: number[]): number[] {
+  const original = new Set(base);
+  const selected = new Set(edited);
+  const newlySelected = edited.filter((id) => !original.has(id));
+  const now = new Set(current);
+  const refreshed = [
+    ...current.filter((id) => !original.has(id) || selected.has(id)),
+    ...newlySelected.filter((id) => !now.has(id)),
+  ];
+  const originalOrder = [...base.filter((id) => selected.has(id)), ...newlySelected];
+  if (originalOrder.every((id, index) => id === edited[index])) return refreshed;
+
+  // Reorder the surviving draft characters in their slots. Other tabs' new selections keep their slots.
+  const retained = new Set(refreshed);
+  const order = edited.filter((id) => retained.has(id));
+  let index = 0;
+  return refreshed.map((id) => selected.has(id) ? order[index++] : id);
+}
+
+export function overlayDurations(draft: number, saved: number): readonly number[] {
+  return draft === 15 || saved === 15 ? [5, 8, 12, 15, 20] : [5, 8, 12, 20];
+}
+
 export function reviewOverlayDraft(
   draft: OverlayDraft,
   current: {
@@ -31,19 +63,14 @@ export function reviewOverlayDraft(
   },
 ): OverlayDraft {
   const edits = (Object.keys(draft.settings) as (keyof OverlaySettings)[])
-    .filter((key) => {
-      if (key !== "characters") return draft.base[key] !== draft.settings[key];
-      const original = draft.base.characters;
-      const edited = draft.settings.characters;
-      return original.length !== edited.length || edited.some((id, i) => id !== original[i]);
-    })
+    .filter((key) => key !== "characters" && draft.base[key] !== draft.settings[key])
     .map((key) => [key, draft.settings[key]] as const);
-  const settings = { ...current.settings, ...Object.fromEntries(edits) };
   const owned = new Set(current.characters.map(({ id }) => id));
+  const characters = refreshCharacterSelection(draft.base.characters, draft.settings.characters, current.settings.characters);
   return {
     revision: current.revision,
     base: current.settings,
-    settings: { ...settings, characters: settings.characters.filter((id) => owned.has(id)) },
+    settings: { ...current.settings, ...Object.fromEntries(edits), characters: characters.filter((id) => owned.has(id)) },
   };
 }
 

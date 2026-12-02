@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isCurrentOverlaySource,
+  moveOverlayCharacter,
+  overlayDurations,
   reviewOverlayDraft,
   type OverlayDraft,
   type OverlaySettings,
@@ -44,6 +46,35 @@ test("reviewing an OBS draft preserves edits and the latest untouched settings",
 
   const untouchedCharacters = { ...draft, settings: { ...draft.settings, characters: [1, 2, 3] } };
   assert.deepEqual(reviewOverlayDraft(untouchedCharacters, current).settings.characters, [1, 3]);
+});
+
+test("a stale OBS reorder preserves removals and additions made in another tab", () => {
+  const current = {
+    revision: 3,
+    settings: { ...settings, characters: [1, 5, 3] },
+    characters: [1, 2, 3, 4, 5].map((id) => ({ id })),
+  };
+  const draft = { revision: 2, base: settings, settings: { ...settings, characters: [3, 1, 2, 4] } };
+  assert.deepEqual(reviewOverlayDraft(draft, current).settings.characters, [3, 5, 1, 4]);
+});
+
+test("membership-only edits preserve the current order of other selected characters", () => {
+  const current = {
+    revision: 3,
+    settings: { ...settings, characters: [3, 5, 2, 1, 4] },
+    characters: [1, 2, 3, 4, 5].map((id) => ({ id })),
+  };
+  const draft = { revision: 2, base: settings, settings: { ...settings, characters: [1, 3, 4] } };
+  assert.deepEqual(reviewOverlayDraft(draft, current).settings.characters, [3, 5, 1, 4]);
+});
+
+test("moving a selected character or changing the timer keeps existing settings usable", () => {
+  assert.deepEqual(moveOverlayCharacter(settings.characters, 2, -1), [2, 1, 3]);
+  assert.deepEqual(moveOverlayCharacter(settings.characters, 2, 1), [1, 3, 2]);
+  assert.equal(moveOverlayCharacter(settings.characters, 1, -1), settings.characters);
+  assert.equal(moveOverlayCharacter(settings.characters, 9, 1), settings.characters);
+  assert.deepEqual(overlayDurations(8, 8), [5, 8, 12, 20]);
+  assert.deepEqual(overlayDurations(8, 15), [5, 8, 12, 15, 20]);
 });
 
 test("OBS addresses survive settings edits but cannot reappear after rotation or revocation", () => {

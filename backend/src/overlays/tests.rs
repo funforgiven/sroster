@@ -12,6 +12,56 @@ async fn response(reply: Response) -> Value {
     serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
 }
 
+#[tokio::test]
+async fn overlay_reorder_updates_panels_and_aliases_at_the_same_addresses() {
+    let (_tmp, app, _) = fixture().await;
+    let owner = auth::random();
+    let digest = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [digest])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Blade','Elsewhere',1,1,CURRENT_TIMESTAMP,unixepoch(),'{\"level\":7}','[]')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let manage = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let mut settings = json!({"characters":[1,2],"corner":"top_left","hide_names":true,"split":true,
+        "panels":true,"level_xp":true,"hp_mp":false,"drops":true,"keep_drops":true,"session_totals":false});
+    response(manage("PUT", "/api/overlay", json!({"revision":0,"settings":settings})).await).await;
+    let issued = response(manage("POST", "/api/overlay/links", json!({"revision":1})).await).await;
+    let read = async |kind: &str| {
+        let token = issued[kind].as_str().unwrap().split_once('#').unwrap().1;
+        response(api.clone().oneshot(Request::get("/api/public/stream")
+            .header("authorization", format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap()).await
+    };
+    app.db(|db| {
+        db.execute("INSERT INTO character_events(character,event_key,kind,label,at)
+            VALUES(1,'ordered-drop','drop','Observed equipment',unixepoch())", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("panel").await["panels"][0]["level"], 114);
+    assert_eq!(read("drops").await["drops"][0]["alias_number"], 1);
+    settings["characters"] = json!([2,1]);
+    response(manage("PUT", "/api/overlay", json!({"revision":2,"settings":settings})).await).await;
+    assert_eq!(manage("PUT", "/api/overlay", json!({"revision":2,"settings":settings})).await.status(), 409);
+    let current = response(manage("GET", "/api/overlay", Value::Null).await).await;
+    assert_eq!(current["source_version"], issued["source_version"]);
+    let panel = read("panel").await;
+    assert_eq!(panel["panels"][0], json!({"name":"Character 1","alias_number":1,"level":7}));
+    assert_eq!(panel["panels"][1]["level"], 114);
+    assert_eq!(panel["drops"], json!([]));
+    let drops = read("drops").await;
+    assert_eq!(drops["panels"], json!([]));
+    assert_eq!(drops["drops"][0]["alias_number"], 2);
+    let preview = response(manage("GET", "/api/overlay/preview", Value::Null).await).await;
+    assert_eq!(preview["panels"], panel["panels"]);
+    assert_eq!(preview["drops"], drops["drops"]);
+}
+
 #[test]
 fn live_job_name_and_progress_follow_the_overlay_settings() {
     use super::{Settings, apply_live_panel_values, panel};

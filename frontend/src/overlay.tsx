@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
@@ -10,6 +11,8 @@ import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/local
 import { overlayCopy } from "./lib/overlay-copy";
 import {
   isCurrentOverlaySource,
+  moveOverlayCharacter,
+  overlayDurations,
   reviewOverlayDraft,
   type OverlayDraft,
   type OverlaySettings as Settings,
@@ -272,6 +275,13 @@ function SettingsForm({
   const t = useCopy(overlayCopy);
   const shell = useCopy(shellCopy);
   const locale = useLocale();
+  const orderHeading = useId();
+  const byId = new Map(state.characters.map((character) => [character.id, character]));
+  const order = d.characters.flatMap((id) => {
+    const character = byId.get(id);
+    return character ? [character] : [];
+  });
+  const orderedIds = order.map(({ id }) => id);
   return (
     <form
       className="panel overlay-form"
@@ -307,6 +317,30 @@ function SettingsForm({
         ) : (
           <p>{t("noCharacters")}</p>
         )}
+        {order.length > 0 && <div className="stack">
+          <h3 id={orderHeading} className="card-label">{t("characterOrder")}</h3>
+          <ol className="divided-list" aria-labelledby={orderHeading}>
+            {order.map(({ id, name, server }, index) => (
+              <li key={id} className="row">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {name} <small>{server}</small>
+                </span>
+                <div className="actions">
+                  <Button type="button" variant="outline" size="icon-sm" disabled={index === 0}
+                    aria-label={t("moveCharacterUp", { name, server })}
+                    onClick={() => set({ ...d, characters: moveOverlayCharacter(orderedIds, id, -1) })}>
+                    <ArrowUp aria-hidden="true" />
+                  </Button>
+                  <Button type="button" variant="outline" size="icon-sm" disabled={index === order.length - 1}
+                    aria-label={t("moveCharacterDown", { name, server })}
+                    onClick={() => set({ ...d, characters: moveOverlayCharacter(orderedIds, id, 1) })}>
+                    <ArrowDown aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>}
       </fieldset>
       <fieldset disabled={pending}>
         <legend>{t("display")}</legend>
@@ -395,7 +429,7 @@ function SettingsForm({
                     set({ ...d, drop_seconds: Number(e.target.value) })
                   }
                 >
-                  {[5, 8, 12, 15, 20].map((n) => (
+                  {overlayDurations(d.drop_seconds, state.settings.drop_seconds).map((n) => (
                     <option key={n} value={n}>
                       {t("seconds", { count: n.toLocaleString(locale) })}
                     </option>
@@ -473,6 +507,24 @@ function Address({ kind, address }: { kind: "panel" | "drops"; address: string }
     </div>
   );
 }
+function SourceAddresses({ links }: { links: SourceLinks }) {
+  const t = useCopy(overlayCopy);
+  const id = useId();
+  const [revealed, setRevealed] = useState(false);
+  return <div className="stack">
+    <div className="actions">
+      <Button type="button" variant="outline" aria-expanded={revealed} aria-controls={id}
+        onClick={() => setRevealed(!revealed)}>{t(revealed ? "hideAddresses" : "showAddresses")}</Button>
+    </div>
+    <div id={id} hidden={!revealed}>
+      {revealed && <>
+        <Address kind="panel" address={links.panel} />
+        {links.drops && <Address kind="drops" address={links.drops} />}
+      </>}
+    </div>
+  </div>;
+}
+
 export function Overlay({ csrf }: { csrf: string }) {
   const t = useCopy(overlayCopy);
   const [links, showLinks] = useState<SourceLinks | null>(null);
@@ -629,12 +681,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                 </Button>
               )}
             </div>
-            {visibleLinks && (
-              <div key={visibleLinks.source_version ?? visibleLinks.revision}>
-                <Address kind="panel" address={visibleLinks.panel} />
-                {visibleLinks.drops && <Address kind="drops" address={visibleLinks.drops} />}
-              </div>
-            )}
+            {visibleLinks && <SourceAddresses key={visibleLinks.source_version ?? visibleLinks.revision} links={visibleLinks} />}
             {links && s.revision >= links.revision && !visibleLinks && (
               <p role="status">{t("addressesInactive")}</p>
             )}

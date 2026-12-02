@@ -697,10 +697,18 @@ test("overlay settings and OBS output translate complete labels with matching pl
   assert.equal(t("characterAlias", { count: "2" }), "Personagem 2");
   assert.equal(t("gold", { count: "−1.000" }), "Ouro −1.000");
   assert.equal(copyFor(overlayCopy, "de")("sampleStrength"), "Stärke +3");
-  for (const key of ["changedElsewhere", "reviewLatest", "discardDraft", "addressesInactive"] as const) {
+  for (const key of ["changedElsewhere", "reviewLatest", "discardDraft", "addressesInactive", "showAddresses", "hideAddresses"] as const) {
     const messages = (Object.keys(localeNames) as (keyof typeof localeNames)[])
       .map((locale) => copyFor(overlayCopy, locale)(key));
     assert.equal(new Set(messages).size, Object.keys(localeNames).length, key);
+  }
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const name = "Işık {server}";
+    const server = "Legion 2";
+    const up = copyFor(overlayCopy, locale)("moveCharacterUp", { name, server });
+    const down = copyFor(overlayCopy, locale)("moveCharacterDown", { name, server });
+    assert.notEqual(up, down);
+    assert.ok([up, down].every((label) => label.includes(name) && label.includes(server)));
   }
 });
 
