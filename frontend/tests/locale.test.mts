@@ -827,6 +827,21 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
 });
 
+test("the short stuck waits use the singular and plural forms in every language", () => {
+  const expected = {
+    en: ["1 minute", "5 minutes"],
+    tr: ["1 dakika", "5 dakika"],
+    de: ["1 Minute", "5 Minuten"],
+    es: ["1 minuto", "5 minutos"],
+    "pt-BR": ["1 minuto", "5 minutos"],
+  } satisfies Record<Locale, [string, string]>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(alertCopy, locale);
+    assert.deepEqual([t("minute", { count: (1).toLocaleString(locale) }),
+      t("minutes", { count: (5).toLocaleString(locale) })], expected[locale]);
+  }
+});
+
 test("gold exchange receipts have separate localized outcomes for debits and credits", () => {
   const event = { kind: "exchange_gold", amount: 1200 } as HistoryEvent;
   for (const locale of Object.keys(localeNames) as Locale[]) {

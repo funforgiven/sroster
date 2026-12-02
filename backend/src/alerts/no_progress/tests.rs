@@ -41,6 +41,39 @@ fn start_fixture(db: &Connection, at: i64) -> Result<()> {
 }
 
 #[tokio::test]
+async fn short_waits_fire_at_one_and_five_minutes_for_independent_recipients() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let base = Utc::now().timestamp() - 301;
+        start_fixture(db, base)?;
+        db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes)
+            VALUES(1,1,1,0,'["no_progress"]',5),(2,1,1,1,'["no_progress"]',1);"#)?;
+        let values = measurements();
+        let deliveries = |db: &Connection| -> Result<Vec<(i64, i64, i64)>> {
+            let mut query = db.prepare("SELECT a.recipient,e.amount,e.at FROM gameplay_alerts a
+                JOIN character_events e ON e.id=a.event WHERE a.kind='no_progress' ORDER BY e.at")?;
+            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        };
+
+        for delay in [0, 59] {
+            assert!(sample(db, base + delay, base + delay, &values)?);
+        }
+        assert!(deliveries(db)?.is_empty());
+        for delay in [60, 61, 120, 180, 240, 299] {
+            assert!(sample(db, base + delay, base + delay, &values)?);
+        }
+        assert_eq!(deliveries(db)?, [(2, 1, base + 60)]);
+        for delay in [300, 301] {
+            assert!(sample(db, base + delay, base + delay, &values)?);
+        }
+        assert_eq!(deliveries(db)?, [(2, 1, base + 60), (1, 5, base + 300)]);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn each_recipient_gets_their_threshold_once_and_queued_delivery_rechecks_scope() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {
@@ -233,7 +266,7 @@ async fn alert_settings_validate_threshold_and_preserve_it_for_older_clients() {
     let mut prefs = json!({"revision":0,"in_app":true,"shared":true,
         "kinds":["no_progress"],"no_progress_minutes":12});
     assert_eq!(send(prefs.clone()).await.status(), 400);
-    prefs["no_progress_minutes"] = json!(20);
+    prefs["no_progress_minutes"] = json!(1);
     assert_eq!(send(prefs.clone()).await.status(), 200);
     assert_eq!(send(prefs.clone()).await.status(), 409);
     prefs["revision"] = json!(1);
@@ -241,6 +274,12 @@ async fn alert_settings_validate_threshold_and_preserve_it_for_older_clients() {
     let response = send(prefs).await;
     assert_eq!(response.status(), 200);
     let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(data["settings"]["no_progress_minutes"], 20);
-    assert_eq!(data["no_progress_options"], json!([10,15,20,30,60]));
+    assert_eq!(data["settings"]["no_progress_minutes"], 1);
+    assert_eq!(data["no_progress_options"], json!([1,5,10,15,20,30,60]));
+    let response = send(json!({
+        "revision":2,"in_app":true,"shared":true,"kinds":["no_progress"],"no_progress_minutes":5
+    })).await;
+    assert_eq!(response.status(), 200);
+    let data: Value = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(data["settings"]["no_progress_minutes"], 5);
 }

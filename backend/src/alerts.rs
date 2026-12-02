@@ -74,7 +74,7 @@ const DEFAULTS: &[&str] = &[
     "unique",
     "rare_drop",
 ];
-const PROGRESS_MINUTES: &[i64] = &[10, 15, 20, 30, 60];
+const PROGRESS_MINUTES: &[i64] = &[1, 5, 10, 15, 20, 30, 60];
 const DEFAULT_PROGRESS_MINUTES: i64 = 15;
 
 #[derive(Serialize, Deserialize)]

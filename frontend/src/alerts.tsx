@@ -293,7 +293,9 @@ export function Alerts({ csrf }: { csrf: string }) {
                           <select disabled={disabled} value={prefs.no_progress_minutes} onChange={(event) =>
                             save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
                             {settings.data?.no_progress_options.map((minutes) => (
-                              <option key={minutes} value={minutes}>{t("minutes", { count: minutes.toLocaleString(locale) })}</option>
+                              <option key={minutes} value={minutes}>
+                                {t(minutes === 1 ? "minute" : "minutes", { count: minutes.toLocaleString(locale) })}
+                              </option>
                             ))}
                           </select>
                         </label>

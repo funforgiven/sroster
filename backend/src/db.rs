@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 151;
+const SCHEMA_VERSION: i64 = 152;
 
 #[derive(Clone)]
 pub struct App {
@@ -393,7 +393,16 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .exists([])?
     {
         tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN no_progress_minutes INTEGER NOT NULL DEFAULT 15
-            CHECK(no_progress_minutes IN (10,15,20,30,60))")?;
+            CHECK(no_progress_minutes IN (1,5,10,15,20,30,60))")?;
+    } else if version < 152 && tx.prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='alert_preferences' AND type='table'
+         AND sql LIKE '%no_progress_minutes IN (10,15,20,30,60)%'",
+    )?.exists([])? {
+        tx.execute_batch("ALTER TABLE alert_preferences RENAME COLUMN no_progress_minutes TO prior_no_progress_minutes;
+            ALTER TABLE alert_preferences ADD COLUMN no_progress_minutes INTEGER NOT NULL DEFAULT 15
+                CHECK(no_progress_minutes IN (1,5,10,15,20,30,60));
+            UPDATE alert_preferences SET no_progress_minutes=prior_no_progress_minutes;
+            ALTER TABLE alert_preferences DROP COLUMN prior_no_progress_minutes;")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='watch_terms'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')")?;
@@ -2496,10 +2505,40 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
     }
 
     #[test]
+    fn version_151_preserves_alert_preferences_and_accepts_short_stuck_waits() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace(
+            "CHECK(no_progress_minutes IN (1,5,10,15,20,30,60))",
+            "CHECK(no_progress_minutes IN (10,15,20,30,60))",
+        );
+        db.execute_batch(&old).unwrap();
+        db.execute_batch(r#"INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms,watch_term_labels)
+            VALUES(1,9,0,1,'["no_progress","death"]',20,'["rare blade"]','["Rare Blade"]');
+            PRAGMA user_version=151;"#).unwrap();
+        assert!(db.execute("UPDATE alert_preferences SET no_progress_minutes=1", []).is_err());
+
+        initialize(&mut db).unwrap();
+        let saved: (i64, bool, bool, String, i64, String, String) = db.query_row(
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms,watch_term_labels
+             FROM alert_preferences WHERE player=1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+        ).unwrap();
+        assert_eq!(saved, (9, false, true, r#"["no_progress","death"]"#.to_owned(), 20,
+            r#"["rare blade"]"#.to_owned(), r#"["Rare Blade"]"#.to_owned()));
+        for wait in [1, 5] {
+            assert_eq!(db.execute("UPDATE alert_preferences SET no_progress_minutes=?1", [wait]).unwrap(), 1);
+        }
+        assert!(db.execute("UPDATE alert_preferences SET no_progress_minutes=2", []).is_err());
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT no_progress_minutes FROM alert_preferences", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+    }
+
+    #[test]
     fn upgrades_existing_alert_rules_with_the_default_wait() {
         let mut db = Connection::open_in_memory().unwrap();
         let old = include_str!("schema.sql").replace(
-            ",\n    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60))",
+            ",\n    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (1,5,10,15,20,30,60))",
             "",
         );
         db.execute_batch(&old).unwrap();
