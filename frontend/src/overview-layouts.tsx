@@ -12,7 +12,7 @@ import { levelDuration } from "./lib/history-events";
 import { goldAmount, useTodayGold } from "./lib/gold";
 import { useOverviewMetrics, type ObservedMetric, type OverviewMetrics } from "./lib/overview-metrics";
 import { galleryPath, useGalleryChange, type Adoptions, type OverviewBoard } from "./lib/layout-gallery";
-import { ShareLayout, StopUsingLayout } from "./layout-sharing";
+import { BrowseLayouts, ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy } from "./lib/layout-copy";
 import { characterCopy } from "./lib/character-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
@@ -156,7 +156,7 @@ export function OverviewLayoutPreferences() {
     <div className="actions">
       {devices.map((device) => <OverviewDefaultPicker key={device} data={data} device={device}
         label={t("sameDevice", { device: sharedText(device) })} disabled={disabled} commit={commit} />)}
-      <Link to="/layouts" search={{ surface: "overview" }}>{sharedText("gallery")}</Link>
+      <BrowseLayouts source={{ page: "preferences", surface: "overview" }} />
     </div>
     <div className="actions">
       <Button variant="outline" disabled={disabled} onClick={create}>{t("newOverview")}</Button>
@@ -499,7 +499,8 @@ export function OverviewLayout({ character, cards }: { character: Character; car
               </label>}
               {adopted && (
                 <div className="actions">
-                  <StopUsingLayout id={adopted.id} disabled={disabled} onStop={() => setMenuOpen(false)} />
+                  <StopUsingLayout id={adopted.id} source={{ page: "overview", characterId: id }}
+                    disabled={disabled} onStop={() => setMenuOpen(false)} />
                 </div>
               )}
               <div className="actions">
@@ -530,9 +531,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
                 <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts" onClick={() => setMenuOpen(false)}>
                   {t("manage")}
                 </Link>
-                <Link to="/layouts" search={{ surface: "overview" }} onClick={() => setMenuOpen(false)}>
-                  {sharedText("gallery")}
-                </Link>
+                <BrowseLayouts source={{ page: "overview", characterId: id }} onClick={() => setMenuOpen(false)} />
               </div>
             </Popover.Popup>
           </Popover.Positioner>

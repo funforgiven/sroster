@@ -280,7 +280,7 @@ const gallery = createRoute({
   validateSearch: gallerySearch,
   component: () => {
     const navigate = gallery.useNavigate();
-    return <Gallery search={gallery.useSearch()} select={(search) => void navigate({ search })} />;
+    return <Gallery search={gallery.useSearch()} select={(search) => void navigate({ search, state: true })} />;
   },
 });
 const publication = createRoute({

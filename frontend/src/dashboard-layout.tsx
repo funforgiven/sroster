@@ -12,7 +12,7 @@ import { useLayoutDevice } from "./lib/layout-device";
 import { useSession } from "./lib/session";
 import { applyLiveVisibility } from "./lib/dashboard-visibility";
 import { galleryPath, useGalleryChange, type Adoptions, type RosterBoard } from "./lib/layout-gallery";
-import { ShareLayout, StopUsingLayout } from "./layout-sharing";
+import { BrowseLayouts, ShareLayout, StopUsingLayout } from "./layout-sharing";
 
 import {
   DashboardGrid,
@@ -197,7 +197,7 @@ export default function DashboardLayout({
           <Button variant="outline" disabled={saving} onClick={() => create()}>
             {t("newLayout")}
           </Button>
-          <Link to="/layouts" search={{ surface: "roster" }}>{sharedText("gallery")}</Link>
+          <BrowseLayouts source={{ page: "preferences", surface: "roster" }} />
           {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
             source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
         </div>
@@ -249,7 +249,8 @@ export default function DashboardLayout({
                   </label>
                   {shared && (
                     <div className="actions">
-                      <StopUsingLayout id={shared.id} disabled={saving} onStop={() => setMenuOpen(false)} />
+                      <StopUsingLayout id={shared.id} source={{ page: "roster" }}
+                        disabled={saving} onStop={() => setMenuOpen(false)} />
                     </div>
                   )}
                   <div className="actions">
@@ -294,9 +295,7 @@ export default function DashboardLayout({
                     <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts" onClick={() => setMenuOpen(false)}>
                       {t("manage")}
                     </Link>
-                    <Link to="/layouts" search={{ surface: "roster" }} onClick={() => setMenuOpen(false)}>
-                      {sharedText("gallery")}
-                    </Link>
+                    <BrowseLayouts source={{ page: "roster" }} onClick={() => setMenuOpen(false)} />
                   </div>
                 </Popover.Popup>
               </Popover.Positioner>

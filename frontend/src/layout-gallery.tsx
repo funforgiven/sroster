@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
 import { api } from "./lib/api";
@@ -8,12 +8,39 @@ import {
   galleryPath, useGalleryChange,
   type GallerySearch, type Publication,
 } from "./lib/layout-gallery";
+import { galleryOrigin, type GalleryOrigin } from "./lib/layout-gallery-origin";
 import { layoutCopy } from "./lib/layout-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
-function GalleryCard({ layout, detail, search }: { layout: Publication; detail?: boolean; search: GallerySearch }) {
+function useGalleryOrigin(scope: string | null | undefined) {
+  const state = useLocation({ select: (location) => location.state.layoutGalleryOrigin });
+  return galleryOrigin(state, scope);
+}
+
+function GalleryReturnLink({ origin }: { origin: GalleryOrigin }) {
+  const t = useCopy(layoutCopy);
+  const shell = useCopy(shellCopy);
+  switch (origin.page) {
+    case "roster":
+      return <Link to="/">{shell("backToRoster")}</Link>;
+    case "overview":
+      return <Link to="/characters/$id" params={{ id: String(origin.characterId) }} search={{ panel: "overview" }}>
+        {t("backToOverview")}
+      </Link>;
+    case "preferences":
+      return <Link to="/preferences" search={{ section: "appearance" }}
+        hash={origin.surface === "roster" ? "dashboard-layouts" : "overview-layouts"}>
+        {t("backToLayoutPreferences")}
+      </Link>;
+  }
+}
+
+function GalleryCard({ layout, detail, search, origin }: {
+  layout: Publication; detail?: boolean; search: GallerySearch; origin?: GalleryOrigin;
+}) {
   const t = useCopy(layoutCopy);
   const session = useSession();
   const { locked, change } = useGalleryChange();
@@ -31,6 +58,7 @@ function GalleryCard({ layout, detail, search }: { layout: Publication; detail?:
   }
   return <article className="panel gallery-card">
     {detail ? <LayoutPreview layout={layout} /> : <Link to="/layouts/$id" params={{ id: layout.id }} search={search}
+      state={{ layoutGalleryOrigin: origin }}
       aria-label={t("previewTitle", { name: layout.title })}><LayoutPreview layout={layout} /></Link>}
     <div className="gallery-card-head">
       {detail ? <h1>{layout.title}</h1> : <h2>{layout.title}</h2>}
@@ -64,6 +92,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
   const t = useCopy(layoutCopy);
   const session = useSession();
   const scope = session.data?.cache_scope ?? "guest";
+  const origin = useGalleryOrigin(session.data?.cache_scope);
   const surface = search.surface ?? "overview";
   const sort = search.sort ?? "liked";
   const offset = search.offset ?? 0;
@@ -75,6 +104,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
     enabled: !session.isPending, refetchInterval: 30000,
   });
   return <div className="stack">
+    {origin && <GalleryReturnLink origin={origin} />}
     <div className="page-header">
       <div>
         <h1>{t("gallery")}</h1>
@@ -108,7 +138,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
     </div>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">{t("loadingGallery")}</p>
       : query.data.entries.length ? <div className="layout-gallery-cards">
-        {query.data.entries.map((layout) => <GalleryCard key={layout.id} layout={layout} search={search} />)}
+        {query.data.entries.map((layout) => <GalleryCard key={layout.id} layout={layout} search={search} origin={origin} />)}
       </div> : <p>{t(offset ? "noMore" : "noMatch")}</p>}
     <div className="actions">
       {offset > 0 && <Button variant="outline" onClick={() => select({ ...search, offset: Math.max(0, offset - 24) || undefined })}>{t("previous")}</Button>}
@@ -121,13 +151,18 @@ export function PublishedLayout({ id, search }: { id: string; search: GallerySea
   const t = useCopy(layoutCopy);
   const session = useSession();
   const scope = session.data?.cache_scope ?? "guest";
+  const origin = useGalleryOrigin(session.data?.cache_scope);
   const query = useQuery({
     queryKey: ["layout-gallery", scope, "publication", id],
     queryFn: () => api<Publication>(`${galleryPath}/${encodeURIComponent(id)}`),
     enabled: !session.isPending, refetchInterval: 30000,
   });
   return <div className="stack gallery-detail">
-    <Link to="/layouts" search={{ ...search, surface: search.surface ?? query.data?.surface }}>{t("allLayouts")}</Link>
+    <div className="actions">
+      <Link to="/layouts" search={{ ...search, surface: search.surface ?? query.data?.surface }}
+        state={{ layoutGalleryOrigin: origin }}>{t("allLayouts")}</Link>
+      {origin && <GalleryReturnLink origin={origin} />}
+    </div>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">{t("loadingOne")}</p>
       : <GalleryCard key={id} layout={query.data} detail search={search} />}
     {!session.data?.user && query.data && <p><a href="/auth/login">{t("signInGallery")}</a></p>}

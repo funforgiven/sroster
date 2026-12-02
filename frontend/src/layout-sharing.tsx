@@ -7,23 +7,40 @@ import { LayoutPreview } from "./layout-preview";
 import { api } from "./lib/api";
 import { galleryPath, useGalleryChange, type OwnPublication, type PublicationPreview,
   type Surface, type Visibility } from "./lib/layout-gallery";
+import type { GalleryOrigin, GallerySource } from "./lib/layout-gallery-origin";
 import { layoutCopy } from "./lib/layout-copy";
 import { useCopy } from "./lib/locale";
 import type { Device } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
-export function StopUsingLayout({ id, disabled = false, onStop }: {
-  id: string; disabled?: boolean; onStop?: () => void;
+function useGalleryLaunch(source: GallerySource) {
+  const scope = useSession(false).data?.cache_scope;
+  const origin: GalleryOrigin | undefined = scope ? { ...source, scope } : undefined;
+  return {
+    search: { surface: source.page === "preferences" ? source.surface : source.page },
+    state: { layoutGalleryOrigin: origin },
+  };
+}
+
+export function BrowseLayouts({ source, onClick }: { source: GallerySource; onClick?: () => void }) {
+  const t = useCopy(layoutCopy);
+  const launch = useGalleryLaunch(source);
+  return <Link to="/layouts" {...launch} onClick={onClick}>{t("gallery")}</Link>;
+}
+
+export function StopUsingLayout({ id, source, disabled = false, onStop }: {
+  id: string; source: GallerySource; disabled?: boolean; onStop?: () => void;
 }) {
   const t = useCopy(layoutCopy);
   const { locked, change } = useGalleryChange();
+  const launch = useGalleryLaunch(source);
   return <>
     <Button variant="outline" disabled={disabled || locked || change.isPending}
       onClick={() => change.mutate({ url: `${galleryPath}/${id}/use`, method: "DELETE" }, { onSuccess: onStop })}>
       {t("stopUsing")}
     </Button>
-    <Link to="/layouts/$id" params={{ id }}>{t("viewShared")}</Link>
+    <Link to="/layouts/$id" params={{ id }} {...launch}>{t("viewShared")}</Link>
     {change.error && <span role="alert"><RequestErrorText error={change.error} /></span>}
   </>;
 }

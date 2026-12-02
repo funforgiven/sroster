@@ -15,6 +15,8 @@ export const layoutCopy = {
   used: ["Most used", "En çok kullanılan", "Am häufigsten genutzt", "Más usados", "Mais usados"],
   anyScreen: ["Any screen", "Tüm ekranlar", "Alle Bildschirmtypen", "Cualquier pantalla", "Qualquer tela"],
   gallery: ["Layouts gallery", "Düzen galerisi", "Layoutgalerie", "Galería de diseños", "Galeria de layouts"],
+  backToOverview: ["Back to character Overview", "Karaktere genel bakışa dön", "Zurück zur Charakterübersicht", "Volver al resumen del personaje", "Voltar à visão geral do personagem"],
+  backToLayoutPreferences: ["Back to layout preferences", "Düzen tercihlerine dön", "Zurück zu den Layout-Einstellungen", "Volver a las preferencias de diseño", "Voltar às preferências de layout"],
   withGallery: ["{name} · Gallery", "{name} · Galeri", "{name} · Galerie", "{name} · Galería", "{name} · Galeria"],
   galleryHelp: ["Browse layouts for the Characters page and character Overview.", "Karakterler sayfası ve karaktere genel bakış için düzenlere göz at.", "Entdecke Layouts für die Charakterseite und die Charakterübersicht.", "Explora diseños para la página de personajes y el resumen del personaje.", "Explore layouts para a página de personagens e a visão geral do personagem."],
   signInGallery: ["Sign in to use or like a layout", "Düzeni kullanmak veya beğenmek için oturum aç", "Zum Nutzen oder Bewerten eines Layouts anmelden", "Inicia sesión para usar o indicar que te gusta un diseño", "Entre para usar ou curtir um layout"],
