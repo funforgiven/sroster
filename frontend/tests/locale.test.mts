@@ -48,7 +48,7 @@ import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLi
 import { formatRouteDuration, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
-import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
+import { scheduleClock, scheduleCopy, scheduleOccurrence, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { stallCategoryCopy, stallCopy } from "../src/lib/stall-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { guildDonationCopy, guildInviteCopy, guildReceiptKey, partyListCopy,
@@ -364,6 +364,23 @@ test("schedule copy localizes recurrence and display times while keeping ISO day
   assert.equal(scheduleClock("18:30", "de"), "18:30");
   assert.match(scheduleClock("18:30", "en"), /6:30\s*PM/);
 });
+
+test("schedule occurrences use the server offset and label UTC if the zone is unavailable", () => {
+  const first = Date.parse("2026-11-01T05:30:00Z") / 1000;
+  const next = Date.parse("2026-11-08T06:30:00Z") / 1000;
+  const format = {
+    weekday: "short", hour: "2-digit", minute: "2-digit", month: "short", day: "numeric", timeZone: "UTC",
+  } as const;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const utc = new Intl.DateTimeFormat(locale, format);
+    assert.equal(scheduleOccurrence(first, "Legacy/Unavailable", locale, -14_400), utc.format(Date.UTC(2026, 10, 1, 1, 30)));
+    assert.equal(scheduleOccurrence(next, "America/New_York", locale, -18_000), utc.format(Date.UTC(2026, 10, 8, 1, 30)));
+    assert.equal(scheduleOccurrence(first, "Legacy/Unavailable", locale, 0), utc.format(first * 1000));
+  }
+  assert.equal(scheduleOccurrence(first, "America/New_York", "de"), scheduleOccurrence(first, "America/New_York", "de", -14_400));
+  assert.match(scheduleOccurrence(first, "Legacy/Unavailable", "en", null), /05:30.*(?:UTC|GMT)/);
+});
+
 test("request error text resolves against the current language and preserves diagnostics", () => {
   for (const [source, entries] of Object.entries(requestErrorCopy)) {
     assert.equal(entries[0], source);

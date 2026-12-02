@@ -142,6 +142,8 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     assert_eq!(send("PUT", &format!("/api/schedules/{id}"), &owner, true, edit).await.0, StatusCode::OK);
     let (_, saved) = send("GET", "/api/schedules", &owner, false, Value::Null).await;
     assert_eq!(saved["schedules"][0]["next_at"], all["next_at"]);
+    assert_eq!(saved["schedules"][0]["next_utc_offset_seconds"], all["utc_offset_seconds"]);
+    assert!(saved["schedules"][0]["last_utc_offset_seconds"].is_null());
     let count = app.db(move |db| {
         let now = chrono::Utc::now().timestamp();
         db.execute("UPDATE schedules SET next_at=?1 WHERE id=?2", params![now,id.to_string()])?;
@@ -149,6 +151,41 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
         Ok(db.query_row("SELECT last_count FROM schedules WHERE id=?1", [id.to_string()], |row| row.get::<_,u32>(0))?)
     }).await.unwrap();
     assert_eq!(json!(count), all["eligible_now"]);
+}
+
+#[tokio::test]
+async fn schedule_list_uses_the_offset_at_each_occurrence() {
+    let (_temp, app, session) = fixture().await;
+    let last = secs("2026-11-01T05:30:00Z");
+    let next = next_time(last, 90, 1 << 6, chrono_tz::America::New_York).unwrap();
+    app.db(move |db| {
+        db.execute("INSERT INTO schedules(id,actor,action,minute,weekdays,timezone,enabled,revision,next_at,last_at)
+            VALUES('fall',2,'start_bot',90,64,'America/New_York',1,1,?1,?2),
+                  ('paused',2,'stop_bot',90,64,'Asia/Kathmandu',0,2,?1,?2),
+                  ('utc',2,'start_bot',90,64,'UTC',1,1,?1,NULL),
+                  ('legacy',2,'stop_bot',90,64,'Legacy/Unavailable',0,1,?1,?2)",
+            params![next, last])?;
+        Ok(())
+    }).await.unwrap();
+    let response = router(app).oneshot(Request::get("/api/schedules")
+        .header("cookie", format!("sroster_session={session}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    let rows = body["schedules"].as_array().unwrap();
+    let find = |id| rows.iter().find(|row| row["id"] == id).unwrap();
+    let fall = find("fall");
+    assert_eq!(fall["last_at"], last);
+    assert_eq!(fall["last_utc_offset_seconds"], -14_400);
+    assert_eq!(fall["next_at"], secs("2026-11-08T06:30:00Z"));
+    assert_eq!(fall["next_utc_offset_seconds"], -18_000);
+    let paused = find("paused");
+    assert!(paused["next_at"].is_null());
+    assert!(paused["next_utc_offset_seconds"].is_null());
+    assert_eq!(paused["last_utc_offset_seconds"], 20_700);
+    assert_eq!(find("utc")["next_utc_offset_seconds"], 0);
+    let legacy = find("legacy");
+    assert_eq!(legacy["last_at"], last);
+    assert!(legacy["last_utc_offset_seconds"].is_null());
 }
 
 #[tokio::test]

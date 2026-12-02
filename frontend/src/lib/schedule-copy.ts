@@ -95,3 +95,24 @@ export function scheduleClock(time: string, locale: Locale) {
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: "UTC" })
     .format(Date.UTC(2024, 0, 1, hours, minutes));
 }
+
+export function scheduleOccurrence(
+  at: number, timezone: string, locale: Locale, offsetSeconds?: number | null,
+) {
+  const format = {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    day: "numeric",
+  } as const;
+  if (offsetSeconds != null) {
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: "UTC" }).format((at + offsetSeconds) * 1000);
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: timezone }).format(at * 1000);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: "UTC", timeZoneName: "short" }).format(at * 1000);
+  }
+}
