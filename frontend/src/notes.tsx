@@ -102,6 +102,7 @@ export function Notes({ csrf }: { csrf: string }) {
     enabled: scope !== null,
     queryFn: ({ signal }) =>
       api<NotePage>("/api/notes?" + params, { signal, cacheScope: scope }),
+    staleTime: 0,
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
