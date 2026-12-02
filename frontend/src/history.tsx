@@ -15,6 +15,7 @@ import type { ItemCategory } from "./lib/item-categories";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { eventDetailCopy, eventFilterCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
+import { journalRefreshDelay, minJournalRefreshMs, type JournalPage } from "./lib/history-page";
 import { ItemCard } from "./item-card";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
@@ -67,8 +68,6 @@ const views = [
 const itemCategoryIds = Object.keys(historyItemCopy) as ItemCategory[];
 const eventFilters = Object.keys(eventFilterCopy) as (keyof typeof eventFilterCopy)[];
 const individualEvents = eventKinds.filter((kind) => !Object.hasOwn(eventFilterCopy, kind));
-const rangeSeconds: Record<string, number> = { "24h": 86400, "7d": 604800, "30d": 2592000 };
-type JournalPage = { events: HistoryEvent[]; next: string | null; now?: number };
 
 function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const locale = useLocale();
@@ -299,19 +298,19 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const history = useQuery({
     meta: { characterAccess: true },
     queryKey: historyKey,
-    queryFn: ({ signal }) => api<JournalPage>("/api/history?" + query, { signal }),
+    queryFn: async ({ signal }) => {
+      const page = await api<JournalPage>("/api/history?" + query, { signal });
+      return { ...page, receivedAt: Date.now() };
+    },
     enabled: active && scope !== null && readAllowed,
     refetchInterval: ({ state }) => {
-      if (!headOpen) return false;
-      if (!live || state.error) return 10000;
-      const oldest = state.data?.events.at(-1);
-      const now = state.data?.now;
-      const seconds = rangeSeconds[range];
-      if (mark || !oldest || now == null || seconds === undefined) return false;
-      const expiresIn = (oldest.at + seconds + 1 - now) * 1000 - (Date.now() - state.dataUpdatedAt);
-      return Math.max(250, Math.min(3_600_000, expiresIn));
+      if (!active || scope === null || !readAllowed) return false;
+      if (state.error) return 10000;
+      const due = state.data ? journalRefreshDelay([state.data], range, Boolean(mark)) : false;
+      return headOpen && !live ? Math.min(due || 10000, 10000) : due;
     },
-    refetchOnWindowFocus: headOpen && !live,
+    refetchOnWindowFocus: ({ state }) => (headOpen && !live) ||
+      (state.data != null && journalRefreshDelay([state.data], range, Boolean(mark)) === minJournalRefreshMs),
   });
   useEffect(() => {
     if (!live || !version) return;

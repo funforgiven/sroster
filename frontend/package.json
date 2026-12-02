@@ -13,6 +13,7 @@
     "test:charts": "node --test tests/chart-scale.test.mts",
     "test:dashboard-navigation": "node --test tests/dashboard-navigation.test.mts",
     "test:equipment-stats": "node --test tests/equipment-stats.test.mts",
+    "test:history": "node --test tests/history-page.test.mts",
     "test:install": "node --test tests/app-install.test.mts",
     "test:inventory-pick-rules": "node --test tests/inventory-pick-rules.test.mts",
     "test:item-search": "node --test tests/item-search-page.test.mts",

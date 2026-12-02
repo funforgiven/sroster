@@ -2,6 +2,56 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn finite_history_pages_refresh_when_a_row_or_the_next_cursor_expires() {
+    use crate::{router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use rusqlite::params;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, viewer) = fixture().await;
+    let day = 86_400;
+    let cutoff = chrono::Utc::now().timestamp() - day;
+    let oldest = cutoff + 120;
+    app.db(move |db| {
+        let mut insert = db.prepare("INSERT INTO character_events(character,account,event_key,at,kind,label)
+            SELECT id,account_id,?1,?2,'unique',?3 FROM sroster_character WHERE id=1")?;
+        for offset in 0..51 {
+            insert.execute(params![format!("duration-match:{offset}"), oldest + offset, "Boundary match"])?;
+        }
+        insert.execute(params!["duration-filtered", oldest - 1, "Unrelated sighting"])?;
+        insert.execute(params!["duration-expired", cutoff - 1, "Boundary match"])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?kind=unique&{query}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+
+    let first = read("range=24h&q=boundary").await;
+    assert_eq!(first["events"].as_array().unwrap().len(), 50);
+    assert_eq!(first["events"][49]["at"], oldest + 1);
+    assert_eq!(first["expires_at"], oldest + day + 1);
+    let next = first["next"].as_str().unwrap();
+    let older = read(&format!("range=24h&q=boundary&before={next}")).await;
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["at"], oldest);
+    assert_eq!(older["next"], Value::Null);
+    assert_eq!(older["expires_at"], oldest + day + 1);
+
+    let empty = read("range=24h&q=absent").await;
+    assert_eq!(empty["events"], json!([]));
+    assert_eq!(empty["expires_at"], Value::Null);
+    let all = read("range=all&q=boundary").await;
+    assert!(all["next"].is_string());
+    assert_eq!(all["expires_at"], Value::Null);
+}
+
+#[tokio::test]
 async fn live_job_levels_and_full_reports_share_one_durable_history() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{Router, body::{Body, to_bytes}, http::Request};

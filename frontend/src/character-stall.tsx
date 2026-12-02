@@ -7,7 +7,7 @@ import { ItemCard } from "./item-card";
 import { api, type Character, type Item } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
-import type { HistoryEvent } from "./lib/history-events";
+import { journalRefreshDelay, minJournalRefreshMs, type JournalPage } from "./lib/history-page";
 import type { ItemCategory } from "./lib/item-categories";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -93,8 +93,7 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   </div>;
 }
 
-const saleRanges = { "24h": 86_400, "7d": 604_800, "30d": 2_592_000 } as const;
-type SaleRange = keyof typeof saleRanges;
+type SaleRange = "24h" | "7d" | "30d";
 
 function StallSales({ character }: { character: Character }) {
   const [range, setRange] = useState<SaleRange>("7d");
@@ -112,21 +111,20 @@ function StallSales({ character }: { character: Character }) {
     queryKey: ["stall-sales", id, range],
     meta: { characterAccess: true },
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const search = new URLSearchParams({ character: String(id), range, kind: "stall_sale" });
       if (pageParam) search.set("before", pageParam);
-      return api<{ events: HistoryEvent[]; next: string | null; now?: number }>(`/api/history?${search}`, { signal });
+      const page = await api<JournalPage>(`/api/history?${search}`, { signal });
+      return { ...page, receivedAt: Date.now() };
     },
     getNextPageParam: (page) => page.next ?? undefined,
     refetchInterval: ({ state }) => {
-      if (!live || state.error) return 15000;
-      const page = state.data?.pages.at(-1);
-      const oldest = page?.events.at(-1);
-      if (!oldest || page?.now == null) return false;
-      const expiresIn = (oldest.at + saleRanges[range] + 1 - page.now) * 1000 - (Date.now() - state.dataUpdatedAt);
-      return Math.max(250, Math.min(3_600_000, expiresIn));
+      if (state.error) return 15000;
+      const due = journalRefreshDelay(state.data?.pages ?? [], range);
+      return live ? due : Math.min(due || 15000, 15000);
     },
-    refetchOnWindowFocus: !live,
+    refetchOnWindowFocus: ({ state }) => !live ||
+      journalRefreshDelay(state.data?.pages ?? [], range) === minJournalRefreshMs,
   });
   useEffect(() => {
     if (!live || !version) return;

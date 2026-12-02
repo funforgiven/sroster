@@ -719,11 +719,11 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     let now = chrono::Utc::now().timestamp();
-    let start = match f.range.as_deref().unwrap_or("7d") {
-        "24h" => now - AlchemyRange::Day.seconds(),
-        "7d" => now - AlchemyRange::Week.seconds(),
-        "30d" => now - AlchemyRange::Month.seconds(),
-        "all" => 0,
+    let period = match f.range.as_deref().unwrap_or("7d") {
+        "24h" => Some(AlchemyRange::Day.seconds()),
+        "7d" => Some(AlchemyRange::Week.seconds()),
+        "30d" => Some(AlchemyRange::Month.seconds()),
+        "all" => None,
         _ => return Err(bad_filter()),
     };
     let kind = f.kind.as_deref().unwrap_or("all");
@@ -787,12 +787,13 @@ pub async fn list(
     let data=app.db(move|db|{
         let tx=db.transaction()?;
         let mark=f.mark.map(|id|id.to_string());
-        let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>start};
+        let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>period.map_or(0, |seconds| now-seconds)};
         let mut stmt=tx.prepare(&sql)?;
         let mut rows=stmt.query(params![user.id,from,cursor.0,cursor.1,f.character,kind,mark,f.item_type])?;
         let mut events=Vec::new();
         let mut last=None;
         let mut next=None;
+        let mut oldest_match = None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
             let stall_sale = StallSale::from_row(row, 21)?;
@@ -812,8 +813,11 @@ pub async fn list(
             let item_type:Option<String>=row.get(11)?;
             let attempt:Option<u8>=row.get(12)?;
             let success:Option<bool>=row.get(13)?;
+            let at: i64 = row.get(1)?;
+            // The lookahead row may expire first and remove the next-page cursor.
+            oldest_match = Some(at);
             if events.len()==50{next=last;break;}
-            let id:i64=row.get(0)?;let at:i64=row.get(1)?;
+            let id:i64=row.get(0)?;
             last=Some(format!("{at}.{id}"));
             let facts = row.get::<_, Option<String>>(14)?.map(|raw| serde_json::from_str::<Value>(&raw))
                 .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Item details unavailable."))?;
@@ -838,7 +842,10 @@ pub async fn list(
                 "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
-        Ok(json!({"events":events,"next":next,"now":now}))
+        let expires_at = if mark.is_none() {
+            oldest_match.zip(period).map(|(at, seconds)| at.saturating_add(seconds + 1))
+        } else { None };
+        Ok(json!({"events":events,"next":next,"now":now,"expires_at":expires_at}))
     }).await?;
     Ok(Json(data))
 }

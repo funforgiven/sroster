@@ -846,6 +846,12 @@ The active first page of Events, Drops and Levels refreshes when its authenticat
 
 Written regressions cover two simultaneous scopes, ordered rendering after a late upload, replay, a hidden reporter, revocation and subscription recovery. In the final pass, check a current marked or filtered journal in the browser, move to an earlier page while a matching game event arrives, return to the newest page, and compare window expiry and reconnect with the HTTP path.
 
+#### Expiry on open History pages — 2026-12-02
+
+The journal API now reports when the first visible row or matching lookahead row will leave a finite period. Events, Drops and Levels refresh the exact open cursor at that deadline, and the Older button updates when the lookahead disappears. Stall Sales uses the earliest deadline from its loaded pages, including when the last requested page is empty. The browser uses the response clock with each page’s own receipt time. Marked and All time views have no moving deadline. [History API](docs/api.md#character-history)
+
+Written regressions cover a 51st matching row, an excluded older row, the same deadline on a cursor page, an empty page after a populated one, and the older receiver’s clock fallback. In final browser verification, hold a finite page open through the expiry in both the dashboard and character Statistics. Compare the Older button, equal-time records, selected filters, and the page shown on return from a background tab. Repeat with two Stall Sales pages, an active mark, grant withdrawal and HTTP fallback.
+
 #### History characters outside the live roster — 2026-12-02
 
 Events, Drops and Levels now take their character names from the same access-checked choices as Notes. The shared projection returns native server and character names with stable IDs and includes reporters whose last update fell outside PartyStats’ 24-hour roster. Marked journals still offer only the mark’s accessible targets. Losing access to the selected character returns the journal to its first page for All characters and preserves period, search and event type. [Character choices contract](docs/api.md#character-history)
