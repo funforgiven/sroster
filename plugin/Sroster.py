@@ -7893,6 +7893,7 @@ class NativePacketReader:
 COMBAT_CAST_START, COMBAT_CAST_RESOLVE = 0xB070, 0xB071
 COMBAT_EVIDENCE_SECONDS = 60
 COMBAT_EVIDENCE_CAST_LIMIT = 2048
+COMBAT_EVIDENCE_ENCOUNTER_LIMIT = 64
 CombatHit = namedtuple("CombatHit", "target kind amount fatal")
 CombatCast = namedtuple("CombatCast", "id hits cancelled")
 
@@ -7949,25 +7950,119 @@ class CombatEvidence:
     def __init__(self):
         self.scope = None
         self.actor = None
+        self.started = 0
         self.deadline = 0
         self.motion = None
         self.casts = {}
         self.counts = None
+        self.encounters = []
+        self.visible_encounters = {}
+        self.despawn_group = None
+        self.unmatched_hits = 0
+        self.omitted_hits = 0
 
     def bind(self, scope, actor, now):
         self.scope = scope
         self.actor = actor
+        self.started = now
         self.deadline = now + COMBAT_EVIDENCE_SECONDS
         self.motion = None
         self.casts.clear()
         self.counts = dict(instant=0, delayed=0, hits=0, damage=0, unsupported=0, truncated=False)
+        self.encounters.clear()
+        self.visible_encounters.clear()
+        self.despawn_group = None
+        self.unmatched_hits = 0
+        self.omitted_hits = 0
 
-    def capture(self, scope, motion, opcode, data, now):
-        if scope != self.scope or self.actor is None or now >= self.deadline or not isinstance(data, (bytes, bytearray)):
-            return
+    def current(self, scope, now):
+        return scope == self.scope and self.actor is not None and now < self.deadline
+
+    def end_encounter(self, uid, outcome, now):
+        encounter = self.visible_encounters.pop(uid, None)
+        if encounter is not None and encounter["outcome"] is None:
+            encounter.update(outcome=outcome, end_ms=round((now - self.started) * 1000))
+
+    def end_visible(self, outcome, now):
+        for uid in tuple(self.visible_encounters):
+            self.end_encounter(uid, outcome, now)
+
+    def set_motion(self, motion, now):
         if self.motion != motion:
             self.casts.clear()
+            self.end_visible("scene_changed", now)
+            self.despawn_group = None
             self.motion = motion
+
+    def observe_encounters(self, hits, now):
+        if not hits:
+            return
+        native = optional_read("get_monsters")
+        if not isinstance(native, dict):
+            self.unmatched_hits += len(hits)
+            return
+        for uid in self.visible_encounters.keys() - native.keys():
+            self.end_encounter(uid, "left_view", now)
+        by_target = {}
+        for hit in hits:
+            by_target.setdefault(hit.target, []).append(hit)
+
+        elapsed_ms = round((now - self.started) * 1000)
+        for uid, target_hits in by_target.items():
+            monster = native.get(uid)
+            model = social_int(monster.get("model"), 1, 2**32 - 1) if isinstance(monster, dict) else None
+            if model is None:
+                self.unmatched_hits += len(target_hits)
+                continue
+            encounter = self.visible_encounters.get(uid)
+            if encounter is not None and encounter["model"] != model:
+                self.end_encounter(uid, "model_changed", now)
+                encounter = None
+            if encounter is None:
+                if len(self.encounters) >= COMBAT_EVIDENCE_ENCOUNTER_LIMIT:
+                    self.omitted_hits += len(target_hits)
+                    continue
+                encounter = dict(model=model, first_hit_ms=elapsed_ms, last_hit_ms=elapsed_ms, end_ms=None,
+                                 hits=0, damage=0, outcome=None)
+                self.encounters.append(encounter)
+                self.visible_encounters[uid] = encounter
+            if encounter["outcome"] is not None:
+                # Wait for a native departure or a new identity before reusing a UID.
+                self.unmatched_hits += len(target_hits)
+                continue
+            encounter["hits"] += len(target_hits)
+            encounter["damage"] += sum(hit.amount for hit in target_hits)
+            encounter["last_hit_ms"] = elapsed_ms
+            if any(hit.fatal for hit in target_hits):
+                encounter.update(outcome="fatal_hit", end_ms=elapsed_ms)
+
+    def observe_departures(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
+        if opcode == ENTITY_DESPAWN and len(data) == 4:
+            self.end_encounter(int.from_bytes(data, "little"), "despawned", now)
+        elif opcode == ENTITY_GROUP_BEGIN:
+            count = int.from_bytes(data[1:], "little") if data[:1] == b"\x02" and len(data) == 3 else 0
+            self.despawn_group = ((count, bytearray())
+                                  if self.despawn_group is None and 0 < count <= MAX_ENTITY_GROUP_ROWS else None)
+        elif opcode == ENTITY_GROUP_DATA and self.despawn_group is not None:
+            count, payload = self.despawn_group
+            if len(payload) + len(data) <= count * 4:
+                payload.extend(data)
+            else:
+                self.despawn_group = None
+        elif opcode == ENTITY_GROUP_END and self.despawn_group is not None:
+            count, payload = self.despawn_group
+            self.despawn_group = None
+            if not data and len(payload) == count * 4:
+                for uid, in struct.iter_unpack("<I", payload):
+                    self.end_encounter(uid, "despawned", now)
+
+    def capture(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
         start = opcode == COMBAT_CAST_START
         if start:
             if len(data) < 15 or data[0] != 1 or int.from_bytes(data[7:11], "little") != self.actor:
@@ -7995,10 +8090,10 @@ class CombatEvidence:
             self.casts[cast_id] = "pending"
         elif cast.hits is not None:
             self.counts["instant" if start else "delayed"] += 1
-            for hit in cast.hits:
-                if hit.kind in (0, 4, 5) and hit.amount:
-                    self.counts["hits"] += 1
-                    self.counts["damage"] += hit.amount
+            damage_hits = [hit for hit in cast.hits if hit.kind in (0, 4, 5) and hit.amount]
+            self.counts["hits"] += len(damage_hits)
+            self.counts["damage"] += sum(hit.amount for hit in damage_hits)
+            self.observe_encounters(damage_hits, now)
 
     def tick(self, config, frame, now):
         choices = config and config.get("combat_evidence_characters")
@@ -8017,10 +8112,18 @@ class CombatEvidence:
                     or (me.get("server"), me.get("name"), account) != frame[0][:3]):
                 return
             self.bind(scope, actor, now)
-        elif self.actor is not None and now >= self.deadline:
-            self.actor = None
-            self.casts.clear()
-            log("Sroster: " + publisher_text("combat_evidence", PUBLISHER_LOCALE) + " " + json.dumps(self.counts))
+        if self.actor is None:
+            return
+        if now < self.deadline:
+            self.set_motion(gold_location_epoch, now)
+            return
+        self.actor = None
+        self.casts.clear()
+        self.end_visible("sample_ended", self.deadline)
+        self.despawn_group = None
+        result = {"totals": self.counts, "monsters": self.encounters, "unmatched_hits": self.unmatched_hits,
+                  "omitted_hits": self.omitted_hits}
+        log("Sroster: " + publisher_text("combat_evidence", PUBLISHER_LOCALE) + " " + json.dumps(result))
 
 
 combat_evidence = CombatEvidence()
@@ -9045,8 +9148,11 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
-    if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE) and frame is not None and combat_evidence.actor is not None:
-        combat_evidence.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+    if frame is not None and combat_evidence.actor is not None:
+        if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
+            combat_evidence.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+        elif opcode in (ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_DATA, ENTITY_GROUP_END):
+            combat_evidence.observe_departures((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if opcode == 0xB04C and town_arrival is not None:
         observe_town_scroll_use(frame, data)
     if opcode in ALCHEMY_INVENTORY_CHANGES:
@@ -9513,6 +9619,11 @@ def joined_game():
 def teleported():
     global gold_location_epoch, next_report
     gold_location_epoch += 1
+    frame = active_game_frame
+    if combat_evidence.actor is not None and frame is not None:
+        now = time.monotonic()
+        if combat_evidence.current((frame[0], game_epoch), now):
+            combat_evidence.set_motion(gold_location_epoch, now)
     next_report = 0
     stall_sales.close()
     stall_purchases.reset()

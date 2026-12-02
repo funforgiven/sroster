@@ -601,6 +601,106 @@ class PublisherTests(unittest.TestCase):
         evidence.tick(changed, plugin.active_game_frame, 74)
         self.assertIsNone(evidence.actor)
 
+    def test_native_combat_sample_groups_known_monster_instances_and_separates_reused_ids(self):
+        plugin = self.plugin
+        evidence = plugin.combat_evidence
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        plugin.joined_game()
+        plugin.active_game_frame = (scope, 50)
+        config = {**self.config, "combat_evidence_characters": self.config["characters"]}
+        monsters = {uid: {"model": 1933, "name": "Fixture monster"} for uid in [82, 83, 84]}
+        plugin.get_monsters.return_value = monsters
+        evidence.tick(config, plugin.active_game_frame, 10)
+
+        def hits(targets):
+            width = max(len(rows) for rows in targets.values())
+            result = bytearray([width, len(targets)])
+            for uid, rows in targets.items():
+                result.extend(struct.pack("<I", uid))
+                for amount, fatal in rows:
+                    result.extend(struct.pack("<BII", 0x80 if fatal else 0, (amount << 8) | 1, 0))
+                result.extend(b"\x02" * (width - len(rows)))
+            return bytes(result)
+
+        def start(cast, targets=None):
+            payload = struct.pack("<BHIIIIB", 1, 0x3002, 714, 42, cast, 82, int(targets is not None))
+            plugin.handle_joymax(plugin.COMBAT_CAST_START, payload + (hits(targets) if targets is not None else b""))
+
+        with patch.object(plugin.time, "monotonic", return_value=11) as clock:
+            start(1, {82: [(50, False), (10, False)], 83: [(20, False)], 90: [(10, False)]})
+            clock.return_value = 12
+            start(2)
+            plugin.handle_joymax(plugin.COMBAT_CAST_RESOLVE,
+                                 struct.pack("<BIIB", 1, 2, 82, 1) + hits({82: [(15, True)], 83: [(5, False)]}))
+            self.assertEqual(evidence.encounters, [
+                {"model": 1933, "first_hit_ms": 1000, "last_hit_ms": 2000, "end_ms": 2000,
+                 "hits": 3, "damage": 75, "outcome": "fatal_hit"},
+                {"model": 1933, "first_hit_ms": 1000, "last_hit_ms": 2000, "end_ms": None,
+                 "hits": 2, "damage": 25, "outcome": None},
+            ])
+            clock.return_value = 13
+            plugin.handle_joymax(plugin.ENTITY_GROUP_BEGIN, b"\x02\x02\x00")
+            plugin.handle_joymax(plugin.ENTITY_GROUP_DATA, struct.pack("<I", 82))
+            plugin.handle_joymax(plugin.ENTITY_GROUP_END, b"")
+            start(3, {82: [(5, False)]})
+            self.assertEqual(len(evidence.encounters), 2)
+            self.assertEqual(evidence.unmatched_hits, 2)
+
+            clock.return_value = 14
+            plugin.handle_joymax(plugin.ENTITY_GROUP_BEGIN, b"\x02\x01\x00")
+            uid = struct.pack("<I", 82)
+            plugin.handle_joymax(plugin.ENTITY_GROUP_DATA, uid[:1])
+            plugin.handle_joymax(plugin.ENTITY_GROUP_DATA, uid[1:])
+            plugin.handle_joymax(plugin.ENTITY_GROUP_END, b"")
+            start(4, {82: [(30, False)]})
+            self.assertEqual(evidence.encounters[2]["first_hit_ms"], 4000)
+            self.assertEqual(evidence.encounters[2]["damage"], 30)
+            plugin.handle_joymax(plugin.ENTITY_DESPAWN, struct.pack("<I", 83))
+            self.assertEqual(evidence.encounters[1]["outcome"], "despawned")
+            self.assertEqual(evidence.encounters[1]["end_ms"], 4000)
+
+            clock.return_value = 16
+            monsters[82]["model"] = 1934
+            start(5, {82: [(40, False)]})
+            self.assertEqual(evidence.encounters[2]["outcome"], "model_changed")
+            plugin.teleported()
+            self.assertEqual(evidence.encounters[3]["outcome"], "scene_changed")
+            self.assertEqual(evidence.encounters[3]["end_ms"], 6000)
+
+            clock.return_value = 17
+            start(6, {84: [(1, False)]})
+            evidence.tick(config, plugin.active_game_frame, 70)
+        label = plugin.publisher_text("combat_evidence", plugin.PUBLISHER_LOCALE)
+        line = next(call.args[0] for call in plugin.log.call_args_list if label in call.args[0])
+        result = json.loads(line[line.index("{"):])
+        self.assertEqual(result["totals"]["damage"], 186)
+        self.assertEqual(result["unmatched_hits"], 2)
+        self.assertEqual(result["monsters"][-1]["outcome"], "sample_ended")
+        self.assertEqual(result["monsters"][-1]["end_ms"], 60000)
+        self.assertNotIn("Fixture monster", line)
+        self.assertEqual(set(result["monsters"][0]),
+                         {"model", "first_hit_ms", "last_hit_ms", "end_ms", "hits", "damage", "outcome"})
+
+    def test_native_combat_sample_preserves_unmatched_and_capped_hits_in_diagnostics(self):
+        plugin = self.plugin
+        evidence = plugin.CombatEvidence()
+        evidence.bind(None, 42, 10)
+        plugin.get_monsters.return_value = None
+        evidence.observe_encounters([plugin.CombatHit(82, 0, 10, False)], 11)
+        self.assertEqual(evidence.unmatched_hits, 1)
+        plugin.get_monsters.return_value = {82: {"model": 1933}, 83: {"model": 1933}}
+        with patch.object(plugin, "COMBAT_EVIDENCE_ENCOUNTER_LIMIT", 1):
+            evidence.observe_encounters([plugin.CombatHit(82, 0, 5, False)], 12)
+            evidence.observe_encounters([plugin.CombatHit(83, 0, 5, False)], 13)
+            plugin.get_monsters.return_value = {}
+            evidence.observe_encounters([plugin.CombatHit(83, 0, 5, False)], 14)
+        self.assertEqual(len(evidence.encounters), 1)
+        self.assertEqual(evidence.encounters[0]["outcome"], "left_view")
+        self.assertEqual(evidence.unmatched_hits, 2)
+        self.assertEqual(evidence.omitted_hits, 1)
+
     def test_party_packet_vitals_and_partial_snapshots_require_current_member_identity(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)
