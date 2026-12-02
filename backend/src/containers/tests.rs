@@ -210,8 +210,26 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
     assert_eq!(read("/api/party").await.1["members"][0]["job_goods"], regular_goods);
     assert_eq!(send(path, upload(4, &login, json!({"pickup_pet":null}))).await, 204);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
+
+    let mut ambiguous = report(at + 1, &login);
+    ambiguous["job_goods"] = json!({"pouch_units":0,"transport_units":13});
+    assert_eq!(send("/v1/report", ambiguous).await, 204);
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at+1,"containers":{
+        "pickup_pet":null,"transport":null,"job_pouch":{"size":2,"items":[]},
+    }})).await, 204);
+    let fallback = read(inventory).await.1;
+    for kind in ["pickup_pet", "transport"] {
+        assert_eq!(fallback["containers"][kind]["at"], at + 1);
+        assert!(fallback["containers"][kind]["contents"].is_null());
+        assert!(fallback["containers"][kind].get("live").is_none());
+    }
+    assert_eq!(fallback["containers"]["job_pouch"]["contents"]["items"], json!([]));
+    assert_eq!(read("/api/party").await.1["members"][0]["job_goods"], json!({"pouch_units":0,"transport_units":13}));
+    assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(search).await.1["items"], json!([]));
+
     let next_login = "c".repeat(32);
-    assert_eq!(send("/v1/report", report(at+1, &next_login)).await, 204);
+    assert_eq!(send("/v1/report", report(at+2, &next_login)).await, 204);
     assert_eq!(send(path, upload(5, &login, json!({"pickup_pet":null}))).await, 409);
     assert!(read(inventory).await.1["containers"].get("pickup_pet").is_none());
 

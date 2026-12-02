@@ -2311,14 +2311,14 @@ MAX_CARGO_UNITS = 2**53 - 1
 JOB_GOODS_CONTAINERS = {"pouch_units": "job_pouch", "transport_units": "transport"}
 
 
-def cargo_units(native, *, trade_transport=False, complete=False):
+def cargo_units(native, *, trade_transport=False):
     if not isinstance(native, dict) or not isinstance(native.get("items"), list):
         return None
     items = native["items"]
     size = native.get("size", len(items) if trade_transport else None)
     if type(size) is not int or not 0 <= len(items) <= size <= 2048:
         return None
-    if complete and len(items) != size and (trade_transport or items):
+    if len(items) != size and (trade_transport or items):
         return None
     units = 0
     for item in items:
@@ -2339,18 +2339,13 @@ def cargo_units(native, *, trade_transport=False, complete=False):
     return units
 
 
-def transport_goods_units(pets, *, complete=False):
-    if not isinstance(pets, dict):
-        return None
+def transport_goods_units(transports):
     total = 0
-    for pet in pets.values():
-        if not isinstance(pet, dict) or pet.get("type") not in PET_KINDS:
+    for pet in transports:
+        units = cargo_units(pet, trade_transport=True)
+        if units is None or total + units > MAX_CARGO_UNITS:
             return None
-        if pet["type"] == "transport":
-            units = cargo_units(pet, trade_transport=True, complete=complete)
-            if units is None or total + units > MAX_CARGO_UNITS:
-                return None
-            total += units
+        total += units
     return total
 
 
@@ -2398,9 +2393,7 @@ def live_inventory_snapshot(config, server, bag):
     return {"carried": {"size": capacity, "items": carried}, "equipment": equipment}
 
 
-def live_cargo_snapshot(config, server, pets, job_pouch):
-    catalog = read_item_catalog(config, server)
-
+def cargo_snapshot(pets, job_pouch, catalog):
     def read(native, allow_empty=False):
         contents = native_container(native, allow_empty=allow_empty, catalog=catalog)
         if contents is None:
@@ -2416,31 +2409,29 @@ def live_cargo_snapshot(config, server, pets, job_pouch):
                 row["code"] = identity[1]
         return contents
 
-    def for_pet(kind):
-        candidates = [pet for pet in pets.values() if pet["type"] == kind]
+    def single_bag(candidates):
         return read(candidates[0]) if len(candidates) == 1 else None
 
     known_pets = isinstance(pets, dict) and all(
         isinstance(pet, dict) and pet.get("type") in PET_KINDS for pet in pets.values())
+    pickups = [pet for pet in pets.values() if pet["type"] == "pick"] if known_pets else []
+    transports = [pet for pet in pets.values() if pet["type"] == "transport"] if known_pets else []
     containers = {"job_pouch": read(job_pouch, allow_empty=True),
-                  "pickup_pet": for_pet("pick") if known_pets else None,
-                  "transport": for_pet("transport") if known_pets else None}
-    goods = {"pouch_units": cargo_units(job_pouch, complete=True) if containers["job_pouch"] is not None else None,
-             "transport_units": transport_goods_units(pets, complete=True)}
+                  "pickup_pet": single_bag(pickups),
+                  "transport": single_bag(transports)}
+    goods = {"pouch_units": cargo_units(job_pouch) if containers["job_pouch"] is not None else None,
+             "transport_units": transport_goods_units(transports) if known_pets else None}
     return containers, goods
 
 
 def collect_containers(me, slots, storage, pets, job_pouch, catalog):
-    by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
-               and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
+    cargo, goods = cargo_snapshot(pets, job_pouch, catalog)
     return {
         "equipment": equipment_snapshot(slots, catalog),
-        "job_pouch": native_container(job_pouch, allow_empty=True, catalog=catalog),
         "storage": storage,
         "guild": guild_container(me, optional_read("get_guild_storage"), catalog),
-        "pickup_pet": native_container(by_type.get("pick"), catalog=catalog),
-        "transport": native_container(by_type.get("transport"), catalog=catalog),
-    }
+        **cargo,
+    }, goods
 
 
 def quest_npc_model_name(scope, model):
@@ -4525,11 +4516,9 @@ def collect(me, containers=None, nearby=None, *, training_area=None, native_pets
     if containers is not None:
         pets = optional_read("get_pets") if native_pets is UNREAD_PETS else native_pets
         job_pouch = optional_read("get_job_pouch")
-        containers.update(collect_containers(me, slots, storage, pets, job_pouch, catalog))
-        goods = {source: count for source, count in (
-            ("pouch_units", cargo_units(job_pouch)),
-            ("transport_units", transport_goods_units(pets)),
-        ) if count is not None}
+        observed_containers, cargo_goods = collect_containers(me, slots, storage, pets, job_pouch, catalog)
+        containers.update(observed_containers)
+        goods = {source: count for source, count in cargo_goods.items() if count is not None}
         if goods:
             data["job_goods"] = goods
         quest_npcs = npcs if nearby is not None else optional_read("get_npcs")
@@ -11663,7 +11652,7 @@ class LiveMeasurementPublisher:
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
             if self.cargo_frame == confirmed:
-                cargo, goods = live_cargo_snapshot(config, target[0], pets, optional_read("get_job_pouch"))
+                cargo, goods = cargo_snapshot(pets, optional_read("get_job_pouch"), read_item_catalog(config, target[0]))
                 state = character_inventory.roll_state
                 character_inventory.project_pickup_pet_rolls(config, scope, state.pet if state is not None else None,
                                                             pets, cargo["pickup_pet"])

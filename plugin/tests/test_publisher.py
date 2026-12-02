@@ -1441,6 +1441,10 @@ class PublisherTests(unittest.TestCase):
                                                       "code": "ITEM_ETC_HP_POTION_01", "quantity": 3}]},
             })
             self.assertEqual(first["job_goods"], {"pouch_units": 0, "transport_units": 0})
+            regular = {}
+            report = plugin.collect(me, regular, native_pets=pets)
+            self.assertEqual({kind: regular[kind] for kind in first["containers"]}, first["containers"])
+            self.assertEqual(report["job_goods"], first["job_goods"])
             trade_good = {"name": "Native shipment", "model": 7, "servername": "ITEM_ETC_TRADE_CH_01", "quantity": 11}
             pet_reader.return_value = {**pets, 13: pets[10], 14: {"type": "transport", "items": [native_item, trade_good]}}
             pouch.return_value = {"size": 4, "items": [native_item]}
@@ -1451,10 +1455,34 @@ class PublisherTests(unittest.TestCase):
                 "job_pouch": None, "pickup_pet": None, "transport": None,
             })
             self.assertEqual(update["job_goods"], {"pouch_units": None, "transport_units": 11})
+            report = plugin.collect(me, regular, native_pets=pet_reader.return_value)
+            self.assertEqual({kind: regular[kind] for kind in update["containers"]}, update["containers"])
+            self.assertEqual(report["job_goods"], {"transport_units": 11})
             pet_reader.return_value = {14: {"type": "transport", "size": 5, "items": [trade_good]}}
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["job_goods"], {"pouch_units": None, "transport_units": None})
+            self.assertNotIn("job_goods", plugin.collect(me, regular, native_pets=pet_reader.return_value))
+            self.assertIsNone(regular["transport"])
             self.assertEqual(pet_reader.call_count, 4)
+
+    def test_cargo_full_report_distinguishes_unavailable_and_empty_native_bags(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        pickup = {"type": "pick", "size": 2, "items": [None, {}]}
+        with patch.object(plugin.phBot, "get_job_pouch", create=True, return_value={"size": 3, "items": []}):
+            containers = {}
+            data = plugin.collect(me, containers, native_pets={1: pickup})
+            self.assertEqual(containers["pickup_pet"], {"size": 2, "items": []})
+            self.assertIsNone(containers["transport"])
+            self.assertEqual(data["job_goods"], {"pouch_units": 0, "transport_units": 0})
+
+            for pets in ({1: pickup, 2: {"type": "none"}},
+                         {1: dict(pickup, items=[None])},
+                         {1: dict(pickup, items=[None, {"model": 24}])},
+                         {1: pickup, 2: pickup}):
+                data = plugin.collect(me, containers, native_pets=pets)
+                self.assertIsNone(containers["pickup_pet"])
+                self.assertEqual(data["job_goods"]["pouch_units"], 0)
 
     def test_live_avatar_follows_native_moves_without_a_carried_inventory_read(self):
         plugin = self.plugin
@@ -5334,7 +5362,8 @@ class PublisherTests(unittest.TestCase):
         def roll_views():
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
-            pet = plugin.collect_containers(me, bag, None, pets, None, None)["pickup_pet"]
+            containers, _ = plugin.collect_containers(me, bag, None, pets, None, None)
+            pet = containers["pickup_pet"]
             native.project_rolls(config, me, scope, plugin.VSRO, state.player if state else None, rows, complete=True)
             native.project_pickup_pet_rolls(config, scope, state.pet if state else None, pets, pet)
 
@@ -5426,7 +5455,7 @@ class PublisherTests(unittest.TestCase):
             state = native.roll_state
             rows = plugin.carried_items(bag, len(bag))
             storage = native.snapshot_personal_storage(me, plugin.phBot.get_storage())
-            containers = plugin.collect_containers(me, bag, storage, {}, None, None)
+            containers, _ = plugin.collect_containers(me, bag, storage, {}, None, None)
             native.project_rolls(self.config, me, scope, plugin.VSRO, state.player, rows, complete=True)
             native.project_chest_rolls(self.config, me, scope, state.chests, containers)
             return rows, containers
