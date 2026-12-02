@@ -11,8 +11,8 @@ import sys
 FRESH_SECONDS = 90
 MAX_CADENCE_CAPTURE_GAP = 5
 MIN_CADENCE_INTERVALS = 3
-REPORT_INTERVAL_SECONDS = 20
-REPORT_INTERVAL_TOLERANCE = 2
+PARTYSTATS_REPORT_RANGE = (18, 22)
+SROSTER_UPDATE_RANGE = (1, 4)
 NUMBER_FIELDS = (
     "level", "hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "xp_rate", "sp",
     "radius", "x", "y", "party_size", "free_slots", "durability", "gold", "bank_gold",
@@ -184,6 +184,8 @@ def cadence(snapshots, source, expected):
     if not isinstance(snapshots, list) or not snapshots:
         raise ValueError(f"Expected a nonempty array of {source} captures.")
     sroster = source == "Sroster"
+    minimum, maximum = SROSTER_UPDATE_RANGE if sroster else PARTYSTATS_REPORT_RANGE
+    max_capture_gap = 1 if sroster else MAX_CADENCE_CAPTURE_GAP
     members = {
         key: {"report_times": [], "unavailable_at": []}
         for key in sorted(expected)
@@ -196,7 +198,7 @@ def cadence(snapshots, source, expected):
         if previous_capture is not None:
             if now <= previous_capture:
                 raise ValueError(f"Expected strictly increasing {source} capture times.")
-            if now - previous_capture > MAX_CADENCE_CAPTURE_GAP:
+            if now - previous_capture > max_capture_gap:
                 capture_gaps.append({"from": previous_capture, "to": now})
         previous_capture = now
         unexpected.update(roster.keys() - expected)
@@ -219,7 +221,7 @@ def cadence(snapshots, source, expected):
         intervals = [later - earlier for earlier, later in zip(times, times[1:])]
         in_window = (
             len(intervals) >= MIN_CADENCE_INTERVALS and not member["unavailable_at"]
-            and all(abs(interval - REPORT_INTERVAL_SECONDS) <= REPORT_INTERVAL_TOLERANCE for interval in intervals)
+            and all(minimum <= interval <= maximum for interval in intervals)
         )
         characters.append({
             "server": server, "name": name, **member,
@@ -228,6 +230,7 @@ def cadence(snapshots, source, expected):
 
     return {
         "capture_gaps": capture_gaps, "unexpected": sorted(unexpected), "characters": characters,
+        "interval_range_seconds": [minimum, maximum], "max_capture_gap_seconds": max_capture_gap,
         "matches": not capture_gaps and not unexpected and all(row["within_report_cadence"] for row in characters),
     }
 
@@ -239,10 +242,7 @@ def compare_cadence(legacy, current, expected):
     after = cadence(current, "Sroster", expected)
     return {
         "cadence_agrees": before["matches"] and after["matches"],
-        "target_interval_seconds": REPORT_INTERVAL_SECONDS,
-        "interval_tolerance_seconds": REPORT_INTERVAL_TOLERANCE,
         "minimum_intervals_per_character": MIN_CADENCE_INTERVALS,
-        "max_capture_gap_seconds": MAX_CADENCE_CAPTURE_GAP,
         "partystats": before, "sroster": after,
     }
 

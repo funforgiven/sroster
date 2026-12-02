@@ -1,9 +1,9 @@
 import type { Translation } from "./locale";
 
 export const installationStatusCopy = {
-  awaiting_report: ["Awaiting first report", "İlk rapor bekleniyor", "Erste Meldung ausstehend", "Esperando el primer informe", "Aguardando o primeiro relatório"],
-  reporting: ["Reporting", "Rapor gönderiyor", "Meldet", "Enviando informes", "Enviando relatórios"],
-  stale: ["Report overdue", "Rapor gecikti", "Meldung überfällig", "Informe atrasado", "Relatório atrasado"],
+  awaiting_report: ["Waiting to connect", "Bağlantı bekleniyor", "Warte auf Verbindung", "Esperando conexión", "Aguardando conexão"],
+  reporting: ["Live", "Canlı", "Live", "En directo", "Ao vivo"],
+  stale: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Offline"],
   revoked: ["Revoked", "İptal edildi", "Widerrufen", "Revocada", "Revogada"],
   unavailable: ["Status unavailable", "Durum bilinmiyor", "Status nicht verfügbar", "Estado no disponible", "Status indisponível"],
 } satisfies Record<string, Translation>;
@@ -14,9 +14,6 @@ export const installationCopy = {
   loadingAdmissions: ["Loading new characters…", "Yeni karakterler yükleniyor…", "Neue Charaktere werden geladen…", "Cargando personajes nuevos…", "Carregando personagens novos…"],
   chatKeys: ["Chat keys", "Sohbet anahtarları", "Chat-Schlüssel", "Claves de chat", "Chaves de chat"],
   chatKeysWaiting: ["Chat pairing is available after one of your characters reports.", "Karakterlerinden biri rapor gönderdiğinde sohbet eşleştirmesi kullanılabilir.", "Die Chat-Kopplung ist verfügbar, sobald einer deiner Charaktere Daten meldet.", "Podrás vincular el chat cuando uno de tus personajes envíe un informe.", "Você poderá vincular o chat quando um dos seus personagens enviar um relatório."],
-  publisherNetwork: ["Publisher network", "Eklenti ağı", "Plugin-Netzwerk", "Red del complemento", "Rede do plugin"],
-  networkSetup: ["On the phBot PC, open the Sroster tab. Select an automatic connection or choose a Windows adapter and address, then save. The setting applies to every Sroster publisher using that phBot configuration folder.", "phBot bilgisayarında Sroster sekmesini aç. Otomatik bağlantıyı veya bir Windows bağdaştırıcısı ve adresini seçip kaydet. Bu ayar, aynı phBot yapılandırma klasörünü kullanan tüm Sroster eklentileri için geçerlidir.", "Öffne auf dem phBot-PC den Reiter Sroster. Wähle die automatische Verbindung oder einen Windows-Adapter samt Adresse und speichere. Die Einstellung gilt für alle Sroster-Plugins mit diesem phBot-Konfigurationsordner.", "En el PC de phBot, abre la pestaña Sroster. Elige la conexión automática o un adaptador de Windows con su dirección y guarda. El ajuste se aplica a todos los complementos de Sroster que usen esa carpeta de configuración de phBot.", "No PC do phBot, abra a aba Sroster. Escolha a conexão automática ou um adaptador e endereço do Windows e salve. A configuração vale para todos os plugins do Sroster que usam essa pasta de configuração do phBot."],
-  networkMissing: ["When the selected address disappears, the publisher pauses sending. Refresh the network list to see current addresses. The Silkroad client and phBot game connection use their own settings.", "Seçili adres kaybolduğunda eklenti gönderimi duraklatır. Güncel adresleri görmek için ağ listesini yenile. Silkroad istemcisi ve phBot oyun bağlantısı kendi ayarlarını kullanır.", "Wenn die ausgewählte Adresse wegfällt, pausiert das Plugin die Übertragung. Aktualisiere die Netzwerkliste, um aktuelle Adressen zu sehen. Der Silkroad-Client und die phBot-Spielverbindung haben eigene Einstellungen.", "Si la dirección seleccionada desaparece, el complemento pausa el envío. Actualiza la lista de redes para ver las direcciones actuales. El cliente de Silkroad y la conexión de juego de phBot tienen sus propios ajustes.", "Se o endereço selecionado desaparecer, o plugin pausa o envio. Atualize a lista de redes para ver os endereços atuais. O cliente do Silkroad e a conexão de jogo do phBot usam configurações próprias."],
   title: ["Installations", "Kurulumlar", "Installationen", "Instalaciones", "Instalações"],
   intro: [
     "Manage phBot PCs, rotate credentials and review new characters.",
@@ -35,7 +32,6 @@ export const installationCopy = {
     "Crie uma credencial do plugin para conectar seu primeiro PC com phBot.",
   ],
   created: ["Created {time}", "{time} oluşturuldu", "Erstellt {time}", "Creada {time}", "Criada {time}"],
-  lastReport: ["Last report {time}", "Son rapor {time}", "Letzte Meldung {time}", "Último informe {time}", "Último relatório {time}"],
   connect: ["Connect a PC", "Bilgisayar bağla", "PC verbinden", "Conectar un PC", "Conectar um PC"],
   setup: [
     "Put Sroster.py in phBot’s Plugins folder. Save this PC’s credential in Config/Sroster.token to connect to the public Sroster service. Reload the plugin list, enable Sroster and log into a character.",

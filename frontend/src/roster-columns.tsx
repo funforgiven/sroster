@@ -28,7 +28,6 @@ export const initialColumns = [
   "hp",
   "xp_rate",
   "camp",
-  "last_report",
 ];
 export function columnTitle(key: string, locale: Locale) {
   return Object.hasOwn(rosterColumnCopy, key) ? copyFor(rosterColumnCopy, locale)(key as keyof typeof rosterColumnCopy) : key;

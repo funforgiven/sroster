@@ -27,7 +27,6 @@ const DEFAULTS: &[&str] = &[
     "hp",
     "xp_rate",
     "camp",
-    "last_report",
 ];
 const AVAILABLE: &[&str] = &[
     "character",

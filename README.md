@@ -245,15 +245,15 @@ SROSTER_TEST_API=backend/target/debug/sroster-api python3 -m unittest discover -
 
 ## Plugin reports
 
-An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). The plugin sends the full report on a fixed 20-second schedule, matching PartyStats. Native events and changed live samples go out independently of the full report. Each phBot instance waits for the previous report worker before starting another. A successful or duplicate report returns HTTP 204. An older report returns 409.
+An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). The plugin refreshes the complete character snapshot every two seconds while the previous worker has finished. Native events and changed live samples go out independently, as soon as the publisher loop can send them. PartyStats retains its own 20-second cadence. Each phBot instance waits for the previous report worker before starting another. A successful or duplicate report returns HTTP 204. An older report returns 409.
 
-Install the dependency in [plugin/requirements.txt](plugin/requirements.txt) into `Config/SrosterPublisher` to use one persistent WSS connection per phBot instance for live measurements, inventory, combat, and native Console lines. The publisher selects it automatically. The plugin uses the configured CA and selected network adapter. Its log confirms the first successful upload on the socket. The publisher uses the corresponding HTTPS routes when the dependency is missing or the socket is unavailable. With the dependency installed, it retries the socket periodically. The regular report still establishes the current report and supplies the baseline for history. [Publisher and browser live protocol](docs/api.md#publisher-websocket) · [websocket-client connection API](https://websocket-client.readthedocs.io/en/latest/core.html)
+Install the dependency in [plugin/requirements.txt](plugin/requirements.txt) into `Config/SrosterPublisher` to use one persistent WSS connection per phBot instance. The publisher automatically uses it for current state, supported gameplay snapshots and live events. The plugin uses the configured CA and selected network adapter. Its log confirms the first successful upload on the socket. The publisher uses the corresponding HTTPS routes when the dependency is missing or the socket is unavailable. With the dependency installed, it retries the socket periodically. Large uploads and work claims use HTTPS. The receiver keeps an internal timestamp for session ordering, history and disconnect detection. [Publisher and browser live protocol](docs/api.md#publisher-websocket) · [websocket-client connection API](https://websocket-client.readthedocs.io/en/latest/core.html)
 
 The owner's authenticated `GET /api/party` returns the recent roster and server time. Reports become stale after 90 seconds. The current roster includes characters seen during the last 24 hours. Revoking a credential stops further reports from that installation.
 
 ### Install on phBot
 
-Copy [Sroster.py](plugin/Sroster.py) to phBot’s `Plugins` directory. In **Installations**, create a credential for that PC and save only the credential in the owner-readable `Config/Sroster.token` file. Reload the plugin list, enable Sroster, and log into a character. The plugin connects to `https://sroster.fahrican.com/v1/report` automatically. Check the character under **Installations → New characters** or the roster and confirm that the PC is **Reporting**.
+Copy [Sroster.py](plugin/Sroster.py) to phBot’s `Plugins` directory. In **Installations**, create a credential for that PC and save only the credential in the owner-readable `Config/Sroster.token` file. Reload the plugin list, enable Sroster, and log into a character. The plugin connects to `https://sroster.fahrican.com/v1/report` automatically. Check the character under **Installations → New characters** or the roster and confirm that the PC is **Live**.
 
 For local development or a staged rollout, use `Config/Sroster.json` with the development endpoint, a separate credential, and the development receiver’s CA certificate. Relative paths resolve from `Config`.
 
@@ -266,7 +266,7 @@ For local development or a staged rollout, use `Config/Sroster.json` with the de
 }
 ```
 
-For Gorgonzola verification, start with the Blade as in the example. Add the remaining selected characters after verifying its report. The publisher rereads the site-specific file on its full-report schedule and before executing commands.
+For Gorgonzola verification, start with the Blade as in the example. Add the remaining selected characters after verifying its report. The publisher rereads the site-specific file on its normal update cycle and before executing commands.
 
 ### Choose what enrolled characters report
 
@@ -276,9 +276,9 @@ Enrollment authorizes Sroster to send the supported gameplay data for the charac
 - Put approved scripts in `Config/SrosterScripts` and pickup sounds in `Config/SrosterSounds`. The relevant editor offers compatible files by name and verifies their current contents at execution. Scripts and sounds remain on the PC. Existing custom file maps remain available to operators.
 - Chat uses a separate encryption key. Features that need an external native source still need it to exist and qualify. Party distribution requires coordinated witnesses, and locale-wide filters require the verified database and write scope for that locale.
 
-### Choose the publisher network
+### Advanced publisher network
 
-On the phBot PC, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the latest report status.
+The credential-only installation uses system routing. For a PC with an existing site configuration, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the live connection state.
 
 Set `"interface_language": "tr"` in `Config/Sroster.json` to change the language of the Sroster tab and its phBot log messages, then reload the plugin. The available values are `en`, `tr`, `de`, `es`, and `pt-BR`. English is the default. This PC-local setting applies to each phBot instance using that configuration folder. The web dashboard uses the signed-in player’s Appearance language. Adapter names, addresses and diagnostic codes come from the original source. [phBot GUI API](https://plugins.phbot.org/gui-api)
 
@@ -354,7 +354,7 @@ Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `
 
 **Bot → Town → Buy** shows saved buy rules by name, code and exact item ID, plus a separate view of nearby NPC goods. Use `town_buy_characters` to limit the saved catalog source. **Options** covers saved town-loop, guild storage, inventory, repair and gold settings. An explicit `command_characters` settings list limits these editors with the `town_buy` and `town` keys. [Town API](docs/api.md#town-settings-and-nearby-goods)
 
-**Bot → Pick filter** shows the active profile’s pickup, sale and storage options, separate attribute switches for sale and storage, and dismantle rules and degrees. Enable `"pick_filter"` for reviewed changes to those sections. **Store Gold** uses the same settings as Town. [Pick filter API](docs/api.md#saved-pick-filter-settings)
+**Bot → Pick filter** shows the active profile’s pickup, sale and storage options, separate attribute switches for sale and storage, and dismantle rules and degrees. **Store Gold** uses the same settings as Town. [Pick filter API](docs/api.md#saved-pick-filter-settings)
 
 **Pick Filter** and **EZ Filter** publish and enable edits for enrolled characters with a confirmed personal filter by default. Owners and friends with the Pick Filter permission can review and save changes. To pause editing, add `"pick_rule_access": [{"server":"Legion","name":"Blade","mode":"read_only"}]` to `Config/Sroster.json`. Use `"off"` to stop publishing this character’s catalog too. The plugin checks the setting before every save and updates the dashboard on the next report. Existing `pick_rule_characters` allowlists keep their previous access until removed or overridden. Search by name, code or ID, then filter by category or enabled rule. A receipt confirms the database save. Verify the active filter in phBot after a change. [Per-item rules API](docs/api.md#saved-per-item-pick-rules)
 
@@ -477,7 +477,7 @@ Configure the loop in phBot, then open Economy → Trade. The start confirmation
 
 **Economy → Stall → Options** shows how the active phBot profile opens and refills a stall, plus its title, greeting and chat message. Public market consent remains separate under **Stall**. [Stall Options API](docs/api.md#saved-stall-options)
 
-**Economy → Stall → Filter** shows the saved stall and consignment flags, prices and stack quantity for items from the character’s native filter. Add `"stall_rules"` under its publisher `settings` to enable reviewed edits for gameplay users. Select individual rows, Shift-select a range across pages or select every editable result under the current filters. [Stall Filter API](docs/api.md#saved-stall-filter)
+**Economy → Stall → Filter** shows the saved stall and consignment flags, prices and stack quantity for items from the character’s native filter. Select individual rows, Shift-select a range across pages or select every editable result under the current filters. [Stall Filter API](docs/api.md#saved-stall-filter)
 
 **Economy → Stall → Consignment** shows the character’s observed listing prices and states. On a vSRO server with a verified layout, add the telemetry-selected character’s exact `server` and `name` to `consignment_characters`. The panel begins waiting until phBot receives the character’s own list. phBot’s `DoConsignment` script command handles registration, expiry retrieval and settlement in the game. [Consignment API](docs/api.md#private-consignment) · [phBot Stall guide](https://guide.phbot.org/phbot/stall)
 

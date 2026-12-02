@@ -1105,7 +1105,7 @@ function Scene({
                   <th>{t("position")}</th>
                   <th>{t("trainingCenter")}</th>
                   <th>{t("radius")}</th>
-                  <th>{t("lastReport")}</th>
+                  <th>{t("updated")}</th>
                 </tr>
               </thead>
               <tbody>

@@ -552,13 +552,16 @@ fn router(state: db::App) -> Router {
 }
 
 fn publisher_routes() -> Router<db::App> {
+    publisher_posts().route("/v1/telemetry/socket", get(live::publisher::upgrade))
+}
+
+fn publisher_posts() -> Router<db::App> {
     Router::new()
         .route(
             "/v1/containers",
             post(containers::ingest).layer(axum::extract::DefaultBodyLimit::max(1_048_576)),
         )
         .route("/v1/map/radar/next", post(map::radar::sampling::next))
-        .route("/v1/telemetry/socket", get(live::publisher::upgrade))
         .route("/v1/telemetry/live", post(live_measurements::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/v1/telemetry/combat", post(combat::ingest).layer(axum::extract::DefaultBodyLimit::max(combat::PAYLOAD_LIMIT)))
         .route("/v1/telemetry/console", post(console::native_log::ingest).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))

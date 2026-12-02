@@ -54,7 +54,7 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
   const presence = characterPresence(character);
   const status = presence !== "online" ? t(presence) : currentActivity
     ? `${t("connected")} · ${t(currentActivity)}` : t("connected");
-  const { session_events: counts, received_at: received, ping_average: pingAverage } = character;
+  const { session_events: counts, ping_average: pingAverage } = character;
   const stats = [
     ["level", number(character.level), undefined],
     ["jobLevel", number(character.job_level), undefined],
@@ -115,16 +115,12 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
     ["xpRatio", percent(typeof character.exp_ratio === "number" ? character.exp_ratio * 100 : undefined)],
     ["goldGained", goldAmount(gains?.gold_gained, locale)],
   ] as const;
-  const seen = new Date(received * 1000);
   return <div className="stack" lang={locale}>
     <div className="row">
       <div className="actions">
         <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
           {t(presence)}
         </span>
-        <small className="muted">
-          {t("lastReport")} <time dateTime={seen.toISOString()}>{seen.toLocaleString(locale)}</time>
-        </small>
       </div>
       {counts && <small className="muted">{t("eventsSince", { time: new Date(counts.started_at * 1000).toLocaleString(locale) })}</small>}
     </div>

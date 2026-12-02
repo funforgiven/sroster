@@ -85,7 +85,7 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-REPORT_INTERVAL_SECONDS = 20
+PUBLISHER_SNAPSHOT_SECONDS = 2
 LIVE_WORK_POLL_SECONDS = 2
 NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
@@ -4703,6 +4703,13 @@ PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
     "telemetry/combat": "combat",
 }
+PUBLISHER_SOCKET_SNAPSHOTS = {
+    "report", "containers", "telemetry/consignment", "telemetry/stall", "map", "events", "social",
+    "protection", "attack", "town", "town-buy", "pick_filter", "pick-rules", "pick-rules/shared",
+    "party", "training", "trace", "auto_configure", "bot_notifications", "pet", "quest_options",
+    "trade_options", "stall_options", "exchange", "academy", "guild", "stall-rules", "trade-items",
+    "quest-catalog", "quest-rules", "chat/messages",
+}
 
 
 class PublisherSocket:
@@ -4713,17 +4720,20 @@ class PublisherSocket:
         self.retry_at = 0
         self.reported = False
         self.accepted = False
+        self.snapshots = False
 
     def close(self):
         if self.connection is not None:
             self.connection.shutdown()
             self.connection = None
+        self.snapshots = False
 
     def upload(self, config, url, token, route, body):
         kind = PUBLISHER_SOCKET_KINDS.get(route)
-        if kind is None or websocket is None:
+        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_SNAPSHOTS):
             return None
-        limit = {"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
+        limit = ({"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
+                 if kind is not None else 262144)
         if len(body) > limit:
             return None
         if not self.lock.acquire(timeout=0.25):
@@ -4743,10 +4753,17 @@ class PublisherSocket:
             try:
                 if self.connection is None:
                     self.connection = self.connect(endpoint, url, token, ca_path, source)
-                envelope = b'{"kind":' + payload_bytes(kind) + b',"payload":' + body + b'}'
+                    self.snapshots = (self.connection.getheaders() or {}).get("x-sroster-socket-snapshots") == "1"
+                if kind is None:
+                    if not self.snapshots:
+                        return None
+                    prefix = b'{"kind":"snapshot","route":' + payload_bytes(route)
+                else:
+                    prefix = b'{"kind":' + payload_bytes(kind)
+                envelope = prefix + b',"payload":' + body + b'}'
                 self.connection.send(envelope)
                 raw = self.connection.recv()
-                response = json.loads(raw) if isinstance(raw, str) and len(raw) <= 128 else None
+                response = json.loads(raw) if isinstance(raw, str) and len(raw) <= 2048 else None
                 status = response.get("status") if isinstance(response, dict) else None
                 if type(status) is not int or not (status == 204 or 400 <= status <= 599):
                     raise ValueError("Invalid publisher acknowledgement")
@@ -4754,8 +4771,10 @@ class PublisherSocket:
                     self.close()
                     self.retry_at = time.monotonic() + 15
                 if status == 204:
+                    if route == "report" and not isinstance(response.get("capabilities"), list):
+                        raise ValueError("Missing publisher capabilities")
                     self.accepted = True
-                return status
+                return response
             except (websocket.WebSocketException, OSError, ValueError):
                 # The existing endpoint accepts an identical retry after a lost reply.
                 self.close()
@@ -4796,32 +4815,36 @@ publisher_socket = PublisherSocket()
 class ReportCapabilities(SimpleNamespace):
     @classmethod
     def from_response(cls, response):
+        return cls.from_headers(response.getheader)
+
+    @classmethod
+    def from_headers(cls, get_header):
         # phBot's embedded loader rejects the generated constructor of a
         # namedtuple with this many fields.
         return cls(
-            console=response.getheader("X-Sroster-Native-Console") == "1",
-            stall_sales=response.getheader("X-Sroster-Live-Stall-Sales") == "1",
-            cargo=response.getheader("X-Sroster-Live-Cargo") == "1",
-            guild=response.getheader("X-Sroster-Live-Guild") == "1",
-            academy=response.getheader("X-Sroster-Live-Academy") == "1",
-            quests=response.getheader("X-Sroster-Live-Quests") == "1",
-            players=response.getheader("X-Sroster-Live-Players") == "1",
-            party_regions=response.getheader("X-Sroster-Party-Regions") == "1",
-            level_ups=response.getheader("X-Sroster-Live-Level-Ups") == "1",
-            alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
-            combat=response.getheader("X-Sroster-Live-Combat") == "1",
-            combat_archive=response.getheader("X-Sroster-Live-Combat-Archive") == "1",
-            combat_hit_metrics=response.getheader("X-Sroster-Live-Combat-Hit-Metrics") == "1",
-            combat_target=response.getheader("X-Sroster-Live-Combat-Target") == "1",
-            town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
-            console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
-            storage=response.getheader("X-Sroster-Live-Storage") == "1",
-            avatar=response.getheader("X-Sroster-Live-Avatar") == "1",
-            condition_functions=response.getheader("X-Sroster-Condition-Functions") == "1",
-            condition_job_suit=response.getheader("X-Sroster-Condition-Job-Suit") == "1",
-            training_script_assignments=response.getheader("X-Sroster-Training-Script-Assignments") == "1",
-            quest_objectives=response.getheader("X-Sroster-Quest-Objectives") == "1",
-            console_script_teleport=response.getheader("X-Sroster-Console-Script-Teleport") == "1",
+            console=get_header("X-Sroster-Native-Console") == "1",
+            stall_sales=get_header("X-Sroster-Live-Stall-Sales") == "1",
+            cargo=get_header("X-Sroster-Live-Cargo") == "1",
+            guild=get_header("X-Sroster-Live-Guild") == "1",
+            academy=get_header("X-Sroster-Live-Academy") == "1",
+            quests=get_header("X-Sroster-Live-Quests") == "1",
+            players=get_header("X-Sroster-Live-Players") == "1",
+            party_regions=get_header("X-Sroster-Party-Regions") == "1",
+            level_ups=get_header("X-Sroster-Live-Level-Ups") == "1",
+            alchemy_attempts=get_header("X-Sroster-Live-Alchemy-Attempts") == "1",
+            combat=get_header("X-Sroster-Live-Combat") == "1",
+            combat_archive=get_header("X-Sroster-Live-Combat-Archive") == "1",
+            combat_hit_metrics=get_header("X-Sroster-Live-Combat-Hit-Metrics") == "1",
+            combat_target=get_header("X-Sroster-Live-Combat-Target") == "1",
+            town_shops=get_header("X-Sroster-Live-Town-Shops") == "1",
+            console_navigation=get_header("X-Sroster-Console-Navigation") == "1",
+            storage=get_header("X-Sroster-Live-Storage") == "1",
+            avatar=get_header("X-Sroster-Live-Avatar") == "1",
+            condition_functions=get_header("X-Sroster-Condition-Functions") == "1",
+            condition_job_suit=get_header("X-Sroster-Condition-Job-Suit") == "1",
+            training_script_assignments=get_header("X-Sroster-Training-Script-Assignments") == "1",
+            quest_objectives=get_header("X-Sroster-Quest-Objectives") == "1",
+            console_script_teleport=get_header("X-Sroster-Console-Script-Teleport") == "1",
         )
 
 
@@ -4987,11 +5010,14 @@ def post(config, data, route="report", expected_credential=None):
     if route == "containers" and len(body) > 1_048_576:
         trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
-    status = publisher_socket.upload(config, url, token, route, body)
-    if status == 204:
+    receipt = publisher_socket.upload(config, url, token, route, body)
+    if receipt is not None:
+        if receipt["status"] != 204:
+            raise error.HTTPError(endpoint, receipt["status"], "Publisher rejected the frame", {}, None)
+        if route == "report":
+            capabilities = receipt["capabilities"]
+            return ReportCapabilities.from_headers(lambda name: "1" if name.lower() in capabilities else None)
         return None
-    if status is not None:
-        raise error.HTTPError(endpoint, status, "Publisher rejected the frame", {}, None)
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
@@ -10924,7 +10950,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                           script_teleport=live_console and capabilities.console_script_teleport)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
-    if log_source is not None and config.get("chat_characters"):
+    if log_source is not None:
         chat_capture.accept_report(config, envelope, (scope, log_source[1]))
     publish_events(config, data, scope)
     if catalog is not None:
@@ -14521,7 +14547,7 @@ def event_loop():
     chat_capture.dispatch_send()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
-        next_report = now + REPORT_INTERVAL_SECONDS
+        next_report = now + PUBLISHER_SNAPSHOT_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
@@ -14779,12 +14805,11 @@ PUBLISHER_COPY = {
                "Übertragung pausiert. Aktualisiere die Netzwerke oder wähle Automatisch.",
                "Envío en pausa. Actualiza las redes o elige Automática.",
                "Envio pausado. Atualize as redes ou escolha Automática."),
-    "sent": ("Last report sent.", "Son rapor gönderildi.", "Letzter Bericht gesendet.",
-             "Último informe enviado.", "Último relatório enviado."),
-    "report_unavailable": ("Last report unavailable.", "Son rapor kullanılamıyor.", "Letzter Bericht nicht verfügbar.",
-                           "Último informe no disponible.", "Último relatório indisponível."),
-    "waiting": ("Waiting for a report.", "Rapor bekleniyor.", "Warte auf einen Bericht.",
-                "Esperando un informe.", "Aguardando um relatório."),
+    "sent": ("Live.", "Canlı.", "Live.", "En directo.", "Ao vivo."),
+    "report_unavailable": ("Updates unavailable.", "Güncellemeler alınamıyor.", "Aktualisierungen nicht verfügbar.",
+                           "Actualizaciones no disponibles.", "Atualizações indisponíveis."),
+    "waiting": ("Waiting to connect.", "Bağlantı bekleniyor.", "Warte auf Verbindung.",
+                "Esperando conexión.", "Aguardando conexão."),
     "socket_confirmed": ("Live publisher WebSocket confirmed.", "Canlı eklentinin WebSocket bağlantısı doğrulandı.",
                          "WebSocket-Verbindung des Plugins bestätigt.", "WebSocket del complemento en directo confirmado.",
                          "WebSocket do plugin ao vivo confirmado."),
@@ -14848,21 +14873,23 @@ def windows_network_choices(locale="en"):
 
 
 class NetworkPanel:
-    def __init__(self, gui, locale="en"):
+    def __init__(self, gui, locale="en", *, controls=True):
         self.gui = gui
         self.locale = locale
+        self.controls = controls
         self.discovered = {}
         self.choices = []
         self.result = queue.SimpleQueue()
         self.scanning = False
         self.last_outcome = None
-        QtBind.createLabel(gui, self.text("source"), 12, 16)
-        self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
-        QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
-        QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
-        self.saved = QtBind.createLabel(gui, "", 12, 83)
-        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110)
-        self.render()
+        if controls:
+            QtBind.createLabel(gui, self.text("source"), 12, 16)
+            self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
+            QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
+            QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
+            self.saved = QtBind.createLabel(gui, "", 12, 83)
+            self.render()
+        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110 if controls else 16)
 
     def text(self, key, **values):
         return publisher_text(key, self.locale, **values)
@@ -14889,7 +14916,7 @@ class NetworkPanel:
         QtBind.setText(self.gui, self.saved, message)
 
     def refresh(self):
-        if self.scanning:
+        if not self.controls or self.scanning:
             return
         self.scanning = True
         self.show_saved(self.text("checking"))
@@ -14902,6 +14929,8 @@ class NetworkPanel:
             self.result.put(None)
 
     def save(self):
+        if not self.controls:
+            return
         index = QtBind.currentIndex(self.gui, self.selector)
         if self.scanning or not 0 <= index < len(self.choices):
             return
@@ -14926,7 +14955,7 @@ class NetworkPanel:
             return
         self.last_outcome = outcome
         if outcome == NETWORK_PAUSED:
-            message = self.text("paused")
+            message = self.text("paused" if self.controls else "report_unavailable")
         elif outcome == "sent":
             message = self.text("sent")
         else:
@@ -14947,5 +14976,5 @@ def sroster_save_network():
 PUBLISHER_LOCALE = read_publisher_locale()
 network_panel = None
 if QtBind is not None:
-    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE)
+    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE, controls=CONFIG.is_file())
     network_panel.refresh()

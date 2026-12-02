@@ -68,7 +68,6 @@ export const statisticsCopy = {
   tracing: ["Tracing", "Takip ediyor", "Folgt", "Siguiendo", "Seguindo"],
   botting: ["Botting", "Bot çalışıyor", "Bot läuft", "Bot activo", "Bot ativo"],
   idle: ["Idle", "Boşta", "Inaktiv", "Inactivo", "Inativo"],
-  lastReport: ["Last report", "Son rapor", "Letzte Meldung", "Último informe", "Último relatório"],
   eventsSince: ["Drops and deaths observed since {time}.", "Düşen eşyalar ve ölümler {time} tarihinden beri gözlemleniyor.", "Beute und Tode wurden seit {time} erfasst.", "Botín y muertes observados desde {time}.", "Espólios e mortes observados desde {time}."],
   gainsSince: ["Elapsed time and gains observed since {time}.", "Geçen süre ve kazanımlar {time} tarihinden beri gözlemleniyor.", "Zeit und Gewinne wurden seit {time} erfasst.", "Tiempo transcurrido y ganancias observados desde {time}.", "Tempo decorrido e ganhos observados desde {time}."],
   rangeHours6: ["6 hours", "6 saat", "6 Stunden", "6 horas", "6 horas"],

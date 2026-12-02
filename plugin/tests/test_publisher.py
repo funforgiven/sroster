@@ -184,6 +184,45 @@ class PublisherTests(unittest.TestCase):
         wrap.assert_called_once_with(tcp, server_hostname="local.example")
         self.assertIs(transport.create_connection.call_args.kwargs["socket"], tls)
 
+    def test_socket_sends_current_snapshots_with_capabilities_when_the_receiver_supports_them(self):
+        plugin = self.plugin
+        connection = MagicMock()
+        connection.getstatus.return_value = 101
+        connection.getheaders.return_value = {"x-sroster-socket-snapshots": "1"}
+        connection.recv.side_effect = [
+            '{"status":204,"capabilities":["x-sroster-native-console","x-sroster-live-combat"]}',
+            '{"status":204}',
+        ]
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        report = plugin.collect(plugin.get_character_data())
+        settings = {"server": report["server"], "name": report["name"], "at": report["at"]}
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client") as https:
+            capabilities = plugin.post(self.config, report)
+            self.assertTrue(capabilities.console)
+            self.assertTrue(capabilities.combat)
+            self.assertFalse(capabilities.guild)
+            plugin.post(self.config, settings, "training")
+        https.assert_not_called()
+        self.assertEqual([json.loads(call.args[0]) for call in connection.send.call_args_list], [
+            {"kind": "snapshot", "route": "report", "payload": report},
+            {"kind": "snapshot", "route": "training", "payload": settings},
+        ])
+
+    def test_old_receiver_still_gets_current_snapshots_over_https(self):
+        plugin = self.plugin
+        connection = MagicMock()
+        connection.getstatus.return_value = 101
+        connection.getheaders.return_value = {}
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        https = MagicMock()
+        https.open.return_value.__enter__.return_value.status = 204
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client", return_value=https):
+            plugin.post(self.config, plugin.collect(plugin.get_character_data()))
+        connection.send.assert_not_called()
+        https.open.assert_called_once()
+
     def test_publisher_never_sends_a_frame_after_a_redirect_response(self):
         plugin = self.plugin
         config = self.config
@@ -2043,6 +2082,19 @@ class PublisherTests(unittest.TestCase):
             qt.setText.assert_called_with("fixture", panel.report, plugin.publisher_text("paused", "de"))
         self.assertEqual(plugin.publisher_text("report_diagnostic", "es", code="HTTP 503"),
                          "Informe no disponible (HTTP 503)")
+
+    def test_standard_plugin_panel_shows_connection_state_without_controls(self):
+        plugin = self.plugin
+        qt = MagicMock()
+        with patch.object(plugin, "QtBind", qt), patch.object(plugin, "outcome", "sent"):
+            panel = plugin.NetworkPanel("fixture", controls=False)
+            panel.refresh()
+            panel.save()
+            panel.update()
+        qt.createCombobox.assert_not_called()
+        qt.createButton.assert_not_called()
+        qt.createLabel.assert_called_once_with("fixture", "Waiting to connect.", 12, 16)
+        qt.setText.assert_called_once_with("fixture", panel.report, "Live.")
 
     def test_native_experience_ratio_preserves_zero_and_omits_invalid_values(self):
         me = self.plugin.get_character_data.return_value
@@ -5485,34 +5537,34 @@ class PublisherTests(unittest.TestCase):
         ) as clock:
             worker.return_value.is_alive.return_value = False
             self.plugin.CONFIG.write_text(json.dumps({
-                **self.config, "report_interval_seconds": 5, "characters": [{"name": "Blade", "server": "Other"}],
+                **self.config, "report_interval_seconds": 60, "characters": [{"name": "Blade", "server": "Other"}],
             }))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 119
+            clock.return_value = 101.5
             self.plugin.event_loop()
             worker.assert_not_called()
-            clock.return_value = 120
+            clock.return_value = 102
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
-            clock.return_value = 139
+            clock.return_value = 103
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
-            clock.return_value = 141
+            clock.return_value = 105
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = False
-            clock.return_value = 142
+            clock.return_value = 106
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.plugin.gold_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 161
+            clock.return_value = 107.5
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertEqual(self.plugin.gold_log.source, "previous selection")
-            clock.return_value = 162
+            clock.return_value = 108
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertIsNone(self.plugin.gold_log.source)

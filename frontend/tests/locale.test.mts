@@ -679,9 +679,10 @@ test("installation phases and rotation deadlines follow the viewer's language", 
       }
     }
   }
-  assert.equal(copyFor(installationStatusCopy, "de")("awaiting_report"), "Erste Meldung ausstehend");
+  assert.equal(copyFor(installationStatusCopy, "de")("awaiting_report"), "Warte auf Verbindung");
+  assert.equal(copyFor(installationStatusCopy, "tr")("reporting"), "Canlı");
   const t = copyFor(installationCopy, "es");
-  assert.equal(t("lastReport", { time: relativeAge(70, 100, "es") }), "Último informe hace 30 segundos");
+  assert.equal(t("created", { time: relativeAge(70, 100, "es") }), "Creada hace 30 segundos");
   assert.match(t("pending", { time: "14:05:09" }), /14:05:09/);
 });
 

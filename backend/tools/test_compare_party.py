@@ -96,7 +96,7 @@ class PartyComparisonTest(unittest.TestCase):
 
     def captures(self, baseline, report_field, interval):
         captures = []
-        for now in range(1000, 1076, 5):
+        for now in range(1000, 1076, 1 if report_field == "reported_at" else 5):
             capture = deepcopy(baseline)
             capture["now"] = now
             for row in capture["members"]:
@@ -108,18 +108,19 @@ class PartyComparisonTest(unittest.TestCase):
 
     def test_cadence_ignores_repeated_captures_and_checks_each_reporter(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 20)
+        second = self.captures(self.sroster, "reported_at", 2)
         result = compare_cadence(first, second, self.expected)
         self.assertTrue(result["cadence_agrees"])
-        self.assertEqual(result["target_interval_seconds"], 20)
-        for source in ("partystats", "sroster"):
-            blade, other = result[source]["characters"]
-            self.assertEqual(blade["report_times"], [997, 1017, 1037, 1057])
-            self.assertEqual(other["report_times"], [999, 1019, 1039, 1059])
-            self.assertEqual(blade["intervals_seconds"], [20, 20, 20])
-        fast = self.captures(self.sroster, "reported_at", 10)
-        for snapshot, fast_snapshot in zip(second, fast):
-            snapshot["members"][1] = fast_snapshot["members"][1]
+        self.assertEqual(result["partystats"]["interval_range_seconds"], [18, 22])
+        self.assertEqual(result["sroster"]["interval_range_seconds"], [1, 4])
+        blade, other = result["partystats"]["characters"]
+        self.assertEqual(blade["report_times"], [997, 1017, 1037, 1057])
+        self.assertEqual(other["report_times"], [999, 1019, 1039, 1059])
+        self.assertEqual(blade["intervals_seconds"], [20, 20, 20])
+        self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {2})
+        slow = self.captures(self.sroster, "reported_at", 10)
+        for snapshot, slow_snapshot in zip(second, slow):
+            snapshot["members"][1] = slow_snapshot["members"][1]
         result = compare_cadence(first, second, self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {10})
@@ -127,8 +128,8 @@ class PartyComparisonTest(unittest.TestCase):
 
     def test_cadence_requires_enough_observations_with_no_capture_gaps(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 20)
-        result = compare_cadence(first, second[:8], self.expected)
+        second = self.captures(self.sroster, "reported_at", 2)
+        result = compare_cadence(first, second[:4], self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertTrue(result["partystats"]["matches"])
         result = compare_cadence(first[::2], second, self.expected)
@@ -139,17 +140,17 @@ class PartyComparisonTest(unittest.TestCase):
 
     def test_cadence_detects_membership_access_and_disconnect_changes(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 20)
+        second = self.captures(self.sroster, "reported_at", 2)
         del first[1]["members"][0]
         first[2]["members"].append(dict(first[2]["members"][0], name="Unexpected"))
         second[3]["members"][0]["access"] = "read"
-        second[4]["members"][1].update(game_disconnected_at=1019, online=False)
+        second[4]["members"][1].update(game_disconnected_at=1003, online=False)
         result = compare_cadence(first, second, self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertEqual(result["partystats"]["unexpected"], [("Legion", "Unexpected")])
         self.assertEqual(result["partystats"]["characters"][0]["unavailable_at"], [1005])
-        self.assertEqual(result["sroster"]["characters"][0]["unavailable_at"], [1020])
-        self.assertEqual(result["sroster"]["characters"][1]["unavailable_at"], [1015])
+        self.assertEqual(result["sroster"]["characters"][0]["unavailable_at"], [1004])
+        self.assertEqual(result["sroster"]["characters"][1]["unavailable_at"], [1003])
 
 
 if __name__ == "__main__":

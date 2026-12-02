@@ -13,7 +13,7 @@ export const rosterColumnCopy = {
   hp: overviewTileCopy.hp_vitals,
   xp_rate: overviewTileCopy.xp_rate,
   camp: characterCopy.camp,
-  last_report: ["Last report", "Son rapor", "Letzter Bericht", "Último informe", "Último relatório"],
+  last_report: ["Updated", "Güncelleme", "Aktualisiert", "Actualizado", "Atualizado"],
   zone: characterCopy.zone,
   vitals: ["HP, MP and EXP", "Can, mana ve TP", "LP, MP und EP", "PV, PM y EXP", "PV, PM e EXP"],
   xp_per_hour: overviewTileCopy.xp_per_hour,

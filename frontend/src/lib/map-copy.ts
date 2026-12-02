@@ -13,7 +13,7 @@ export const mapCopy = {
   live: shellCopy.live,
   character: shellCopy.character,
   position: statisticsCopy.position,
-  lastReport: statisticsCopy.lastReport,
+  updated: ["Updated", "Güncelleme", "Aktualisiert", "Actualizado", "Atualizado"],
   drops: historyCopy.drops,
   loading: ["Loading map…", "Harita yükleniyor…", "Karte wird geladen…", "Cargando el mapa…", "Carregando o mapa…"],
   livePanel: ["Live panel", "Canlı panel", "Live-Ansicht", "Panel en directo", "Painel ao vivo"],
