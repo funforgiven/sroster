@@ -1,5 +1,5 @@
 use crate::{
-    activity, alerts, chat, commands, consignment, console, containers, guild_storage,
+    activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, Result},
     gold, history::{self, AlchemyRange},
     live_measurements::Measurements,
@@ -17,11 +17,14 @@ pub(super) const TOPICS: &[&str] = &[
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "taxi", "guild_roster", "academy", "active_quests", "nearby_players",
+    "admissions", "admission_review_count",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum View {
+    Admissions {},
+    AdmissionReviewCount {},
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -115,6 +118,7 @@ pub(super) enum View {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
+    Admissions(i64),
     Containers(i64),
     Pets(i64),
     ActiveQuests(i64),
@@ -152,7 +156,8 @@ pub(crate) enum Change {
 impl View {
     pub(super) fn valid(&self) -> bool {
         match *self {
-            Self::AlertInbox {} | Self::ReminderInbox {} | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
+            Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
+            | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
             Self::GuildStorage { character, same_guild } => {
@@ -187,6 +192,7 @@ impl View {
             (Self::AlertInbox {}, Change::AlertInbox(recipient)) | (Self::ReminderInbox {}, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
+            (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
@@ -273,6 +279,8 @@ impl View {
         viewer: i64,
     ) -> Result<Option<Value>> {
         let result = match *self {
+            Self::Admissions {} => admissions::list_snapshot(db, viewer),
+            Self::AdmissionReviewCount {} => admissions::review_count_snapshot(db, viewer),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),

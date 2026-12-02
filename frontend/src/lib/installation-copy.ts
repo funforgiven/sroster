@@ -73,6 +73,13 @@ export const installationCopy = {
 
 export const admissionCopy = {
   title: ["New characters", "Yeni karakterler", "Neue Charaktere", "Personajes nuevos", "Personagens novos"],
+  reviewCount: [
+    "Review new characters ({count})",
+    "Yeni karakterleri incele ({count})",
+    "Neue Charaktere prüfen ({count})",
+    "Revisar personajes nuevos ({count})",
+    "Revisar personagens novos ({count})",
+  ],
   policy: ["When a new character reports", "Yeni bir karakter rapor gönderdiğinde", "Wenn ein neuer Charakter Daten meldet", "Cuando un personaje nuevo envíe un informe", "Quando um personagem novo enviar um relatório"],
   ask: ["Ask me first", "Önce bana sor", "Zuerst nachfragen", "Preguntarme primero", "Perguntar antes"],
   direct: ["Join at once", "Hemen ekle", "Sofort aufnehmen", "Añadir de inmediato", "Adicionar imediatamente"],

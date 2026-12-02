@@ -16,7 +16,7 @@ export type GoldHistoryFilter = {
   group: string | null;
 };
 
-type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
+type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
   | { topic: "console_uniques" | "history_head"; character: number | null }

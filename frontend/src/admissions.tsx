@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
+import { useLiveView } from "./lib/live-views";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -28,10 +29,11 @@ export default function Admissions({ csrf }: { csrf: string }) {
   const t = useCopy(admissionCopy);
   const client = useQueryClient();
   const session = useSession();
+  const live = useLiveView({ topic: "admissions" }, key, true);
   const list = useQuery({
     queryKey: key,
     queryFn: () => api<{ ask_first: boolean; characters: Candidate[] }>(path),
-    refetchInterval: 5000,
+    refetchInterval: live ? false : 5000,
   });
   const change = useMutation({
     mutationFn: (edit: Edit) => {
@@ -50,7 +52,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
   });
   const busy = change.isPending || !csrf || !!session.data?.user?.locked;
   return (
-    <section className="panel" id="new-characters" aria-labelledby="new-characters-heading">
+    <section className="panel" aria-labelledby="new-characters-heading">
       <h2 id="new-characters-heading">{t("title")}</h2>
       {list.data && (
         <>

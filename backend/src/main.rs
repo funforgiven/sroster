@@ -345,6 +345,7 @@ fn router(state: db::App) -> Router {
             "/api/admissions",
             get(admissions::list).put(admissions::policy),
         )
+        .route("/api/admissions/review-count", get(admissions::review_count))
         .route(
             "/api/admissions/{id}",
             axum::routing::put(admissions::decide),

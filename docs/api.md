@@ -43,6 +43,8 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
+| `admissions` | | `/api/admissions` for the signed-in owner |
+| `admission_review_count` | | `/api/admissions/review-count` for the signed-in owner |
 | `schedule_list` | | `/api/schedules` |
 | `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
 | `alert_inbox` | | `/api/alerts` |
@@ -200,6 +202,10 @@ For an explicit choice, the HTTPS transport binds both the Windows outgoing inte
 ### Admission of new characters
 
 `GET /api/admissions` returns the signed-in owner's `ask_first` flag and their pending, approved and ignored names. Each entry includes its decision ID, game server, character name, installation label and active state, first-seen time and decision state. The default is automatic admission.
+
+`GET /api/admissions/review-count` returns `{"pending":0}` with the number of names currently awaiting this owner's approval from active installations. It is zero under automatic admission. The count contains no character or installation identifiers. The roster uses it to link to the review section in Installations.
+
+The authenticated `admissions` and `admission_review_count` views use the same owner scope and payloads as these reads. A new pending identity or changed source refreshes the views after its admission record commits, even though the publisher's report receives 403. Retried pending reports leave the record and its projections unchanged. Policy changes, approvals, ignored names and admitted reports update the applicable views. Revoking an installation removes its pending names from the review count. The browser falls back to HTTP while live delivery is unavailable.
 
 `PUT /api/admissions` takes `{"ask_first":true}` or `{"ask_first":false}`. Choosing automatic admission lets waiting names join on their next valid report. Ignored names retain their decision. A character already on the owner's roster continues reporting under either policy.
 

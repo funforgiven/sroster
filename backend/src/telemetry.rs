@@ -617,7 +617,24 @@ impl Previous {
     }
 }
 
+enum ReportOutcome {
+    Duplicate,
+    Accepted,
+    RejectedAdmission { owner: i64, rejection: crate::admissions::Rejection },
+}
+
+#[cfg(test)]
 pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<bool> {
+    match persist_report(db, token_hash, report, now)? {
+        ReportOutcome::Duplicate => Ok(false),
+        ReportOutcome::Accepted => Ok(true),
+        ReportOutcome::RejectedAdmission { rejection, .. } => {
+            Err(ApiError(StatusCode::FORBIDDEN, rejection.reason))
+        }
+    }
+}
+
+fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<ReportOutcome> {
     if report.version != 1
         || report.at.abs_diff(now) > REPORT_CLOCK_SKEW as u64
         || !(1..=255).contains(&report.level)
@@ -648,14 +665,14 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         }
     ).optional()?;
     if previous.is_none()
-        && let Some(reason) = crate::admissions::check_new(&tx, &publisher, &report, now)?
+        && let Some(rejection) = crate::admissions::check_new(&tx, &publisher, &report, now)?
     {
         tx.commit()?;
-        return Err(ApiError(StatusCode::FORBIDDEN, reason));
+        return Ok(ReportOutcome::RejectedAdmission { owner, rejection });
     }
     if let Some(old) = &previous {
         if report.at == old.at {
-            return Ok(false);
+            return Ok(ReportOutcome::Duplicate);
         }
         if report.at < old.at {
             return Err(ApiError(
@@ -844,7 +861,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     )?;
     publisher.accept(&tx, &token_hash, now)?;
     tx.commit()?;
-    Ok(true)
+    Ok(ReportOutcome::Accepted)
 }
 
 #[derive(Deserialize)]
@@ -909,11 +926,15 @@ pub async fn ingest(
         }
         _ => bad(),
     })?;
-    if app
-        .db(move |db| save(db, hash, report, Utc::now().timestamp()))
-        .await?
-    {
-        app.notify();
+    match app.db(move |db| persist_report(db, hash, report, Utc::now().timestamp())).await? {
+        ReportOutcome::Duplicate => {}
+        ReportOutcome::Accepted => app.notify(),
+        ReportOutcome::RejectedAdmission { owner, rejection } => {
+            if rejection.changed {
+                crate::admissions::notify(&app, owner);
+            }
+            return Err(ApiError(StatusCode::FORBIDDEN, rejection.reason));
+        }
     }
     Ok((StatusCode::NO_CONTENT, [
         (crate::console::native_log::CAPABILITY_HEADER, "1"),

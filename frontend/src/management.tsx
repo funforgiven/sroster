@@ -287,9 +287,11 @@ export function Installations({ csrf }: { csrf: string }) {
               </div>
             )}
           </section>
-          <Suspense fallback={<p role="status">{t("loadingAdmissions")}</p>}>
-            <Admissions csrf={csrf} />
-          </Suspense>
+          <div id="new-characters">
+            <Suspense fallback={<p role="status">{t("loadingAdmissions")}</p>}>
+              <Admissions csrf={csrf} />
+            </Suspense>
+          </div>
         </div>
         <div className="stack">
           <section className="panel" lang={locale}>
