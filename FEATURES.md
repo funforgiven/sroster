@@ -315,7 +315,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 
 | ID | Entry and prerequisite | Legacy evidence | Acceptance |
 | --- | --- | --- | --- |
-| LEGACY-PARTYSTATS-20-SECOND-REPORTS | PartyStats → 20-second reports · Running phBot instances | Six distinct live reporters on the legacy API | Observe every owned character updating independently |
+| LEGACY-PARTYSTATS-20-SECOND-REPORTS | PartyStats → 20-second reports · Running phBot instances | Six distinct live reporters on the legacy API | Written · default full reports every 20 seconds. Check at least three successive intervals for each of the six reporters in both APIs and confirm visible native changes between full reports. [Cadence evidence procedure](docs/deployment.md#compare-the-two-rosters) |
 | LEGACY-ROSTER-STALE-AND-LAST-SEEN | Roster → stale and last seen · Reports stop | Regression test marked the character offline after 90 seconds; duplicate reports did not extend freshness | Repeat the interruption and duplicate cases |
 | LEGACY-ROSTER-EXPERIENCE-RATE | Roster → experience rate · At least one minute of usable XP samples | Regression covered level rollover and clearing the rate after a reporting gap | Repeat with the same XP thresholds and reporting window |
 | LEGACY-RECEIVER-IDENTITY-AND-ORDERING | Receiver → identity and ordering · Two servers with identical names | Tests kept them distinct, ignored duplicate timestamps and rejected older reports | Repeat within an owner and test owner isolation |

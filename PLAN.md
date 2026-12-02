@@ -642,7 +642,7 @@ The next signed [infra rollout](https://github.com/funforgiven/infra/commit/43f1
 
 #### Faster full reports and Console delivery — 2026-12-02
 
-The publisher schedules full reports every 10 seconds by default and accepts a 5–60 second installation setting. Native measurements keep their own half-second sampling loop, and inventory and native log reads have independent one-second schedules. The browser’s open Console uses the same authorized, filtered snapshot through an authenticated WebSocket. A new native batch wakes it after the transaction commits. Roster and Console HTTP polling serve as fallbacks while their live connections are down. [Publisher configuration](README.md#choose-what-enrolled-characters-report) · [Console API](docs/api.md#phbot-console-log)
+That rollout scheduled full reports every 10 seconds by default and accepted a 5–60 second installation setting. Native measurements kept their own half-second sampling loop, and inventory and native log reads had independent one-second schedules. The browser’s open Console used the same authorized, filtered snapshot through an authenticated WebSocket. A new native batch woke it after the transaction committed. Roster and Console HTTP polling served as fallbacks while their live connections were down. [Current default and verification](#legacy-full-report-cadence--2026-12-02) · [Console API](docs/api.md#phbot-console-log)
 
 The signed [infra rollout](https://github.com/funforgiven/infra/commit/f8ef248) deployed the API and frontend from `42c549d`. The schema 114 backup passed a disposable restore before the production upgrade to schema 115. The Blade canary sent three 10-second report intervals while the unchanged Warrior was still on 20 seconds. After rolling the same publisher out to all six, production showed a fresh Pick Filter catalog and three live inventory containers each. PartyStats matched all six identities, levels and maximum HP. The public boundary, anonymous WebSocket rejection and exact ZITADEL callback passed. After enabling the phBot source in the signed-in Console, the visible native list changed eight times within 5.17 seconds, including its initial load, during a 19.8-second browser observation without refreshing. The authenticated local Console regression delivered a newly accepted native line between full reports and cleared the open feed on grant revocation.
 
@@ -2786,6 +2786,12 @@ The Blade’s private Sroster character view matched SROverseer on all 92 fields
 | Supplies | Inventory and storage data | UI renders potion counts, free slots, lowest durability, carried gold and storage gold | Compare against the Blade's current supplies | Observed only |
 
 The reference regression suite is [test_reports.py](../infra/deployments/homelab/cluster/apps/legion-party/tests/test_reports.py). Run `python3 -B -m unittest discover -s tests -v` from the legacy app directory.
+
+#### Legacy full-report cadence — 2026-12-02
+
+The candidate restores PartyStats’ 20-second default for full phBot reports. Each instance waits for its previous report worker, and an explicit installation override remains valid. The live vitals, movement, inventory and Console feeds have their own schedules. Written regressions cover the default, valid overrides, invalid configuration, the first due tick, a busy worker and a changed character allowlist.
+
+The cadence comparison reads consecutive roster captures from both APIs. It checks all six reporters independently, uses native report times for the intervals and requires continuous capture coverage. During final verification, confirm the default cadence on the Blade canary first, then capture the full fleet on the candidate. Record the complete six-character comparison for `LEGACY-PARTYSTATS-20-SECOND-REPORTS`. Confirm a native change reaches an already-open view between full reports, and check the separate stale and XP rollover cases. [Capture procedure](docs/deployment.md#compare-the-two-rosters)
 
 #### Legacy roster training summary — 2026-12-02
 

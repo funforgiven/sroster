@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from compare_party import compare
+from compare_party import compare, compare_cadence
 
 
 class PartyComparisonTest(unittest.TestCase):
@@ -93,6 +93,63 @@ class PartyComparisonTest(unittest.TestCase):
         self.legacy["members"][0]["hp"] = True
         with self.assertRaisesRegex(ValueError, "numeric reading for hp"):
             self.compare()
+
+    def captures(self, baseline, report_field, interval):
+        captures = []
+        for now in range(1000, 1076, 5):
+            capture = deepcopy(baseline)
+            capture["now"] = now
+            for row in capture["members"]:
+                start = 997 if row["server"] == "Legion" else 999
+                at = now - (now - start) % interval
+                row.update({report_field: at, "received_at": at})
+            captures.append(capture)
+        return captures
+
+    def test_cadence_ignores_repeated_captures_and_checks_each_reporter(self):
+        first = self.captures(self.legacy, "at", 20)
+        second = self.captures(self.sroster, "reported_at", 20)
+        result = compare_cadence(first, second, self.expected)
+        self.assertTrue(result["cadence_agrees"])
+        self.assertEqual(result["target_interval_seconds"], 20)
+        for source in ("partystats", "sroster"):
+            blade, other = result[source]["characters"]
+            self.assertEqual(blade["report_times"], [997, 1017, 1037, 1057])
+            self.assertEqual(other["report_times"], [999, 1019, 1039, 1059])
+            self.assertEqual(blade["intervals_seconds"], [20, 20, 20])
+        fast = self.captures(self.sroster, "reported_at", 10)
+        for snapshot, fast_snapshot in zip(second, fast):
+            snapshot["members"][1] = fast_snapshot["members"][1]
+        result = compare_cadence(first, second, self.expected)
+        self.assertFalse(result["cadence_agrees"])
+        self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {10})
+        self.assertTrue(result["sroster"]["characters"][1]["within_report_cadence"])
+
+    def test_cadence_requires_enough_observations_with_no_capture_gaps(self):
+        first = self.captures(self.legacy, "at", 20)
+        second = self.captures(self.sroster, "reported_at", 20)
+        result = compare_cadence(first, second[:8], self.expected)
+        self.assertFalse(result["cadence_agrees"])
+        self.assertTrue(result["partystats"]["matches"])
+        result = compare_cadence(first[::2], second, self.expected)
+        self.assertFalse(result["cadence_agrees"])
+        self.assertEqual(result["partystats"]["capture_gaps"][0], {"from": 1000, "to": 1010})
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            compare_cadence([first[0], first[0]], second, self.expected)
+
+    def test_cadence_detects_membership_access_and_disconnect_changes(self):
+        first = self.captures(self.legacy, "at", 20)
+        second = self.captures(self.sroster, "reported_at", 20)
+        del first[1]["members"][0]
+        first[2]["members"].append(dict(first[2]["members"][0], name="Unexpected"))
+        second[3]["members"][0]["access"] = "read"
+        second[4]["members"][1].update(game_disconnected_at=1019, online=False)
+        result = compare_cadence(first, second, self.expected)
+        self.assertFalse(result["cadence_agrees"])
+        self.assertEqual(result["partystats"]["unexpected"], [("Legion", "Unexpected")])
+        self.assertEqual(result["partystats"]["characters"][0]["unavailable_at"], [1005])
+        self.assertEqual(result["sroster"]["characters"][0]["unavailable_at"], [1020])
+        self.assertEqual(result["sroster"]["characters"][1]["unavailable_at"], [1015])
 
 
 if __name__ == "__main__":

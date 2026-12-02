@@ -204,14 +204,14 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
         self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 8193, 8193])
 
-    def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
+    def test_normal_report_interval_preserves_legacy_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
-        self.assertEqual(interval(None), 10)
-        self.assertEqual(interval(self.config), 10)
-        for configured in (5, 20, 60):
+        self.assertEqual(interval(None), 20)
+        self.assertEqual(interval(self.config), 20)
+        for configured in (5, 10, 20, 60):
             self.assertEqual(interval({**self.config, "report_interval_seconds": configured}), configured)
         for malformed in (True, "5", 4, 61):
-            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 10)
+            self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 20)
 
     def test_legion_supplies_share_native_carried_counts_and_keep_other_scrolls_separate(self):
         plugin = self.plugin
@@ -4900,21 +4900,32 @@ class PublisherTests(unittest.TestCase):
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 109
+            clock.return_value = 119
             self.plugin.event_loop()
             worker.assert_not_called()
-            clock.return_value = 110
+            clock.return_value = 120
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
-            clock.return_value = 121
-            self.plugin.event_loop()
-            worker.return_value.is_alive.return_value = False
-            self.plugin.gold_log.source = "previous selection"
-            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 132
+            clock.return_value = 139
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
+            clock.return_value = 141
+            self.plugin.event_loop()
+            worker.return_value.start.assert_called_once()
+            worker.return_value.is_alive.return_value = False
+            clock.return_value = 142
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
+            self.plugin.gold_log.source = "previous selection"
+            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
+            clock.return_value = 161
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
+            self.assertEqual(self.plugin.gold_log.source, "previous selection")
+            clock.return_value = 162
+            self.plugin.event_loop()
+            self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertIsNone(self.plugin.gold_log.source)
 
     def test_console_log_capture_only_sends_typed_new_lines_after_opt_in(self):

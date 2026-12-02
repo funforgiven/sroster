@@ -1,4 +1,4 @@
-"""Compare saved PartyStats and Sroster roster responses from the same window."""
+"""Compare saved PartyStats and Sroster roster readings or full-report cadence."""
 
 import argparse
 from collections import Counter
@@ -9,6 +9,10 @@ import sys
 
 
 FRESH_SECONDS = 90
+MAX_CADENCE_CAPTURE_GAP = 5
+MIN_CADENCE_INTERVALS = 3
+REPORT_INTERVAL_SECONDS = 20
+REPORT_INTERVAL_TOLERANCE = 2
 NUMBER_FIELDS = (
     "level", "hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "xp_rate", "sp",
     "radius", "x", "y", "party_size", "free_slots", "durability", "gold", "bank_gold",
@@ -176,13 +180,82 @@ def compare(legacy, current, expected, max_capture_skew, max_report_skew):
     }
 
 
+def cadence(snapshots, source, expected):
+    if not isinstance(snapshots, list) or not snapshots:
+        raise ValueError(f"Expected a nonempty array of {source} captures.")
+    sroster = source == "Sroster"
+    members = {
+        key: {"report_times": [], "unavailable_at": []}
+        for key in sorted(expected)
+    }
+    unexpected = set()
+    capture_gaps = []
+    previous_capture = None
+    for snapshot in snapshots:
+        now, roster = index_roster(snapshot, source)
+        if previous_capture is not None:
+            if now <= previous_capture:
+                raise ValueError(f"Expected strictly increasing {source} capture times.")
+            if now - previous_capture > MAX_CADENCE_CAPTURE_GAP:
+                capture_gaps.append({"from": previous_capture, "to": now})
+        previous_capture = now
+        unexpected.update(roster.keys() - expected)
+        for key, member in members.items():
+            row = roster.get(key)
+            if row is None:
+                member["unavailable_at"].append(now)
+                continue
+            status = availability(row, now, sroster=sroster)
+            accessible = not sroster or row.get("access") == "owner"
+            if not (status["consistent"] and status["online"] and accessible):
+                member["unavailable_at"].append(now)
+            times = member["report_times"]
+            if not times or status["reported_at"] != times[-1]:
+                times.append(status["reported_at"])
+
+    characters = []
+    for (server, name), member in members.items():
+        times = member["report_times"]
+        intervals = [later - earlier for earlier, later in zip(times, times[1:])]
+        in_window = (
+            len(intervals) >= MIN_CADENCE_INTERVALS and not member["unavailable_at"]
+            and all(abs(interval - REPORT_INTERVAL_SECONDS) <= REPORT_INTERVAL_TOLERANCE for interval in intervals)
+        )
+        characters.append({
+            "server": server, "name": name, **member,
+            "intervals_seconds": intervals, "within_report_cadence": in_window,
+        })
+
+    return {
+        "capture_gaps": capture_gaps, "unexpected": sorted(unexpected), "characters": characters,
+        "matches": not capture_gaps and not unexpected and all(row["within_report_cadence"] for row in characters),
+    }
+
+
+def compare_cadence(legacy, current, expected):
+    if not expected:
+        raise ValueError("Supply the expected server and character pairs.")
+    before = cadence(legacy, "PartyStats", expected)
+    after = cadence(current, "Sroster", expected)
+    return {
+        "cadence_agrees": before["matches"] and after["matches"],
+        "target_interval_seconds": REPORT_INTERVAL_SECONDS,
+        "interval_tolerance_seconds": REPORT_INTERVAL_TOLERANCE,
+        "minimum_intervals_per_character": MIN_CADENCE_INTERVALS,
+        "max_capture_gap_seconds": MAX_CADENCE_CAPTURE_GAP,
+        "partystats": before, "sroster": after,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("partystats", type=Path)
     parser.add_argument("sroster", type=Path)
     parser.add_argument("--expect", metavar=("SERVER", "NAME"), nargs=2, action="append", required=True)
-    parser.add_argument("--max-capture-skew", type=int, default=5, metavar="SECONDS")
-    parser.add_argument("--max-report-skew", type=int, default=20, metavar="SECONDS")
+    parser.add_argument("--cadence", action="store_true",
+                        help="Read an array of ordered roster captures from each file and compare the report intervals.")
+    parser.add_argument("--max-capture-skew", type=int, default=5, metavar="SECONDS", help="Snapshot comparison only.")
+    parser.add_argument("--max-report-skew", type=int, default=20, metavar="SECONDS", help="Snapshot comparison only.")
     args = parser.parse_args()
     if min(args.max_capture_skew, args.max_report_skew) < 0:
         parser.error("Maximum skews must be nonnegative.")
@@ -194,12 +267,17 @@ def main():
     try:
         first = json.loads(args.partystats.read_text(encoding="utf-8"))
         second = json.loads(args.sroster.read_text(encoding="utf-8"))
-        result = compare(first, second, expected, args.max_capture_skew, args.max_report_skew)
+        if args.cadence:
+            result = compare_cadence(first, second, expected)
+            matches = result["cadence_agrees"]
+        else:
+            result = compare(first, second, expected, args.max_capture_skew, args.max_report_skew)
+            matches = result["comparable_readings_agree"]
     except (OSError, ValueError, TypeError) as error:
         print(f"Could not compare the roster captures. {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result["comparable_readings_agree"] else 1
+    return 0 if matches else 1
 
 
 if __name__ == "__main__":

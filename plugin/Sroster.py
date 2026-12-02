@@ -82,7 +82,7 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-DEFAULT_REPORT_INTERVAL_SECONDS = 10
+DEFAULT_REPORT_INTERVAL_SECONDS = 20
 next_report = 0
 worker = None
 outcome = None
