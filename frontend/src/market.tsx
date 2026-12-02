@@ -29,7 +29,7 @@ type Item = {
   unit_gold: number | null;
   total_gold?: string;
 };
-type Listing = Item & { seller: string };
+type Listing = Item & { seller: string; icon?: string };
 type Catalog = {
   server: string | null;
   servers: string[];
@@ -41,6 +41,11 @@ type Catalog = {
 
 function validCatalog(data: Catalog) {
   return Boolean(data && Array.isArray(data.servers) && Array.isArray(data.listings));
+}
+
+function listingIcon(server: string | null, item: Listing) {
+  if (!server || !item.icon || !/^[a-f0-9]{64}$/.test(item.icon)) return undefined;
+  return `/api/public/market/icons/${item.icon}?${new URLSearchParams({ server, name: item.name })}`;
 }
 
 export default function Market() {
@@ -77,6 +82,7 @@ export default function Market() {
     refetchInterval: live ? false : 5000,
   });
   const listed = requestedServer || query.data?.server || "";
+  const resultServer = query.data?.server ?? null;
   const defaultsReady = session.isFetched && (!session.data?.user || !ownServers.isPending);
   useEffect(() => {
     if (defaultsReady && !server && listed) setServer(listed);
@@ -160,7 +166,7 @@ export default function Market() {
               {query.data.listings.map((item, i) => (
                 <tr key={i}>
                   <td>
-                    <ItemCard item={item} />
+                    <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
                   </td>
                   <td>{categoryName(item.category)}</td>
                   <td>{item.seller}</td>

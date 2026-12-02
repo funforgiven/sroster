@@ -115,6 +115,7 @@ export function ItemCard({
   label,
   target,
   artCharacter,
+  publicIconUrl,
   children,
   triggerClassName,
   ariaLabel,
@@ -126,6 +127,7 @@ export function ItemCard({
   label?: string;
   target?: CardTarget;
   artCharacter?: number;
+  publicIconUrl?: string;
   children?: ReactNode;
   triggerClassName?: string;
   ariaLabel?: string;
@@ -134,9 +136,10 @@ export function ItemCard({
   iconSize?: number;
 }) {
   const character = target?.character ?? artCharacter;
-  const selection = JSON.stringify([character, target?.source, target?.index,
+  const selection = JSON.stringify([character, target?.source, target?.index, publicIconUrl,
     item.model ?? item.code ?? (item.name_known === false ? null : item.name)]);
   const [view, setView] = useState({ selection, open: false, picture: false });
+  const [failedPublicIcon, setFailedPublicIcon] = useState<string>();
   const open = view.selection === selection && view.open;
   const picture = open && view.picture;
   if (view.selection !== selection) setView({ selection, open: false, picture: false });
@@ -150,6 +153,12 @@ export function ItemCard({
   const rare = rarity === true || item.rare === true;
   const hasBlue = (item.blue_attributes?.length ?? 0) > 0 || (item.blue_options != null && item.blue_options > 0);
   const titleTone = rare ? "rare" : hasBlue ? "blue" : "normal";
+
+  function publicIcon(size: number) {
+    if (!publicIconUrl || failedPublicIcon === publicIconUrl) return null;
+    return <img className="item-icon" src={publicIconUrl} alt="" width={size} height={size}
+      loading="lazy" decoding="async" onError={() => setFailedPublicIcon(publicIconUrl)} />;
+  }
 
   const baseStats = equipmentStatKeys.flatMap((key) => {
     const bounds = item.facts?.base_stats?.[key];
@@ -207,7 +216,8 @@ export function ItemCard({
         closeDelay={120}
       >
         {children ?? <>
-          {character !== undefined && item.model != null && <ItemIcon item={item} character={character} size={iconSize} />}
+          {character !== undefined && item.model != null ? <ItemIcon item={item} character={character} size={iconSize} />
+            : publicIcon(iconSize)}
           <span className="item-name-text">{label ?? name}</span>
         </>}
       </Popover.Trigger>
@@ -221,7 +231,7 @@ export function ItemCard({
         >
           <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
             <div className="item-tip-header">
-              {character !== undefined && <ItemIcon item={item} character={character} size={36} fallback />}
+              {character !== undefined ? <ItemIcon item={item} character={character} size={36} fallback /> : publicIcon(36)}
               <Popover.Title className="item-card-heading" data-tone={titleTone}>
                 {enhancedName}
               </Popover.Title>

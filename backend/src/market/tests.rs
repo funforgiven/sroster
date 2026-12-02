@@ -166,6 +166,66 @@ async fn private_stall_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStre
 }
 
 #[tokio::test]
+async fn public_market_icons_require_a_current_matched_listing_and_public_art() {
+    use sha2::{Digest, Sha256};
+    use tiny_skia::{Color, Pixmap};
+
+    let mut t = MarketTest::new().await;
+    let art_dir = tempfile::tempdir().unwrap();
+    let mut picture = Pixmap::new(2, 2).unwrap();
+    picture.fill(Color::from_rgba8(86, 130, 153, 255));
+    let png = picture.encode_png().unwrap();
+    let key = format!("{:x}", Sha256::digest(&png));
+    std::fs::write(art_dir.path().join(format!("{key}.png")), &png).unwrap();
+    let install_art = |t: &mut MarketTest, public| {
+        let manifest = json!({"version":1,"sets":[{"server":"Legion","public":public,"items":[
+            {"model":731,"name":"Native blade","code":"ITEM_TEST_BLADE","file":key}
+        ]}]});
+        std::fs::write(art_dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        t.app.item_art = Some(art::Art::load(art_dir.path()).unwrap().into());
+        t.api = router(t.app.clone());
+    };
+    let session = "a".repeat(32);
+    let stock = json!({"open":true,"items":[
+        {"slot":0,"model":731,"name":"Native blade","quantity":1,"total_gold":100,"tid1":1,"tid2":6},
+        {"slot":1,"model":732,"name":"Native blade","quantity":1,"total_gold":150,"tid1":1,"tid2":6},
+        {"slot":2,"model":731,"name":"Other blade","quantity":1,"total_gold":200,"tid1":1,"tid2":6}
+    ]});
+    let details = json!([{"slot":0,"model":731,"plus":4,"durability":90,"code":"ITEM_TEST_BLADE"}]);
+    assert_eq!(t.native_with_details(1, &session, stock, Some(details)).await, 204);
+    let image_path = format!("{MARKET}/icons/{key}?server=Legion&name=Native%20blade");
+    install_art(&mut t, true);
+    assert_eq!(t.get(&image_path, "").await.0, 404);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    install_art(&mut t, false);
+    assert_eq!(t.get(&image_path, "").await.0, 404);
+    assert!(t.get(MARKET, "").await.1["listings"][0].get("icon").is_none());
+
+    install_art(&mut t, true);
+    let listed = t.get(MARKET, "").await.1;
+    assert_eq!(listed["listings"][0], json!({"seller":"Blade","name":"Native blade","category":"weapons",
+        "quantity":1,"total_gold":"100","unit_gold":100,"icon":key}));
+    assert!(listed["listings"][1].get("icon").is_none());
+    assert!(listed["listings"][2].get("icon").is_none());
+    for (server, name) in [("Another", "Native%20blade"), ("Legion", "Other%20blade")] {
+        let wrong = format!("{MARKET}/icons/{key}?server={server}&name={name}");
+        assert_eq!(t.get(&wrong, "").await.0, 404);
+    }
+    let icon = t.api.clone().oneshot(Request::get(image_path.as_str()).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(icon.status(), 200);
+    assert_eq!(icon.headers()["content-type"], "image/png");
+    assert_eq!(icon.headers()["cache-control"], "no-store");
+    assert_eq!(to_bytes(icon.into_body(), 65536).await.unwrap().as_ref(), png.as_slice());
+
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 1, false).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.get(&image_path, "").await.0, 404);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 2, true).await, 204);
+    t.sql("UPDATE character_stalls SET received=unixepoch()-91").await;
+    assert_eq!(t.get(&image_path, "").await.0, 404);
+}
+
+#[tokio::test]
 async fn native_stock_changes_reach_private_and_public_views_before_the_next_report() {
     let t = MarketTest::new().await;
     let session = "a".repeat(32);

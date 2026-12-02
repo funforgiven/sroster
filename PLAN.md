@@ -3638,6 +3638,12 @@ AutoStyria saves condition `52` and operator `2` with two empty values as its no
 
 Written cases cover the exact native round-trip, a disabled save and separate activation, malformed adjacent values, a publisher without the capability and capability withdrawal before claim. In final verification, use a disposable Blade profile with a marker-only action. Compare the native saved rule and private HTTP and WebSocket views before activation, then exercise both job suit states using the same character, profile and condition order. Disable the rule and restore the profile after the comparison.
 
+#### Native art on public Market listings — 2026-12-02
+
+Market rows and cards use a matching imported public icon when the phBot stock supplies the native model and name. Matching is scoped to the selected server. The shared HTTP and WebSocket projection exposes an artwork digest alongside the existing listing fields. The image endpoint checks current stock and seller consent on each read. Private equipment details, slot numbers and native model IDs stay in the private Stall view. [Market contract](docs/api.md#stalls-and-the-public-market) · [phBot game data](https://plugins.phbot.org/phbot-api/game-data#get_itemid)
+
+Written cases cover equal names with different models, a mismatched name and server, a private pack, the exact image bytes, an owner withdrawing publication and a stale stall snapshot. In final verification, compare a consenting disposable listing with its native phBot item. Check the signed-out row and hover or tap card, change the listing on an open Market tab, and compare HTTP fallback. Confirm the old icon request loses access after the last matching listing is withdrawn.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

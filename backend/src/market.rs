@@ -1,16 +1,18 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    item_cards::art,
     items::{CATEGORIES, EquipmentInstance, Facts, equipment_category},
     live::Change,
     roster::{GAME_DISCONNECTED_AT, VISIBLE},
     social::valid_session,
-    telemetry::{Report, ReportTarget, installation_hash, label},
+    telemetry::{Report, ReportTarget, hex_revision, installation_hash, label},
 };
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
+    response::Response,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -509,9 +511,16 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
     Ok(Json(data))
 }
 
+#[derive(Deserialize)]
+struct MarketRow {
+    model: Option<u32>,
+    listing: Value,
+}
+
 async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>)> {
     let BrowseFilter { server, category, search, order, offset } = filter;
     let public_servers = app.public_market_servers.clone();
+    let art = app.item_art.clone();
     app.db(move |db| {
         // SQLite uses one clock value per statement, including for the next
         // expiration. The server directory can change outside the selected server.
@@ -527,19 +536,20 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
                 SELECT coalesce(?1,(SELECT server FROM open_servers ORDER BY server COLLATE NOCASE,server LIMIT 1),
                     (SELECT server FROM servers LIMIT 1)) AS server
              ), stock AS (
-                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,
+                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,i.model,
                     {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction
                 FROM public_stalls s JOIN stall_items i ON i.character=s.character
                 WHERE s.server=(SELECT server FROM selection)
              ), totals AS (
                 SELECT count(*) AS listed,count(*) FILTER (WHERE {MARKET_MATCH}) AS matching FROM stock i
              ), page AS (
-                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold,i.total_gold FROM stock i WHERE {MARKET_MATCH}
+                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold,i.total_gold,i.model FROM stock i WHERE {MARKET_MATCH}
                 ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT 51 OFFSET ?4
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
-                (SELECT json_group_array(json_patch(json_object('seller',seller,'name',name,'category',category,
-                    'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT)))) FROM page),
+                (SELECT json_group_array(json_object('model',model,'listing',
+                    json_patch(json_object('seller',seller,'name',name,'category',category,
+                        'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT))))) FROM page),
                 (SELECT min(min(s.at,s.received,unixepoch(c.received_at)))+91 FROM public_stalls p
                     JOIN character_stalls s ON s.character=p.character JOIN sroster_character c ON c.id=p.character)
              FROM selection CROSS JOIN totals"),
@@ -548,12 +558,53 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
         )?;
         let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");
         let servers: Vec<String> = serde_json::from_str(&servers).map_err(unavailable)?;
-        let mut listings: Vec<Value> = serde_json::from_str(&page).map_err(unavailable)?;
-        let next = (listings.len() > 50).then(|| u64::from(offset) + 50);
-        listings.truncate(50);
+        let rows: Vec<MarketRow> = serde_json::from_str(&page).map_err(unavailable)?;
+        let next = (rows.len() > 50).then(|| u64::from(offset) + 50);
+        let listings: Vec<Value> = rows.into_iter().take(50).map(|MarketRow { model, mut listing }| {
+            if let (Some(art), Some(server), Some(model)) = (&art, server.as_deref(), model)
+                && let Some(key) = art.key(server, model, None, listing["name"].as_str(), true) {
+                listing["icon"] = json!(key);
+            }
+            listing
+        }).collect();
         Ok((json!({"servers": servers, "server": server, "listings": listings, "next": next,
             "listed_count": listed_count, "matching_count": matching_count}), expires))
     }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconQuery {
+    server: String,
+    name: String,
+}
+
+pub async fn public_icon(
+    State(app): State<App>, Path(key): Path<String>, Query(item): Query<IconQuery>,
+) -> Result<Response> {
+    let missing = || ApiError(StatusCode::NOT_FOUND, "Market item icon unavailable.");
+    let art = app.item_art.clone().ok_or_else(missing)?;
+    if !hex_revision(&key) || !label(&item.server, 120) || !label(&item.name, 120) {
+        return Err(missing());
+    }
+    let checked_key = key.clone();
+    let checked_art = art.clone();
+    let listed = app.db(move |db| {
+        let mut query = db.prepare("SELECT DISTINCT i.model FROM public_stalls s
+            JOIN stall_items i ON i.character=s.character
+            WHERE s.server=?1 AND i.name=?2 AND i.model IS NOT NULL")?;
+        let models = query.query_map(params![item.server, item.name], |row| row.get::<_, u32>(0))?;
+        for model in models {
+            if checked_art.key(&item.server, model?, None, Some(&item.name), true) == Some(checked_key.as_str()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }).await?;
+    if !listed {
+        return Err(missing());
+    }
+    Ok(art::response(art.read(&key).await.ok_or_else(missing)?))
 }
 
 #[cfg(test)]

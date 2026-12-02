@@ -408,6 +408,7 @@ fn router(state: db::App) -> Router {
         .route("/api/items/live", get(items::live::upgrade))
         .route("/api/public/market", get(market::browse))
         .route("/api/public/market/live", get(market::live::upgrade))
+        .route("/api/public/market/icons/{key}", get(market::public_icon))
         .route(
             "/api/characters/{id}/stall",
             get(market::detail).put(market::publish),
