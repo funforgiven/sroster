@@ -8,11 +8,13 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
+
+pub(crate) const MAX_TARGETS: usize = 100;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,7 +51,7 @@ pub async fn queue(
     }
     let mut characters = HashSet::new();
     let mut requests = HashSet::new();
-    if !(1..=100).contains(&batch.targets.len())
+    if !(1..=MAX_TARGETS).contains(&batch.targets.len())
         || batch.targets.iter().any(|t| {
             t.character <= 0 || !characters.insert(t.character) || !requests.insert(t.request_id)
         })
@@ -100,33 +102,32 @@ pub async fn receipts(
     for raw in query.ids.split(',') {
         let id = Uuid::parse_str(raw)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid command ID."))?;
-        ids.push(id.to_string());
-        if ids.len() > 100 {
+        ids.push(id);
+        if ids.len() > MAX_TARGETS {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
                 "Choose up to 100 receipts.",
             ));
         }
     }
-    let receipts=app.db(move |db| {
-        let tx=db.transaction()?;
-        let status = receipt_status_sql();
-        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{status},g.arrival_observed
-            FROM gameplay_commands g JOIN sroster_character c ON c.id=g.target
-            WHERE {} AND g.id=?2 AND (c.owner_id=?1 OR EXISTS(
-              SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))
-              AND (NOT {} OR (c.owner_id=?1 AND g.actor=?1))",crate::roster::VISIBLE,super::SHARED_PICK_RECEIPT))?;
-        let mut results=Vec::new();
-        for id in ids {
-            if let Some(receipt)=query.query_row(params![viewer,id],|row|Ok(json!({"id":row.get::<_,String>(0)?,
-                "character":row.get::<_,i64>(1)?,"action":row.get::<_,String>(2)?,"status":row.get::<_,String>(3)?,
-                "arrival_observed":row.get::<_,bool>(4)?}))).optional()? {
-                results.push(receipt);
-            }
-        }
-        Ok(results)
-    }).await?;
-    Ok(Json(json!({"commands":receipts})))
+    app.db(move |db| snapshot(db, viewer, &ids).map(Json)).await
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64, ids: &[Uuid]) -> Result<Value> {
+    let status = receipt_status_sql();
+    let mut query = db.prepare(&format!("SELECT g.id,c.id,g.action,{status},g.arrival_observed,c.name,c.server
+        FROM json_each(?2) requested JOIN gameplay_commands g ON g.id=requested.value
+        JOIN sroster_character c ON c.id=g.target
+        WHERE {} AND (c.owner_id=?1 OR EXISTS(
+          SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))
+          AND (NOT {} OR (c.owner_id=?1 AND g.actor=?1)) ORDER BY requested.key",
+        crate::roster::VISIBLE, super::SHARED_PICK_RECEIPT))?;
+    let commands = query.query_map(params![viewer, json!(ids).to_string()], |row| Ok(json!({
+        "id":row.get::<_,String>(0)?,"character":row.get::<_,i64>(1)?,"action":row.get::<_,String>(2)?,
+        "status":row.get::<_,String>(3)?,"arrival_observed":row.get::<_,bool>(4)?,
+        "name":row.get::<_,String>(5)?,"server":row.get::<_,String>(6)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"commands":commands}))
 }
 
 #[cfg(test)]

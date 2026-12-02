@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
-    "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
+    "containers", "overview", "social", "nearby", "radar", "commands", "command_receipts", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "history_marks", "note_list", "note_detail", "note_characters", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
@@ -166,6 +166,7 @@ pub(super) enum View {
         character: i64,
         receipt: Option<Uuid>,
     },
+    CommandReceipts { ids: Vec<Uuid> },
     ChatOutgoing {
         character: i64,
     },
@@ -250,6 +251,7 @@ impl View {
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {}
             | Self::TrainingSummary {} => true,
+            Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
@@ -353,7 +355,7 @@ impl View {
             (Self::ItemCard { character, source, .. }, Change::StallStock(id)) => *character == id && source == "stall",
             (Self::ItemCard { character, source, .. }, Change::Consignment(id)) => *character == id && source == "consignment",
             (Self::ItemCard { character, source, .. }, Change::HistoryEvents(id)) => *character == id && source == "drop",
-            (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
+            (Self::ScheduleRun { .. } | Self::CommandReceipts { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
                     commands.iter().any(|command| command["character"].as_i64() == Some(id))
                 })
@@ -408,6 +410,11 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::CommandReceipts { .. }) {
+            return previous.and_then(|data| data["commands"].as_array()).is_some_and(|commands| {
+                commands.iter().any(|row| matches!(row["status"].as_str(), Some("queued" | "dispatched")))
+            });
+        }
         if matches!(self, Self::RouteCalculation { .. }) {
             return matches!(previous.and_then(|data| data["status"].as_str()), Some("queued" | "running"));
         }
@@ -572,6 +579,7 @@ impl View {
             Self::Commands { character, receipt } => {
                 commands::snapshot(db, viewer, character, receipt)
             }
+            Self::CommandReceipts { ref ids } => commands::batch::snapshot(db, viewer, ids),
             Self::ChatOutgoing { character } => chat::outgoing::snapshot(db, viewer, character),
             Self::AlchemySummary { character } => commands::alchemy::summary_snapshot(db, viewer, character),
             Self::AlchemyHistory { character, range } => history::alchemy_history_version(db, viewer, character, range),

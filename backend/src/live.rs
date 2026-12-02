@@ -28,6 +28,9 @@ use tokio::{
 };
 use views::{MAX_VIEWS, View};
 
+// Leave room for the largest subscription, including twelve sets of 100 receipt IDs.
+const MAX_DASHBOARD_MESSAGE: usize = 64 * 1024;
+
 pub(crate) use views::Change;
 
 #[derive(Deserialize)]
@@ -59,8 +62,8 @@ pub async fn upgrade(
     }
     let viewer = auth::user(&app, &headers).await?.id;
     Ok(ws
-        .max_message_size(2048)
-        .max_frame_size(2048)
+        .max_message_size(MAX_DASHBOARD_MESSAGE)
+        .max_frame_size(MAX_DASHBOARD_MESSAGE)
         .on_upgrade(move |socket| stream(socket, app, headers, viewer))
         .into_response())
 }

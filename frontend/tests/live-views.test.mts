@@ -48,6 +48,29 @@ test("route calculation frames target one request and reporter", () => {
   assert.deepEqual(requests.at(-1), [returning]);
 });
 
+test("batch receipt snapshots use the same ordered ID list across reconnects", () => {
+  const views = new LiveViews();
+  const first = "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f";
+  const second = "84a7dfc4-a6eb-4502-8bf4-60225d30a011";
+  const batch = { topic: "command_receipts", ids: [first, second] } as const;
+  const requests: unknown[] = [];
+  const states: unknown[] = [];
+  const close = views.add(batch, (data, connected) => states.push([data, connected]));
+  views.connect((current) => requests.push(current));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((current) => requests.push(current), ["command_receipts"]);
+  assert.deepEqual(requests.at(-1), [batch]);
+  views.receive({ ...batch, ids: [second, first] }, { commands: [second] });
+  assert.deepEqual(states, []);
+  views.receive({ ...batch, ids: [first.toUpperCase(), second] }, { commands: [first, second] });
+  views.disconnect();
+  views.connect((current) => requests.push(current), ["command_receipts"]);
+  views.receive(batch, { commands: [] });
+  assert.deepEqual(states, [[{ commands: [first, second] }, true], [undefined, false], [{ commands: [] }, true]]);
+  close();
+  assert.deepEqual(requests.at(-1), []);
+});
+
 test("item card subscriptions follow the exact character, source and slot", () => {
   const views = new LiveViews();
   const card = { topic: "item_card", character: 7, source: "carried", index: 13 } as const;

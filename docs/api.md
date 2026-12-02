@@ -79,6 +79,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `grants_received` | | `/api/grants/received` for the signed-in recipient |
 | `schedule_list` | | `/api/schedules` |
 | `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
+| `command_receipts` | `ids` array of 1–100 receipt UUIDs with no character field | `/api/commands/receipts?ids=...` |
 | `alert_inbox` | | `/api/alerts` |
 | `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
@@ -387,7 +388,9 @@ For `leave_party`, `job_suit_on` and `job_suit_off` the batch takes each charact
 
 Saved roster groups open Return to town, Disconnect, Change profile and Change training area using the same reviewed batch endpoint and explicit character IDs. The group review lists its current members and closes when the visible group or its permissions change. Return and Disconnect require current online and native capabilities for every member. Profile and camp choices are derived from the selected characters’ current native choices. A private group mark uses `/api/history/marks`, a group share uses `/api/grants` for its owned characters, and Alerts links to that group’s rules.
 
-`GET /api/commands/receipts?ids=<UUID>,<UUID>` accepts up to 100 command IDs. The authenticated response lists visible `id`, `character`, `action` and effective `status` under `commands`. Unknown and inaccessible receipts are omitted. A grantee needs current read access and a matching captured game account. The owner can inspect older receipts. The roster polls while a receipt is queued or dispatched and clears scoped data when access changes.
+`GET /api/commands/receipts?ids=<UUID>,<UUID>` accepts up to 100 command IDs. The authenticated response lists visible `id`, `character`, `name`, `server`, `action`, effective `status` and `arrival_observed` under `commands` in the requested order. Unknown and inaccessible receipts are omitted. A grantee needs current read access and a matching captured game account. The owner can inspect older receipts.
+
+The private `command_receipts` subscription accepts the same ordered UUIDs in an `ids` array. It returns the same projection on initial subscription, claim, acknowledgement, cancellation, expiry and access changes. The dashboard accepts up to 64 KiB per incoming WebSocket message so one subscription request can name the full set of receipt IDs. The roster polls pending receipts over HTTP until the socket supplies this view or when the connection drops. Scoped data clears when access changes.
 
 ## Private alchemy
 

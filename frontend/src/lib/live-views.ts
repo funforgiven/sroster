@@ -24,6 +24,7 @@ export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "gold_preferences"
   | "chat_preferences" | "browser_sessions" | "training_summary" }
+  | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "note_detail"; note: string }
@@ -55,6 +56,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
+  if (view.topic === "command_receipts") return JSON.stringify([view.topic, view.ids.map((id) => id.toLowerCase())]);
   if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
   if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
   if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);

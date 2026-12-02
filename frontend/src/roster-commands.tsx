@@ -12,6 +12,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { commandActionCopy } from "./lib/console-copy";
 import { rosterTableCopy } from "./lib/roster-table-copy";
 import type { GroupCommand } from "./lib/roster-group-actions";
+import { useLiveView } from "./lib/live-views";
 import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
@@ -34,7 +35,7 @@ type Request = {
     parameters?: NativeChoiceParameters | ReverseParameters | TransitionParameters }[];
 };
 type Accepted = { character: number; id: string };
-type Receipt = Accepted & { action: Action; status: string; arrival_observed?: boolean };
+type Receipt = Accepted & { action: Action; status: string; name?: string; server?: string; arrival_observed?: boolean };
 
 export function RosterCommands({
   members,
@@ -64,21 +65,21 @@ export function RosterCommands({
       void cache.invalidateQueries({ queryKey: ["dashboard-console"] });
     },
   });
-  const ids = accepted.map((command) => command.id).join(",");
+  const ids = accepted.map((command) => command.id);
+  const receiptKey = ["command-receipts", ids];
+  const liveReceipts = useLiveView({ topic: "command_receipts", ids }, receiptKey, ids.length > 0);
   const receipts = useQuery({
-    queryKey: ["command-receipts", ids],
-    enabled: !!ids,
+    queryKey: receiptKey,
+    enabled: ids.length > 0,
     meta: { characterAccess: true },
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ commands: Receipt[] }>(
-        "/api/commands/receipts?ids=" + encodeURIComponent(ids),
+        "/api/commands/receipts?ids=" + encodeURIComponent(ids.join(",")), { signal },
       ),
     refetchInterval: (q) =>
-      q.state.data?.commands.some((c) =>
-        ["queued", "dispatched"].includes(c.status),
-      )
-        ? 1500
-        : false,
+      !liveReceipts && (!q.state.data || q.state.data.commands.some((c) => c.status === "queued" || c.status === "dispatched"))
+        ? 1500 : false,
+    refetchOnWindowFocus: !liveReceipts,
   });
   const withinLimit = members.length <= 100;
   const can = (permission: GrantPermission) => members.every((member) => canPerform(member, permission));
@@ -202,13 +203,13 @@ export function RosterCommands({
       )}
       {!!receipts.data?.commands.length && (
         <ul aria-label={t("receipts")}>
-          {receipts.data.commands.map((receipt) => (
-            <li key={receipt.id}>
-              {members.find((m) => m.id === receipt.character)?.name} ·{" "}
-              {actionText(receipt.action)}{" "}
+          {receipts.data.commands.map((receipt) => {
+            const member = members.find((candidate) => candidate.id === receipt.character);
+            return <li key={receipt.id}>
+              {receipt.name ?? member?.name} · {receipt.server ?? member?.server} · {actionText(receipt.action)}{" "}
               · {commandReceiptStatus(receipt.action, receipt.status, locale, receipt.arrival_observed)}
-            </li>
-          ))}
+            </li>;
+          })}
         </ul>
       )}
     </div>

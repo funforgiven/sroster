@@ -3722,6 +3722,12 @@ Each saved group has a menu with Return all to town, Change profile, Change trai
 
 Written cases cover a missing member, an offline publisher, unsupported return controls, specific friend permissions, a read-only mark, owner-only sharing and locked actions. During final browser verification, open every group action using a disposable group while other rows are selected, and compare exact HTTP payloads and reopen behavior. Check common native profile and camp choices, the group Alerts anchor, accessible names, Escape and returned focus. Use synthetic reporters for scroll and disconnect coverage, and restrict reversible native actions to the Blade.
 
+#### Live group command receipts — 2026-12-02
+
+Saved-group and selected-character command reviews now subscribe to their ordered receipt IDs. One scoped projection serves each socket and the HTTP read. Results refresh on claim, acknowledgement, cancellation, expiry and loss of access. The rows identify both character and server. The dashboard accepts a full 100-ID view and polls pending results over HTTP when that socket view is unavailable. [Receipts API](docs/api.md#selected-character-commands)
+
+Written cases cover a 100-ID request, same-name characters across two servers, an independently claimed and acknowledged command, an expired queued command, the friend’s current receipt scope, and a subscription resumed or cleared in the client. In final verification hold full phBot reports while a disposable two-character review settles. Compare socket and HTTP results, interruption and recovery, and withdrawal of one character while the review is open. Reuse the current authorized and unconfirmed receipt fixtures. Restrict reversible native actions to the Blade.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
