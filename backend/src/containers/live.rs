@@ -1,4 +1,4 @@
-use super::Container;
+use super::{BAG_SLOT_LIMIT, BAG_START, Container};
 use crate::{
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
@@ -13,7 +13,6 @@ use axum::{
 use rusqlite::{TransactionBehavior, params};
 use serde::Deserialize;
 
-const BAG_START: u16 = 13;
 pub(crate) const FRESH_SECONDS: i64 = 6;
 
 #[derive(Deserialize)]
@@ -33,7 +32,7 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     if !valid_session(&upload.game_session) || upload.sequence <= 0
-        || !(BAG_START..=256).contains(&upload.carried.size)
+        || !(BAG_START..=BAG_SLOT_LIMIT).contains(&upload.carried.size)
         || !upload.carried.valid("carried") || upload.carried.items.iter().any(|item| item.slot < BAG_START)
         || upload.equipment.size != BAG_START || !upload.equipment.valid("equipment")
     {

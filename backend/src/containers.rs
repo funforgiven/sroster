@@ -28,6 +28,8 @@ const JOB_EQUIPMENT: &str = "job_equipment";
 const JOB_SLOT: u16 = 8;
 const AVATAR: &str = "avatar";
 const AVATAR_SLOTS: u16 = 5;
+pub(crate) const BAG_START: u16 = 13;
+pub(crate) const BAG_SLOT_LIMIT: u16 = 256;
 
 pub(crate) fn is_kind(kind: &str) -> bool {
     matches!(kind, JOB_EQUIPMENT | AVATAR) || PUBLISHED_KINDS.contains(&kind)

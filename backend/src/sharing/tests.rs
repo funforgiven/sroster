@@ -457,6 +457,97 @@ async fn active_public_link_sections_change_independently_without_reissuing_the_
 }
 
 #[tokio::test]
+async fn public_inventory_uses_current_scoped_bag_and_keeps_the_public_allowlist() {
+    use axum::http::StatusCode;
+
+    let (_temp, app, _) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let basic = auth::random();
+    let inventory = auth::random();
+    let installation_digest = auth::digest(&credential);
+    let basic_digest = auth::digest(&basic);
+    let inventory_digest = auth::digest(&inventory);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at) VALUES
+            (1,?1,'Basic','[]',CURRENT_TIMESTAMP),(1,?2,'Bag','[\"inventory\"]',CURRENT_TIMESTAMP)",
+            rusqlite::params![basic_digest, inventory_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let read = async |token: &str| {
+        let response = api.clone().oneshot(Request::get("/api/public/profile")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let legacy = json!({"name":"Legacy potion","slot":13,"quantity":7,"model":19});
+    let report = |anchor, login: &str, account| json!({"version":1,"server":"Legion","name":"Blade",
+        "level":114,"at":anchor,"game_session":login,"game_account_id":account});
+    let mut initial = report(at, &session, 17);
+    initial["inventory"] = json!([legacy]);
+    assert_eq!(send("/v1/report", initial).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(&inventory).await["sections"]["inventory"],
+        json!([{"name":"Legacy potion","slot":13,"quantity":7}]));
+
+    let durable = json!({"server":"Legion","name":"Blade","at":at,"containers":{
+        "carried":{"size":16,"items":[
+            {"name":"Durable blade","slot":14,"quantity":1,"model":21,"code":"ITEM_DURABLE","plus":3,"durability":0},
+            {"name":"Misfiled equipment","slot":6,"quantity":1},
+            {"name":"Durable potion","slot":13,"quantity":5}]},
+        "equipment":{"size":13,"items":[{"name":"Equipped blade","slot":6,"quantity":1}]},
+        "storage":{"size":16,"items":[{"name":"Hidden stock","slot":1,"quantity":3}]}
+    }});
+    assert_eq!(send("/v1/containers", durable).await, StatusCode::NO_CONTENT);
+    let saved = json!([
+        {"name":"Durable potion","slot":13,"quantity":5},
+        {"name":"Durable blade","slot":14,"quantity":1,"plus":3,"durability":0}
+    ]);
+    assert_eq!(read(&inventory).await["sections"], json!({"inventory":saved}));
+
+    let live = |login: &str, sequence, items: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":login,"sequence":sequence,"carried":{"size":16,"items":items},
+        "equipment":{"size":13,"items":[]}});
+    let items = json!([{"name":"Live potion","slot":13,"quantity":9,"model":22,"code":"ITEM_LIVE",
+        "facts":{"rare":false,"level":81}}]);
+    let upload = "/v1/telemetry/inventory";
+    assert_eq!(send(upload, live(&"b".repeat(32), 1, items.clone())).await, StatusCode::CONFLICT);
+    assert_eq!(read(&inventory).await["sections"]["inventory"], saved);
+    assert_eq!(send(upload, live(&session, 1, items)).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(&inventory).await["sections"], json!({"inventory":[{"name":"Live potion","slot":13,"quantity":9}]}));
+    assert_eq!(read(&basic).await["sections"], json!({}));
+
+    assert_eq!(send(upload, live(&session, 2, json!([]))).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(&inventory).await["sections"]["inventory"], json!([]));
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&inventory).await["sections"]["inventory"], saved);
+
+    let mut next = report(at + 1, &session, 17);
+    next["inventory"] = json!([legacy]);
+    assert_eq!(send("/v1/report", next).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(&inventory).await["sections"]["inventory"],
+        json!([{"name":"Legacy potion","slot":13,"quantity":7}]));
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at+1,
+        "containers":{"carried":null}})).await, StatusCode::NO_CONTENT);
+    assert!(read(&inventory).await["sections"]["inventory"].is_null());
+    assert_eq!(send("/v1/report", report(at + 2, &"b".repeat(32), 18)).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(&inventory).await["sections"], json!({"inventory":null}));
+}
+
+#[tokio::test]
 async fn a_gameplay_grant_expires_independently_of_overlapping_read_access() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

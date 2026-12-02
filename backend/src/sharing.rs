@@ -1,5 +1,6 @@
 use crate::{
     auth,
+    containers::{BAG_SLOT_LIMIT, BAG_START},
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
     telemetry::label,
@@ -9,7 +10,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -138,6 +139,33 @@ fn fields(source: &Value, names: &[&str]) -> Value {
     }
     safe
 }
+
+fn public_inventory(db: &Connection, character: i64, fallback: &Value) -> Result<Value> {
+    // A durable container can outlast a later report that omitted its bag.
+    let stored: Option<Option<String>> = db.query_row(
+        "SELECT b.contents FROM inventory_display_containers b JOIN sroster_character c
+           ON c.id=b.character AND c.installation_id=b.installation AND c.account_id IS b.account
+         WHERE c.id=?1 AND b.kind='carried' AND (b.live=1 OR b.at=c.reported_at)",
+        [character],
+        |row| row.get(0),
+    ).optional()?;
+    let contents = match stored {
+        None => None,
+        Some(None) => return Ok(Value::Null),
+        Some(Some(raw)) => Some(serde_json::from_str::<Value>(&raw).map_err(|_| missing())?),
+    };
+    let items = contents.as_ref().map_or(fallback, |contents| &contents["items"]);
+    let Some(items) = items.as_array() else { return Ok(Value::Null) };
+    let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
+    let mut rows: Vec<_> = items.iter().filter_map(|item| {
+        let slot = item["slot"].as_u64().filter(|slot| slots.contains(slot))?;
+        let row = fields(item, &["slot", "name", "quantity", "plus", "durability"]);
+        Some((slot, row))
+    }).collect();
+    rows.sort_unstable_by_key(|(slot, _)| *slot);
+    Ok(json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()))
+}
+
 pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let hash = headers
         .get(header::AUTHORIZATION)
@@ -147,9 +175,10 @@ pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Resul
         .map(auth::digest)
         .ok_or_else(missing)?;
     Ok(Json(app.db(move|db|{
-        let (name,server,raw,selected,age):(String,String,String,String,i64)=db.query_row("SELECT c.name,c.server,c.latest,l.sections,
+        let tx = db.transaction()?;
+        let (id,name,server,raw,selected,age):(i64,String,String,String,String,i64)=tx.query_row("SELECT c.id,c.name,c.server,c.latest,l.sections,
             unixepoch()-unixepoch(c.received_at) FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
-            WHERE l.digest=?1 AND l.revoked_at IS NULL",[hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+            WHERE l.digest=?1 AND l.revoked_at IS NULL",[hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
         let source:Value=serde_json::from_str(&raw).map_err(|_|missing())?;
         let selected:Vec<String>=serde_json::from_str(&selected).map_err(|_|missing())?;
         let mut sections=json!({});
@@ -158,8 +187,7 @@ pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Resul
                 "equipment"=>fields(&source,&["weapon","shield","durability"]),
                 "location"=>fields(&source,&["zone","x","y"]),
                 "activity"=>{let mut s=fields(&source,&["xp_rate","mobs"]);s["online"]=json!(age<=ONLINE_SECONDS);s},
-                "inventory"=>source["inventory"].as_array().map(|items|json!(items.iter().map(|i|
-                    fields(i,&["slot","name","quantity","plus","durability"])).collect::<Vec<_>>())).unwrap_or(Value::Null),
+                "inventory"=>public_inventory(&tx, id, &source["inventory"])?,
                 _=>continue,
             };
         }

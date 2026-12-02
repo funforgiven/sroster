@@ -2794,6 +2794,12 @@ The owner's link form describes the basic profile and each optional section. Eac
 
 In the final pass issue a basic link and a second link with Location and Activity. Exercise Copy and its manual fallback, open from an independent signed-out browser, check locale and report freshness, and revoke one link while both are open. Verify that only the revoked view loses access and that toggling one section removes it on the next refresh. Compare inventory absent, empty and populated. The API projection and locale regressions are written and await execution.
 
+#### Current carried inventory on public character links — 2026-12-02
+
+On each guest refresh, an opted-in Inventory section can read the fresh phBot carried observation for the current report and login. The fallback is a carried container from the exact accepted report or the legacy bag embedded in that report. An observed empty bag clears the display, and unavailable returns null. The public projection accepts only carried slots and its five existing item fields. Section selection and bag data are resolved within one read transaction. [Public profile API](docs/api.md#sharing) · [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory#get_inventory)
+
+The written API regression covers two independent links, live and durable precedence, exact report and session, legacy fallback, sorted carried slots, a misfiled equipped item, private fields and containers, expiry, and an account change. In the final pass, compare the same Blade pickup or stock change in the owner view and a signed-out shared Inventory. Verify missing versus empty, section withdrawal and the result after a relog. Measure visible refresh time separately from native observation time.
+
 #### Installation reporting status and credential copy — 2026-12-02
 
 Installations now shows the PC’s creation age and the age of its latest accepted report. Status changes from Awaiting first report to Reporting, then Report overdue after the same 90-second threshold as the roster. Revocation takes precedence. Schema v112 initializes each installation's timestamp from its latest retained report. Subsequent accepted reports advance it in the same transaction as the character report and any credential activation. Moving a character to another PC preserves the original installation’s history. [Installation API](docs/api.md#plugin-installations-and-reports)
