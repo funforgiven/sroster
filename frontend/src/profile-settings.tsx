@@ -91,6 +91,7 @@ type Profile = {
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];
+  flower_choice_source?: "native" | "legacy" | "unavailable" | null;
   lure_script?: LureScript | null;
 };
 export type ProfileUpdate = {

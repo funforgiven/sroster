@@ -63,8 +63,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
             AND (p.source='personal' OR i.owner_id=?1) ORDER BY p.character", &["rules"]),
     ("party_settings", "SELECT p.character,p.profile,p.at,p.settings FROM party_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
-    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions,p.flowers FROM training_frames p
-        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings", "areas", "conditions", "flowers"]),
+    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions,
+        json_remove(p.flowers,'$.choices') AS flowers,json_extract(p.flowers,'$.choices') AS flower_catalog FROM training_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings", "areas", "conditions", "flowers", "flower_catalog"]),
     ("trace_settings", "SELECT p.character,p.profile,p.at,p.settings FROM trace_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("auto_configure", "SELECT p.character,p.profile,p.at,p.settings FROM auto_configure_frames p

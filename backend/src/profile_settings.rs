@@ -282,6 +282,7 @@ pub struct Frame {
     condition_revision: Option<String>,
     flowers: Option<flowers::State>,
     flower_revision: Option<String>,
+    flower_choices: Option<Vec<flowers::Choice>>,
     lure_script: Option<lure::ScriptFrame>,
 }
 
@@ -582,6 +583,9 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.flower_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.flowers.is_none()
         })
+        || frame.flower_choices.as_ref().is_some_and(|choices| {
+            !matches!(panel, Panel::Training) || frame.flowers.is_none() || !flowers::valid_choices(choices)
+        })
         || frame.lure_script.as_ref().is_some_and(|script| !matches!(panel, Panel::Attack) || !script.valid())
     {
         return Err(ApiError(
@@ -639,7 +643,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
             let conditions = frame.conditions.map(|rules| json!(rules).to_string());
-            let flowers = frame.flowers.map(|state| json!(state).to_string());
+            let flowers = frame.flowers.map(|state| json!(state.with_choices(frame.flower_choices)).to_string());
             tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4,
                 flowers=?5,flower_revision=?6 WHERE character=?7",
                 params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision, character])?;
@@ -742,11 +746,19 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
             result["conditions"]=json!(conditions);
             result["condition_revision"]=json!(condition_revision);
-            let state=flowers.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+            let state=flowers.map(|raw|serde_json::from_str::<flowers::State>(&raw)).transpose()
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved flower configuration unavailable."))?;
-            result["flowers"]=json!(state);
+            if let Some(state) = state {
+                let (state, choices, source) = state.read();
+                result["flowers"] = json!(state);
+                result["flower_choices"] = choices;
+                result["flower_choice_source"] = json!(source);
+            } else {
+                result["flowers"] = Value::Null;
+                result["flower_choices"] = json!([]);
+                result["flower_choice_source"] = Value::Null;
+            }
             result["flower_revision"]=json!(flower_revision);
-            result["flower_choices"]=flowers::choices();
         }
         Ok(result)
     }).await?;

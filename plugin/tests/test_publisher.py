@@ -5751,14 +5751,29 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [
             {"server": "Legion", "name": "Blade", "settings": ["training_flowers"]},
         ]}
-        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+        first = "ITEM_ETC_SUMMON_FLOWER_01"
+        last = "ITEM_ETC_SUMMON_FLOWER_05"
+        native_items = {
+            first: {"servername": "OTHER_ITEM", "name": "Mismatched name"},
+            last: {"servername": last, "name": " Flor de neve "},
+        }
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True), \
+                patch.object(self.plugin.phBot, "get_item_string", side_effect=native_items.get, create=True):
+            self.assertIsNone(edit({"slots": [{"slot": 2, "item": first}]}))
+            self.assertIsNotNone(edit({"slots": [{"slot": 2, "item": last}]}))
+            choices = self.plugin.training_flower_choices()
+            self.assertEqual(choices, [{"value": last, "label": "Flor de neve"}])
             report = self.plugin.collect(self.plugin.get_character_data())
             report["bot_controls"] = True
-            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name), flower_choices=choices)
             frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
             self.assertEqual(frame["flowers"], projection)
+            self.assertEqual(frame["flower_choices"], choices)
             self.assertEqual(frame["flower_revision"], report["training_flowers_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
+            del native_items[last]
+            self.assertEqual(self.plugin.training_flower_choices(), [])
+            self.assertIsNone(edit({"slots": [{"slot": 2, "item": last}]}))
 
     def test_quest_options_publish_and_preserve_other_loop_settings(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "quest-option-fields.json"

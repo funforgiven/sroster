@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     db::{ApiError, Result},
-    telemetry::{hex_revision, profile_name},
+    telemetry::{hex_revision, label, profile_name},
 };
 
 pub(crate) const EDIT_ACTION: &str = "edit_training_flowers";
@@ -21,8 +21,19 @@ const ITEMS: [(&str, &str); 6] = [
     ("ITEM_ETC_SUMMON_FLOWER_05", "Whirling Snow Flower"),
 ];
 
-pub(super) fn choices() -> Value {
-    json!(ITEMS.map(|(value, label)| json!({"value":value,"label":label})))
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Choice {
+    value: String,
+    label: String,
+}
+
+pub(super) fn valid_choices(choices: &[Choice]) -> bool {
+    let mut seen = BTreeSet::new();
+    choices.len() < ITEMS.len() && choices.iter().all(|choice| {
+        !choice.value.is_empty() && known_item(&choice.value) && seen.insert(choice.value.as_str())
+            && choice.label.trim() == choice.label && label(&choice.label, 120)
+    })
 }
 
 fn known_item(value: &str) -> bool {
@@ -56,15 +67,41 @@ struct Slot {
 pub(super) struct State {
     enabled: Option<bool>,
     slots: Option<[Option<Slot>; SLOTS]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<Choice>>,
 }
 
 impl State {
     pub(super) fn valid(&self) -> bool {
-        (self.enabled.is_some() || self.slots.is_some()) && self.slots.as_ref().is_none_or(|slots| {
+        self.choices.is_none() && (self.enabled.is_some() || self.slots.is_some()) && self.slots.as_ref().is_none_or(|slots| {
             slots.iter().flatten().all(|slot| {
                 slot.item.as_deref().is_none_or(known_item) && slot.position.is_none_or(Position::valid)
             })
         })
+    }
+
+    pub(super) fn with_choices(mut self, mut choices: Option<Vec<Choice>>) -> Self {
+        if let Some(choices) = choices.as_mut() {
+            choices.sort_by(|left, right| left.value.cmp(&right.value));
+        }
+        self.choices = choices;
+        self
+    }
+
+    pub(super) fn read(mut self) -> (Self, Value, &'static str) {
+        let mut choices = vec![json!({"value":"","label":"No flower"})];
+        let source = match self.choices.take() {
+            None => {
+                choices.extend(ITEMS.into_iter().skip(1).map(|(value, label)| json!({"value":value,"label":label})));
+                "legacy"
+            }
+            Some(native) if native.is_empty() => "unavailable",
+            Some(native) => {
+                choices.extend(native.into_iter().map(|choice| json!(choice)));
+                "native"
+            }
+        };
+        (self, json!(choices), source)
     }
 }
 
@@ -156,6 +193,11 @@ impl Edit {
         let mut changed = self.changes.enabled.is_some() && self.changes.enabled != state.enabled;
         for edit in &self.changes.slots {
             let Some(slot) = state.slots.as_ref().and_then(|slots| slots[edit.slot - 1].as_ref()) else { return false };
+            if edit.item.as_ref().is_some_and(|item| !item.is_empty() && slot.item.as_ref() != Some(item)
+                && state.choices.as_ref().is_some_and(|choices| !choices.iter().any(|choice| &choice.value == item)))
+            {
+                return false;
+            }
             changed |= edit.changes(slot);
         }
         changed

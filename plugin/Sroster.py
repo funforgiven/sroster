@@ -1359,6 +1359,17 @@ FLOWER_SLOT_COUNT = 5
 FLOWER_ITEM_CODES = {"", *("ITEM_ETC_SUMMON_FLOWER_%02d" % index for index in range(1, 6))}
 
 
+def training_flower_choices():
+    if not callable(getattr(phBot, "get_item_string", None)):
+        return None
+    choices = []
+    for code in sorted(FLOWER_ITEM_CODES - {""}):
+        native = optional_read("get_item_string", code)
+        if isinstance(native, dict) and native.get("servername") == code:
+            choices.append({"value": code, "label": social_label(native.get("name")) or code})
+    return choices
+
+
 def training_flower_state(profile):
     town = profile_section(profile, "Town")
     if not isinstance(town, dict):
@@ -1395,7 +1406,7 @@ def training_flower_revision(session, profile, state):
     return mastery_revision(session, "training-flowers-edit:" + profile, state)
 
 
-def edit_training_flowers(saved, current, changes):
+def edit_training_flowers(saved, current, changes, choices=None):
     if not isinstance(changes, dict) or not changes or not changes.keys() <= {"enabled", "slots"}:
         return None
     projection = project_training_flowers(current)
@@ -1408,6 +1419,7 @@ def edit_training_flowers(saved, current, changes):
     edits = changes.get("slots", [])
     if not isinstance(edits, list) or len(edits) > FLOWER_SLOT_COUNT or (edits and projection["slots"] is None):
         return None
+    available = FLOWER_ITEM_CODES if choices is None else {"", *(choice["value"] for choice in choices)}
     seen = set()
     for change in edits:
         if not isinstance(change, dict) or not 2 <= len(change) <= 4 or not change.keys() <= {"slot", "enabled", "item", "spot"}:
@@ -1424,7 +1436,8 @@ def edit_training_flowers(saved, current, changes):
             slot["Enabled"] = change["enabled"]
         if "item" in change:
             item = change["item"]
-            if not isinstance(item, str) or item not in FLOWER_ITEM_CODES:
+            if (not isinstance(item, str) or item not in FLOWER_ITEM_CODES
+                    or (item != slot["Item"] and item not in available)):
                 return None
             slot["Item"] = item
         if "spot" in change:
@@ -8803,7 +8816,7 @@ native_assets = NativeAssetSupply()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
-            script_target=None, pick_rules_locale=None, asset_discovery=None):
+            script_target=None, pick_rules_locale=None, asset_discovery=None, flower_choices=None):
     global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -8900,6 +8913,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data["training_conditions_edit_revision"] = condition_revision
     flower_state = training_flower_state(profile)
     flowers = project_training_flowers(flower_state)
+    if flowers is None or flowers["slots"] is None:
+        flower_choices = None
     flower_revision = None
     if (flowers is not None and (flowers["enabled"] is not None or any(flowers["slots"] or []))
             and writable_profile and data.get("bot_controls") is True
@@ -9045,7 +9060,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                      "local_scripts": local_scripts,
                      "saved_area_scripts": saved_area_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
-                     "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
+                     "flowers": flowers, "flower_revision": flower_revision,
+                     "flower_choices": flower_choices} if panel == "training" else {}
             if panel == "attack" and lure_script is not None:
                 extra["lure_script"] = lure_script
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
@@ -11282,6 +11298,8 @@ def prepare_profile_edit(config, me, command, saved):
         if current is not None and expected == fingerprint(session, profile, current):
             if command["action"] == "set_attack":
                 return edit(saved, current, params["changes"], config=config, me=me)
+            if command["action"] == "edit_training_flowers":
+                return edit(saved, current, params["changes"], choices=training_flower_choices())
             return edit(saved, current, params["changes"])
         return None
     current = saved_mastery(saved)
@@ -12239,7 +12257,8 @@ def event_loop():
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
                                               kwargs={"script_target": script_target,
                                                       "pick_rules_locale": native_pick_locale(me),
-                                                      "asset_discovery": asset_discovery},
+                                                      "asset_discovery": asset_discovery,
+                                                      "flower_choices": training_flower_choices() if protection is not None else None},
                                               daemon=True)
                     worker.start()
                 else:

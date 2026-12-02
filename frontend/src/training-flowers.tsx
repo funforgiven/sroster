@@ -58,15 +58,18 @@ function parsePosition(draft: PositionDraft): FlowerPosition | null | undefined 
 }
 
 function itemName(item: string | null, choices: Choice[], locale: Locale) {
-  return choices.find((choice) => choice.value === item)?.label ?? copyFor(trainingFlowerCopy, locale)("unknownItem");
+  const t = copyFor(trainingFlowerCopy, locale);
+  if (item === null) return t("unknownItem");
+  if (item === "") return t("noFlower");
+  return choices.find((choice) => choice.value === item)?.label ?? item;
 }
 
 function mapOrigin(live: FlowerPosition | undefined, slots: (FlowerSlot | null)[]) {
   return live ?? slots.find((slot) => slot?.position)?.position ?? undefined;
 }
 
-function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
-  sample: SavedTrainingFlowers; choices: Choice[]; character: Character; blocked: boolean;
+function FlowerEditor({ sample, choices, choicesUnavailable, character, blocked, save, cancel }: {
+  sample: SavedTrainingFlowers; choices: Choice[]; choicesUnavailable: boolean; character: Character; blocked: boolean;
   save: (changes: Changes) => void; cancel: () => void;
 }) {
   const t = useCopy(trainingFlowerCopy);
@@ -97,7 +100,8 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
   });
   if (edits.length) changes.slots = edits;
   const invalid = positions.includes(undefined);
-  const ready = !blocked && !invalid && Object.keys(changes).length > 0;
+  const unavailableChoice = edits.some((edit) => edit.item !== undefined && !choices.some((choice) => choice.value === edit.item));
+  const ready = !blocked && !invalid && !unavailableChoice && Object.keys(changes).length > 0;
 
   function patchSlot(index: number, patch: Partial<Draft>) {
     setSlots((previous) => previous.map((slot, i) => i === index && slot ? { ...slot, ...patch } : slot));
@@ -115,6 +119,7 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
         onChange={(event) => { setEnabled(event.target.checked); setReview(false); }} /> {t("summonTraining")}
     </label>}
     {sample.slots === null && <p>{t("noSlots")}</p>}
+    {choicesUnavailable && <p role="status">{t("flowerChoicesUnavailable")}</p>}
     {slots.map((slot, index) => (
       <fieldset key={index} disabled={blocked}>
         <legend>{t("slot", { number: (index + 1).toLocaleString(locale) })}</legend>
@@ -123,8 +128,12 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
             onChange={(event) => patchSlot(index, { enabled: event.target.checked })} /> {t("enabled")}</label>
           <label>{t("item")}{" "}<select value={slot.item ?? "unknown"}
             onChange={(event) => patchSlot(index, { item: event.target.value })}>
-            {slot.item === null && <option value="unknown" disabled>{t("unknownItem")}</option>}
-            {choices.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}
+            {!choices.some((choice) => choice.value === slot.item) && <option value={slot.item ?? "unknown"} disabled>
+              {itemName(slot.item, choices, locale)}
+            </option>}
+            {choices.map((choice) => <option value={choice.value} key={choice.value}>
+              {choice.value === "" ? t("noFlower") : choice.label}
+            </option>)}
           </select></label>
           {(["region", "x", "y"] as const).map((axis) => <label key={axis}>
             {t(axis)}{" "}
@@ -142,6 +151,7 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
     {origin && <FlowerMap key={origin.region} origin={origin} live={live} slots={plotted}
       picking={blocked ? undefined : picking} onPlace={blocked ? undefined : place} />}
     {invalid && <p role="alert">{t("invalidSpot", { maxRegion: (65_535).toLocaleString(locale), maxCoordinate: (1_000_000).toLocaleString(locale) })}</p>}
+    {unavailableChoice && <p role="alert">{t("flowerChoiceChanged")}</p>}
     {review ? <section className="stack" aria-label={t("reviewTitle")}>
       <h3>{t("reviewTitle")}</h3>
       <ul>
@@ -195,6 +205,7 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
       : !query.data ? <p role="status">{t("loading")}</p>
       : !sample ? <p>{t("noSettings")}</p>
       : active && editing ? <FlowerEditor key={editing.revision} sample={sample} choices={choices} character={character}
+        choicesUnavailable={query.data?.flower_choice_source === "unavailable"}
         blocked={save.blocked} cancel={() => setEditing(null)} save={(changes) => {
           save.submit({ action: "edit_training_flowers", request_id: crypto.randomUUID(), parameters: {
             profile: editing.profile, expected_revision: editing.revision, changes,

@@ -40,7 +40,8 @@ async fn saved_flowers_scope_edits_to_reported_slots_revision_and_access() {
     let frame = |rev: &str, flowers: Value| json!({"server":"Legion","name":"Blade","at":at,
         "profile":"Hunt","flowers":flowers,"flower_revision":rev});
     let empty = json!({"enabled":false,"item":"","position":null});
-    let flowers = json!({"enabled":false,"slots":[empty, null, empty, empty, empty]});
+    let previous_item = json!({"enabled":false,"item":"ITEM_ETC_SUMMON_FLOWER_05","position":null});
+    let flowers = json!({"enabled":false,"slots":[empty, null, empty, empty, previous_item]});
     let edit = json!({"enabled":true,"slots":[{"slot":1,"enabled":true,"item":"ITEM_ETC_SUMMON_FLOWER_01",
         "spot":{"kind":"set","region":65535,"x":-104.5,"y":0.0}}]});
     assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
@@ -51,6 +52,25 @@ async fn saved_flowers_scope_edits_to_reported_slots_revision_and_access() {
     assert_eq!(saved["flower_revision"], revision.as_str());
     assert_eq!(saved["flower_choices"][0], json!({"value":"","label":"No flower"}));
     assert_eq!(saved["flower_choices"][5]["label"], "Whirling Snow Flower");
+    assert_eq!(saved["flower_choice_source"], "legacy");
+
+    let mut native = frame(&revision, flowers.clone());
+    native["flower_choices"] = json!([
+        {"value":"ITEM_ETC_SUMMON_FLOWER_02","label":"Flor de ilusão"},
+        {"value":"ITEM_ETC_SUMMON_FLOWER_01","label":"Flor malcheirosa"}
+    ]);
+    let mut bad = native.clone();
+    bad["flower_choices"][1]["value"] = json!("ITEM_ETC_SUMMON_FLOWER_02");
+    assert_eq!(send("/v1/training", bad).await.status(), 400);
+    assert_eq!(send("/v1/training", native.clone()).await.status(), 204);
+    let saved = read().await;
+    assert_eq!(saved["flowers"], flowers);
+    assert_eq!(saved["flower_choice_source"], "native");
+    assert_eq!(saved["flower_choices"], json!([
+        {"value":"","label":"No flower"},
+        {"value":"ITEM_ETC_SUMMON_FLOWER_01","label":"Flor malcheirosa"},
+        {"value":"ITEM_ETC_SUMMON_FLOWER_02","label":"Flor de ilusão"}
+    ]));
 
     assert_eq!(queue(&revision, edit.clone()).await, 404);
     app.db(|db| {
@@ -68,6 +88,7 @@ async fn saved_flowers_scope_edits_to_reported_slots_revision_and_access() {
     }
     assert_eq!(queue(&revision, json!({"slots":[{"slot":2,"enabled":true}]})).await, 409);
     assert_eq!(queue(&revision, json!({"slots":[{"slot":1,"spot":{"kind":"clear"}}]})).await, 409);
+    assert_eq!(queue(&revision, json!({"slots":[{"slot":1,"item":"ITEM_ETC_SUMMON_FLOWER_05"}]})).await, 409);
     assert_eq!(queue(&revision, edit.clone()).await, 202);
     let target = json!({"server":"Legion","name":"Blade"});
     let claim = send("/v1/commands/next", target.clone()).await;
@@ -75,7 +96,17 @@ async fn saved_flowers_scope_edits_to_reported_slots_revision_and_access() {
     assert_eq!(claim["command"]["action"], EDIT_ACTION);
     assert_eq!(claim["command"]["parameters"]["changes"], edit);
 
-    assert_eq!(queue(&revision, json!({"enabled":true})).await, 202);
+    assert_eq!(queue(&revision, json!({"slots":[{"slot":1,"item":"ITEM_ETC_SUMMON_FLOWER_02"}]})).await, 202);
+    native["flower_choices"] = json!([]);
+    assert_eq!(send("/v1/training", native).await.status(), 204);
+    let saved = read().await;
+    assert_eq!(saved["flower_choice_source"], "unavailable");
+    assert_eq!(saved["flower_choices"], json!([{"value":"","label":"No flower"}]));
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+
+    assert_eq!(queue(&revision, json!({"slots":[{"slot":5,"item":""}]})).await, 202);
     assert_eq!(send("/v1/report", report(at + 1, &newer)).await.status(), 204);
     let claim = send("/v1/commands/next", target).await;
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
