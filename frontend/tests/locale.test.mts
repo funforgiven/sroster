@@ -1032,6 +1032,22 @@ test("Market distinguishes an empty server, excluded matches and an emptied page
     "Realm $& {server} sunucusunda açık tezgâh ilanı yok.");
 });
 
+test("Market results announce the selected native server in the viewer's language", () => {
+  const server = "IŞIK $& {server}";
+  const labels: Record<Locale, string> = {
+    en: `Market listings on ${server}`,
+    tr: `${server} sunucusundaki pazar ilanları`,
+    de: `Marktangebote auf ${server}`,
+    es: `Ofertas del mercado en ${server}`,
+    "pt-BR": `Anúncios do mercado em ${server}`,
+  };
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(marketCopy, locale);
+    assert.equal(t("serverListings", { server }), labels[locale]);
+    assert.ok(t("listings").trim());
+  }
+});
+
 test("Statistics format preserves the API percentage unit, observed zero, and missing values", () => {
   const english = formatStatistics("en");
   assert.equal(english.percent(0), "0%");

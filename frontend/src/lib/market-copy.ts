@@ -17,6 +17,8 @@ export const marketCopy = {
   seller: ["Seller", "Satıcı", "Verkäufer", "Vendedor", "Vendedor"],
   quantity: ["Quantity", "Miktar", "Menge", "Cantidad", "Quantidade"],
   price: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
+  listings: ["Market listings", "Pazar ilanları", "Marktangebote", "Ofertas del mercado", "Anúncios do mercado"],
+  serverListings: ["Market listings on {server}", "{server} sunucusundaki pazar ilanları", "Marktangebote auf {server}", "Ofertas del mercado en {server}", "Anúncios do mercado em {server}"],
   loading: ["Loading market…", "Pazar yükleniyor…", "Markt wird geladen…", "Cargando el mercado…", "Carregando o mercado…"],
   noMatches: ["No items match these filters.", "Bu filtrelere uyan eşya yok.", "Keine Gegenstände entsprechen diesen Filtern.", "Ningún objeto coincide con estos filtros.", "Nenhum item corresponde aos filtros."],
   noListings: ["No open stall listings.", "Açık tezgâh ilanı yok.", "Keine Angebote aus offenen Ständen.", "No hay ofertas de puestos abiertos.", "Não há anúncios de bancas abertas."],

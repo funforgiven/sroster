@@ -121,8 +121,8 @@ export default function Market() {
           <p>{t("help")}</p>
         </div>
         <div className="actions">
-          <label>{t("server")}{" "}
-            <select value={listed} onChange={(event) => {
+          <label className="min-w-0" htmlFor="market-server">{t("server")}{" "}
+            <select id="market-server" value={listed} onChange={(event) => {
               setServer(event.target.value);
               setOffset(0);
             }}>
@@ -138,66 +138,71 @@ export default function Market() {
             value={text} onChange={(event) => setText(event.target.value)} />
         </div>
         <Button type="submit">{t("search")}</Button>
-        <div className="segmented" role="group" aria-label={t("category")}>
-          {(Object.keys(groups) as Category[]).map((value) => (
-            <Button key={value} type="button" variant={category === value ? "default" : "outline"}
-              aria-pressed={category === value} onClick={() => {
-                setCategory(value);
-                setOffset(0);
-              }}>{categoryName(value)}</Button>
-          ))}
-        </div>
-        <label>{t("sort")}{" "}
-          <select value={sort} onChange={(event) => {
-            setSort(event.target.value as Sort);
-            setOffset(0);
-          }}>
-            {sorts.map((value) => <option key={value} value={value}>{t(value)}</option>)}
-          </select>
-        </label>
       </form>
-      {query.error ? (
-        <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : !results || canRecoverPage ? (
-        <p role="status">{t("loading")}</p>
-      ) : results.listings.length ? (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{t("item")}</th>
-                <th scope="col">{t("category")}</th>
-                <th scope="col">{t("seller")}</th>
-                <th scope="col">{t("quantity")}</th>
-                <th scope="col">{t("price")}</th>
-                <th scope="col">{inventory("totalGold")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {results.listings.map((item, index) => (
-                <tr key={item.listing_key ?? JSON.stringify([
-                  resultServer, item.seller, item.name, item.category, item.icon,
-                  item.quantity, item.unit_gold, item.total_gold, index,
-                ])}>
-                  <td>
-                    <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
-                  </td>
-                  <td>{categoryName(item.category)}</td>
-                  <td>{item.seller}</td>
-                  <td>{item.quantity.toLocaleString(locale)}</td>
-                  <td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
-                  <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="data-card">
+        <div className="data-card-toolbar">
+          <div className="segmented" role="group" aria-label={t("category")}>
+            {(Object.keys(groups) as Category[]).map((value) => (
+              <Button key={value} type="button" variant={category === value ? "default" : "outline"}
+                aria-pressed={category === value} onClick={() => {
+                  setCategory(value);
+                  setOffset(0);
+                }}>{categoryName(value)}</Button>
+            ))}
+          </div>
+          <label htmlFor="market-sort">{t("sort")}{" "}
+            <select id="market-sort" value={sort} onChange={(event) => {
+              setSort(event.target.value as Sort);
+              setOffset(0);
+            }}>
+              {sorts.map((value) => <option key={value} value={value}>{t(value)}</option>)}
+            </select>
+          </label>
         </div>
-      ) : (
-        <p role="status">
-          {empty === "page" ? t("pageChanged") : empty === "filter" ? t("noMatches")
-            : listed ? t("noServerListings", { server: listed }) : t("noListings")}
-        </p>
-      )}
+        {query.error ? (
+          <div className="data-card-empty" role="alert"><RequestErrorText error={query.error} /></div>
+        ) : !results || canRecoverPage ? (
+          <p className="data-card-empty" role="status">{t("loading")}</p>
+        ) : results.listings.length ? (
+          <div className="table-scroll" tabIndex={0} role="region"
+            aria-label={resultServer ? t("serverListings", { server: resultServer }) : t("listings")}>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("item")}</th>
+                  <th scope="col">{t("category")}</th>
+                  <th scope="col">{t("seller")}</th>
+                  <th scope="col">{t("quantity")}</th>
+                  <th scope="col">{t("price")}</th>
+                  <th scope="col">{inventory("totalGold")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.listings.map((item, index) => (
+                  <tr key={item.listing_key ?? JSON.stringify([
+                    resultServer, item.seller, item.name, item.category, item.icon,
+                    item.quantity, item.unit_gold, item.total_gold, index,
+                  ])}>
+                    <td>
+                      <ItemCard item={item} publicIconUrl={listingIcon(resultServer, item)} />
+                    </td>
+                    <td>{categoryName(item.category)}</td>
+                    <td>{item.seller}</td>
+                    <td>{item.quantity.toLocaleString(locale)}</td>
+                    <td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
+                    <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="data-card-empty" role="status">
+            {empty === "page" ? t("pageChanged") : empty === "filter" ? t("noMatches")
+              : listed ? t("noServerListings", { server: listed }) : t("noListings")}
+          </p>
+        )}
+      </div>
       {(offset > 0 || results?.next != null) && (
         <nav className="actions" aria-label={t("pages")}>
           <Button
