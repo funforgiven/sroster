@@ -31,8 +31,10 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     };
     let rev = "a".repeat(64);
     let rule_rev = "c".repeat(64);
+    let session = "1".repeat(32);
     let report = |at, revision: Option<&str>| json!({
         "server":"Legion","name":"Blade","at":at,"version":1,"level":114,"quest_catalog_revision":revision,
+        "game_session":session,
         "profile":"Hunt","bot_controls":true,"quest_rules_revision":revision.map(|_| rule_rev.as_str()),
         "quest_rules_edit":true,"quest_rules_bulk":true,
         "activity":{"quests":[
@@ -197,6 +199,18 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     let body: Value = serde_json::from_slice(&to_bytes(downgraded.into_body(), 32768).await.unwrap()).unwrap();
     assert!(body["command"].is_null());
     assert!(read("?active=true&quest_id=44").await.1["edit_profile"].is_null());
+    let observe = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":now,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":now+1,"quests":{"rows":rows}});
+    let correct = json!([{"id":71,"code":"Q_LOCAL","name":"Native live quest","npcs":[]}]);
+    assert_eq!(publish("/v1/telemetry/live", observe(1, correct)).await, 204);
+    assert_eq!(read("?active=true&quest_id=71").await.1["rows"], json!([quests[2]]));
+    assert_eq!(read("?active=true&quest_id=44").await.1["rows"], json!([]));
+    let wrong = json!([{"id":71,"code":"Q_OTHER","name":"Different active quest","npcs":[]}]);
+    assert_eq!(publish("/v1/telemetry/live", observe(2, wrong)).await, 204);
+    assert_eq!(read("?active=true").await.1["rows"], json!([]));
+    assert_eq!(publish("/v1/telemetry/live", observe(3, Value::Null)).await, 204);
+    assert_eq!(read("?active=true").await.1["rows"], json!([]));
+    assert_eq!(read("?quest_id=44").await.1["rows"][0]["id"], 44);
     assert_eq!(publish("/v1/report", report(now + 1, None)).await, 204);
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests)).await, 409);

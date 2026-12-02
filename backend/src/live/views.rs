@@ -16,7 +16,7 @@ pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
-    "pets", "taxi", "guild_roster", "academy",
+    "pets", "taxi", "guild_roster", "academy", "active_quests",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -32,6 +32,9 @@ pub(super) enum View {
         character: i64,
     },
     Pets {
+        character: i64,
+    },
+    ActiveQuests {
         character: i64,
     },
     Taxi {
@@ -108,6 +111,7 @@ pub(super) enum View {
 pub(crate) enum Change {
     Containers(i64),
     Pets(i64),
+    ActiveQuests(i64),
     Taxi(i64),
     GuildRoster(i64),
     Academy(i64),
@@ -147,6 +151,7 @@ impl View {
             Self::StallInventory { character, ref filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Pets { character }
+            | Self::ActiveQuests { character }
             | Self::Taxi { character }
             | Self::GuildRoster { character }
             | Self::Academy { character }
@@ -181,6 +186,7 @@ impl View {
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Pets { character }, Change::Pets(id))
+            | (Self::ActiveQuests { character }, Change::ActiveQuests(id))
             | (Self::Taxi { character }, Change::Taxi(id) | Change::Social(id))
             | (Self::GuildRoster { character }, Change::GuildRoster(id) | Change::Social(id))
             | (Self::Academy { character }, Change::Academy(id) | Change::Social(id))
@@ -210,6 +216,9 @@ impl View {
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
         if matches!(self, Self::Pets { .. }) {
             return previous.is_some_and(|data| data["pets_live"] == true);
+        }
+        if matches!(self, Self::ActiveQuests { .. }) {
+            return previous.is_some_and(|data| data["quests_live"] == true);
         }
         if matches!(self, Self::Taxi { .. }) {
             return previous.is_some_and(|data| data["taxi_live"] == true);
@@ -252,7 +261,8 @@ impl View {
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
-            Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, true),
+            Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Pets),
+            Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::Taxi { character } => social::taxi_snapshot(db, live_data, viewer, character),
             Self::GuildRoster { character } => social::guild_snapshot(db, live_data, viewer, character),
             Self::Academy { character } => social::academy_snapshot(db, live_data, viewer, character),
@@ -292,6 +302,9 @@ impl View {
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
         if matches!(self, Self::Pets { .. }) && prior["pets_live"] == true && next["pets_live"] == true {
+            return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
+        }
+        if matches!(self, Self::ActiveQuests { .. }) && prior["quests_live"] == true && next["quests_live"] == true {
             return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
         }
         if matches!(self, Self::Taxi { .. }) && prior["taxi_live"] == true && next["taxi_live"] == true {

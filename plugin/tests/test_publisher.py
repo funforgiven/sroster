@@ -61,10 +61,12 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
+            "X-Sroster-Live-Quests": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
-            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True, guild=True, academy=True))
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
+                                                                    guild=True, academy=True, quests=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -670,6 +672,45 @@ class PublisherTests(unittest.TestCase):
             source.return_value = {"id": 238, 986102: scout}
             publisher.tick(self.config, 7)
             self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": None, "game_locale": 22})
+
+    def test_live_quests_send_native_changes_without_requiring_a_new_report(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        quest = {"name": "Native quest", "servername": "Q_LIVE", "npc": [2914],
+                 "objectives_completed": False, "completed": False}
+        with patch.object(plugin.phBot, "get_quests", create=True, return_value={22: quest}) as source, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value={9: {"model": 2914, "name": "Native NPC"}}), \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
+            publisher.quests_frame = confirmed
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"]["rows"], [
+                {"id": 22, "name": "Native quest", "code": "Q_LIVE", "npcs": [{"model": 2914, "name": "Native NPC"}],
+                 "objectives_completed": False, "completed": False},
+            ])
+            quest["objectives_completed"] = True
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertTrue(changed["quests"]["rows"][0]["objectives_completed"])
+            source.return_value = {}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": []})
+            source.return_value = None
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
+            me["hp"] -= 1
+            publisher.tick(self.config, 6)
+            self.assertNotIn("quests", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 8)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["quests"], {"rows": None})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

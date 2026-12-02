@@ -15,22 +15,34 @@ use crate::{
     telemetry::label,
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct QuestNpc {
     model: NonZeroU32,
     name: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Quest {
-    id: NonZeroU32,
+pub(crate) struct Quest {
+    pub(crate) id: NonZeroU32,
     name: String,
-    code: Option<String>,
+    pub(crate) code: Option<String>,
     npcs: Vec<QuestNpc>,
     objectives_completed: Option<bool>,
     completed: Option<bool>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QuestFrame {
+    rows: Option<Vec<Quest>>,
+}
+
+impl QuestFrame {
+    pub(crate) fn valid(&self) -> bool {
+        valid_quests(self.rows.as_deref())
+    }
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -224,16 +236,21 @@ fn optional_label(value: &Option<String>) -> bool {
     value.as_deref().is_none_or(|name| label(name, 120))
 }
 
+fn valid_quests(rows: Option<&[Quest]>) -> bool {
+    let mut quests = HashSet::new();
+    rows.is_none_or(|rows| rows.len() <= 128 && rows.iter().all(|quest| {
+        let mut npcs = HashSet::new();
+        quests.insert(quest.id) && label(&quest.name, 200) && optional_label(&quest.code)
+            && quest.npcs.len() <= 16 && quest.npcs.iter().all(|npc| {
+                npcs.insert(npc.model) && optional_label(&npc.name)
+            })
+    }))
+}
+
 impl Observation {
     fn valid(&self) -> bool {
-        let mut quests = HashSet::new();
-        self.quests.as_ref().is_none_or(|rows| rows.len() <= 128 && rows.iter().all(|quest| {
-            let mut npcs = HashSet::new();
-            quests.insert(quest.id) && label(&quest.name, 200) && optional_label(&quest.code)
-                && quest.npcs.len() <= 16 && quest.npcs.iter().all(|npc| {
-                    npcs.insert(npc.model) && optional_label(&npc.name)
-                })
-        })) && valid_pets(self.pets.as_deref()) && self.mastery.as_ref().is_none_or(Mastery::valid)
+        valid_quests(self.quests.as_deref()) && valid_pets(self.pets.as_deref())
+            && self.mastery.as_ref().is_none_or(Mastery::valid)
             && self.town_shops.as_ref().is_none_or(TownShops::valid)
     }
 }
@@ -259,6 +276,14 @@ fn current_activity(db: &Connection, character: i64) -> Result<Option<Observatio
         ON c.id=f.character AND c.reported_at=f.at WHERE c.id=?1", [character], |row| row.get(0)).optional()?;
     raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))
+}
+
+// Callers must authorize this character in the same database snapshot.
+pub(crate) fn active_quests(db: &Connection, measurements: &Measurements, character: i64) -> Result<Option<Vec<Quest>>> {
+    if let Some((_, frame)) = measurements.current_quests(db, character)? {
+        return Ok(frame.rows);
+    }
+    Ok(current_activity(db, character)?.and_then(|frame| frame.quests))
 }
 
 fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
@@ -358,42 +383,72 @@ pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &st
 pub struct Selection {
     #[serde(default)]
     pets_only: bool,
+    #[serde(default)]
+    quests_only: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Focus {
+    All,
+    Pets,
+    Quests,
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
     Query(selection): Query<Selection>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
+    let focus = match (selection.pets_only, selection.quests_only) {
+        (true, false) => Focus::Pets,
+        (false, true) => Focus::Quests,
+        (false, false) => Focus::All,
+        (true, true) => return Err(ApiError(StatusCode::BAD_REQUEST, "Choose one character activity view.")),
+    };
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        snapshot(&tx, &measurements, user.id, id, selection.pets_only).map(Json)
+        snapshot(&tx, &measurements, user.id, id, focus).map(Json)
     }).await
 }
 
-pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64, pets_only: bool) -> Result<Value> {
+pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64, focus: Focus) -> Result<Value> {
+    let pets_only = matches!(focus, Focus::Pets);
+    let quests_only = matches!(focus, Focus::Quests);
     let (mut at, mut fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
         &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},0),
             CASE WHEN ?3 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',json_extract(f.observations,'$.pets'))
+                 WHEN ?4 AND f.at IS NOT NULL THEN json_object('quests',json_extract(f.observations,'$.quests'),'pets',NULL)
                 ELSE f.observations END
          FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
-         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only],
+         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let mut observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
-    let mut live = false;
-    if let Some((observed_at, pets)) = measurements.current_pets(db, id)? {
+    let mut pets_live = false;
+    let mut quests_live = false;
+    if !quests_only && let Some((observed_at, pets)) = measurements.current_pets(db, id)? {
         observations.get_or_insert_with(Observation::default).pets = pets.rows;
-        live = true;
+        pets_live = true;
         if pets_only {
             at = Some(observed_at);
             fresh = true;
         }
     }
+    if !pets_only && let Some((observed_at, quests)) = measurements.current_quests(db, id)? {
+        observations.get_or_insert_with(Observation::default).quests = quests.rows;
+        quests_live = true;
+        if quests_only {
+            at = Some(observed_at);
+            fresh = true;
+        }
+    }
     let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
-    if live {
+    if pets_live {
         data["pets_live"] = json!(true);
+    }
+    if quests_live {
+        data["quests_live"] = json!(true);
     }
     Ok(data)
 }

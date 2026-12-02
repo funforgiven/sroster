@@ -1332,6 +1332,12 @@ The signed-in Active row menu offered View, disabled Abandon and an Auto Quest s
 
 In the final pass, compare right-click, keyboard and touch entry points, the submenu’s disabled states, exact active identity, missing optional rule fields, an active quest that disappears during review, lost gameplay access before claim, and one reviewed native write on the disposable Blade. Confirm View still works for a read-only friend. Use a populated native training-area fixture to qualify any different reference behavior before exposing that edit.
 
+#### Live active quest observations — 2026-12-02
+
+Quest → Active now subscribes to the native quest list. The publisher reuses phBot’s `get_quests()` IDs, names, server codes and independent completion flags, along with nearby NPC model names. The scoped HTTP fallback and the catalog’s Active filter use the same leased observation. A membership change reloads the matching catalog entries, and a removed quest closes its details or review. The catalog still resolves descriptions and monster labels by exact active ID and code. [Live quests API](docs/api.md#live-active-quests) · [phBot reader](https://plugins.phbot.org/phbot-api/quests)
+
+Written regressions cover an objectives change, empty and unavailable reads, mismatched codes, invalid or replayed uploads, a new game session, lease expiration and friend revocation. In the final pass, time an accepted quest, an objectives completion and a quest disappearing on turn-in in phBot, SROverseer and Sroster. Verify live delivery before the next full report, reconnect, HTTP fallback, an open details dialog and an open automation review. Run the API and publisher regressions during that pass.
+
 #### Mastery tree and book identity — 2026-12-01
 
 The signed-in Blade showed separate context actions for a mastery, a series and a book. A mastery could toggle its own automation or add or remove its skill names. A series offered bulk add and remove. A skill book offered its own automation toggle. The inspected Mastery Level Up and skill Add controls were disabled. Expanding Bicheon showed ten unnamed series and the first contained seven named books. No automation action or save was submitted. [Reference Masteries](https://sroverseer.com/c/Legion/Rooftrollen/masteries) · [phBot Mastery guide](https://guide.phbot.org/phbot/mastery)

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -52,13 +52,14 @@ export type Mastery = {
   edit_revision: string | null;
 };
 
-export function useActivity(id: string, petsOnly = false) {
-  const key = petsOnly ? ["character-activity", id, "pets"] : ["character-activity", id];
-  const live = useLiveView({ topic: "pets", character: Number(id) }, key, petsOnly);
+export function useActivity(id: string, focus?: "pets" | "quests") {
+  const key = focus ? ["character-activity", id, focus] : ["character-activity", id];
+  const live = useLiveView({ topic: focus === "quests" ? "active_quests" : "pets", character: Number(id) }, key, !!focus);
+  const query = focus ? `?${focus}_only=true` : "";
   return useQuery({
     queryKey: key,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${petsOnly ? "?pets_only=true" : ""}`, { signal }),
+    queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${query}`, { signal }),
     refetchInterval: live ? false : 10000,
   });
 }
@@ -104,19 +105,29 @@ export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorPr
 type ActiveQuestEdit = { scope: string; id: number; code: string } & (
   { kind: "script"; chosen: string } | { kind: "review"; changes: Changes; script?: ScriptEdit }
 );
+type QuestIdentity = Pick<Quest, "id" | "code">;
 
 function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const t = useCopy(questCopy);
-  const result = useActivity(id);
-  const catalog = useQuestCatalog(id, { active: "true", limit: "128" }, character);
+  const result = useActivity(id, "quests");
+  const quests = result.error ? null : result.data?.observations?.quests ?? null;
+  const catalogScope = JSON.stringify(quests?.map(({ id, code }) => [id, code]) ?? []);
+  const catalog = useQuestCatalog(id, { active: "true", limit: "128" }, character, !!quests?.length, catalogScope);
   const { saved, editProfile, scope, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [order, setOrder] = useState("name");
-  const [menu, setMenu] = useState<{ id: number; anchor?: Element } | null>(null);
-  const [viewing, setViewing] = useState<{ id: number; code: string | null } | null>(null);
+  const [menu, setMenu] = useState<(QuestIdentity & { anchor?: Element }) | null>(null);
+  const [viewing, setViewing] = useState<QuestIdentity | null>(null);
   const [editing, setEditing] = useState<ActiveQuestEdit | null>(null);
-  const quests = result.error ? null : result.data?.observations?.quests;
+  useEffect(() => {
+    function stillActive(quest: QuestIdentity | null) {
+      return quest && quests?.some(({ id, code }) => id === quest.id && code === quest.code);
+    }
+    setMenu((current) => stillActive(current) ? current : null);
+    setViewing((current) => stillActive(current) ? current : null);
+    setEditing((current) => stillActive(current) ? current : null);
+  }, [quests]);
   const targets = new Map((catalog.error ? [] : catalog.data?.rows ?? []).map((quest) => [quest.id, quest]));
   function details(quest: Quest) {
     const row = targets.get(quest.id);
@@ -183,20 +194,20 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             <th scope="col">{t("questId")}</th><th scope="col">{t("actions")}</th></tr></thead>
           <tbody>{visible.map((quest) => {
             const current = details(quest);
-            const rowMenu = menu?.id === quest.id ? menu : null;
+            const rowMenu = menu?.id === quest.id && menu.code === quest.code ? menu : null;
             const eligible = scope !== null && activityFresh && current?.automation != null ? current : undefined;
             const acceptsScript = scriptChoices != null && eligible?.automation?.has_script != null;
             const state = questState(quest);
             return <tr key={quest.id} onContextMenu={(event) => {
               event.preventDefault();
-              setMenu({ id: quest.id, anchor: event.target instanceof Element ? event.target : event.currentTarget });
+              setMenu({ id: quest.id, code: quest.code, anchor: event.target instanceof Element ? event.target : event.currentTarget });
             }}>
               <td><span className="badge" data-tone={state === "complete" ? "ok" : state === "objectivesComplete" ? "primary" : undefined}>{t(state)}</span></td>
               <th scope="row">{quest.name}</th>
               <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
               <td><QuestRowMenu active quest={quest} open={rowMenu !== null} anchor={rowMenu?.anchor} onOpenChange={(open) => {
-                if (open) setMenu({ id: quest.id });
-                else setMenu((previous) => previous?.id === quest.id ? null : previous);
+                if (open) setMenu({ id: quest.id, code: quest.code });
+                else setMenu((previous) => previous?.id === quest.id && previous.code === quest.code ? null : previous);
               }} onView={() => setViewing({ id: quest.id, code: quest.code })} editable={canWrite} pending={saved.blocked}
                 targets={eligible ? [eligible] : []} canPickScript={acceptsScript && Boolean(scriptChoices?.length)}
                 canClearScript={acceptsScript && eligible?.automation?.has_script === true}
@@ -215,7 +226,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       scriptLabel={review.script?.kind === "clear" ? t("none") : scriptChoice?.label ?? (scriptSelection ? t("unavailable") : undefined)}
       blocked={saved.blocked || Boolean(scriptSelection && !scriptChoice)} confirm={confirm} close={() => setEditing(null)} />}
     {canWrite && <ProfileSaveFeedback save={saved} label={t("save")} />}
-    <QuestDetails id={id} character={character} quest={openedQuest} active close={() => setViewing(null)} />
+    <QuestDetails id={id} character={character} quest={openedQuest} active activityScope={catalogScope} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}
       choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}
       review={() => { if (picker) reviewQuest(target, {}, { kind: "local", id: picker.chosen }); }}
@@ -242,7 +253,7 @@ export function CharacterPets(props: CharacterPetsProps) {
   const { id, compact } = props;
   const t = useCopy(activityCopy);
   const locale = useLocale();
-  const result = useActivity(id, true);
+  const result = useActivity(id, "pets");
   const [selected, setSelected] = useState(0);
   const group = petGroups[selected];
   const inventory = useCharacterContainers(id, compact || group.inventory !== null);

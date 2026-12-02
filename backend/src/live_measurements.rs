@@ -1,5 +1,5 @@
 use crate::{
-    activity::PetFrame,
+    activity::{PetFrame, QuestFrame},
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
@@ -55,6 +55,7 @@ pub struct Upload {
     taxi: Option<TaxiFrame>,
     guild: Option<GuildFrame>,
     academy: Option<AcademyFrame>,
+    quests: Option<QuestFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -146,6 +147,7 @@ struct Sample {
     taxi: Option<TaxiFrame>,
     guild: Option<Arc<LeasedObservation<GuildFrame>>>,
     academy: Option<Arc<LeasedObservation<AcademyFrame>>>,
+    quests: Option<Arc<LeasedObservation<QuestFrame>>>,
     values: Map<String, Value>,
 }
 
@@ -182,6 +184,7 @@ impl Sample {
     fn retain_sequence(&mut self) -> bool {
         self.guild = self.guild.take().filter(|guild| guild.live());
         self.academy = self.academy.take().filter(|academy| academy.live());
+        self.quests = self.quests.take().filter(|quests| quests.live());
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.observed_at = None;
@@ -229,6 +232,7 @@ struct Changes {
     taxi: bool,
     guild: bool,
     academy: bool,
+    quests: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -278,6 +282,13 @@ impl Measurements {
         self.current(db, id, |sample| sample.academy.as_deref()?.snapshot())
     }
 
+    pub(crate) fn current_quests(&self, db: &Connection, id: i64) -> Result<Option<(i64, QuestFrame)>> {
+        self.current(db, id, |sample| {
+            let (at, _, frame) = sample.quests.as_deref()?.snapshot()?;
+            Some((at, frame))
+        })
+    }
+
     fn record(&self, id: i64, mut sample: Sample) -> Changes {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
@@ -291,6 +302,7 @@ impl Measurements {
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
+        let quests_changed = LeasedObservation::update(&mut sample.quests, previous.and_then(|previous| previous.quests.as_ref()));
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
@@ -309,7 +321,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed }
+            guild: guild_changed, academy: academy_changed, quests: quests_changed }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -411,7 +423,7 @@ pub async fn ingest(
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
-            && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none())
+            && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
@@ -421,6 +433,7 @@ pub async fn ingest(
         || upload.taxi.as_ref().is_some_and(|taxi| !taxi.valid())
         || upload.guild.as_ref().is_some_and(|guild| !guild.valid(&upload.target.name))
         || upload.academy.as_ref().is_some_and(|academy| !academy.valid(&upload.target.name))
+        || upload.quests.as_ref().is_some_and(|quests| !quests.valid())
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -447,11 +460,14 @@ pub async fn ingest(
         let academy = upload.academy.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
+        let quests = upload.quests.map(|frame| Arc::new(LeasedObservation {
+            observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
+        }));
         let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, academy, values,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, academy, quests, values,
         });
         Ok((id, changes))
     }).await?;
@@ -472,6 +488,9 @@ pub async fn ingest(
     }
     if changes.academy {
         let _ = app.view_changes.send(crate::live::Change::Academy(id));
+    }
+    if changes.quests {
+        let _ = app.view_changes.send(crate::live::Change::ActiveQuests(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

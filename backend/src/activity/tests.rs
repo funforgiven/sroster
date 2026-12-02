@@ -215,3 +215,85 @@ async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailab
     assert_eq!(read(pets).await.0, 404);
     server.abort();
 }
+
+#[tokio::test]
+async fn active_quests_stream_current_membership_and_clear_revoked_views() {
+    let (_tmp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let path = "/api/characters/1/activity?quests_only=true";
+    let read = async || api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let regular = json!({"id":5,"name":"Regular quest","code":"Q_REGULAR","npcs":[]});
+    let report = |at, session: &str| json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,
+        "game_session":session,"game_account_id":17,"activity":{"quests":[regular],"pets":[{"kind":"horse"}]}});
+    let accepted = send("/v1/report", report(at, &session)).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-quests"].to_str().unwrap(), "1");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"active_quests","character":1}]}"#.into())).await.unwrap();
+    let mut view = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "active_quests" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    let fallback = view().await;
+    assert_eq!(fallback["observations"]["quests"][0]["id"], 5);
+    assert!(fallback["observations"]["pets"].is_null());
+    let fast = "/v1/telemetry/live";
+    let frame = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,"quests":{"rows":rows}});
+    let quest = json!({"id":17,"name":"Live native quest","code":"Q_LIVE","npcs":[],
+        "objectives_completed":true,"completed":false});
+    assert_eq!(send(fast, frame(1, json!([quest, quest]))).await.status(), 400);
+    assert_eq!(send(fast, frame(2, json!([quest]))).await.status(), 204);
+    let live = view().await;
+    assert_eq!(live["at"], at + 1);
+    assert_eq!(live["quests_live"], true);
+    assert_eq!(live["observations"]["quests"], json!([quest]));
+    let response: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 32768).await.unwrap()).unwrap();
+    assert_eq!(response, live);
+    assert_eq!(send(fast, frame(1, json!([]))).await.status(), 204);
+    assert_eq!(send(fast, frame(3, Value::Null)).await.status(), 204);
+    assert!(view().await["observations"]["quests"].is_null());
+    assert_eq!(send(fast, frame(4, json!([]))).await.status(), 204);
+    assert_eq!(view().await["observations"]["quests"], json!([]));
+
+    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32))).await.status(), 204);
+    let rejoined = view().await;
+    assert!(rejoined.get("quests_live").is_none());
+    assert_eq!(rejoined["observations"]["quests"][0]["id"], 5);
+    assert_eq!(send(fast, frame(5, json!([]))).await.status(), 409);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(view().await.is_null());
+    assert_eq!(read().await.status(), 404);
+    server.abort();
+}

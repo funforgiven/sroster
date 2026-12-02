@@ -51,11 +51,12 @@ export function targetLabel(targets: QuestTarget[]) {
   return targets.map((target) => target.name ?? target.code).join(", ");
 }
 
-export function useQuestCatalog(id: string, filter: Record<string, string>, character?: Character, enabled = true) {
+export function useQuestCatalog(id: string, filter: Record<string, string>, character?: Character, enabled = true,
+  activityScope?: string) {
   const query = new URLSearchParams(filter).toString();
   return useQuery({
     queryKey: ["quest-catalog", id, query, character?.quest_catalog_revision, character?.quest_rules_revision,
-      character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile],
+      character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile, activityScope],
     queryFn: ({ signal }) => api<CatalogPage>(`/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal }),
     meta: { characterAccess: true },
     enabled,
@@ -499,16 +500,16 @@ export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active
   </Menu.Root>;
 }
 
-export function QuestDetails({ id, character, quest, active, close }: {
+export function QuestDetails({ id, character, quest, active, activityScope, close }: {
   id: string; character: Character;
-  quest: { id: number; code: string | null; name: string } | null; active?: boolean; close: () => void;
+  quest: { id: number; code: string | null; name: string } | null; active?: boolean; activityScope?: string; close: () => void;
 }) {
   const t = useCopy(questCopy);
   const locale = useLocale();
   const filter: Record<string, string> = quest ? { quest_id: String(quest.id) } : {};
   if (active) filter.active = "true";
   const canRead = quest?.code != null;
-  const result = useQuestCatalog(id, filter, character, canRead);
+  const result = useQuestCatalog(id, filter, character, canRead, activityScope);
   const details = result.error ? undefined : result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
   return <Dialog.Root open={quest !== null} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>

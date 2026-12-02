@@ -27,6 +27,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | --- | --- | --- |
 | `character` | | `/api/characters/{id}` |
 | `pets` | | `/api/characters/{id}/activity?pets_only=true` |
+| `active_quests` | | `/api/characters/{id}/activity?quests_only=true` |
 | `containers` | `carried_and_worn` Boolean | `/api/characters/{id}/containers?carried_and_worn=...` |
 | `overview` | `live` Boolean | `/api/characters/{id}/overview-metrics?live=...` |
 | `social` | | `/api/characters/{id}/social` |
@@ -1158,7 +1159,13 @@ Use `quest_script_files` to configure labeled PC-local `.txt` files or `quest_sc
 
 Set `script` to `{kind:"local",id}` to replace assignments for all selected quests, or `{kind:"clear"}` to clear them. Each selected row needs a known `has_script` field and a current script catalog. An assigned file must remain eligible at claim and immediately before the publisher write. Clearing sets the native text to empty and preserves the file. An edit changes only the selected fields. Qualify the saved path and actual phBot turn-in behavior with a disposable fixture. [phBot Quest Return Script](https://guide.phbot.org/phbot/quest#questreturnscript)
 
-`GET /api/characters/{id}/activity` returns `{at, fresh, observations}` to a signed-in player with current character access. An activity frame from a full report received in the last 90 seconds is fresh. With no accepted activity frame, `at` is null and `fresh` is false. `observations` can still contain the current pets, and is otherwise null. The account archive includes the accepted full-report observations for owned characters. Public links exclude activity frames, and a revoked character grant returns 404.
+`GET /api/characters/{id}/activity` returns `{at, fresh, observations}` to a signed-in player with current character access. An activity frame from a full report received in the last 90 seconds is fresh. With no accepted activity frame, `at` is null and `fresh` is false. `observations` can still contain current live pets or quests. The account archive includes the accepted full-report observations for owned characters. Public links exclude activity frames, and a revoked character grant returns 404.
+
+### Live active quests
+
+An accepted full report advertises `X-Sroster-Live-Quests: 1`. The publisher then samples `get_quests()` about once per second and sends `quests: {rows}` on `POST /v1/telemetry/live` when those rows change or after about three seconds without an update. It reuses the full-report quest schema and the nearby NPC model names. `rows: []` confirms the character has no active quests. `rows: null` means that phBot’s read is unavailable. Omitting the optional field leaves an existing sample leased for up to six seconds, then the full report supplies the fallback. The native publisher omits this field when it would exceed the live packet budget. [phBot active quest API](https://plugins.phbot.org/phbot-api/quests)
+
+`?quests_only=true` and the `active_quests` WebSocket topic return the same scoped list and use the observed time while the reporter, credential, account, game session and report anchor match the current lease. `quests_live: true` indicates this source. A renewed sample with unchanged observations does not produce a new view message. Use either `quests_only` or `pets_only` per request. The `active=true` catalog filter resolves the same current rows by exact ID and code, including after a new quest arrives before the next full report. Revocation clears the stream and future private reads return 404. Quest abandonment and numeric progress have no native reader or command in this workflow.
 
 ### Live summoned pets
 

@@ -149,27 +149,28 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid quest catalog filter."));
     }
     let term = term.to_lowercase();
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
-        let (expected, at, raw, active, fresh, rule_revision, native_rules, edit_profile, scripts, bulk): (
-            Option<String>, Option<i64>, Option<String>, Option<String>, bool,
+        let tx = db.transaction()?;
+        let (expected, at, raw, fresh, rule_revision, native_rules, edit_profile, scripts, bulk): (
+            Option<String>, Option<i64>, Option<String>, bool,
             Option<String>, Option<String>, Option<String>, Option<String>, bool,
-        ) = db.query_row(
+        ) = tx.query_row(
             &format!("SELECT CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL
                  THEN json_extract(c.latest,'$.quest_catalog_revision') END,
-                 f.at,f.quests,json_extract(a.observations,'$.quests'),unixepoch(c.received_at)>=unixepoch()-90,
+                 f.at,f.quests,unixepoch(c.received_at)>=unixepoch()-90,
                  r.revision,r.rules, CASE WHEN {edit_scope} AND json_extract(c.latest,'$.quest_rules_edit')=1
                      THEN json_extract(c.latest,'$.profile') END,r.script_catalog,
                  coalesce(json_extract(c.latest,'$.quest_rules_bulk'),0)
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN quest_catalog_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.quest_catalog_revision')
-             LEFT JOIN activity_frames a ON a.character=c.id AND a.at=c.reported_at AND ?3
              LEFT JOIN quest_rule_frames r ON r.character=c.id AND r.installation=i.id AND i.revoked_at IS NULL
                  AND r.account IS c.account_id AND r.revision=json_extract(c.latest,'$.quest_rules_revision')
              WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::ECONOMY])),
-            params![viewer, id, filter.active.unwrap_or(false)], |row| {
+            params![viewer, id], |row| {
                 Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,
-                    row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?))
+                    row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?))
             },
         )?;
         let Some(raw) = raw else {
@@ -196,9 +197,9 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             .into_iter().map(|row| (row.id, row)).collect();
         let rule_for = |quest: &Quest| native_rules.get(&quest.id).filter(|row| row.code == quest.code);
         if filter.active == Some(true) {
-            let active = active.as_deref().and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok()).unwrap_or_default();
+            let active = crate::activity::active_quests(&tx, &measurements, id)?.unwrap_or_default();
             let active: HashSet<_> = active.iter().filter_map(|quest| {
-                Some((u32::try_from(quest["id"].as_u64()?).ok()?, quest["code"].as_str()?))
+                Some((quest.id.get(), quest.code.as_deref()?))
             }).collect();
             quests.retain(|quest| active.contains(&(quest.id, quest.code.as_str())));
         }

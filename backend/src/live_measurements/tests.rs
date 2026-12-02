@@ -44,6 +44,10 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
             observed_at: 26, received_at: 27, received,
             frame: serde_json::from_value(json!({"academy":[]})).unwrap(),
         })),
+        quests: Some(Arc::new(LeasedObservation {
+            observed_at: 26, received_at: 27, received,
+            frame: serde_json::from_value(json!({"rows":[]})).unwrap(),
+        })),
         values: values(json!({"hp":38}).as_object().unwrap().clone()),
     };
     measurements.record(1, sample(2, Instant::now() - MAX_AGE));
@@ -65,6 +69,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(latest[&1].taxi.is_none());
         assert!(latest[&1].guild.is_none());
         assert!(latest[&1].academy.is_none());
+        assert!(latest[&1].quests.is_none());
         assert!(latest[&1].observed_at.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
@@ -78,15 +83,19 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         Arc::get_mut(guild).unwrap().received = Instant::now() - MAX_AGE;
         let academy = sample.academy.as_mut().unwrap();
         Arc::get_mut(academy).unwrap().received = Instant::now() - MAX_AGE;
+        let quests = sample.quests.as_mut().unwrap();
+        Arc::get_mut(quests).unwrap().received = Instant::now() - MAX_AGE;
     }
     let mut renewal = sample(4, Instant::now());
     renewal.guild = None;
     renewal.academy = None;
+    renewal.quests = None;
     measurements.record(1, renewal);
     let latest = measurements.latest.lock().unwrap();
     assert!(latest[&1].current(&reporter(), 25));
     assert!(latest[&1].guild.is_none());
     assert!(latest[&1].academy.is_none());
+    assert!(latest[&1].quests.is_none());
 }
 
 #[tokio::test]
@@ -316,6 +325,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         taxi: None,
         guild: None,
         academy: None,
+        quests: None,
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     };
     let mut first = sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}]), Some(10));
