@@ -7980,6 +7980,83 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
         self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
+    def test_live_unique_and_drop_retry_against_the_latest_confirmed_report(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.handle_event(0, "Fixture unique")
+        plugin.handle_event(5, "731")
+        plugin.handle_event(4, "Fixture attacker")
+        other_scope = plugin.event_scope(self.config, "Other", "Blade", scope[2])
+        plugin.buffer_event(other_scope, {"id": "other", "at": at, "kind": "unique"})
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 10)
+            thread.assert_not_called()
+            plugin.last_confirmed_game_frame = (scope, at)
+            publisher.tick(dict(self.config, characters=[]), 10)
+            publisher.tick(dict(self.config, endpoint="https://other.example/v1/report"), 10)
+            thread.assert_not_called()
+
+            publisher.tick(self.config, 10)
+            pending = thread.call_args.kwargs
+            first = pending["args"][-1]
+            self.assertEqual([event["kind"] for event in first], ["unique", "rare_drop"])
+            self.assertEqual(first[0]["label"], "Fixture unique")
+            self.assertEqual(first[1]["amount"], 731)
+            post.side_effect = plugin.error.HTTPError("", 409, "Stale report", None, None)
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+            self.assertEqual(post.call_args.kwargs["expected_credential"], scope[-1])
+
+            plugin.active_game_frame = (scope, at + 1)
+            publisher.tick(self.config, 11)
+            thread.assert_called_once()
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.tick(self.config, 11)
+            retry = thread.call_args.kwargs
+            self.assertEqual(retry["args"][-1], first)
+            post.side_effect = None
+            retry["target"](*retry["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], first)
+            self.assertEqual(post.call_count, 2)
+            publisher.tick(self.config, 12)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
+            plugin.publish_events(self.config, dict(report, at=at + 1), scope)
+            self.assertEqual([event["kind"] for event in post.call_args.args[1]["events"]], ["attack"])
+
+    def test_live_drop_waits_for_pickup_correlation_and_rechecks_login_before_send(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        scope, _ = plugin.active_game_frame
+        session = (scope, plugin.game_epoch)
+        with patch.object(plugin.phBot, "get_item", create=True, return_value={"name": "Fixture bow", "tid1": 1, "tid2": 6}), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            plugin.handle_event(6, "731")
+            plugin.drop_pickups.observe(session, 731, pickup={"blue_options": 2})
+            publisher.tick(self.config, clock.return_value)
+            thread.assert_not_called()
+            clock.return_value += plugin.DROP_PICKUP_QUIET_SECONDS
+            plugin.drop_pickups.flush(session)
+            publisher.tick(self.config, clock.return_value)
+            pending = thread.call_args.kwargs
+            drop = pending["args"][-1][0]
+            self.assertEqual(drop["label"], "Fixture bow")
+            self.assertEqual(drop["drop_pickup"], {"session": plugin.game_session_id(session[1]), "blue_options": 2})
+            plugin.joined_game()
+            pending["target"](*pending["args"])
+            post.assert_not_called()
+            self.assertEqual(plugin.event_buffer[0][1], drop)
+
     def test_session_event_counts_cover_native_callbacks_and_reset_on_scope_change(self):
         plugin = self.plugin
         me = plugin.get_character_data.return_value

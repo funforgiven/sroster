@@ -600,9 +600,15 @@ Regressions are written for the handoff checkpoint, raw lines staying local, a l
 
 #### Live Unique announcements in Console Chat — 2026-12-02
 
-Console Chat subscribes to the same scoped Unique announcement read as HTTP for All or the selected reporter. An accepted named sighting wakes subscribed views after it commits. The projection groups exact native names on the same server, and each visible reporter can contribute once to a group. Revocation recomputes the aggregate and empties a previously shared reporter’s feed. The phBot callback supplies only the monster name, so simultaneous same-name sightings can still be ambiguous. The publisher’s upload cadence is unchanged. [Console API](docs/api.md#roster-dashboard-and-console) · [Native event callback](https://plugins.phbot.org/phbot-api/events)
+Console Chat subscribes to the same scoped Unique announcement read as HTTP for All or the selected reporter. An accepted named sighting wakes subscribed views after it commits. The projection groups exact native names on the same server, and each visible reporter can contribute once to a group. Revocation recomputes the aggregate and empties a previously shared reporter’s feed. The phBot callback supplies only the monster name, so simultaneous same-name sightings can still be ambiguous. [Console API](docs/api.md#roster-dashboard-and-console) · [Native event callback](https://plugins.phbot.org/phbot-api/events)
 
 Written regressions cover HTTP and WebSocket agreement, topic discovery, a second reporter updating the count, duplicate uploads, unrelated reporters and live revocation. In the final pass, check the unpaired Console on the fleet and character pages, change reporter and search, disable and re-enable the Unique category, and time visible updates after native observations arrive. Compare the live count with SROverseer and check reconnect fallback and grant withdrawal with the Console open.
+
+#### Native drops and Unique callbacks between full reports — 2026-12-02
+
+The publisher sends buffered Unique, equipment drop and rare equipment drop callbacks as often as once a second while the current character report is confirmed. It keeps each event’s native time and UUID. Drops still wait for any pickup correlation before they enter the queue. The ordinary report cycle also drains pending events, and the receiver deduplicates overlapping sends. Overlay expiration still uses event time, so the shorter delivery path gives temporary cards more time to appear. [Game event API](docs/api.md#character-history) · [phBot event callbacks and event loop](https://plugins.phbot.org/phbot-api/events)
+
+Written regressions cover a stale report response, retry with identical event IDs, character and endpoint selection, pickup correlation and a login change before dispatch. In the final pass, time a Unique sighting and an ordinary, rare and blue equipment drop from phBot to both dashboards or OBS. Use a long full-report interval to show the independent delivery. Check the five-second card, match the native model and available options, then repeat with an interrupted connection, a report rollover, a relog and an older publisher.
 
 #### Live observed gains — 2026-12-02
 

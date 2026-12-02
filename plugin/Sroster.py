@@ -8091,6 +8091,18 @@ def sample_stall_sales(scope, report):
                 and at - 86400 <= event["at"] <= at][:128]
 
 
+def sized_event_batch(scope, at, events):
+    budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
+    batch = []
+    for event in events:
+        size = len(payload_bytes(event)) + (2 if batch else 0)
+        if size > budget or len(batch) == 128:
+            break
+        batch.append(event)
+        budget -= size
+    return batch
+
+
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
@@ -8121,17 +8133,45 @@ def publish_events(config, report=None, target=None):
         if len(batch) < 128:
             batch.append(event)
     for (scope, at), events in batches.items():
-        # Match the event endpoint's size limit as well as its event count.
-        budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
-        batch = []
-        for event in events:
-            size = len(payload_bytes(event)) + (2 if batch else 0)
-            if size > budget:
-                break
-            batch.append(event)
-            budget -= size
+        batch = sized_event_batch(scope, at, events)
         if batch:
             deliver_events(config, scope, at, batch)
+
+
+class LiveGameEvents:
+    def __init__(self):
+        self.worker = None
+        self.next_attempt = 0
+
+    def tick(self, config, now):
+        if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
+            return
+        frame = last_confirmed_game_frame
+        if frame is None or frame != active_game_frame:
+            return
+        scope, at = frame
+        if scope[3] != config["endpoint"] or not selected(config, {"server": scope[0], "name": scope[1]}):
+            return
+        wall_time = int(time.time())
+        with event_lock:
+            events = [event for target, event, _ in event_buffer
+                      if target == scope and event["kind"] in ("unique", "drop", "rare_drop")
+                      and wall_time - 86400 <= event["at"] <= wall_time + 75]
+        if not events:
+            return
+        batch = sized_event_batch(scope, at, events)
+        if batch:
+            self.next_attempt = now + 1
+            self.worker = threading.Thread(target=self.send, args=(config, frame, game_epoch, batch), daemon=True)
+            self.worker.start()
+
+    def send(self, config, frame, epoch, batch):
+        if not game_loading and epoch == game_epoch and frame == active_game_frame == last_confirmed_game_frame:
+            scope, at = frame
+            deliver_events(config, scope, at, batch)
+
+
+live_game_events = LiveGameEvents()
 
 
 def console_observed_name(raw, names):
@@ -11767,6 +11807,7 @@ def event_loop():
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
     native_console.tick(active_config, now)
+    live_game_events.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()))
