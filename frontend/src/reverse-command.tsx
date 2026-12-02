@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { reverseCopy, reverseDestination, reverseDestinationCopy } from "./lib/gameplay-copy";
@@ -20,13 +20,15 @@ function ReversePlacePicker({ places, selected, disabled, onSelect }: {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const searchField = useRef<HTMLInputElement>(null);
+  const searchId = useId();
   const matches = matchReversePlaces(places ?? [], search);
 
   return <Dialog.Root open={open} onOpenChange={(next) => {
     if (next) setSearch("");
     setOpen(next);
   }}>
-    <Dialog.Trigger render={<Button type="button" variant="outline" disabled={disabled} />}>
+    <Dialog.Trigger render={<Button type="button" variant="outline" className="reverse-place-trigger"
+      disabled={disabled} aria-label={selected ? t("changePlace", { place: selected }) : undefined} />}>
       {selected || t("pickPlace")}
     </Dialog.Trigger>
     <Dialog.Portal>
@@ -34,7 +36,7 @@ function ReversePlacePicker({ places, selected, disabled, onSelect }: {
       <Dialog.Popup className="panel pin-dialog stack" initialFocus={searchField}>
         <Dialog.Title>{t("pickPlace")}</Dialog.Title>
         <Dialog.Description>{t("pickHelp")}</Dialog.Description>
-        <label>{t("search")}{" "}<input ref={searchField} type="search" value={search}
+        <label htmlFor={searchId}>{t("search")}<input id={searchId} ref={searchField} type="search" value={search}
           onChange={(event) => setSearch(event.target.value)} /></label>
         {matches.length ? <ul className="reverse-place-results" role="list" aria-label={t("places")}>
           {matches.map((name) => <li key={name}>
@@ -71,15 +73,18 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
   const t = useCopy(reverseCopy);
   const locale = useLocale();
   const destination = useCopy(reverseDestinationCopy);
+  const destinationId = useId();
+  const partyId = useId();
   const [mode, setMode] = useState<Mode>("last_return");
   const [target, setTarget] = useState("");
   const [confirmation, setConfirmation] = useState("");
 
-  const players = sharedReverseChoices(members.map((member) => member.reverse_party_targets)) ?? [];
+  const players = sharedReverseChoices(members.map((member) => member.reverse_party_targets));
   const places = sharedReverseChoices(members.map((member) => member.reverse_places));
   const choices = mode === "party_member" ? players : places;
   const needsTarget = mode === "party_member" || mode === "place";
   const selected = choices?.includes(target) ? target : "";
+  const targetRemoved = needsTarget && choices !== undefined && target !== "" && selected === "";
   const unavailable = members.some((m) => !m.online || m.dead === true);
   const busy = members.some((m) => m.reverse_busy === true);
   const noScrolls = members.some((m) => m.reverse_scrolls === 0);
@@ -92,12 +97,18 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
       ...(needsTarget ? { target: selected } : {}),
     },
   }));
-  const fingerprint = JSON.stringify(changes);
+  const fingerprint = ready ? JSON.stringify(changes) : "";
   const confirming = ready && confirmation === fingerprint;
   useEffect(() => {
     setConfirmation("");
-    if (needsTarget && !selected) setTarget("");
-  }, [fingerprint, needsTarget, ready, selected]);
+  }, [fingerprint]);
+  useEffect(() => {
+    if (targetRemoved) setTarget("");
+  }, [targetRemoved]);
+
+  const partyMessage = players === undefined ? "partyUnavailable" : players.length === 0 ? "noParty" : undefined;
+  const message = unavailable ? "online" : busy ? "busy" : noScrolls ? "noScroll"
+    : mode === "party_member" ? partyMessage : undefined;
 
   function chooseTarget(name: string) {
     setTarget(name);
@@ -105,7 +116,7 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
   }
 
   return (
-    <form className="actions" aria-label={t("return")} onSubmit={(event) => {
+    <form className="reverse-command stack" aria-label={t("return")} onSubmit={(event) => {
       event.preventDefault();
       if (!ready) return;
       if (!confirming) {
@@ -115,34 +126,38 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
       setConfirmation("");
       send(changes);
     }}>
-      <label>
-        {t("destination")}
-        <select value={mode} disabled={disabled} onChange={(event) => {
-          setMode(event.target.value as Mode);
-          chooseTarget("");
-        }}>
-          <option value="last_return">{destination("last_return")}</option>
-          <option value="last_death">{destination("last_death")}</option>
-          <option value="party_member" disabled={!players.length}>{destination("party_member")}</option>
-          <option value="place">{destination("place")}</option>
-        </select>
-      </label>
-      {mode === "place" && (
-        <ReversePlacePicker places={places} selected={selected} disabled={disabled} onSelect={chooseTarget} />
-      )}
-      {mode === "party_member" && (
-        <label>
-          {t("partyMember")}
-          <select value={selected} disabled={disabled || !players.length}
-            onChange={(event) => chooseTarget(event.target.value)}>
-            <option value="">{t(players.length ? "choose" : "noParty")}</option>
-            {players.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+      <div className="actions">
+        <label htmlFor={destinationId}>
+          {t("destination")}
+          <select id={destinationId} value={mode} disabled={disabled} onChange={(event) => {
+            setMode(event.target.value as Mode);
+            chooseTarget("");
+          }}>
+            <option value="last_return">{destination("last_return")}</option>
+            <option value="last_death">{destination("last_death")}</option>
+            <option value="party_member">{destination("party_member")}</option>
+            <option value="place">{destination("place")}</option>
           </select>
         </label>
-      )}
-      {unavailable ? <p>{t("online")}</p>
-        : busy ? <p>{t("busy")}</p>
-        : noScrolls && <p>{t("noScroll")}</p>}
+        {mode === "place" && (
+          <ReversePlacePicker places={places} selected={selected} disabled={disabled} onSelect={chooseTarget} />
+        )}
+        {mode === "party_member" && (
+          <label htmlFor={partyId}>
+            {t("partyMember")}
+            <select id={partyId} value={selected} disabled={disabled || !players?.length}
+              onChange={(event) => chooseTarget(event.target.value)}>
+              <option value="">{t("choose")}</option>
+              {players?.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+            </select>
+          </label>
+        )}
+        <Button type="submit" variant={confirming ? "default" : "outline"} disabled={!ready}>
+          {t(confirming ? "confirm" : "review")}
+        </Button>
+        {confirming && <Button type="button" variant="outline" onClick={() => setConfirmation("")}>{t("cancel")}</Button>}
+      </div>
+      {message && <p role="status">{t(message)}</p>}
       {confirming && (
         <p role="status">
           {t("prompt", {
@@ -151,10 +166,6 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
           })}
         </p>
       )}
-      <Button type="submit" variant="outline" disabled={!ready}>
-        {t(confirming ? "confirm" : "review")}
-      </Button>
-      {confirming && <Button type="button" variant="outline" onClick={() => setConfirmation("")}>{t("cancel")}</Button>}
     </form>
   );
 }

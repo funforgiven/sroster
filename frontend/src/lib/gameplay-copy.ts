@@ -62,6 +62,7 @@ export const reverseDestinationCopy = {
 export const reverseCopy = {
   return: ["Reverse return", "Ters dönüş", "Rückkehr umkehren", "Regreso inverso", "Retorno reverso"],
   pickPlace: ["Pick a place", "Bir yer seç", "Ort auswählen", "Elegir un lugar", "Escolher um lugar"],
+  changePlace: ["Change place: {place}", "Yeri değiştir: {place}", "Ort ändern: {place}", "Cambiar lugar: {place}", "Alterar local: {place}"],
   pickHelp: ["Choose a Reverse Return destination for the selected characters.", "Seçilen karakterler için ters dönüş hedefi seç.", "Wähle ein Ziel für die umgekehrte Rückkehr der ausgewählten Charaktere.", "Elige un destino de regreso inverso para los personajes seleccionados.", "Escolha um destino de retorno reverso para os personagens selecionados."],
   search: ["Search places", "Yerleri ara", "Orte suchen", "Buscar lugares", "Buscar lugares"],
   places: ["Places", "Yerler", "Orte", "Lugares", "Lugares"],
@@ -71,7 +72,8 @@ export const reverseCopy = {
   destination: ["Reverse destination", "Ters dönüş hedefi", "Ziel der umgekehrten Rückkehr", "Destino de regreso inverso", "Destino de retorno reverso"],
   partyMember: ["Party member", "Grup üyesi", "Gruppenmitglied", "Miembro del grupo", "Membro do grupo"],
   choose: ["Choose a destination", "Hedef seç", "Ziel auswählen", "Elige un destino", "Escolha um destino"],
-  noParty: ["No party members available", "Kullanılabilir grup üyesi yok", "Keine Gruppenmitglieder verfügbar", "Ningún miembro del grupo disponible", "Nenhum membro do grupo disponível"],
+  partyUnavailable: ["Party destinations are unavailable.", "Grup üyesi hedefleri kullanılamıyor.", "Gruppenmitglieder sind als Ziel derzeit nicht verfügbar.", "Los destinos de grupo no están disponibles.", "Os destinos de grupo estão indisponíveis."],
+  noParty: ["No party member is eligible for every selected character.", "Seçilen tüm karakterlerin gidebileceği ortak bir grup üyesi yok.", "Kein Gruppenmitglied ist für alle ausgewählten Charaktere als Ziel verfügbar.", "Ningún miembro del grupo es un destino válido para todos los personajes seleccionados.", "Nenhum membro do grupo é um destino válido para todos os personagens selecionados."],
   online: ["Each character must be online and alive.", "Her karakter çevrimiçi ve hayatta olmalı.", "Alle Charaktere müssen online und am Leben sein.", "Cada personaje debe estar en línea y con vida.", "Cada personagem precisa estar online e vivo."],
   busy: ["A recent Reverse request is still settling.", "Son ters dönüş isteği henüz tamamlanmadı.", "Eine kürzliche Anfrage zur umgekehrten Rückkehr läuft noch.", "Una solicitud de regreso inverso reciente sigue en curso.", "Uma solicitação recente de retorno reverso ainda está em andamento."],
   noScroll: ["Each character needs a Reverse Return Scroll.", "Her karakterin bir ters dönüş parşömeni olmalı.", "Jeder Charakter benötigt eine Schriftrolle für die umgekehrte Rückkehr.", "Cada personaje necesita un pergamino de regreso inverso.", "Cada personagem precisa de um pergaminho de retorno reverso."],

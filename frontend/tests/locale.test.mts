@@ -286,6 +286,17 @@ test("character command copy localizes confirmations and receipts while keeping 
   assert.equal(copyFor(gameplayCopy, "pt-BR")("changeProfile", { name: "Trader {name}" }), "Alterar perfil para Trader {name}");
 });
 
+test("Reverse Return distinguishes unavailable party data and keeps native place names in accessible labels", () => {
+  const place = "İzmir {Bölge}";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const copy = copyFor(reverseCopy, locale);
+    assert.notEqual(copy("partyUnavailable"), copy("noParty"), locale);
+    assert.ok(copy("changePlace", { place }).includes(place), locale);
+  }
+  assert.equal(copyFor(reverseCopy, "de")("changePlace", { place }), `Ort ändern: ${place}`);
+  assert.equal(copyFor(reverseCopy, "pt-BR")("partyUnavailable"), "Os destinos de grupo estão indisponíveis.");
+});
+
 test("stall rules and publication copy cover the current backend category identifiers", () => {
   const category = readFileSync(new URL("../../backend/src/stall_rules.rs", import.meta.url), "utf8")
     .match(/enum Category \{([^}]+)\}/)?.[1] ?? "";

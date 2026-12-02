@@ -1103,6 +1103,18 @@ body:has(.stream-page) {
 .layout-sharing-dialog { width: min(34rem, calc(100vw - 2rem)); }
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
+.reverse-command :is(select, .reverse-place-trigger) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.reverse-place-trigger {
+  min-block-size: var(--control-height);
+  height: auto;
+  padding-block: .375rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reverse-command > p { margin: 0; overflow-wrap: anywhere; }
 .reverse-place-results {
   display: grid;
   gap: .25rem;
