@@ -785,6 +785,7 @@ test("combat tables localize native encounter outcomes and preserve model identi
   for (const locale of locales) {
     const t = copyFor(combatCopy, locale);
     assert.equal(combatModelLabel(nativeName, 12345, locale), nativeName);
+    assert.equal(new Set([t("archiveOnly"), t("awaiting"), t("disabled")]).size, 3);
     assert.notEqual(t("monsterTotals"), t("encounterViews"));
     assert.notEqual(t("noMonsterTotals"), t("noCompletedEncounters"));
     assert.equal(new Set([t("highestHit"), t("criticalHits"), t("blockedAttacks"), t("hits"), t("directDamage")]).size, 5);

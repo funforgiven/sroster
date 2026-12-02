@@ -356,6 +356,7 @@ struct Visible {
     enabled: bool,
     at: i64,
     source: Option<Source>,
+    archive_run: Option<String>,
 }
 
 fn visible(db: &Connection, viewer: i64, id: i64) -> Result<Visible> {
@@ -371,12 +372,13 @@ fn visible(db: &Connection, viewer: i64, id: i64) -> Result<Visible> {
         row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?, row.get::<_, Option<String>>(5)?,
         row.get::<_, Option<String>>(6)?, row.get::<_, Option<String>>(7)?)))
         .optional()?.ok_or(ApiError(StatusCode::NOT_FOUND, "Character unavailable."))?;
+    let archive_run = run.filter(|_| enabled && installation.is_some() && account.is_some());
     let source = match (enabled, online, installation, credential, session) {
         (true, true, Some(installation), Some(credential), Some(session)) =>
-            Some(Source { at, installation, account, credential, session, run }),
+            Some(Source { at, installation, account, credential, session, run: archive_run.clone() }),
         _ => None,
     };
-    Ok(Visible { enabled, at, source })
+    Ok(Visible { enabled, at, source, archive_run })
 }
 
 fn current<'a>(samples: &'a HashMap<i64, Sample>, id: i64, visible: &Visible) -> Option<&'a Sample> {
@@ -386,16 +388,20 @@ fn current<'a>(samples: &'a HashMap<i64, Sample>, id: i64, visible: &Visible) ->
 
 pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Result<Value> {
     let visible = visible(db, viewer, id)?;
-    let (reading, run) = {
+    let reading = {
         let samples = app.combat.latest.lock().unwrap();
-        let sample = current(&samples, id, &visible);
-        (sample.map(|sample| sample.reading.view()), sample.and_then(|sample| sample.source.run.clone()))
+        current(&samples, id, &visible).map(|sample| sample.reading.view())
     };
-    let archive = run.map(|run| -> Result<Value> {
+    let archive = visible.archive_run.map(|run| -> Result<Value> {
         let rows = archived_rows(db, id, &run, MAX_VALUE as i64 + 1, RECENT_FIGHTS)?;
         let head = rows.first().map(|row| row.0);
+        // A delayed closure can change older rows and totals without advancing head.
+        let revision: i64 = db.query_row(
+            "SELECT coalesce(sum(encounters),0) FROM combat_monster_totals WHERE character=?1 AND run=?2",
+            params![id, run], |row| row.get(0),
+        )?;
         let recent = rows.iter().map(|row| &row.1).collect::<Vec<_>>();
-        Ok(json!({"run":run,"head":head,"recent":recent}))
+        Ok(json!({"run":run,"head":head,"revision":revision,"recent":recent}))
     }).transpose()?;
     Ok(json!({"enabled":visible.enabled,"reported_at":visible.at,"reading":reading,"archive":archive}))
 }
@@ -412,10 +418,9 @@ pub(crate) struct ArchiveQuery {
     before: Option<i64>,
 }
 
-fn require_current_run(db: &Connection, app: &App, viewer: i64, id: i64, run: &str) -> Result<()> {
+fn require_current_run(db: &Connection, viewer: i64, id: i64, run: &str) -> Result<()> {
     let visible = visible(db, viewer, id)?;
-    let samples = app.combat.latest.lock().unwrap();
-    if current(&samples, id, &visible).and_then(|sample| sample.source.run.as_deref()) != Some(run) {
+    if visible.archive_run.as_deref() != Some(run) {
         return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
     }
     Ok(())
@@ -445,10 +450,9 @@ pub(crate) async fn archive(State(app): State<App>, headers: HeaderMap, Path(id)
     if !valid_session(&query.run) || query.before.is_some_and(|before| !(1..=limit).contains(&before)) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
-    let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        require_current_run(&tx, &state, viewer, id, &query.run)?;
+        require_current_run(&tx, viewer, id, &query.run)?;
         let entries = archived_rows(&tx, id, &query.run, query.before.unwrap_or(limit + 1), ARCHIVE_PAGE as i64 + 1)?;
         let next_before = (entries.len() > ARCHIVE_PAGE).then(|| entries[ARCHIVE_PAGE - 1].0);
         let rows = entries.into_iter().take(ARCHIVE_PAGE).map(|(_, row)| row).collect::<Vec<_>>();
@@ -478,10 +482,9 @@ pub(crate) async fn monsters(State(app): State<App>, headers: HeaderMap, Path(id
     if !valid_session(&query.run) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
-    let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        require_current_run(&tx, &state, viewer, id, &query.run)?;
+        require_current_run(&tx, viewer, id, &query.run)?;
         let mut sql = tx.prepare(
             "SELECT model,name,encounters,hits,damage FROM combat_monster_totals WHERE character=?1 AND run=?2
              AND model>?3 ORDER BY model LIMIT ?4",
@@ -500,8 +503,20 @@ mod tests {
     use super::*;
     use axum::{body::{Body, to_bytes}, http::Request};
     use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClientRequest}};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
     use tower::ServiceExt;
+
+    async fn combat_frame(socket: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Ok(value) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default())
+                    && value["type"] == "view" && value["view"]["topic"] == "combat" {
+                    return value["data"].clone();
+                }
+            }
+            panic!("Combat subscription ended");
+        }).await.unwrap()
+    }
 
     #[test]
     fn direct_damage_rates_distinguish_warmup_from_zero() {
@@ -583,14 +598,7 @@ mod tests {
         request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
         let (mut socket, _) = connect_async(request).await.unwrap();
         socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"combat","character":1}]}"#.into())).await.unwrap();
-        let mut frame = async || tokio::time::timeout(Duration::from_secs(3), async {
-            while let Some(Ok(message)) = socket.next().await {
-                if let Ok(value) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default()) {
-                    if value["type"] == "view" && value["view"]["topic"] == "combat" { return value["data"].clone(); }
-                }
-            }
-            panic!("Combat subscription ended");
-        }).await.unwrap();
+        let mut frame = async || combat_frame(&mut socket).await;
         assert_eq!(frame().await, read(true).await.1);
         let mut request = format!("ws://{address}/v1/telemetry/socket").into_client_request().unwrap();
         request.headers_mut().insert("authorization", format!("Bearer {credential}").parse().unwrap());
@@ -709,10 +717,10 @@ mod tests {
         let live = "/api/characters/1/combat";
 
         assert_eq!(post("/v1/report", report(at, &session, &run)).await, 204);
-        assert_eq!(read(&timeline).await.0, 404);
+        assert_eq!(read(&timeline).await, (200, json!({"run":run,"rows":[],"next_before":null})));
         assert_eq!(post(upload, sample(at, &session, 1, Some(json!({"run":"2".repeat(32),"rows":[row(1, 45)]})))).await, 409);
         for (sequence, start, stop) in [(2, 1, 16), (3, 17, 32), (4, 33, 45)] {
-            let rows = (start..=stop).map(|n| row(n, 46 - n)).collect::<Vec<_>>();
+            let rows = (start..=stop).filter(|&n| n != 20).map(|n| row(n, 46 - n)).collect::<Vec<_>>();
             let body = sample(at, &session, sequence, Some(json!({"run":run,"rows":rows})));
             assert_eq!(post(upload, body.clone()).await, 204);
             assert_eq!(post(upload, body).await, 204);
@@ -721,9 +729,29 @@ mod tests {
         assert_eq!(post(upload, sample(at, &session, 5, Some(conflict))).await, 409);
         let snapshot = read(live).await.1;
         assert_eq!(snapshot["archive"]["head"], 45);
+        assert_eq!(snapshot["archive"]["revision"], 44);
         let recent_ids = snapshot["archive"]["recent"].as_array().unwrap().iter()
             .map(|row| row["id"].as_i64().unwrap()).collect::<Vec<_>>();
         assert_eq!(recent_ids, [1, 2, 3, 4, 5]);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = api.clone();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"combat","character":1}]}"#.into())).await.unwrap();
+        assert_eq!(combat_frame(&mut socket).await, snapshot);
+
+        let late = sample(at, &session, 6, Some(json!({"run":run,"rows":[row(20, 26)]})));
+        assert_eq!(post(upload, late).await, 204);
+        let revised = read(live).await.1;
+        assert_eq!(revised["archive"]["head"], 45);
+        assert_eq!(revised["archive"]["recent"], snapshot["archive"]["recent"]);
+        assert_eq!(revised["archive"]["revision"], 45);
+        assert_eq!(combat_frame(&mut socket).await, revised);
         let first_monsters = read(&monsters).await.1;
         assert_eq!(first_monsters["rows"].as_array().unwrap().len(), 40);
         assert_eq!(first_monsters["next_after"], 1040);
@@ -741,17 +769,30 @@ mod tests {
         assert_eq!(older["rows"][0]["id"], 41);
         assert!(older["next_before"].is_null());
 
-        // The ledger survives loss of the receiver's in-memory samples and a native relog.
+        app.combat.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+        let expired = read(live).await.1;
+        assert!(expired["reading"].is_null());
+        assert_eq!(expired["archive"], revised["archive"]);
+        assert_eq!(combat_frame(&mut socket).await, expired);
+        assert_eq!(read(&timeline).await.1, page);
+        assert_eq!(read(&monsters).await.1, first_monsters);
+
+        // Dropping in-memory samples models the durable result of receiver restart.
         app.combat.latest.lock().unwrap().clear();
-        assert_eq!(read(&timeline).await.0, 404);
+        app.db(|db| {
+            db.execute("UPDATE social_frames SET game_disconnected_at=unixepoch() WHERE character=1", [])?;
+            db.execute("UPDATE sroster_character SET received_at=datetime('now','-120 seconds') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read(live).await.1, expired);
+        assert_eq!(read(&timeline).await.1, page);
         let relog = "b".repeat(32);
         assert_eq!(post("/v1/report", report(at + 1, &relog, &run)).await, 204);
-        assert_eq!(post(upload, sample(at + 1, &relog, 6, None)).await, 204);
+        assert!(read(live).await.1["reading"].is_null());
         assert_eq!(read(&timeline).await.1, page);
         assert_eq!(read(&monsters).await.1, first_monsters);
         let new_run = "3".repeat(32);
         assert_eq!(post("/v1/report", report(at + 2, &relog, &new_run)).await, 204);
-        assert_eq!(post(upload, sample(at + 2, &relog, 7, None)).await, 204);
         assert_eq!(read(&timeline).await.0, 404);
         assert_eq!(read(&monsters).await.0, 404);
         let new_timeline = format!("/api/characters/1/combat/encounters?run={new_run}");
@@ -761,9 +802,17 @@ mod tests {
             assert_eq!(count, 0);
             let totals: i64 = db.query_row("SELECT count(*) FROM combat_monster_totals", [], |row| row.get(0))?;
             assert_eq!(totals, 0);
+            db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(read(live).await.1["archive"].is_null());
+        assert_eq!(read(&new_timeline).await.0, 404);
+        app.db(|db| {
             db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
             Ok(())
         }).await.unwrap();
         assert_eq!(read(&new_timeline).await.0, 404);
+        assert_eq!(read(live).await.0, 404);
+        server.abort();
     }
 }
