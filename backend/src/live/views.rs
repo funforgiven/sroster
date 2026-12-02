@@ -203,11 +203,11 @@ impl View {
                 next["containers"].as_object(),
             ) {
                 // A heartbeat only renews observation time. Changed contents, a new
-                // source and the transition to a durable fallback all remain visible.
+                // source, report anchor and the transition to a durable fallback remain visible.
                 return prior.len() == next.len()
                     && next.iter().all(|(kind, frame)| {
                         prior.get(kind).is_some_and(|old| {
-                            ["changed_at", "contents", "live"]
+                            ["changed_at", "contents", "live", "report_at"]
                                 .into_iter()
                                 .all(|key| old.get(key) == frame.get(key))
                         })
@@ -215,5 +215,24 @@ impl View {
             }
         }
         prior == next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn carried_inventory_stream_checks_the_full_report_anchor() {
+        let view = View::Containers { character: 1, carried_and_worn: true };
+        let initial = json!({"containers":{"carried":{
+            "at":10,"changed_at":10,"report_at":9,"live":true,"contents":{"size":16,"items":[]}
+        }}});
+        let mut renewal = initial.clone();
+        renewal["containers"]["carried"]["at"] = json!(11);
+        assert!(view.same_snapshot(&initial, &renewal));
+        renewal["containers"]["carried"]["report_at"] = json!(11);
+        assert!(!view.same_snapshot(&initial, &renewal));
     }
 }

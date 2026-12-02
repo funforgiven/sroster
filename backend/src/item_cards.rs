@@ -91,10 +91,8 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     )?;
     let raw:String=match source.as_str() {
         "carried" => db.query_row(
-            "SELECT item.value FROM sroster_character c,json_each(coalesce(
-                (SELECT json_extract(contents,'$.items') FROM current_live_inventory WHERE character=c.id AND kind='carried'),
-                json_extract(c.latest,'$.inventory'))) item
-             WHERE c.id=?1 AND item.value->>'slot'=?2",
+            "SELECT item.value FROM current_carried_inventory bag,json_each(bag.items) item
+             WHERE bag.character=?1 AND item.value->>'slot'=?2",
             params![id,index],|r|r.get(0),
         )?,
         "drop" => db.query_row(

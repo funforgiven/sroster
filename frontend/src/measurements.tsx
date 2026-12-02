@@ -71,6 +71,7 @@ const inventoryTabIcons: Record<Kind, LucideIcon> = {
 const inventoryKinds = Object.keys(containerTabCopy) as Kind[];
 interface Snapshot {
   at: number;
+  report_at?: number;
   changed_at?: number;
   contents: { size: number; items: Item[] } | null;
 }
@@ -148,9 +149,12 @@ export function CharacterInventory({
     character.online && (carried || kind === "equipment" || kind === "job_equipment"));
   const accessLost = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
-  const liveBag = carried && !query.isError ? sample?.contents : null;
-  const bag = liveBag?.items ?? character.inventory;
-  const receivedAt = liveBag ? sample?.at ?? character.received_at : character.received_at;
+  const bagSample = carried && !query.isError &&
+    (sample?.report_at == null || character.reported_at == null || sample.report_at === character.reported_at)
+    ? sample : undefined;
+  const liveBag = bagSample?.contents;
+  const bag = bagSample ? liveBag?.items : character.inventory;
+  const receivedAt = bagSample?.at ?? character.received_at;
   const canSort = canWrite && character.online && character.sort_controls === true;
   const avatar = kind === "avatar";
   const job = kind === "job_equipment";

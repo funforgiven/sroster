@@ -265,9 +265,12 @@ pub async fn list(
 pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: bool) -> Result<Value> {
         let sql=format!("SELECT c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
         let (installation,account):(i64,Option<i64>)=tx.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live FROM inventory_display_containers
-            WHERE character=?1 AND installation=?2 AND account IS ?3
-              AND (NOT ?4 OR kind IN ('carried','equipment','job_equipment','avatar')) ORDER BY kind")?;
+        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live,NULL AS report_at
+            FROM inventory_display_containers WHERE character=?1 AND installation=?2 AND account IS ?3
+                AND kind!='carried' AND (NOT ?4 OR kind IN ('equipment','job_equipment','avatar'))
+            UNION ALL
+            SELECT 'carried',at,contents,changed_at,live,report_at
+            FROM current_carried_inventory WHERE character=?1 AND has_container ORDER BY kind")?;
         let mut results=BTreeMap::new();
         let mut rows=query.query(params![id,installation,account,carried_and_worn])?;
         while let Some(row)=rows.next()? {
@@ -278,6 +281,9 @@ pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: 
             let mut projected = json!({"at":row.get::<_,i64>(1)?,"changed_at":row.get::<_,i64>(3)?,"contents":contents});
             if row.get::<_, bool>(4)? {
                 projected["live"] = json!(true);
+            }
+            if let Some(report_at) = row.get::<_, Option<i64>>(5)? {
+                projected["report_at"] = json!(report_at);
             }
             results.insert(kind, projected);
         }

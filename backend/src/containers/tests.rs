@@ -8,6 +8,118 @@ use tower::ServiceExt;
 use crate::{auth, router, tests::fixture};
 
 #[tokio::test]
+async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_links() {
+    let (_temp, app, reader) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let public = auth::random();
+    let installation_digest = auth::digest(&credential);
+    let public_digest = auth::digest(&public);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
+            VALUES(1,?1,'Guest','[\"inventory\"]',CURRENT_TIMESTAMP)", [public_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    let read = async |path: &str| {
+        let request = if path == "/api/public/profile" {
+            Request::get(path).header(header::AUTHORIZATION, format!("Bearer {public}"))
+        } else {
+            Request::get(path).header(header::COOKIE, format!("sroster_session={reader}"))
+        };
+        let response = api.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 32_768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let report = |anchor, account, login: &str, item: &Value| json!({"version":1,"server":"Legion","name":"Blade",
+        "level":114,"at":anchor,"game_account_id":account,"game_session":login,"inventory":[item]});
+    let container = |anchor, contents: Value| json!({"server":"Legion","name":"Blade","at":anchor,
+        "containers":{"carried":contents}});
+    let legacy = json!({"slot":13,"name":"Legacy potion","model":21,"quantity":7});
+    let saved = json!({"slot":13,"name":"Saved potion","model":22,"quantity":4});
+    let live = json!({"slot":13,"name":"Live potion","model":23,"quantity":2});
+    let session = "a".repeat(32);
+    let bag_url = "/api/characters/1/containers?carried_and_worn=true";
+    let card_url = "/api/characters/1/cards/carried/13";
+    let search_url = "/api/items?q=potion&source=on_character";
+    let stall_url = "/api/characters/1/stall-inventory";
+    let guest_url = "/api/public/profile";
+    let show = async |item: &Value| {
+        let (status, card) = read(card_url).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(card["item"]["name"], item["name"]);
+        let (_, search) = read(search_url).await;
+        assert_eq!(search["items"][0]["item"], *item);
+        assert_eq!(search["places"], 1);
+        assert_eq!(search["quantity_total"], json!(item["quantity"].as_u64().unwrap().to_string()));
+        assert_eq!(read(stall_url).await.1["rows"][0]["item"], *item);
+        assert_eq!(read(guest_url).await.1["sections"]["inventory"],
+            json!([{"slot":item["slot"],"name":item["name"],"quantity":item["quantity"]}]));
+    };
+
+    send("/v1/report", report(at, 17, &session, &legacy)).await;
+    assert!(read(bag_url).await.1["containers"].get("carried").is_none());
+    show(&legacy).await;
+    send("/v1/containers", container(at, json!({"size":16,"items":[saved]}))).await;
+    let (_, bag) = read(bag_url).await;
+    assert_eq!(bag["containers"]["carried"]["report_at"], at);
+    assert_eq!(bag["containers"]["carried"]["contents"]["items"], json!([saved]));
+    show(&saved).await;
+    send("/v1/telemetry/inventory", json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"carried":{"size":16,"items":[live]},"equipment":{"size":13,"items":[]}})).await;
+    assert_eq!(read(bag_url).await.1["containers"]["carried"]["live"], true);
+    show(&live).await;
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
+        Ok(())
+    }).await.unwrap();
+    show(&saved).await;
+
+    send("/v1/report", report(at + 1, 17, &session, &legacy)).await;
+    assert!(read(bag_url).await.1["containers"].get("carried").is_none());
+    show(&legacy).await;
+    send("/v1/containers", container(at + 1, Value::Null)).await;
+    let unavailable = &read(bag_url).await.1["containers"]["carried"];
+    assert_eq!(unavailable["report_at"], at + 1);
+    assert!(unavailable["contents"].is_null());
+    assert_eq!(read(card_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(search_url).await.1["items"], json!([]));
+    assert!(read(stall_url).await.1["rows"].is_null());
+    assert!(read(guest_url).await.1["sections"]["inventory"].is_null());
+
+    send("/v1/report", report(at + 2, 17, &session, &legacy)).await;
+    send("/v1/containers", container(at + 2, json!({"size":16,"items":[]}))).await;
+    assert_eq!(read(bag_url).await.1["containers"]["carried"]["contents"]["items"], json!([]));
+    assert_eq!(read(card_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(search_url).await.1["items"], json!([]));
+    assert_eq!(read(stall_url).await.1["total"], 0);
+    assert_eq!(read(guest_url).await.1["sections"]["inventory"], json!([]));
+
+    send("/v1/report", report(at + 3, 18, &"b".repeat(32), &legacy)).await;
+    assert!(read(bag_url).await.1["containers"].get("carried").is_none());
+    show(&legacy).await;
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(bag_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(card_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(stall_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(search_url).await.1["items"], json!([]));
+    assert_eq!(read(guest_url).await.1["sections"]["inventory"][0]["name"], "Legacy potion");
+}
+
+#[tokio::test]
 async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_full_report() {
     let (_temp, app, reader) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

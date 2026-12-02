@@ -144,22 +144,14 @@ fn fields(source: &Value, names: &[&str]) -> Value {
     safe
 }
 
-fn public_inventory(db: &Connection, character: i64, fallback: &Value) -> Result<(Value, Option<i64>)> {
-    // A durable container can outlast a later report that omitted its bag.
-    let stored: Option<(Option<String>, Option<i64>)> = db.query_row(
-        "SELECT b.contents,CASE WHEN b.live=1 THEN b.at+?2 END
-         FROM inventory_display_containers b JOIN sroster_character c
-           ON c.id=b.character AND c.installation_id=b.installation AND c.account_id IS b.account
-         WHERE c.id=?1 AND b.kind='carried' AND (b.live=1 OR b.at=c.reported_at)",
+fn public_inventory(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
+    let (raw, expires): (Option<String>, Option<i64>) = db.query_row(
+        "SELECT items,CASE WHEN live=1 THEN at+?2 END FROM current_carried_inventory WHERE character=?1",
         params![character, crate::containers::live::FRESH_SECONDS],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let (contents, expires) = match stored {
-        None => (None, None),
-        Some((None, expires)) => return Ok((Value::Null, expires)),
-        Some((Some(raw), expires)) => (Some(serde_json::from_str::<Value>(&raw).map_err(|_| missing())?), expires),
-    };
-    let items = contents.as_ref().map_or(fallback, |contents| &contents["items"]);
+    )?;
+    let Some(raw) = raw else { return Ok((Value::Null, expires)) };
+    let items: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
     let Some(items) = items.as_array() else { return Ok((Value::Null, expires)) };
     let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
     let mut rows: Vec<_> = items.iter().filter_map(|item| {
@@ -222,7 +214,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                     activity
                 }
                 "inventory" => {
-                    let (bag, expires) = public_inventory(&tx, character, &source["inventory"])?;
+                    let (bag, expires) = public_inventory(&tx, character)?;
                     next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
                     bag
                 }

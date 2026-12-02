@@ -271,7 +271,18 @@ fn initialize(db: &mut Connection) -> Result<()> {
         SELECT d.character,d.kind,d.installation,d.account,d.at,d.changed_at,d.contents,0 AS live
         FROM inventory_containers d WHERE NOT EXISTS(
             SELECT 1 FROM current_live_inventory f WHERE f.character=d.character AND f.kind=d.kind
-        );"))?;
+        );
+        CREATE VIEW IF NOT EXISTS current_carried_inventory AS
+        SELECT c.id AS character,c.reported_at AS report_at,coalesce(l.at,d.at,c.reported_at) AS at,
+            coalesce(l.changed_at,d.changed_at,d.at,c.reported_at) AS changed_at,l.character IS NOT NULL AS live,
+            (l.character IS NOT NULL OR d.character IS NOT NULL) AS has_container,
+            CASE WHEN l.character IS NOT NULL THEN l.contents ELSE d.contents END AS contents,
+            CASE WHEN l.character IS NOT NULL THEN json_extract(l.contents,'$.items')
+                 WHEN d.character IS NOT NULL THEN json_extract(d.contents,'$.items')
+                 ELSE json_extract(c.latest,'$.inventory') END AS items
+        FROM sroster_character c LEFT JOIN current_live_inventory l ON l.character=c.id AND l.kind='carried'
+        LEFT JOIN inventory_containers d ON d.character=c.id AND d.kind='carried' AND d.at=c.reported_at
+            AND d.installation=c.installation_id AND d.account IS c.account_id;"))?;
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='no_progress_minutes'")?
         .exists([])?

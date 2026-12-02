@@ -73,17 +73,16 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let term = term.to_lowercase();
     let model = term.parse::<u64>().ok().filter(|model| model.to_string() == term);
     app.db(move |db| {
-        let (latest, at, fresh, rules_at, raw_rules): (Option<String>, i64, bool, Option<i64>, Option<String>) = db.query_row(
-            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN
-                    CASE WHEN live.contents IS NULL THEN c.latest
-                    ELSE json_set(c.latest,'$.inventory',json_extract(live.contents,'$.items')) END
-                END,coalesce(live.at,c.reported_at),unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}, f.at,f.rules
+        let (latest, bag, at, fresh, rules_at, raw_rules): (Option<String>, Option<String>, i64, bool, Option<i64>, Option<String>) = db.query_row(
+            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
+                CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN bag.items END,
+                bag.at,unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},f.at,f.rules
               FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
-              LEFT JOIN current_live_inventory live ON live.character=c.id AND live.kind='carried'
+              JOIN current_carried_inventory bag ON bag.character=c.id
               LEFT JOIN stall_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.stall_rules_revision')
               WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )?;
         let latest: Value = match latest {
             Some(raw) => serde_json::from_str(&raw)
@@ -93,7 +92,9 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let rules_status = if rules_at.is_some() { "ready" }
             else if latest["stall_rules_revision"].is_string() { "waiting" }
             else { "unavailable" };
-        let bag = latest["inventory"].as_array();
+        let bag = bag.as_deref().map(serde_json::from_str::<Value>).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved stall inventory unavailable."))?;
+        let bag = bag.as_ref().and_then(Value::as_array);
         let rows = if let Some(items) = bag {
             let rules = raw_rules.as_deref().map(decode).transpose()?.unwrap_or_default();
             let mut rows: Vec<_> = items.iter().filter(|item| {

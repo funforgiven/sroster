@@ -230,11 +230,10 @@ pub async fn search(
     }
     let query = input.q.to_lowercase();
     let sql = format!("WITH visible AS (
-        SELECT c.id,c.server,c.name,c.installation_id,c.account_id,c.latest,c.reported_at FROM sroster_character c WHERE {VISIBLE}
+        SELECT c.id,c.server,c.name,c.installation_id,c.account_id FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
-        SELECT c.id,c.server,c.name,'carried' AS source,coalesce(f.at,c.reported_at) AS at,
-            coalesce(json_extract(f.contents,'$.items'),json_extract(c.latest,'$.inventory')) AS items
-        FROM visible c LEFT JOIN current_live_inventory f ON f.character=c.id AND f.kind='carried'
+        SELECT c.id,c.server,c.name,'carried' AS source,bag.at,bag.items
+        FROM visible c JOIN current_carried_inventory bag ON bag.character=c.id
         WHERE ?2 IN ('all','carried','on_character')
         UNION ALL
         SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
