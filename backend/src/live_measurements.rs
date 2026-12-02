@@ -1,4 +1,5 @@
 use crate::{
+    activity::PetFrame,
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
@@ -50,6 +51,7 @@ pub struct Upload {
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
     nearby_objects: Option<NearbyObjects>,
+    pets: Option<PetFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -136,6 +138,7 @@ struct Sample {
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
     nearby_objects: Option<NearbyObjects>,
+    pets: Option<PetFrame>,
     values: Map<String, Value>,
 }
 
@@ -153,6 +156,7 @@ impl Sample {
             self.party_members = None;
             self.nearby = None;
             self.nearby_objects = None;
+            self.pets = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -213,7 +217,11 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
-    fn record(&self, id: i64, sample: Sample) -> (bool, bool) {
+    pub(crate) fn current_pets(&self, db: &Connection, id: i64) -> Result<Option<(i64, PetFrame)>> {
+        self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.pets.clone()?)))
+    }
+
+    fn record(&self, id: i64, sample: Sample) -> (bool, bool, bool) {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -221,16 +229,14 @@ impl Measurements {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
         }) {
-            return (false, false);
+            return (false, false, false);
         }
-        let previous_area = previous
-            .filter(|previous| previous.current(&sample.reporter, sample.at))
-            .and_then(|previous| previous.point)
-            .map(Point::area);
+        let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
+        let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
+        let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let changed = previous.is_none_or(|previous| {
-            !previous.current(&sample.reporter, sample.at)
-                || previous.teleport != sample.teleport
+            previous.teleport != sample.teleport
                 || previous.point != sample.point
                 || previous.party != sample.party
                 || previous.party_members != sample.party_members
@@ -242,7 +248,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        (changed, area_changed)
+        (changed, area_changed, pets_changed)
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -343,17 +349,18 @@ pub async fn ingest(
     let values = values(upload.values);
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
-            && upload.party_members.is_none() && upload.nearby.is_none())
+            && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
         || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
         || upload.nearby_objects.as_ref().is_some_and(|objects| point.is_none() || !objects.valid())
+        || upload.pets.as_ref().is_some_and(|pets| !pets.valid())
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
     let measurements = app.live_measurements.clone();
-    let (id, (changed, area_changed)) = app.db(move |db| {
+    let (id, (changed, area_changed, pets_changed)) = app.db(move |db| {
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
@@ -368,7 +375,7 @@ pub async fn ingest(
                     && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
             }), sequence: upload.sequence, teleport: upload.teleport,
             received: Instant::now(), point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, values,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, values,
         });
         Ok((id, changed))
     }).await?;
@@ -377,6 +384,9 @@ pub async fn ingest(
     }
     if area_changed {
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
+    }
+    if pets_changed {
+        let _ = app.view_changes.send(crate::live::Change::Pets(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

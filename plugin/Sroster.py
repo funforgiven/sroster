@@ -4237,10 +4237,10 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        map_fields = ("nearby", "nearby_objects")
-        core = {key: value for key, value in data.items() if key not in map_fields}
+        optional_fields = ("nearby", "nearby_objects", "pets")
+        core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
-        for field in map_fields:
+        for field in optional_fields:
             if field in data:
                 candidate = payload_bytes({**core, field: data[field]})
                 if len(candidate) <= 32 * 1024:
@@ -9360,6 +9360,7 @@ class LiveMeasurementPublisher:
         self.party_members = None
         self.nearby = None
         self.nearby_objects = None
+        self.pets = None
         self.inventory = None
         self.cargo_frame = None
         self.inventory_observed_at = None
@@ -9404,6 +9405,8 @@ class LiveMeasurementPublisher:
             inventory_observed_at = int(time.time())
             bag = optional_read("get_inventory")
             party = optional_read("get_party")
+            pets = optional_read("get_pets")
+            self.pets = pet_observations(pets)
             self.details = self.read_details(me["name"], bag, party)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
             rows = party_roster(party, observer)
@@ -9427,7 +9430,6 @@ class LiveMeasurementPublisher:
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
             if self.cargo_frame == confirmed:
-                pets = optional_read("get_pets")
                 cargo, goods = live_cargo_snapshot(config, target[0], pets, optional_read("get_job_pouch"))
                 state = character_inventory.roll_state
                 character_inventory.project_pickup_pet_rolls(config, scope, state.pet if state is not None else None,
@@ -9459,14 +9461,15 @@ class LiveMeasurementPublisher:
         if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
-                    self.party, self.party_members, self.nearby, self.nearby_objects)
+                    self.party, self.party_members, self.nearby, self.nearby_objects, self.pets)
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
         self.next_refresh = now + 3
         self.sequence += 1
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
-                "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()), "values": values}
+                "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()),
+                "values": values, "pets": {"rows": self.pets}}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:

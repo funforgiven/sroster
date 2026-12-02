@@ -400,11 +400,12 @@ class PublisherTests(unittest.TestCase):
         core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}, "position": position}
         nearby = {"region": 25000, "x": 6428, "y": 1086, "monsters": [marker] * 128}
         nearby_objects = {"npcs": []}
+        pets = {"rows": []}
         client = MagicMock()
         client.open.return_value.__enter__.return_value.status = 204
         with patch.object(plugin, "publisher_client", return_value=client):
-            plugin.post(self.config, {**core, "nearby": nearby, "nearby_objects": nearby_objects}, "telemetry/live")
-            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby_objects": nearby_objects})
+            plugin.post(self.config, {**core, "nearby": nearby, "nearby_objects": nearby_objects, "pets": pets}, "telemetry/live")
+            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby_objects": nearby_objects, "pets": pets})
             small_actors = {**nearby, "monsters": []}
             plugin.post(self.config, {**core, "nearby": small_actors, "nearby_objects": {"drops": [marker] * 128}}, "telemetry/live")
             self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby": small_actors})
@@ -513,6 +514,40 @@ class PublisherTests(unittest.TestCase):
             pet_reader.return_value = {14: {"type": "transport", "size": 5, "items": [trade_good]}}
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["job_goods"], {"pouch_units": None, "transport_units": None})
+            self.assertEqual(pet_reader.call_count, 4)
+
+    def test_live_pet_status_distinguishes_death_despawn_and_an_unavailable_reader(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        horse = {"type": "horse", "model": 831, "name": "Native horse", "hp": 60, "hp_max": 100,
+                 "mounted": False, "items": [None]}
+        with patch.object(plugin.phBot, "get_pets", return_value={67001: horse}, create=True) as read, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            initial = thread.call_args.kwargs["args"][1]
+            self.assertEqual(initial["pets"]["rows"][0]["hp"], 60)
+            self.assertFalse(initial["pets"]["rows"][0]["mounted"])
+            self.assertNotIn("67001", json.dumps(initial["pets"]))
+            self.assertNotIn("items", initial["pets"]["rows"][0])
+            horse.update(hp=0, mounted=True)
+            publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            publisher.tick(self.config, 2)
+            updated = thread.call_args.kwargs["args"][1]
+            self.assertEqual(updated["at"], 50)
+            self.assertEqual(updated["pets"]["rows"][0]["hp"], 0)
+            self.assertTrue(updated["pets"]["rows"][0]["mounted"])
+            read.return_value = {}
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": []})
+            read.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["pets"], {"rows": None})
+            self.assertEqual(read.call_count, 4)
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

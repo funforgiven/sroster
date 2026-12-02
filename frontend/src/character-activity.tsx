@@ -14,6 +14,7 @@ import {
   type Changes, type QuestEditorProps, type QuestSelection, type ScriptEdit,
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
+import { useLiveView } from "./lib/live-views";
 
 type Quest = {
   id: number;
@@ -51,12 +52,14 @@ export type Mastery = {
   edit_revision: string | null;
 };
 
-export function useActivity(id: string) {
+export function useActivity(id: string, petsOnly = false) {
+  const key = petsOnly ? ["character-activity", id, "pets"] : ["character-activity", id];
+  const live = useLiveView({ topic: "pets", character: Number(id) }, key, petsOnly);
   return useQuery({
-    queryKey: ["character-activity", id],
+    queryKey: key,
     meta: { characterAccess: true },
-    queryFn: () => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity`),
-    refetchInterval: 10000,
+    queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${petsOnly ? "?pets_only=true" : ""}`, { signal }),
+    refetchInterval: live ? false : 10000,
   });
 }
 
@@ -239,7 +242,7 @@ export function CharacterPets(props: CharacterPetsProps) {
   const { id, compact } = props;
   const t = useCopy(activityCopy);
   const locale = useLocale();
-  const result = useActivity(id);
+  const result = useActivity(id, true);
   const [selected, setSelected] = useState(0);
   const group = petGroups[selected];
   const inventory = useCharacterContainers(id, compact || group.inventory !== null);

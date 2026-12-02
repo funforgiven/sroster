@@ -1,5 +1,8 @@
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
 
 use crate::{auth, router, tests::fixture};
@@ -107,4 +110,108 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
         Ok(())
     }).await.unwrap();
     assert_eq!(get(path, Some(&viewer)).await.status(), 404);
+}
+
+#[tokio::test]
+async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailable() {
+    let (_tmp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let send = async |path: &str, body: Value| service.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let response = service.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let report = |at, session: &str, account| json!({"server":"Legion","name":"Blade","version":1,"level":114,
+        "at":at,"game_account_id":account,"game_session":session,"activity":{
+            "quests":[{"id":5,"name":"Native quest","npcs":[]}],
+            "pets":[{"kind":"horse","model":6,"name":"Native horse","mounted":false}]
+        }});
+    assert_eq!(send("/v1/report", report(at, &session, 17)).await, 204);
+    let regular = "/api/characters/1/activity";
+    let pets = "/api/characters/1/activity?pets_only=true";
+    let fallback = read(pets).await.1;
+    assert!(fallback["observations"]["quests"].is_null());
+    assert_eq!(fallback["observations"]["pets"][0]["kind"], "horse");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"pets","character":1}]}"#.into())).await.unwrap();
+    let mut frame = async || {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let event: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if event["type"] == "view" && event["view"]["topic"] == "pets" {
+                        return event["data"].clone();
+                    }
+                }
+            }
+        }).await.unwrap()
+    };
+    assert_eq!(frame().await, fallback);
+
+    let path = "/v1/telemetry/live";
+    let frame_data = |sequence, rows: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":at+1,"pets":{"rows":rows}});
+    assert_eq!(send(path, frame_data(1, json!([{"kind":"horse","hp":101,"hp_max":100}]))).await, 400);
+    let live = frame_data(2, json!([{"kind":"horse","model":6,"hp":0,"hp_max":100,"mounted":true}]));
+    assert_eq!(send(path, live).await, 204);
+    let current = frame().await;
+    assert_eq!(current["pets_live"], true);
+    assert_eq!(current["at"], at + 1);
+    assert_eq!(current["observations"]["pets"][0]["hp"], 0);
+    assert_eq!(current["observations"]["pets"][0]["mounted"], true);
+    assert_eq!(current, read(pets).await.1);
+    let other_activity = read(regular).await.1;
+    assert_eq!(other_activity["observations"]["quests"][0]["name"], "Native quest");
+    assert_eq!(other_activity["observations"]["pets"], current["observations"]["pets"]);
+    assert!(!read("/api/telemetry").await.1.to_string().contains("pets"));
+
+    assert_eq!(send(path, frame_data(1, json!([]))).await, 204);
+    assert_eq!(read(pets).await.1, current);
+    assert_eq!(send(path, frame_data(3, Value::Null)).await, 204);
+    assert!(frame().await["observations"]["pets"].is_null());
+    assert_eq!(send(path, frame_data(4, json!([]))).await, 204);
+    assert_eq!(frame().await["observations"]["pets"], json!([]));
+
+    let mut older_publisher = frame_data(5, Value::Null);
+    older_publisher.as_object_mut().unwrap().remove("pets");
+    older_publisher["values"] = json!({"hp":100});
+    assert_eq!(send(path, older_publisher).await, 204);
+    assert_eq!(frame().await, fallback);
+    assert_eq!(send(path, frame_data(6, json!([]))).await, 204);
+    assert_eq!(frame().await["observations"]["pets"], json!([]));
+
+    assert_eq!(send("/v1/report", report(at + 1, &"b".repeat(32), 18)).await, 204);
+    let rejoined = frame().await;
+    assert!(rejoined.get("pets_live").is_none());
+    assert_eq!(rejoined["at"], at + 1);
+    assert_eq!(rejoined["observations"]["pets"][0]["kind"], "horse");
+    assert_eq!(send(path, frame_data(7, json!([]))).await, 409);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(frame().await.is_null());
+    assert_eq!(read(pets).await.0, 404);
+    server.abort();
 }

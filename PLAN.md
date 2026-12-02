@@ -546,6 +546,12 @@ Schema v122 lets the existing live inventory upload carry the pickup pet, job po
 
 Written regressions cover the v121 migration, native empty and partial sources, a missing bag, replay and expiry, report and login handoff, private card consistency and friend and public link boundaries. In the final pass, compare a populated pickup pet, a job pouch and a summoned transport with matching phBot and SROverseer views. Time a safe pickup or transfer while Inventory and Items are open, compare Trade → Cargo on the same state, and check resummoning, reconnect, an older receiver and HTTP fallback.
 
+#### Live summoned pet status — 2026-12-02
+
+Pet and the Overview pet card use the same phBot read as the live pickup and transport cargo. The private measurement carries native type, name, model, availability, HP and mount state. The Pet topic sends the same compact projection as HTTP. A known death, a successful read with no summoned pets and a failed native read stay distinct. The stream keeps unchanged renewals quiet and the accepted full report supplies the fallback after expiry. [Activity API](docs/api.md#live-summoned-pets) · [phBot pet reader](https://plugins.phbot.org/phbot-api/pets#get_pets)
+
+Written regressions cover native health and mount changes between reports, no pets versus an unavailable source, stale upload and login or account handoff, and current friend access. In the final pass, observe a disposable summons or mount change on the Blade and compare phBot, the reference, Pet and Overview before the next full report. Compare the pickup and transport slot state from the same observation, test fallback and revoke an open friend view. The installed build’s health and maximum fields for attack pets and fellows still need native comparison.
+
 #### Live Job goods counts — 2026-12-02
 
 Schema v123 carries Job goods quantities with the same native pouch and transport sample as the cargo slots. The roster HTTP and live views and private character detail use those counts while the matching frame is fresh. A measured zero stays visible. An unavailable read clears that source, and an expired or older-format frame returns the view to the accepted full report. Multiple fully observed transports can yield a single aggregate while their slot view remains unavailable. Known transport quantities cover the standard numbered trade item codes. [Roster API](docs/api.md#roster-columns-and-progress-estimates) · [Live cargo API](docs/api.md#live-pickup-pet-job-pouch-and-transport)

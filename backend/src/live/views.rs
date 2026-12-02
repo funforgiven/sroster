@@ -1,5 +1,5 @@
 use crate::{
-    alerts, chat, commands, consignment, console, containers, guild_storage,
+    activity, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory", "pets",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -28,6 +28,9 @@ pub(super) enum View {
     AlertInbox {},
     ReminderInbox {},
     Character {
+        character: i64,
+    },
+    Pets {
         character: i64,
     },
     Consignment {
@@ -94,6 +97,7 @@ pub(super) enum View {
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
     Containers(i64),
+    Pets(i64),
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
@@ -129,6 +133,7 @@ impl View {
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::StallInventory { character, ref filter } => character > 0 && filter.valid(),
             Self::Character { character }
+            | Self::Pets { character }
             | Self::Consignment { character }
             | Self::StallStock { character }
             | Self::StallSales { character }
@@ -159,6 +164,7 @@ impl View {
                 })
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
+            | (Self::Pets { character }, Change::Pets(id))
             | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::StallStock { character }, Change::StallStock(id))
             | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
@@ -183,6 +189,9 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::Pets { .. }) {
+            return previous.is_some_and(|data| data["pets_live"] == true);
+        }
         if matches!(self, Self::StallInventory { .. }) {
             return previous.is_some_and(|data| data["live"] == true);
         }
@@ -215,6 +224,7 @@ impl View {
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
+            Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, true),
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
             Self::StallSales { character } => history::stall_sales_version(db, viewer, character),
@@ -250,6 +260,9 @@ impl View {
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::Pets { .. }) && prior["pets_live"] == true && next["pets_live"] == true {
+            return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
+        }
         if matches!(self, Self::MapEvents { .. }) {
             return ["server", "region", "markers", "truncated"].into_iter()
                 .all(|key| prior.get(key) == next.get(key));

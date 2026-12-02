@@ -1,13 +1,19 @@
 use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
 
-use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
+use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
-use crate::commands::mastery::AutoMastery;
+use crate::{
+    auth,
+    commands::mastery::AutoMastery,
+    db::{ApiError, App, Result},
+    live_measurements::Measurements,
+    roster::{ONLINE_SECONDS, VISIBLE},
+    telemetry::label,
+};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -27,11 +33,11 @@ struct Quest {
     completed: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum PetKind { Attack, Wolf, Horse, Transport, Pick, Fellow, Unknown }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pet {
     kind: PetKind,
@@ -44,7 +50,26 @@ struct Pet {
     mounted: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PetFrame {
+    rows: Option<Vec<Pet>>,
+}
+
+impl PetFrame {
+    pub(crate) fn valid(&self) -> bool {
+        valid_pets(self.rows.as_deref())
+    }
+}
+
+fn valid_pets(rows: Option<&[Pet]>) -> bool {
+    rows.is_none_or(|rows| rows.len() <= 16 && rows.iter().all(|pet| {
+        optional_label(&pet.name) && optional_label(&pet.code) && pet.level != Some(0)
+            && pet.hp.zip(pet.hp_max).is_none_or(|(hp, max)| hp <= max.get())
+    }))
+}
+
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
     quests: Option<Vec<Quest>>,
@@ -208,10 +233,7 @@ impl Observation {
                 && quest.npcs.len() <= 16 && quest.npcs.iter().all(|npc| {
                     npcs.insert(npc.model) && optional_label(&npc.name)
                 })
-        })) && self.pets.as_ref().is_none_or(|rows| rows.len() <= 16 && rows.iter().all(|pet| {
-            optional_label(&pet.name) && optional_label(&pet.code) && pet.level != Some(0)
-                && pet.hp.zip(pet.hp_max).is_none_or(|(hp, max)| hp <= max.get())
-        })) && self.mastery.as_ref().is_none_or(Mastery::valid)
+        })) && valid_pets(self.pets.as_deref()) && self.mastery.as_ref().is_none_or(Mastery::valid)
             && self.town_shops.as_ref().is_none_or(TownShops::valid)
     }
 }
@@ -332,20 +354,48 @@ pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &st
         && desired.skills.iter().all(|name| known_skills.contains(name.as_str())))
 }
 
-pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+pub struct Selection {
+    #[serde(default)]
+    pets_only: bool,
+}
+
+pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let activity = app.db(move |db| {
-        let (at, fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
-            &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations
-             FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
-             WHERE c.id=?2 AND {VISIBLE}"),
-            params![user.id, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
-        let observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
-        Ok(json!({"at":at,"fresh":fresh,"observations":observations}))
-    }).await?;
-    Ok(Json(activity))
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, &measurements, user.id, id, selection.pets_only).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64, pets_only: bool) -> Result<Value> {
+    let (mut at, mut fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
+        &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},0),
+            CASE WHEN ?3 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',json_extract(f.observations,'$.pets'))
+                ELSE f.observations END
+         FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
+         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let mut observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
+    let mut live = false;
+    if let Some((observed_at, pets)) = measurements.current_pets(db, id)? {
+        observations.get_or_insert_with(Observation::default).pets = pets.rows;
+        live = true;
+        if pets_only {
+            at = Some(observed_at);
+            fresh = true;
+        }
+    }
+    let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
+    if live {
+        data["pets_live"] = json!(true);
+    }
+    Ok(data)
 }
 
 #[cfg(test)]

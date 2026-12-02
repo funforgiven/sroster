@@ -34,6 +34,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         party_members: Some(Vec::new()),
         nearby: Some(serde_json::from_value(json!({"region":25000,"x":8,"y":9,"monsters":[]})).unwrap()),
         nearby_objects: Some(NearbyObjects { npcs: Some(Vec::new()), drops: None }),
+        pets: Some(serde_json::from_value(json!({"rows":[]})).unwrap()),
         values: values(json!({"hp":38}).as_object().unwrap().clone()),
     };
     measurements.record(1, sample(2, Instant::now() - MAX_AGE));
@@ -51,6 +52,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(latest[&1].party_members.is_none());
         assert!(latest[&1].nearby.is_none());
         assert!(latest[&1].nearby_objects.is_none());
+        assert!(latest[&1].pets.is_none());
         assert!(latest[&1].observed_at.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
@@ -282,6 +284,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         party_members: Some(hp.into_iter().map(|hp| serde_json::from_value(json!({"name":"Scout","hp":hp,"mp":8})).unwrap()).collect()),
         nearby: None,
         nearby_objects: None,
+        pets: None,
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     };
     let mut first = sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}]), Some(10));
