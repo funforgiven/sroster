@@ -559,9 +559,16 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     };
 
     type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn receive(socket: &mut Socket) -> Message {
+        loop {
+            let message = socket.next().await.unwrap().unwrap();
+            if !matches!(&message, Message::Text(text) if text.as_str() == r#"{"type":"heartbeat"}"#) {
+                return message;
+            }
+        }
+    }
     async fn next(socket: &mut Socket, seconds: u64) -> Message {
-        tokio::time::timeout(Duration::from_secs(seconds), socket.next())
-            .await.unwrap().unwrap().unwrap()
+        tokio::time::timeout(Duration::from_secs(seconds), receive(socket)).await.unwrap()
     }
     async fn frame(socket: &mut Socket, seconds: u64) -> Value {
         let message = next(socket, seconds).await;
@@ -617,6 +624,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     let login = "a".repeat(32);
     publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
         "game_session":login,"game_account_id":42,
+        "region":25000,"zone":"Earlier zone","x":28.5,"y":15.5,"z":7,
         "inventory":[{"name":"Earlier potion","slot":13,"quantity":6,"model":21}]})).await;
     let (link, token) = issue("Guest").await;
     let (_, other_token) = issue("Another guest").await;
@@ -647,6 +655,45 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     assert_eq!(initial, serde_json::from_slice::<Value>(&to_bytes(fallback.into_body(), 4096).await.unwrap()).unwrap());
     assert_eq!(initial["sections"], json!({}));
 
+    let location = format!("/api/links/{link}/sections/location");
+    assert_eq!(owner_request("PUT", &location, json!({"included":true})).await.status(), StatusCode::NO_CONTENT);
+    let reported_location = frame(&mut stream, 2).await;
+    assert_eq!(reported_location["sections"]["location"], json!({"x":28.5,"y":15.5,"zone":"Earlier zone"}));
+    let movement = |sequence, region, x, zone: Option<&str>| {
+        let mut body = json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
+            "sequence":sequence,"teleport":0,"position":{"region":region,"x":x,"y":16.25,"z":8.75},
+            "values":{"hp":234,"gold":678}});
+        if let Some(zone) = zone {
+            body["values"]["zone"] = json!(zone);
+        }
+        body
+    };
+    let measurements = "/v1/telemetry/live";
+    publish(measurements, movement(1, 25000, 30.5, None)).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["location"], json!({"x":30.5,"y":16.25,"zone":"Earlier zone"}));
+    publish(measurements, movement(2, 25001, 31.5, None)).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["location"], json!({"x":31.5,"y":16.25}));
+    publish(measurements, movement(3, 25001, 31.5, Some("Current zone"))).await;
+    let live_location = frame(&mut stream, 2).await;
+    assert_eq!(live_location["sections"], json!({"location":{"x":31.5,"y":16.25,"zone":"Current zone"}}));
+    let current = profile(&token).await;
+    assert_eq!(live_location, serde_json::from_slice::<Value>(&to_bytes(current.into_body(), 4096).await.unwrap()).unwrap());
+    let private = profile(&other_token).await;
+    assert_eq!(initial, serde_json::from_slice::<Value>(&to_bytes(private.into_body(), 4096).await.unwrap()).unwrap());
+    assert!(tokio::time::timeout(Duration::from_millis(150), receive(&mut other)).await.is_err());
+    assert_eq!(frame(&mut stream, 8).await, reported_location);
+
+    publish(measurements, movement(4, 25000, 33.5, Some("Current zone"))).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["location"]["x"], 33.5);
+    let mut missing_position = movement(5, 25001, 34.5, Some("Unbound zone"));
+    missing_position.as_object_mut().unwrap().remove("position");
+    publish(measurements, missing_position).await;
+    assert_eq!(frame(&mut stream, 2).await, reported_location);
+    publish(measurements, movement(6, 25000, 35.5, Some("Current zone"))).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["location"]["x"], 35.5);
+    assert_eq!(owner_request("PUT", &location, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await, initial);
+
     let section = format!("/api/links/{link}/sections/inventory");
     assert_eq!(owner_request("PUT", &section, json!({"included":true})).await.status(), StatusCode::NO_CONTENT);
     let durable = frame(&mut stream, 2).await;
@@ -656,7 +703,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
         "equipment":{"size":13,"items":[{"name":"Private worn item","slot":0,"quantity":1}]}})).await;
     assert_eq!(frame(&mut stream, 2).await["sections"]["inventory"],
         json!([{"name":"Live potion","slot":13,"quantity":4}]));
-    assert!(tokio::time::timeout(Duration::from_millis(150), other.next()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(150), receive(&mut other)).await.is_err());
     assert_eq!(frame(&mut stream, 8).await, durable);
 
     assert_eq!(owner_request("PUT", &section, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
@@ -666,7 +713,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     rejected(&mut stream).await;
     assert_eq!(profile(&token).await.status(), StatusCode::NOT_FOUND);
     assert_eq!(profile(&other_token).await.status(), StatusCode::OK);
-    assert!(tokio::time::timeout(Duration::from_millis(150), other.next()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(150), receive(&mut other)).await.is_err());
     server.abort();
 }
 

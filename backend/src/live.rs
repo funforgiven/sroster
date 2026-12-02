@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::{
     sync::broadcast::error::RecvError,
-    time::{Instant, MissedTickBehavior, sleep, timeout},
+    time::{Instant, MissedTickBehavior, sleep, sleep_until, timeout},
 };
 use views::{MAX_VIEWS, View};
 
@@ -247,5 +247,12 @@ pub(crate) async fn until_unix(at: Option<i64>) {
         sleep(Duration::from_millis(remaining.max(0) as u64)).await;
     } else {
         pending::<()>().await;
+    }
+}
+
+pub(crate) async fn until_instant(at: Option<std::time::Instant>) {
+    match at {
+        Some(at) => sleep_until(at.into()).await,
+        None => pending().await,
     }
 }

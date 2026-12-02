@@ -231,6 +231,7 @@ struct Frame {
 struct Changes {
     measurements: bool,
     map_area: bool,
+    location: bool,
     pets: bool,
     taxi: bool,
     guild: bool,
@@ -265,6 +266,13 @@ impl Measurements {
 
     pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
         self.current(db, id, |sample| sample.point)
+    }
+
+    pub(crate) fn current_location(&self, db: &Connection, id: i64) -> Result<Option<(Point, Option<String>, Instant)>> {
+        self.current(db, id, |sample| {
+            let zone = sample.values.get("zone").and_then(Value::as_str).map(str::to_owned);
+            Some((sample.point?, zone, sample.received + MAX_AGE))
+        })
     }
 
     pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
@@ -322,6 +330,9 @@ impl Measurements {
             || (previous_players.is_some() && !same_teleport);
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
+        let horizontal = |point: Point| (point.region, point.x, point.y);
+        let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
+            || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
         let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values);
@@ -338,7 +349,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
+        Changes { measurements: changed, map_area: area_changed, location: location_changed, pets: pets_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels }
     }
 
@@ -397,6 +408,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
             "level" => valid_level(),
             "job_level" => value.is_null() || valid_level(),
             "job_type" | "job_name" => value.is_null() || value.as_str().is_some_and(|job| label(job, 120)),
+            "zone" => value.as_str().is_some_and(|zone| label(zone, 120)),
             "xp" | "max_xp" | "job_xp" | "job_max_xp" => value.is_null() || valid_counter(),
             "hp" | "hp_max" | "mp" | "mp_max" | "gold" | "sp" | "kill_count" => valid_counter(),
             "dead" => value.is_boolean(),
@@ -437,7 +449,10 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let point = upload.position;
-    let values = values(upload.values);
+    let mut values = values(upload.values);
+    if point.is_none() {
+        values.remove("zone");
+    }
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
@@ -500,6 +515,9 @@ pub async fn ingest(
     }
     if changes.map_area {
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
+    }
+    if changes.location {
+        let _ = app.view_changes.send(crate::live::Change::Position(id));
     }
     if changes.pets {
         let _ = app.view_changes.send(crate::live::Change::Pets(id));

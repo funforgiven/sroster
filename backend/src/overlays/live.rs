@@ -1,7 +1,7 @@
 use super::{Snapshot, Viewer, snapshot, source_digest};
 use crate::{
     db::{ApiError, App, Result},
-    live::{Change, initial_public_token, send, until_unix},
+    live::{Change, initial_public_token, send, until_instant, until_unix},
 };
 use axum::{
     extract::{State, WebSocketUpgrade, ws::{CloseFrame, Message, WebSocket, close_code}},
@@ -9,10 +9,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{future::pending, time::{Duration, Instant}};
+use std::time::Duration;
 use tokio::{
     sync::broadcast::{Receiver, error::RecvError},
-    time::{MissedTickBehavior, interval, sleep_until},
+    time::{MissedTickBehavior, interval},
 };
 
 pub async fn upgrade(
@@ -42,13 +42,6 @@ async fn relevant_change(changes: &mut Receiver<Change>, owner: i64, characters:
             Err(RecvError::Lagged(_)) => return true,
             Err(RecvError::Closed) => return false,
         }
-    }
-}
-
-async fn until_panel_expiry(expiry: Option<Instant>) {
-    match expiry {
-        Some(expiry) => sleep_until(expiry.into()).await,
-        None => pending().await,
     }
 }
 
@@ -90,7 +83,7 @@ async fn stream(mut socket: WebSocket, app: App) {
             tokio::select! {
                 _ = heartbeat.tick() => break true,
                 _ = until_unix(expires) => break false,
-                _ = until_panel_expiry(panel_expiry) => break false,
+                _ = until_instant(panel_expiry) => break false,
                 result = reports.changed() => {
                     if result.is_err() { return; }
                     break false;

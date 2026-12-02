@@ -20,8 +20,8 @@ export const publicSectionHelp = {
     "Arma, escudo y durabilidad más baja.", "Arma, escudo e menor durabilidade.",
   ],
   location: [
-    "Last reported zone and coordinates.", "Son bildirilen bölge ve koordinatlar.", "Zuletzt gemeldetes Gebiet und Koordinaten.",
-    "Última zona y coordenadas registradas.", "Última região e coordenadas registradas.",
+    "Live zone and coordinates when available.", "Varsa anlık bölge ve koordinatlar.", "Aktuelles Gebiet und Koordinaten, sofern verfügbar.",
+    "Zona y coordenadas en directo cuando estén disponibles.", "Região e coordenadas em tempo real, quando disponíveis.",
   ],
   inventory: [
     "Items in the carried bag.", "Çantada taşınan eşyalar.", "Gegenstände im mitgeführten Inventar.",

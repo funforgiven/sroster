@@ -13,7 +13,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 #[cfg(test)]
 mod all_accounts_tests;
 pub mod received;
@@ -181,10 +181,12 @@ struct PublicSnapshot {
     link: i64,
     character: i64,
     next_change: Option<i64>,
+    location_expiry: Option<Instant>,
     data: Value,
 }
 
 async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
         let (link, character, name, server, raw, selected, last_report, now) = tx.query_row(
@@ -199,11 +201,27 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         let selected: Vec<String> = serde_json::from_str(&selected).map_err(|_| missing())?;
         let offline_at = last_report + ONLINE_SECONDS + 1;
         let mut next_change = None;
+        let mut location_expiry = None;
         let mut sections = json!({});
         for section in selected {
             sections[&section] = match section.as_str() {
                 "equipment" => fields(&source, &["weapon", "shield", "durability"]),
-                "location" => fields(&source, &["zone", "x", "y"]),
+                "location" => {
+                    if let Some((point, zone, expires)) = measurements.current_location(&tx, character)? {
+                        location_expiry = Some(expires);
+                        let mut location = json!({"x":point.x,"y":point.y});
+                        if let Some(zone) = zone {
+                            location["zone"] = json!(zone);
+                        } else if source["region"].as_u64() == Some(u64::from(point.region))
+                            && let Some(zone) = source["zone"].as_str()
+                        {
+                            location["zone"] = json!(zone);
+                        }
+                        location
+                    } else {
+                        fields(&source, &["zone", "x", "y"])
+                    }
+                }
                 "activity" => {
                     let mut activity = fields(&source, &["xp_rate", "mobs"]);
                     let online = now < offline_at;
@@ -225,7 +243,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
             "character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},
             "sections":sections
         });
-        Ok(PublicSnapshot { link, character, next_change, data })
+        Ok(PublicSnapshot { link, character, next_change, location_expiry, data })
     }).await
 }
 

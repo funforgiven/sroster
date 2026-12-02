@@ -200,6 +200,8 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(upload["values"]["job_type"], "Hunter")
             self.assertEqual(upload["values"]["job_name"], "Fixture")
             self.assertEqual(upload["values"]["xp"], 20)
+            self.assertEqual(upload["values"]["zone"], "Zone")
+            plugin.get_zone_name.assert_any_call(25000)
             self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
             self.assertEqual(upload["values"]["buffs"], ["Shield"])
             self.assertNotIn("account", upload["values"])
@@ -263,6 +265,13 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 9)
             self.assertEqual(thread.call_count, current_calls + 1)
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 51)
+            native["region"] = 25001
+            plugin.get_zone_name.return_value = "New zone"
+            publisher.tick(self.config, 9.25)
+            update = thread.call_args.kwargs["args"][1]
+            self.assertEqual(update["position"]["region"], 25001)
+            self.assertEqual(update["values"]["zone"], "New zone")
+            plugin.get_zone_name.assert_any_call(25001)
 
     def test_live_party_positions_use_spawned_native_members_and_clear_the_last_marker(self):
         plugin = self.plugin

@@ -127,6 +127,7 @@ pub(crate) enum Change {
     Social(i64),
     Map(i64),
     MapFocus(i64),
+    Position(i64),
     NewMapEvent,
     HistoryEvents(i64),
     Radar(i64),

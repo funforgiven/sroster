@@ -1,7 +1,7 @@
 use super::{PublicSnapshot, public_digest, public_snapshot};
 use crate::{
     db::{ApiError, App, Result},
-    live::{Change, initial_public_token, send, until_unix},
+    live::{Change, initial_public_token, send, until_instant, until_unix},
 };
 use axum::{
     extract::{State, WebSocketUpgrade, ws::{CloseFrame, Message, WebSocket, close_code}},
@@ -44,7 +44,8 @@ async fn stream(mut socket: WebSocket, app: App) {
     let mut previous = None;
 
     loop {
-        let PublicSnapshot { link, character, next_change, data } = match public_snapshot(&app, digest.clone()).await {
+        let snapshot = public_snapshot(&app, digest.clone()).await;
+        let PublicSnapshot { link, character, next_change, location_expiry, data } = match snapshot {
             Ok(current) => current,
             Err(ApiError(StatusCode::NOT_FOUND, _)) => {
                 unavailable(&mut socket).await;
@@ -53,6 +54,7 @@ async fn stream(mut socket: WebSocket, app: App) {
             Err(_) => return,
         };
         let shares_bag = data["sections"].get("inventory").is_some();
+        let shares_location = data["sections"].get("location").is_some();
         if previous.as_ref() != Some(&data) {
             let frame = json!({"type":"frame","data":data}).to_string();
             if !send(&mut socket, Message::Text(frame.into())).await { return; }
@@ -65,6 +67,7 @@ async fn stream(mut socket: WebSocket, app: App) {
             tokio::select! {
                 _ = heartbeat.tick() => break true,
                 _ = until_unix(next_change) => break false,
+                _ = until_instant(location_expiry) => break false,
                 result = reports.changed() => {
                     if result.is_err() { return; }
                     break false;
@@ -72,6 +75,7 @@ async fn stream(mut socket: WebSocket, app: App) {
                 change = changes.recv() => match change {
                     Ok(Change::PublicProfileLink(id)) if id == link => break false,
                     Ok(Change::Containers(id)) if shares_bag && id == character => break false,
+                    Ok(Change::Position(id)) if shares_location && id == character => break false,
                     Ok(_) => (),
                     Err(RecvError::Lagged(_)) => break false,
                     Err(RecvError::Closed) => return,

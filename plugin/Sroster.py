@@ -9424,6 +9424,7 @@ class LiveMeasurementPublisher:
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
+        self.zone = None
         self.party = None
         self.party_members = None
         self.nearby = None
@@ -9494,6 +9495,10 @@ class LiveMeasurementPublisher:
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
+            native_region = me.get("region")
+            if social_region(native_region) != region:
+                native_region = region
+            self.zone = native_zone_name(native_region, region) if position is not None else None
             observed_rolls = character_inventory.rolls
             inventory_observed_at = int(time.time())
             bag = optional_read("get_inventory")
@@ -9561,6 +9566,8 @@ class LiveMeasurementPublisher:
         if type(me.get("dead")) is bool:
             values["dead"] = me["dead"]
         values.update(self.details)
+        if self.zone is not None:
+            values["zone"] = self.zone
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
         if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
