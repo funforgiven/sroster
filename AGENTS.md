@@ -2,7 +2,7 @@
 
 Sroster is a free Silkroad Online dashboard and phBot integration. The public deployment will serve provisioned players and people viewing shared characters. Every gameplay feature is available to every player. Omit billing, subscriptions, commercial feature gates, News, Changelog, and first-visit page guides.
 
-Include 3D in feature parity. While the non-3D gate is open, use the 3D catalog for planning and focus implementation on non-3D parity. Start or resume 3D implementation, feature-specific asset and format research, asset integration, and parity verification only after every applicable non-3D behavior and legacy PartyStats regression passes `RELEASE-NON3D` and the dated decision and evidence are recorded in [PLAN.md](PLAN.md). Apply this sequence to the world renderer, HUD, and overlays, including work on branches and previews.
+Include 3D in feature parity. While the non-3D gate is open, use the 3D catalog for planning in this parity workstream. In this workstream, start or resume 3D implementation, feature-specific asset and format research, asset integration, and parity verification only after every applicable non-3D behavior and legacy PartyStats regression passes `RELEASE-NON3D` and the dated decision and evidence are recorded in [PLAN.md](PLAN.md). Apply this sequence to the world renderer, HUD, and overlays, including branches and previews created by this workstream. The operator's separately assigned 3D job can proceed in parallel under its own direction.
 
 ## 3D fidelity
 
