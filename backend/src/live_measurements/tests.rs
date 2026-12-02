@@ -7,6 +7,130 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn trace_choices_follow_current_native_visibility_at_queue_claim_and_dispatch() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {credential}"))
+        } else {
+            request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+        };
+        let response = api.clone().oneshot(request.body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let data = if status == 200 || status == 202 { serde_json::from_slice(&body).unwrap() } else { Value::Null };
+        (status, data)
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/telemetry?focus=1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report = |time, live| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "game_session":session,"game_account_id":17,"level":114,"dead":false,"bot_controls":true,
+        "trace_targets_live":live,"trace_targets":["Bard"],"trace_targets_source":"party","stop_trace_controls":true
+    });
+    let sample = |time, sequence, targets: Value, dead| json!({"server":"Legion","name":"Blade","at":time,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":chrono::Utc::now().timestamp(),
+        "values":{"trace_targets":targets,"trace_targets_source":"spawns","dead":dead}
+    });
+    let start = |player: &str| json!({"action":"start_trace","parameters":{"player":player},"request_id":uuid::Uuid::new_v4()});
+    let stop = || json!({"action":"stop_trace","request_id":uuid::Uuid::new_v4()});
+    let target = json!({"server":"Legion","name":"Blade","game_session":session});
+    let claim = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let queue = "/api/characters/1/commands";
+    let upload = "/v1/telemetry/live";
+    let next = "/v1/commands/next";
+
+    assert_eq!(send("/v1/report", report(at, true)).await.0, 204);
+    let mut same_second = sample(at, 1, json!(["Scout"]), false);
+    same_second["observed_at"] = json!(at);
+    assert_eq!(send(upload, same_second).await.0, 204);
+    assert_eq!(read().await[0]["values"]["trace_targets"], json!(["Scout"]));
+    assert_eq!(send(queue, start("Scout")).await.0, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(queue, start("scout")).await.0, 409);
+    assert_eq!(send(queue, start("Bard")).await.0, 409);
+    assert_eq!(send("/api/commands/batch", json!({"action":"start_trace","targets":[{
+        "character":1,"request_id":uuid::Uuid::new_v4(),"parameters":{"player":"Scout"}
+    }]})).await.0, 202);
+    assert_eq!(send(upload, sample(at, 2, json!([]), false)).await.0, 204);
+    assert_eq!(read().await[0]["values"]["trace_targets"], json!([]));
+    assert!(send(next, claim.clone()).await.1["command"].is_null());
+
+    assert_eq!(send(upload, sample(at, 3, json!(["Scout"]), false)).await.0, 204);
+    let (status, receipt) = send(queue, start("Scout")).await;
+    assert_eq!(status, 202);
+    assert_eq!(send(next, claim.clone()).await.1["command"]["id"], receipt["id"]);
+    assert_eq!(send(upload, sample(at, 4, Value::Null, false)).await.0, 204);
+    let unavailable = read().await;
+    assert_eq!(unavailable[0]["values"].get("trace_targets"), Some(&Value::Null));
+    assert!(unavailable[0]["values"].get("trace_targets_source").is_none());
+    let authorize = format!("/v1/commands/{}/authorize", receipt["id"].as_str().unwrap());
+    assert_eq!(send(&authorize, target.clone()).await.0, 403);
+    assert_eq!(send(upload, sample(at, 3, json!(["Scout"]), false)).await.0, 204);
+    assert_eq!(read().await, unavailable);
+    assert_eq!(send(upload, sample(at, 5, json!(["Scout", "scout"]), false)).await.0, 204);
+    assert!(read().await[0]["values"].get("trace_targets").is_none());
+    assert_eq!(send(upload, sample(at, 6, json!(["Scout"]), true)).await.0, 204);
+    assert_eq!(send(queue, start("Scout")).await.0, 409);
+    assert_eq!(send(queue, stop()).await.0, 202);
+    let receipt = send(next, claim.clone()).await.1["command"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(send(&format!("/v1/commands/{receipt}/authorize"), target).await.0, 204);
+
+    assert_eq!(send(upload, sample(at, 7, json!(["Scout"]), false)).await.0, 204);
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(send(queue, start("Scout")).await.0, 409);
+    assert_eq!(send(queue, start("Bard")).await.0, 409);
+    assert_eq!(send("/v1/report", report(at + 1, false)).await.0, 204);
+    assert_eq!(send(upload, sample(at + 1, 8, json!(["Scout"]), false)).await.0, 204);
+    assert!(read().await[0]["values"].get("trace_targets").is_none());
+    assert_eq!(send(queue, start("Bard")).await.0, 202);
+
+    assert_eq!(send("/v1/report", report(at + 2, true)).await.0, 204);
+    assert_eq!(send(upload, sample(at + 1, 9, json!(["Retired choice"]), false)).await.0, 409);
+    assert_eq!(send(upload, sample(at + 2, 10, json!(["Scout"]), false)).await.0, 204);
+    assert_eq!(read().await[0]["values"]["trace_targets_source"], "spawns");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(axum::serve(listener, api.clone()).into_future());
+    let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let mut frame = async || {
+        let message = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()
+    };
+    assert_eq!(frame().await, read().await);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(frame().await, json!([]));
+    assert_eq!(read().await, json!([]));
+    assert_eq!(send(queue, start("Scout")).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn trade_commands_recheck_live_activity_at_queue_claim_and_dispatch() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

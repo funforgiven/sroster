@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { commandActionLabel } from "./lib/console-events";
@@ -82,8 +82,14 @@ export function NativeSelectionCommand({
       entries.every(({ options }) => options.has(choice)) &&
       entries.some(({ options }) => options.get(choice) !== null),
   );
-  if (!choices.length) return null;
   const index = selected === null ? -1 : choices.indexOf(selected);
+  const liveTrace = action === "start_trace" && members.some((member) => member.trace_targets_live === true);
+  const targetGone = liveTrace && selected !== null && members.some((member) => member.dead === true ||
+    (Array.isArray(member.trace_targets) && !member.trace_targets.includes(selected)));
+  useEffect(() => {
+    if (targetGone) setSelected(null);
+  }, [targetGone]);
+  if (!choices.length && !liveTrace) return null;
   const ready = !disabled && index >= 0 && members.every((member) => member.online);
   const [label, choose, groupLabel] = fieldLabels[action];
   return (
@@ -99,7 +105,7 @@ export function NativeSelectionCommand({
         {t(label)}
         <select
           value={index < 0 ? "" : String(index)}
-          disabled={disabled}
+          disabled={disabled || !choices.length}
           onChange={(event) =>
             setSelected(event.target.value ? choices[Number(event.target.value)] : null)
           }

@@ -45,6 +45,7 @@ export type LiveFrame = {
   nearby_objects?: LiveNearbyObjects;
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp"
     | "potions" | "scrolls" | "free_slots" | "weapon" | "shield" | "durability" | "buffs" | "session_events">>
+    & { trace_targets?: string[] | null; trace_targets_source?: Character["trace_targets_source"] }
     & Record<string, Measurement | undefined>;
 };
 type Frames = ReadonlyMap<number, LiveFrame>;
@@ -175,9 +176,14 @@ export function useCharacterPosition(character: Character) {
 
 export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {
   const frame = matchingLiveFrame(character, candidate);
-  if (!frame) return character;
-  const live = frame.values;
-  const values = { ...character, ...live };
+  if (!frame && character.trace_targets_live !== true) return character;
+  const snapshot: LiveFrame["values"] = frame?.values ?? {};
+  const { trace_targets, trace_targets_source, ...live } = snapshot;
+  const values: Character = { ...character, ...live };
+  if (character.trace_targets_live === true) {
+    values.trace_targets = trace_targets ?? undefined;
+    values.trace_targets_source = values.trace_targets ? trace_targets_source : undefined;
+  }
   const levelChanged = values.level !== character.level;
   if (levelChanged || live.xp !== undefined || live.max_xp !== undefined || live.xp_percent !== undefined) {
     values.xp = live.xp;

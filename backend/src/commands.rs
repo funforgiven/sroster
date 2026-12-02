@@ -268,13 +268,23 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
 fn control_enabled(db: &Connection, measurements: &Measurements, character: i64, action: &str,
     parameters: &Value, mut report: Value,
 ) -> Result<bool> {
-    if matches!(action, "start_trade" | "stop_trade")
-        && let Some(fields) = report.as_object_mut()
-        && let Some(sample) = measurements.current_values(db, character)?
-    {
-        for key in ["trading", "dead"] {
-            if let Some(value) = sample.values.get(key).and_then(Value::as_bool) {
+    let state: &[&str] = match action {
+        "start_trade" | "stop_trade" => &["trading", "dead"],
+        "start_trace" => &["dead"],
+        _ => return Ok(actions::enabled(action, parameters, &report)),
+    };
+    if let Some(fields) = report.as_object_mut() {
+        let sample = measurements.current_values(db, character)?;
+        let values = sample.as_ref().map(|sample| &sample.values);
+        for &key in state {
+            if let Some(value) = values.and_then(|values| values.get(key)).and_then(Value::as_bool) {
                 fields.insert(key.into(), Value::Bool(value));
+            }
+        }
+        if action == "start_trace" && fields.get("trace_targets_live") == Some(&Value::Bool(true)) {
+            fields.remove("trace_targets");
+            if let Some(targets) = values.and_then(|values| values.get("trace_targets")) {
+                fields.insert("trace_targets".into(), targets.clone());
             }
         }
     }

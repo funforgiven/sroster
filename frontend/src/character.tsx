@@ -360,7 +360,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "players": return <div className="workspace-main-side">
         <PlayersRoster key={id} id={id} />
         <div className="stack">
-          <Gameplay {...gameplay("run_bot")} variant="players" />
+          <Gameplay key={`trace:${id}`} {...gameplay("run_bot")} variant="players" />
           <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
           {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
         </div>

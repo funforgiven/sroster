@@ -359,7 +359,7 @@ export function Gameplay({
       {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading, character.dead, character.trade_loop?.revision])} character={character}
         disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
-        Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
+        character.trace_targets_live === true || Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label={t("players")}>
           {character.online && typeof character.tracing === "boolean" && (
             <p>{t(character.tracing ? "tracing" : "traceInactive")}</p>

@@ -570,6 +570,40 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["mobs"], [])
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "monsters": []})
 
+    def test_live_trace_choices_use_the_current_native_visibility_and_opt_in(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        config = dict(self.config, command_characters=[{"server": "Legion", "name": "Blade", "actions": ["start_trace"]}])
+        publisher = plugin.LiveMeasurementPublisher()
+        region = plugin.outdoor_map_region(180, 100)
+        observer = {"region": region, "x": 180, "y": 100, "z": 0}
+        visitor = {"name": "Native Visitor", "region": region, "x": 181, "y": 100, "_spawn_life_state": 1}
+        plugin.get_party.return_value = None
+        with patch.object(plugin.phBot, "start_trace", create=True), \
+             patch.object(plugin.phBot, "get_position", create=True, return_value=observer), \
+             patch.object(plugin.phBot, "get_players", create=True, return_value=None) as players, \
+             patch.object(plugin.nearby_spawns, "snapshot", return_value={9: visitor}) as spawns, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+
+            def read(current, tick):
+                publisher.tick(current, tick)
+                upload = thread.call_args.kwargs["args"][1]
+                self.assertEqual(upload["at"], 50)
+                return {key: value for key, value in upload["values"].items() if key.startswith("trace_targets")}
+
+            self.assertEqual(read(config, 1), {"trace_targets": ["Native Visitor"], "trace_targets_source": "spawns"})
+            self.assertTrue(spawns.call_args.kwargs["positions_only"])
+            visitor["_spawn_life_state"] = 2
+            self.assertEqual(read(config, 2), {"trace_targets": [], "trace_targets_source": "spawns"})
+            spawns.return_value = None
+            self.assertEqual(read(config, 3), {"trace_targets": None})
+            players.return_value = {9: {"name": "Current Native Name"}}
+            self.assertEqual(read(config, 4), {"trace_targets": ["Current Native Name"], "trace_targets_source": "nearby"})
+            self.assertEqual(read(dict(config, command_characters=[]), 4.5), {})
+
     def test_monster_names_rank_native_sightings_with_stable_ties(self):
         rows = {index: {"name": name, "model": 100 + index} for index, name in
                 enumerate(["First", "Second", "Third", "Fourth", "Fifth", "Fifth"])}

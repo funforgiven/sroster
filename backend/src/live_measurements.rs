@@ -593,6 +593,21 @@ fn valid_party(markers: &[Marker], reporter: &str) -> bool {
     })
 }
 
+fn live_trace_choices(values: &Map<String, Value>, reporter: &str) -> Option<(Value, Option<String>)> {
+    let targets = values.get("trace_targets")?;
+    if targets.is_null() {
+        return Some((Value::Null, None));
+    }
+    let rows = targets.as_array().filter(|rows| rows.len() <= 128)?;
+    let source @ ("nearby" | "spawns" | "party") = values.get("trace_targets_source")?.as_str()? else {
+        return None;
+    };
+    let mut names = HashSet::from([reporter.to_lowercase()]);
+    rows.iter().all(|name| name.as_str().is_some_and(|name|
+        crate::telemetry::trace_player(name) && names.insert(name.to_lowercase())))
+        .then(|| (targets.clone(), Some(source.to_owned())))
+}
+
 #[derive(PartialEq, Eq)]
 struct ReportObservation {
     character: i64,
@@ -602,6 +617,7 @@ struct ReportObservation {
     received_at: i64,
     botting: Option<bool>,
     tracks_job: bool,
+    live_trace: bool,
 }
 
 fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
@@ -609,7 +625,8 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
     let observation = db.query_row(
         "SELECT f.guild,unixepoch(c.received_at),
                 CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END,
-                coalesce(lower(c.latest->>'job_type')!='none',0)
+                coalesce(lower(c.latest->>'job_type')!='none',0),
+                coalesce(c.latest->>'trace_targets_live'=1,0)
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
@@ -617,12 +634,13 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          AND (?5 IS NULL OR c.latest->>'game_locale'=?5)
          AND (NOT ?6 OR c.latest->>'town_shops_live'=1)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members), upload.town_shops.is_some()],
-        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?, row.get::<_, bool>(3)?)),
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?,
+            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?)),
     ).optional()?;
-    let Some((guild, received_at, botting, tracks_job)) = observation else {
+    let Some((guild, received_at, botting, tracks_job, live_trace)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
-    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job })
+    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job, live_trace })
 }
 
 pub async fn ingest(
@@ -632,12 +650,13 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let point = upload.position;
+    let trace = live_trace_choices(&upload.values, &upload.target.name);
     let mut values = values(std::mem::take(&mut upload.values));
     if point.is_none() {
         values.remove("zone");
     }
     if !valid_session(&upload.game_session)
-        || (point.is_none() && values.is_empty() && upload.party.is_none()
+        || (point.is_none() && values.is_empty() && trace.is_none() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
             && upload.players.is_none() && upload.town_shops.is_none())
@@ -672,6 +691,17 @@ pub async fn ingest(
         });
         let publisher_now = upload.target.at + (received_at - binding.received_at).max(0);
         let fresh_at = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs());
+        let scoped_at = upload.observed_at.filter(|at| {
+            (0..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
+                && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
+                && at.abs_diff(publisher_now) <= MAX_AGE.as_secs()
+        });
+        if binding.live_trace && scoped_at.is_some() && let Some((targets, source)) = trace {
+            values.insert("trace_targets".into(), targets);
+            if let Some(source) = source {
+                values.insert("trace_targets_source".into(), json!(source));
+            }
+        }
         let job = if binding.tracks_job && let Some(at) = fresh_at
             && let Ok(sequence) = i64::try_from(upload.sequence) && sequence > 0
         {
@@ -702,12 +732,7 @@ pub async fn ingest(
         let quests = upload.quests.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
-        let shops_at = upload.observed_at.filter(|at| {
-            (0..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
-                && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
-                && at.abs_diff(publisher_now) <= MAX_AGE.as_secs()
-        });
-        let town_shops = upload.town_shops.zip(shops_at).map(|(frame, observed_at)| Arc::new(LeasedObservation {
+        let town_shops = upload.town_shops.zip(scoped_at).map(|(frame, observed_at)| Arc::new(LeasedObservation {
             observed_at, received_at, received, frame,
         }));
         let players = upload.players.map(|frame| Arc::new(LeasedObservation {

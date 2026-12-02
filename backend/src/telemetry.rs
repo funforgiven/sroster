@@ -362,6 +362,11 @@ fn clean_with_instances(
         }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && input.get("trace_targets_live").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("trace_targets_live".into(), Value::Bool(true));
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && let Some(names) = input.get("trace_targets").and_then(Value::as_array)
         && let Some(source @ ("nearby" | "spawns" | "party")) =
             input.get("trace_targets_source").and_then(Value::as_str)

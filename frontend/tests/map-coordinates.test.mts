@@ -203,6 +203,27 @@ test("live hands replace the report only with a current equipment reading", () =
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
 });
 
+test("live Trace choices never fall back to names from a replaced or expired observation", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
+    received_at: 21, reported_at: 20, trace_targets_live: true,
+    trace_targets: ["Full report target"], trace_targets_source: "party" as const };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { trace_targets: ["Current native target"], trace_targets_source: "spawns" } };
+  assert.deepEqual(withLiveMeasurements(reporter, sample).trace_targets, ["Current native target"]);
+  assert.equal(withLiveMeasurements(reporter, sample).trace_targets_source, "spawns");
+  const empty: LiveFrame = { ...sample, values: { ...sample.values, trace_targets: [] } };
+  assert.deepEqual(withLiveMeasurements(reporter, empty).trace_targets, []);
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 },
+    { ...sample, values: { trace_targets: null } }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.trace_targets, undefined);
+    assert.equal(unavailable.trace_targets_source, undefined);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, trace_targets_live: undefined }, sample);
+  assert.deepEqual(legacy.trace_targets, ["Full report target"]);
+  assert.equal(legacy.trace_targets_source, "party");
+});
+
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {
   const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
     reported_at: 15, xp_percent: 99 };

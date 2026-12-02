@@ -4482,6 +4482,12 @@ def post(config, data, route="report", expected_credential=None):
         optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
+        if len(body) > 32 * 1024 and "trace_targets" in core.get("values", {}):
+            # Keep core observations and withdraw an over-budget choice list as a whole.
+            values = dict(core["values"], trace_targets=None)
+            values.pop("trace_targets_source", None)
+            core["values"] = values
+            body = payload_bytes(core)
         for field in optional_fields:
             if field in data:
                 value = data[field]
@@ -7910,9 +7916,9 @@ class NearbySpawns:
             region = social_region(me.get("region"))
             rows = {}
             for uid, player in self.players.copy().items():
-                row = {"name": player.name}
+                row = {"name": player.name, "_spawn_life_state": player.life_state}
                 if not positions_only:
-                    row.update(guild=player.guild, _spawn_life_state=player.life_state, _spawn_guildless=player.guildless,
+                    row.update(guild=player.guild, _spawn_guildless=player.guildless,
                                _spawn_job_suit=any(piece.slot == JOB_SLOT for piece in player.gear),
                                items=[piece.display for piece in player.gear if piece.display is not None])
                 motion = self.active_motion(uid, player)
@@ -10150,7 +10156,8 @@ class LiveMeasurementPublisher:
             self.guild = live_guild_observation(me, self.guild_name)
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
-        detail_scope = confirmed, session, gold_location_epoch, region, position is not None
+        trace_allowed = action_enabled(config, me, "start_trace")
+        detail_scope = confirmed, session, gold_location_epoch, region, position is not None, trace_allowed
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
@@ -10182,7 +10189,12 @@ class LiveMeasurementPublisher:
             self.party_members = rows if rows is not None and len(rows) == len(party) else None
             include_players = self.players_frame == confirmed
             players, source = (nearby_player_source(config, observer, positions_only=not include_players)
-                               if region or include_players else (None, None))
+                               if region or include_players or trace_allowed else (None, None))
+            if trace_allowed:
+                choices, trace_source = qualified_trace_targets(observer, players, source, party)
+                self.details["trace_targets"] = choices
+                if trace_source is not None:
+                    self.details["trace_targets_source"] = trace_source
             if include_players:
                 self.players = players_observation(observer, party, players, source)
             actors = map_actor_layers(observer, party, players)
@@ -11556,8 +11568,14 @@ guild_invite = GuildInvite()
 
 
 def trace_targets(config, me):
-    players, source = nearby_player_source(config, me)
-    party = nearby_party_players(me, optional_read("get_party"))
+    position = native_position()
+    observer = me if position is None else dict(me, region=position[0], x=position[1], y=position[2])
+    players, source = nearby_player_source(config, observer, positions_only=True)
+    return qualified_trace_targets(observer, players, source, optional_read("get_party"))
+
+
+def qualified_trace_targets(me, players, source, native_party):
+    party = nearby_party_players(me, native_party)
     identities = nearby_player_identities(me, players, source, party)
     if identities is None:
         return None, None
@@ -12861,6 +12879,8 @@ def event_loop():
                     payload["walk_controls"] = action_enabled(active_config, me, "walk_to")
                     payload["teleport_controls"] = action_enabled(active_config, me, "use_teleport")
                     if action_enabled(active_config, me, "start_trace"):
+                        if reports_character(active_config, me, "live_measurement_characters"):
+                            payload["trace_targets_live"] = True
                         choices, source = trace_targets(active_config, me)
                         if choices is not None:
                             payload.update(trace_targets=choices, trace_targets_source=source)
