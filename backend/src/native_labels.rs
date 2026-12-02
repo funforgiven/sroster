@@ -1,4 +1,4 @@
-const TRSRO_LOCALE: i64 = 56;
+pub(crate) const TRSRO_LOCALE: i64 = 56;
 
 pub(crate) fn search_locale(game_locale: Option<i64>) -> Option<&'static str> {
     (game_locale == Some(TRSRO_LOCALE)).then_some("tr")

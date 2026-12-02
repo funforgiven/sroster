@@ -853,6 +853,78 @@ fn public_market_configuration_requires_api_compatible_server_names() {
 }
 
 #[tokio::test]
+async fn anonymous_market_matches_native_names_using_each_stalls_reporter_locale() {
+    let t = MarketTest::new().await;
+    let publish_locale = async |offset: i64, locale: Option<i64>| {
+        let report = json!({"version":1,"server":"Legion","name":"Blade","level":114,
+            "at":t.at+offset,"game_locale":locale});
+        t.send(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {}", t.publisher))
+            .header("content-type", "application/json")
+            .body(Body::from(report.to_string())).unwrap()).await.0
+    };
+    assert_eq!(publish_locale(1, Some(56)).await, 204);
+    let name = "IŞIK I\u{0307}NCİ";
+    let mut stock = t.frame(json!([
+        item(0, name, "weapons", 20),
+        item(1, name, "weapons", 40),
+        item(2, name, "shields", 80),
+    ]));
+    stock["at"] = json!(t.at + 1);
+    assert_eq!(t.report(&stock, &t.publisher).await, 204);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    t.sql("INSERT INTO sroster_character
+        (id,name,server,owner_id,installation_id,reported_at,received_at,latest,xp_samples)
+        VALUES(2,'Legacy','Legion',1,1,unixepoch(),CURRENT_TIMESTAMP,'{}','[]');
+        INSERT INTO character_stalls(character,installation,at,received,open)
+        VALUES(2,1,unixepoch(),unixepoch(),1);
+        INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
+        VALUES(2,0,'IŞIK','işik','weapons',1,30);
+        INSERT INTO stall_publication VALUES(2,1,1);").await;
+
+    let filter = "server=Legion&category=weapons&sort=dearest&q=%C4%B1%C5%9F%C4%B1k%20inci";
+    let (status, localized) = t.get(&format!("{MARKET}?{filter}"), "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(localized["listed_count"], 4);
+    assert_eq!(localized["matching_count"], 2);
+    assert!(localized["next"].is_null());
+    let first = &localized["listings"][0];
+    assert_eq!(*first, json!({"seller":"Blade","name":name,"category":"weapons","quantity":7,"unit_gold":40,
+        "listing_key":first["listing_key"]}));
+    assert_eq!(localized["listings"][1]["unit_gold"], 20);
+    assert_ne!(first["listing_key"], localized["listings"][1]["listing_key"]);
+    let later = t.get(&format!("{MARKET}?{filter}&offset=50"), "").await.1;
+    assert_eq!(later["previous_offset"], 0);
+    assert_eq!(later["matching_count"], 2);
+    assert_eq!(later["listings"], json!([]));
+    let fallback_filter = "server=Legion&category=weapons&q=i%C5%9Fik";
+    let fallback = t.get(&format!("{MARKET}?{fallback_filter}"), "").await.1;
+    assert_eq!(fallback["matching_count"], 1);
+    assert_eq!(fallback["listings"][0]["seller"], "Legacy");
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let api = t.api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let mut request = format!("ws://{address}{MARKET}/live?{filter}").into_client_request().unwrap();
+    request.headers_mut().insert("origin", t.app.origin.parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    assert_eq!(market_frame(&mut socket, 2).await, localized);
+
+    assert_eq!(publish_locale(2, None).await, 204);
+    let changed = market_frame(&mut socket, 2).await;
+    assert_eq!(changed, t.get(&format!("{MARKET}?{filter}"), "").await.1);
+    assert_eq!(changed["listed_count"], 4);
+    assert_eq!(changed["matching_count"], 0);
+    let neutral = t.get(&format!("{MARKET}?{fallback_filter}"), "").await.1;
+    assert_eq!(neutral["matching_count"], 3);
+
+    assert_eq!(publish_locale(3, Some(56)).await, 204);
+    assert_eq!(market_frame(&mut socket, 2).await, localized);
+    server.abort();
+}
+
+#[tokio::test]
 async fn anonymous_market_sorts_filters_and_paginates() {
     let t = MarketTest::new().await;
     let mut items: Vec<_> = (0..52)

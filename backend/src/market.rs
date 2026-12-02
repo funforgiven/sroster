@@ -4,6 +4,7 @@ use crate::{
     item_cards::art,
     items::{CATEGORIES, EquipmentInstance, Facts, equipment_category},
     live::Change,
+    native_labels::{TRSRO_LOCALE, lower_label},
     roster::{GAME_DISCONNECTED_AT, VISIBLE},
     social::valid_session,
     telemetry::{Report, ReportTarget, hex_revision, installation_hash, label},
@@ -16,7 +17,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::hmac;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, functions::FunctionFlags, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -462,6 +463,7 @@ struct BrowseFilter {
     server: Option<String>,
     category: String,
     search: String,
+    turkish_search: String,
     order: &'static str,
     offset: u32,
 }
@@ -485,12 +487,13 @@ impl TryFrom<Browse> for BrowseFilter {
             "name" => "i.search_name,i.unit_whole,i.unit_fraction",
             _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown market sort.")),
         };
-        Ok(Self { server: input.server, category, search: search.trim().to_lowercase(), order,
+        let search = search.trim();
+        Ok(Self { server: input.server, category, search: search.to_lowercase(),
+            turkish_search: lower_label(search, true), order,
             offset: input.offset.unwrap_or(0) })
     }
 }
 
-const MARKET_MATCH: &str = "(?2='all' OR i.category=?2) AND instr(i.search_name,?3)>0";
 const MARKET_PAGE_SIZE: usize = 50;
 
 fn parse_server_names(raw: &str) -> anyhow::Result<Arc<[String]>> {
@@ -525,11 +528,14 @@ struct MarketRow {
 }
 
 async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>)> {
-    let BrowseFilter { server, category, search, order, offset } = filter;
+    let BrowseFilter { server, category, search, turkish_search, order, offset } = filter;
     let public_servers = app.public_market_servers.clone();
     let listing_signer = app.market_listing_signer.clone();
     let art = app.item_art.clone();
     app.db(move |db| {
+        db.create_scalar_function(c"sroster_turkish_item_name", 1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+            |row| Ok(lower_label(&row.get::<String>(0)?, true)))?;
         // SQLite uses one clock value per statement, including for the next
         // expiration. The server directory can change outside the selected server.
         let (servers, server, listed_count, matching_count, page, expires):
@@ -546,16 +552,23 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
              ), stock AS (
                 SELECT s.seller,s.server,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,i.model,
                     p.revision AS publication_revision,f.session,
-                    {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction
+                    {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction,
+                    CASE
+                        WHEN ?2<>'all' AND i.category<>?2 THEN 0
+                        WHEN ?3='' THEN 1
+                        WHEN c.latest->>'game_locale'={TRSRO_LOCALE} THEN instr(sroster_turkish_item_name(i.name),?6)>0
+                        ELSE instr(i.search_name,?3)>0
+                    END AS matches_filter
                 FROM public_stalls s JOIN stall_items i ON i.character=s.character
+                JOIN sroster_character c ON c.id=s.character
                 JOIN stall_publication p ON p.character=s.character
                 LEFT JOIN social_frames f ON f.character=s.character
                 WHERE s.server=(SELECT server FROM selection)
              ), totals AS (
-                SELECT count(*) AS listed,count(*) FILTER (WHERE {MARKET_MATCH}) AS matching FROM stock i
+                SELECT count(*) AS listed,count(*) FILTER (WHERE matches_filter) AS matching FROM stock
              ), page AS (
                 SELECT i.seller,i.server,i.character,i.slot,i.name,i.category,i.quantity,i.unit_gold,i.total_gold,
-                    i.model,i.publication_revision,i.session FROM stock i WHERE {MARKET_MATCH}
+                    i.model,i.publication_revision,i.session FROM stock i WHERE i.matches_filter
                 ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT {limit} OFFSET ?4
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
@@ -566,7 +579,7 @@ async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>
                 (SELECT min(min(s.at,s.received,unixepoch(c.received_at)))+91 FROM public_stalls p
                     JOIN character_stalls s ON s.character=p.character JOIN sroster_character c ON c.id=p.character)
              FROM selection CROSS JOIN totals", limit = MARKET_PAGE_SIZE + 1),
-            params![server, category, search, offset, json!(&*public_servers).to_string()],
+            params![server, category, search, offset, json!(&*public_servers).to_string(), turkish_search],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )?;
         let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");
