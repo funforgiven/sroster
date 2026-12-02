@@ -262,7 +262,7 @@ export function CharacterPets(props: CharacterPetsProps) {
   const result = useActivity(id, "pets");
   const [selected, setSelected] = useCharacterTab(id, "pet");
   const group = petGroups.find((category) => category.label === selected) ?? petGroups[0];
-  const inventory = useCharacterContainers(id, compact || group.inventory !== null);
+  const inventory = useCharacterContainers(id, compact || group.inventory !== null, { includeCounts: !compact && group.inventory !== null });
   const pets = result.error ? null : result.data?.observations?.pets;
   const visible = matchingPets(pets, group.kinds);
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
@@ -331,7 +331,8 @@ export function CharacterPets(props: CharacterPetsProps) {
                   characterId={Number(id)}
                 />
               </div>
-              <ItemCountSummary items={sample.contents.items} characterId={Number(id)} source={group.inventory} />
+              <ItemCountSummary items={sample.contents.items} groups={inventory.data?.counts?.[group.inventory]?.groups}
+                characterId={Number(id)} source={group.inventory} />
             </div>
         )}
       </div>

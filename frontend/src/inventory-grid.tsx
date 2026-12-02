@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import { ItemCard, ItemIcon, type CardTarget } from "./item-card";
+import { ItemCard, ItemIcon, type CardItem, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
-import type { Item } from "./lib/api";
+import type { InventoryCount, Item } from "./lib/api";
 import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
-import type { containerCopy } from "./lib/inventory-copy";
+import { inventoryCopy, type containerCopy } from "./lib/inventory-copy";
 import { inventoryPickCopy } from "./lib/inventory-pick-copy";
 import { hasInventoryRuleModel } from "./lib/inventory-pick-rules";
+import { itemSearchCopy } from "./lib/item-search-copy";
 import { useCopy, useLocale } from "./lib/locale";
 
 export type GridContainerKind = keyof typeof containerCopy;
@@ -77,7 +78,7 @@ function SlotTile({
         </button>
       ) : undefined}
     >
-      <ItemIcon item={item} target={cardTarget} size={44} fallback />
+      <ItemIcon item={item} character={target.character} size={44} fallback />
       {item.plus != null && item.plus > 0 && (
         <span className="sro-slot-plus" aria-hidden="true">+{item.plus}</span>
       )}
@@ -286,54 +287,62 @@ export function SlotGrid({
 
 export function ItemCountSummary({
   items,
+  groups,
+  loading = false,
   characterId,
   source,
 }: {
   items: Item[];
+  groups?: InventoryCount[] | null;
+  loading?: boolean;
   characterId: number;
-  source: string;
+  source: GridContainerKind;
 }) {
   const locale = useLocale();
+  const inventory = useCopy(inventoryCopy);
+  const search = useCopy(itemSearchCopy);
   const t = useCopy(equipmentSlotCopy);
-  const grouped = useMemo(() => {
-    const map = new Map<string, { item: Item; total: number; slots: number }>();
-    for (const item of items) {
-      const key = item.model != null ? `m:${item.model}:${item.plus ?? 0}` : `n:${item.name}:${item.plus ?? 0}`;
-      const qty = item.quantity ?? 1;
-      const existing = map.get(key);
-      if (existing) {
-        existing.total += qty;
-        existing.slots += 1;
-      } else {
-        map.set(key, { item, total: qty, slots: 1 });
-      }
-    }
-    return [...map.values()].sort((a, b) => b.total - a.total || a.item.name.localeCompare(b.item.name));
-  }, [items]);
+  const bySlot = useMemo(() => new Map(items.map((item) => [item.slot, item])), [items]);
 
   return (
     <div className="sro-count-wrap">
       <div className="card-label">{t("count")}</div>
-      {grouped.length === 0 ? (
+      {groups == null ? (
+        <section className="panel empty"><p role="status">
+          {inventory(loading ? "loadingInventory" : "containerUnavailable")}
+        </p></section>
+      ) : groups.length === 0 ? (
         <section className="panel empty">
           <p>{t("noItems")}</p>
         </section>
       ) : (
         <section className="panel sro-count-card">
           <ul className="divided-list">
-            {grouped.map(({ item, total, slots }) => {
-              const target: CardTarget = { character: characterId, source, index: item.slot };
+            {groups.map(({ quantity_total, unknown_quantity_places, slots }) => {
+              const item = bySlot.get(slots[0]);
+              if (!item) return null;
+              const key = item.model == null ? item.slot : JSON.stringify([item.model, item.code, item.plus]);
+              const target = slots.length === 1 ? { character: characterId, source, index: item.slot } : undefined;
+              const card: CardItem = target ? item : {
+                name: item.name, model: item.model, code: item.code, plus: item.plus, facts: item.facts,
+              };
+              const unknown = unknown_quantity_places > 0 ? search(
+                unknown_quantity_places === 1 ? "missingQuantityOne" : "missingQuantityMany",
+                { count: unknown_quantity_places.toLocaleString(locale) },
+              ) : null;
               return (
-                <li className="sro-count-row" key={`${item.slot}:${item.name}`}>
+                <li className="sro-count-row" key={key}>
                   <ItemCard
-                    item={slots === 1 ? item : {
-                      ...item, stat_rolls: undefined, stat_values: undefined, blue_options: undefined, blue_attributes: undefined,
-                    }}
+                    item={card}
                     label={item.plus ? `${item.name} (+${item.plus})` : item.name}
                     target={target}
+                    artCharacter={characterId}
                     iconSize={26}
                   />
-                  <span className="sro-count-qty">×{total.toLocaleString(locale)}</span>
+                  <span className="sro-count-qty">
+                    {unknown_quantity_places === slots.length ? "—" : `×${BigInt(quantity_total).toLocaleString(locale)}`}
+                    {unknown && <small>{unknown}</small>}
+                  </span>
                 </li>
               );
             })}

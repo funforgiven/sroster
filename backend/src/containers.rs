@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod live;
+mod counts;
 
 const PUBLISHED_KINDS: &[&str] = &[
     "equipment",
@@ -310,6 +311,8 @@ pub async fn ingest(
 pub struct Selection {
     #[serde(default)]
     carried_and_worn: bool,
+    #[serde(default)]
+    include_counts: bool,
 }
 
 pub async fn list(
@@ -321,36 +324,54 @@ pub async fn list(
     let user = auth::user(&app, &headers).await?;
     app.db(move |db| {
         let tx=db.transaction()?;
-        snapshot(&tx, user.id, id, selection.carried_and_worn).map(Json)
+        snapshot(&tx, user.id, id, selection.carried_and_worn, selection.include_counts).map(Json)
     }).await
 }
 
-pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: bool) -> Result<Value> {
+pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: bool, include_counts: bool) -> Result<Value> {
         let sql=format!("SELECT c.installation_id,c.account_id,c.reported_at FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
         let (installation,account,report_at):(i64,Option<i64>,i64)=tx.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live,CASE WHEN live THEN ?5 END AS report_at
+        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live,CASE WHEN live THEN ?5 END AS report_at,
+            1 AS has_container,NULL AS legacy_items
             FROM inventory_display_containers WHERE character=?1 AND installation=?2 AND account IS ?3
                 AND kind!='carried' AND (NOT ?4 OR kind IN ('equipment','job_equipment','avatar'))
             UNION ALL
-            SELECT 'carried',at,contents,changed_at,live,report_at
-            FROM current_carried_inventory WHERE character=?1 AND has_container ORDER BY kind")?;
+            SELECT 'carried',at,contents,changed_at,live,report_at,has_container,
+                CASE WHEN NOT has_container THEN items END
+            FROM current_carried_inventory WHERE character=?1 AND (has_container OR ?6 AND items IS NOT NULL) ORDER BY kind")?;
         let mut results=BTreeMap::new();
-        let mut rows=query.query(params![id,installation,account,carried_and_worn,report_at])?;
+        let mut counts=BTreeMap::new();
+        let mut rows=query.query(params![id,installation,account,carried_and_worn,report_at,include_counts])?;
         while let Some(row)=rows.next()? {
             let kind:String=row.get(0)?;
+            let anchor: Option<i64> = row.get(5)?;
+            if !row.get::<_, bool>(6)? {
+                let raw: String = row.get(7)?;
+                let items = serde_json::from_str::<Vec<Slot>>(&raw).ok();
+                counts.insert(kind, json!({"report_at":anchor,"groups":items.as_deref().map(counts::summarize)}));
+                continue;
+            }
             let raw:Option<String>=row.get(2)?;
             let contents:Option<Container>=raw.map(|v|serde_json::from_str(&v)).transpose()
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Container data unavailable."))?;
+            if include_counts {
+                counts.insert(kind.clone(), json!({"report_at":anchor,
+                    "groups":contents.as_ref().map(|data| counts::summarize(&data.items))}));
+            }
             let mut projected = json!({"at":row.get::<_,i64>(1)?,"changed_at":row.get::<_,i64>(3)?,"contents":contents});
             if row.get::<_, bool>(4)? {
                 projected["live"] = json!(true);
             }
-            if let Some(report_at) = row.get::<_, Option<i64>>(5)? {
+            if let Some(report_at) = anchor {
                 projected["report_at"] = json!(report_at);
             }
             results.insert(kind, projected);
         }
-        Ok(json!({"containers":results}))
+        let mut response = json!({"containers":results});
+        if include_counts {
+            response["counts"] = json!(counts);
+        }
+        Ok(response)
 }
 
 #[cfg(test)]

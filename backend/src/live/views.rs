@@ -124,6 +124,8 @@ pub(super) enum View {
     Containers {
         character: i64,
         carried_and_worn: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_counts: bool,
     },
     ItemCard { character: i64, source: String, index: i64 },
     Overview {
@@ -535,7 +537,8 @@ impl View {
             Self::Containers {
                 character,
                 carried_and_worn,
-            } => containers::snapshot(db, viewer, character, carried_and_worn),
+                include_counts,
+            } => containers::snapshot(db, viewer, character, carried_and_worn, include_counts),
             Self::ItemCard { character, ref source, index } => item_cards::snapshot(db, viewer, character, source, index),
             Self::Overview { character, live } => {
                 progress::snapshot(db, live_data, viewer, character, live)
@@ -638,6 +641,9 @@ impl View {
                 .all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::Containers { .. }) {
+            if prior.get("counts") != next.get("counts") {
+                return false;
+            }
             if let (Some(prior), Some(next)) = (
                 prior["containers"].as_object(),
                 next["containers"].as_object(),
@@ -670,7 +676,7 @@ mod tests {
 
     #[test]
     fn carried_inventory_stream_checks_the_full_report_anchor() {
-        let view = View::Containers { character: 1, carried_and_worn: true };
+        let view = View::Containers { character: 1, carried_and_worn: true, include_counts: false };
         let initial = json!({"containers":{"carried":{
             "at":10,"changed_at":10,"report_at":9,"live":true,"contents":{"size":16,"items":[]}
         }}});
@@ -679,6 +685,18 @@ mod tests {
         assert!(view.same_snapshot(&initial, &renewal));
         renewal["containers"]["carried"]["report_at"] = json!(11);
         assert!(!view.same_snapshot(&initial, &renewal));
+    }
+
+    #[test]
+    fn container_stream_delivers_legacy_counts_even_without_capacity() {
+        let view = View::Containers { character: 1, carried_and_worn: true, include_counts: true };
+        let initial = json!({"containers":{},"counts":{"carried":{"report_at":10,"groups":[
+            {"slots":[13],"quantity_total":"1","unknown_quantity_places":0}
+        ]}}});
+        let mut changed = initial.clone();
+        changed["counts"]["carried"]["groups"][0]["quantity_total"] = json!("2");
+        assert!(view.same_snapshot(&initial, &initial));
+        assert!(!view.same_snapshot(&initial, &changed));
     }
 
     #[test]

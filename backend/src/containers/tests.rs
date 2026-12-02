@@ -267,6 +267,7 @@ async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_li
     let live = json!({"slot":13,"name":"Live potion","model":23,"quantity":2});
     let session = "a".repeat(32);
     let bag_url = "/api/characters/1/containers?carried_and_worn=true";
+    let counts_url = "/api/characters/1/containers?carried_and_worn=true&include_counts=true";
     let card_url = "/api/characters/1/cards/carried/13";
     let search_url = "/api/items?q=potion&source=on_character";
     let stall_url = "/api/characters/1/stall-inventory";
@@ -279,13 +280,21 @@ async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_li
         assert_eq!(search["items"][0]["item"], *item);
         assert_eq!(search["places"], 1);
         assert_eq!(search["quantity_total"], json!(item["quantity"].as_u64().unwrap().to_string()));
+        let counts = read(counts_url).await.1;
+        assert_eq!(counts["counts"]["carried"]["groups"], json!([{"slots":[item["slot"]],
+            "quantity_total":item["quantity"].as_u64().unwrap().to_string(),"unknown_quantity_places":0}]));
         assert_eq!(read(stall_url).await.1["rows"][0]["item"], *item);
-        assert_eq!(read(guest_url).await.1["sections"]["inventory"],
+        let public = read(guest_url).await.1;
+        assert!(public.get("counts").is_none());
+        assert_eq!(public["sections"]["inventory"],
             json!([{"slot":item["slot"],"name":item["name"],"quantity":item["quantity"]}]));
     };
 
     send("/v1/report", report(at, 17, &session, &legacy)).await;
     assert!(read(bag_url).await.1["containers"].get("carried").is_none());
+    let legacy_counts = read(counts_url).await.1;
+    assert!(legacy_counts["containers"].get("carried").is_none());
+    assert_eq!(legacy_counts["counts"]["carried"]["report_at"], at);
     show(&legacy).await;
     send("/v1/containers", container(at, json!({"size":16,"items":[saved]}))).await;
     let (_, bag) = read(bag_url).await;
@@ -309,6 +318,7 @@ async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_li
     let unavailable = &read(bag_url).await.1["containers"]["carried"];
     assert_eq!(unavailable["report_at"], at + 1);
     assert!(unavailable["contents"].is_null());
+    assert!(read(counts_url).await.1["counts"]["carried"]["groups"].is_null());
     assert_eq!(read(card_url).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search_url).await.1["items"], json!([]));
     assert!(read(stall_url).await.1["rows"].is_null());
@@ -317,6 +327,7 @@ async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_li
     send("/v1/report", report(at + 2, 17, &session, &legacy)).await;
     send("/v1/containers", container(at + 2, json!({"size":16,"items":[]}))).await;
     assert_eq!(read(bag_url).await.1["containers"]["carried"]["contents"]["items"], json!([]));
+    assert_eq!(read(counts_url).await.1["counts"]["carried"]["groups"], json!([]));
     assert_eq!(read(card_url).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search_url).await.1["items"], json!([]));
     assert_eq!(read(stall_url).await.1["total"], 0);

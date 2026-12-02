@@ -52,12 +52,12 @@ function TipLines({ rows, className }: { rows: Line[]; className?: string }) {
 
 export function ItemIcon({
   item,
-  target,
+  character,
   size = 24,
   fallback = false,
 }: {
   item: CardItem;
-  target: CardTarget;
+  character: number;
   size?: number;
   fallback?: boolean;
 }) {
@@ -66,7 +66,7 @@ export function ItemIcon({
   const rare = item.facts?.rare === true || item.rare === true;
   const canFetch = Boolean(session.data?.item_art && item.model && (item.code || item.name_known !== false));
   const query = new URLSearchParams(item.code ? { code: item.code } : { name: item.name });
-  const url = item.model ? `/api/characters/${target.character}/item-icons/${item.model}?${query}` : "";
+  const url = item.model ? `/api/characters/${character}/item-icons/${item.model}?${query}` : "";
   const readiness = useQuery({
     queryKey: ["native-item-icon", url],
     queryFn: async ({ signal }) => {
@@ -114,6 +114,7 @@ export function ItemCard({
   item,
   label,
   target,
+  artCharacter,
   children,
   triggerClassName,
   ariaLabel,
@@ -124,6 +125,7 @@ export function ItemCard({
   item: CardItem;
   label?: string;
   target?: CardTarget;
+  artCharacter?: number;
   children?: ReactNode;
   triggerClassName?: string;
   ariaLabel?: string;
@@ -131,7 +133,8 @@ export function ItemCard({
   footer?: ReactNode;
   iconSize?: number;
 }) {
-  const selection = JSON.stringify([target?.character, target?.source, target?.index,
+  const character = target?.character ?? artCharacter;
+  const selection = JSON.stringify([character, target?.source, target?.index,
     item.model ?? item.code ?? (item.name_known === false ? null : item.name)]);
   const [view, setView] = useState({ selection, open: false, picture: false });
   const open = view.selection === selection && view.open;
@@ -204,7 +207,7 @@ export function ItemCard({
         closeDelay={120}
       >
         {children ?? <>
-          {target && item.model != null && <ItemIcon item={item} target={target} size={iconSize} />}
+          {character !== undefined && item.model != null && <ItemIcon item={item} character={character} size={iconSize} />}
           <span className="item-name-text">{label ?? name}</span>
         </>}
       </Popover.Trigger>
@@ -218,7 +221,7 @@ export function ItemCard({
         >
           <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
             <div className="item-tip-header">
-              {target && <ItemIcon item={item} target={target} size={36} fallback />}
+              {character !== undefined && <ItemIcon item={item} character={character} size={36} fallback />}
               <Popover.Title className="item-card-heading" data-tone={titleTone}>
                 {enhancedName}
               </Popover.Title>

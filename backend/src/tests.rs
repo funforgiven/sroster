@@ -362,26 +362,49 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
     let (mut socket, _) = connect_async(request).await.unwrap();
     let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(initial["view_subscriptions"], true);
-    let view = json!({"topic":"containers","character":1,"carried_and_worn":true});
+    let view = json!({"topic":"containers","character":1,"carried_and_worn":true,"include_counts":true});
     let subscribe = |views| Message::Text(json!({"type":"subscribe","views":views}).to_string().into());
     socket.send(subscribe(json!([view]))).await.unwrap();
     let frame: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-    assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{}}}));
+    assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{},"counts":{}}}));
 
     let response = api.clone().oneshot(Request::post("/v1/containers")
         .header("authorization", format!("Bearer {credential}"))
         .header("content-type", "application/json")
         .body(Body::from(json!({"at":at,"server":"Legion","name":"Blade","containers":{
-            "equipment":{"size":13,"items":[{"slot":1,"name":"Fixture item","model":25}]}
+            "equipment":{"size":13,"items":[
+                {"slot":0,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0,"quantity":9007199254740993_u64},
+                {"slot":1,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0,"quantity":1},
+                {"slot":2,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","plus":0},
+                {"slot":3,"name":"Fixture item","model":26,"code":"ITEM_OTHER","plus":0,"quantity":7},
+                {"slot":4,"name":"Fixture item","model":25,"code":"ITEM_Fixture","plus":0,"quantity":6},
+                {"slot":5,"name":"Fixture item","model":25,"code":"ITEM_FIXTURE","quantity":5},
+                {"slot":6,"name":"Fixture item","quantity":2},
+                {"slot":7,"name":"Fixture item","quantity":0}
+            ]}
         }}).to_string())).unwrap()).await.unwrap();
     assert_eq!(response.status(), 204);
     let update = tokio::time::timeout(Duration::from_secs(1), socket.next()).await.unwrap().unwrap().unwrap();
     let update: Value = serde_json::from_str(update.to_text().unwrap()).unwrap();
-    let response = api.oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
+    let ordinary = api.clone().oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let ordinary: Value = serde_json::from_slice(&to_bytes(ordinary.into_body(), 32768).await.unwrap()).unwrap();
+    assert!(ordinary.get("counts").is_none());
+    let response = api.oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true&include_counts=true")
         .header("cookie", format!("sroster_session={viewer}"))
         .body(Body::empty()).unwrap()).await.unwrap();
     let http: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
     assert_eq!(update["data"], http);
+    assert_eq!(http["containers"], ordinary["containers"]);
+    assert_eq!(http["counts"]["equipment"]["groups"], json!([
+        {"slots":[0,1,2],"quantity_total":"9007199254740994","unknown_quantity_places":1},
+        {"slots":[3],"quantity_total":"7","unknown_quantity_places":0},
+        {"slots":[4],"quantity_total":"6","unknown_quantity_places":0},
+        {"slots":[5],"quantity_total":"5","unknown_quantity_places":0},
+        {"slots":[6],"quantity_total":"2","unknown_quantity_places":0},
+        {"slots":[7],"quantity_total":"0","unknown_quantity_places":0}
+    ]));
     socket.send(subscribe(json!([]))).await.unwrap();
     socket.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap().to_text().unwrap(), r#"{"type":"heartbeat"}"#);

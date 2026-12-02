@@ -2847,11 +2847,18 @@ body:has(.stream-page) {
   text-decoration: underline;
 }
 .sro-count-qty {
+  display: grid;
+  min-width: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
   color: var(--gold);
   font-size: .88rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+.sro-count-qty small {
+  color: var(--soft);
+  font-weight: 400;
 }
 @media (max-width: 1200px) {
   .sro-inventory-workspace {

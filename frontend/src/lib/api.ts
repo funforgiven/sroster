@@ -62,6 +62,7 @@ export interface Item {
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
 }
+export type InventoryCount = { slots: number[]; quantity_total: string; unknown_quantity_places: number };
 export type EquipmentRequirements = {
   race?: "chinese" | "european";
   gender?: "female" | "male";

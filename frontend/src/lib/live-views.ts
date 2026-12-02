@@ -33,7 +33,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "console_uniques" | "history_head"; character: number | null }
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
-  | { topic: "containers"; carried_and_worn: boolean }
+  | { topic: "containers"; carried_and_worn: boolean; include_counts?: boolean }
   | { topic: "item_card"; source: string; index: number }
   | { topic: "overview"; live: boolean }
   | { topic: "statistics_today"; timezone: string }
@@ -85,8 +85,11 @@ function identity(view: View): string {
   if (view.topic === "saved_item_rules") {
     return JSON.stringify([view.topic, view.character, view.catalog]);
   }
+  if (view.topic === "containers") {
+    return JSON.stringify([view.topic, view.character, view.carried_and_worn, view.include_counts === true]);
+  }
   return [view.topic, "character" in view ? view.character : null,
-    view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
+    view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()
         : view.topic === "commands" ? view.receipt?.toLowerCase()
           : view.topic === "alchemy_history" ? view.range
