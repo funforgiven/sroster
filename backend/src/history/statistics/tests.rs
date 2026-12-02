@@ -3,8 +3,123 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn statistics_frame(socket: &mut Socket, view: &Value) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(message) = socket.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(&frame["view"], view);
+                    return frame["data"].clone();
+                }
+            }
+        }
+        panic!("Statistics subscription closed");
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn historical_chart_markers_follow_committed_reports_and_scoped_late_events() {
+    use crate::auth;
+    use axum::http::Method;
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let baseline = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [baseline - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap().status();
+    let api_call = async |method: Method, path: &str, body: Value| {
+        let response = api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice::<Value>(&bytes).unwrap() })
+    };
+    let report = |at, gold: Option<i64>| json!({"version":1,"at":at,"name":"Blade","server":"Legion",
+        "game_account_id":17,"game_session":"a".repeat(32),"level":114,"gold":gold});
+    assert_eq!(publish("/v1/report", report(baseline, None)).await, 204);
+    let mark_id = uuid::Uuid::new_v4();
+    let (status, mark) = api_call(Method::POST, "/api/history/marks",
+        json!({"id":mark_id,"name":"Hunt","characters":[1]})).await;
+    assert_eq!(status, 201);
+    let start = mark["at"].as_i64().unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let connect = async |selection: &Value| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(json!({"type":"subscribe","views":[selection]}).to_string().into())).await.unwrap();
+        socket
+    };
+    let rolling = json!({"topic":"statistics_history","character":1,"selection":{"kind":"range","range":"24h"}});
+    let since = json!({"topic":"statistics_history","character":1,"selection":{"kind":"mark","mark":mark_id}});
+    let mut range_socket = connect(&rolling).await;
+    let mut mark_socket = connect(&since).await;
+    assert_eq!(statistics_frame(&mut range_socket, &rolling).await["sample_at"], baseline);
+    assert_eq!(statistics_frame(&mut mark_socket, &since).await,
+        json!({"sample_at":null,"latest_event":null,"mark_at":start}));
+
+    assert_eq!(publish("/v1/report", report(start, Some(25))).await, 204);
+    assert_eq!(statistics_frame(&mut range_socket, &rolling).await["sample_at"], start);
+    assert_eq!(statistics_frame(&mut mark_socket, &since).await["sample_at"], start);
+    let marked_path = format!("/api/characters/1/statistics?mark={mark_id}");
+    let (status, series) = api_call(Method::GET, &marked_path, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(series["buckets"][0]["samples"], 1);
+    assert_eq!(series["buckets"][0]["gold"], 25);
+
+    let death = |at| json!({"server":"Legion","name":"Blade","at":start,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at,"kind":"death"}
+    ]});
+    assert_eq!(publish("/v1/events", death(start - 1)).await, 204);
+    let prior = statistics_frame(&mut range_socket, &rolling).await;
+    assert!(prior["latest_event"].is_i64());
+    assert!(tokio::time::timeout(Duration::from_millis(125), statistics_frame(&mut mark_socket, &since)).await.is_err());
+
+    let new = death(start);
+    assert_eq!(publish("/v1/events", new.clone()).await, 204);
+    let after = statistics_frame(&mut range_socket, &rolling).await;
+    assert_ne!(after["latest_event"], prior["latest_event"]);
+    assert_eq!(statistics_frame(&mut mark_socket, &since).await["latest_event"], after["latest_event"]);
+    assert_eq!(api_call(Method::GET, &marked_path, Value::Null).await.1["buckets"][0]["deaths"], 1);
+    assert_eq!(publish("/v1/events", new).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(125), statistics_frame(&mut mark_socket, &since)).await.is_err());
+
+    assert_eq!(api_call(Method::DELETE, &format!("/api/history/marks/{mark_id}"), Value::Null).await.0, 204);
+    assert!(statistics_frame(&mut mark_socket, &since).await.is_null());
+    assert_eq!(api_call(Method::GET, &marked_path, Value::Null).await.0, 404);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(statistics_frame(&mut range_socket, &rolling).await.is_null());
+    server.abort();
+}
 
 #[tokio::test]
 async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_sample() {
@@ -113,29 +228,6 @@ fn live_window_uses_local_midnight_and_hourly_buckets_across_clock_changes() {
 #[tokio::test]
 async fn live_hourly_statistics_replaces_the_provisional_interval_with_the_full_report() {
     use crate::auth;
-    use futures_util::{SinkExt, StreamExt};
-    use std::time::Duration;
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio_tungstenite::{
-        MaybeTlsStream, WebSocketStream, connect_async,
-        tungstenite::{Message, client::IntoClientRequest},
-    };
-
-    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-    async fn statistics_frame(socket: &mut Socket, view: &Value) -> Value {
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while let Some(message) = socket.next().await {
-                if let Message::Text(text) = message.unwrap() {
-                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-                    if frame["type"] == "view" {
-                        assert_eq!(&frame["view"], view);
-                        return frame["data"].clone();
-                    }
-                }
-            }
-            panic!("Statistics subscription closed");
-        }).await.unwrap()
-    }
 
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

@@ -18,7 +18,7 @@ pub(super) const TOPICS: &[&str] = &[
     "history_head", "history_marks", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "nearby_players",
     "admissions", "admission_review_count",
-    "statistics_today",
+    "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
 ];
@@ -96,6 +96,10 @@ pub(super) enum View {
     StatisticsToday {
         character: i64,
         timezone: String,
+    },
+    StatisticsHistory {
+        character: i64,
+        selection: history::statistics::HistorySelection,
     },
     Containers {
         character: i64,
@@ -213,6 +217,7 @@ impl View {
             Self::StatisticsToday { character, ref timezone } => {
                 character > 0 && crate::telemetry::label(timezone, 120)
             }
+            Self::StatisticsHistory { character, ref selection } => character > 0 && selection.valid(),
             Self::GuildStorage { character, same_guild } => {
                 character.map_or(!same_guild, |id| id > 0)
             }
@@ -256,6 +261,8 @@ impl View {
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
             (Self::HistoryMarks {}, Change::HistoryMarks(author)) => author == viewer,
+            (Self::StatisticsHistory { selection: history::statistics::HistorySelection::Mark { .. }, .. },
+                Change::HistoryMarks(author)) => author == viewer,
             (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
@@ -288,6 +295,7 @@ impl View {
             | (Self::RecentEvents { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::StatisticsToday { character, .. }, Change::Overview(id) | Change::HistoryEvents(id))
+            | (Self::StatisticsHistory { character, .. }, Change::HistoryEvents(id))
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
@@ -418,6 +426,7 @@ impl View {
             Self::StatisticsToday { character, ref timezone } => {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }
+            Self::StatisticsHistory { character, ref selection } => history::statistics::history_marker(db, viewer, character, selection),
             Self::Containers {
                 character,
                 carried_and_worn,

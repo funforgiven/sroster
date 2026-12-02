@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
+export type StatisticsPeriod = "6h" | "24h" | "7d" | "30d";
 export type StallInventoryFilter = {
   q: string;
   sort: "slot" | "name" | "quantity" | "stall" | "consignment" | "stall_price" | "consignment_price";
@@ -30,6 +31,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
   | { topic: "statistics_today"; timezone: string }
+  | { topic: "statistics_history"; selection: { kind: "range"; range: StatisticsPeriod } | { kind: "mark"; mark: string } }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "training_area_map"; selection: { profile: string; area: string } }
   | { topic: "profile_settings"; panel: ProfileSettingsPanel }
@@ -51,6 +53,11 @@ function identity(view: View): string {
   }
   if (view.topic === "statistics_today") {
     return JSON.stringify([view.topic, view.character, view.timezone]);
+  }
+  if (view.topic === "statistics_history") {
+    const { selection } = view;
+    return JSON.stringify([view.topic, view.character, selection.kind,
+      selection.kind === "mark" ? selection.mark.toLowerCase() : selection.range]);
   }
   if (view.topic === "training_area_map") {
     return JSON.stringify([view.topic, view.character, view.selection.profile, view.selection.area]);

@@ -290,3 +290,19 @@ test("stall inventory snapshots follow the exact search and sort", () => {
   closeFirst();
   assert.deepEqual(searches.at(-1), [reverse]);
 });
+
+test("historical chart subscriptions scope marks and periods to one character", () => {
+  const views = new LiveViews();
+  const daily = { topic: "statistics_history", character: 1, selection: { kind: "range", range: "24h" } } as const;
+  const weekly = { ...daily, selection: { kind: "range", range: "7d" } } as const;
+  const marked = { ...daily, selection: { kind: "mark", mark: "5464d8ca-20af-4bdc-88af-227d5520bc30" } } as const;
+  const changes: unknown[] = [];
+  views.add(daily, (data) => changes.push(["daily", data]));
+  views.add(weekly, (data) => changes.push(["weekly", data]));
+  views.add(marked, (data) => changes.push(["mark", data]));
+  views.connect(() => {}, ["statistics_history"]);
+  views.receive(weekly, { sample_at: 90 });
+  views.receive({ ...daily, character: 2 }, { sample_at: 100 });
+  views.receive(marked, null);
+  assert.deepEqual(changes, [["weekly", { sample_at: 90 }], ["mark", null]]);
+});

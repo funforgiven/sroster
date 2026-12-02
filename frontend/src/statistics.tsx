@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { HourlyBarChart, TimeSeriesChart, type ChartSeries } from "./components/charts";
-import { useHistoryMarks } from "./history-mark";
-import { useLiveView } from "./lib/live-views";
+import { useHistoryMarks, type Mark } from "./history-mark";
+import { useLiveView, type StatisticsPeriod } from "./lib/live-views";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
@@ -106,6 +106,59 @@ export function LiveExperienceChart({ id }: { id: number }) {
   );
 }
 
+type HistoryMarker = { sample_at: number | null; latest_event: number | null; mark_at: number | null };
+
+function useStatisticsHistory(id: number, period: StatisticsPeriod, mark: Mark | undefined, enabled: boolean) {
+  const client = useQueryClient();
+  const markId = mark?.id;
+  const markAt = mark?.at ?? null;
+  const selection = markId ? { kind: "mark", mark: markId } as const : { kind: "range", range: period } as const;
+  const range = markId ?? period;
+  const markerKey = ["statistics-history-marker", id, range, markAt];
+  const queryKey = useMemo(() => ["statistics", id, range, markAt], [id, range, markAt]);
+  const live = useLiveView({ topic: "statistics_history", character: id, selection }, markerKey, enabled);
+  const marker = useQuery<HistoryMarker>({ queryKey: markerKey, meta: { characterAccess: true }, enabled: false }).data;
+  const wasLive = useRef(false);
+  const query = useQuery({
+    queryKey,
+    meta: { characterAccess: true },
+    enabled,
+    queryFn: ({ signal }) => {
+      const filter = new URLSearchParams(markId ? { mark: markId } : { range: period });
+      return api<Result>(`/api/characters/${id}/statistics?${filter}`, { signal });
+    },
+    refetchInterval: ({ state }) => {
+      if (!enabled) return false;
+      const data = state.data;
+      if (!live || !markId || !data || state.error) return 20000;
+      const { start, end, bucket_seconds: step } = data;
+      const nextBucket = start + (Math.floor((end - start) / step) + 1) * step;
+      const nextResize = start + step * 120;
+      const delay = (Math.min(nextBucket, nextResize) - end) * 1000 - (Date.now() - state.dataUpdatedAt);
+      return Math.max(250, Math.min(3600000, delay));
+    },
+    refetchOnWindowFocus: !live,
+  });
+
+  useEffect(() => {
+    const refresh = enabled && (live || wasLive.current);
+    wasLive.current = live;
+    if (!refresh) return;
+    const target = { queryKey, exact: true };
+    if (live && !marker) {
+      void client.resetQueries(target);
+      return;
+    }
+    let current = true;
+    void client.cancelQueries(target).then(() => {
+      if (current) void client.invalidateQueries(target, { cancelRefetch: false });
+    });
+    return () => { current = false; };
+  }, [client, enabled, live, marker, queryKey]);
+
+  return { data: live && !marker ? undefined : query.data, error: query.error };
+}
+
 export function HistoryCharts({ id, initialMark, markSelection, active = true }: {
   id: number;
   initialMark?: string;
@@ -116,7 +169,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
   const t = copyFor(statisticsCopy, locale);
   const { number, percent } = formatStatistics(locale);
   const moment = (at: number) => new Date(at * 1000).toLocaleString(locale);
-  const [period, setPeriod] = useState("24h");
+  const [period, setPeriod] = useState<StatisticsPeriod>("24h");
   const [localMark, setLocalMark] = useState(initialMark);
   const mark = markSelection ? markSelection.id : localMark;
   const changeMark = markSelection?.onChange ?? setLocalMark;
@@ -126,19 +179,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
     [];
   const selectedMark = available.find((entry) => entry.id === mark);
   const readAllowed = !mark || (marks.isSuccess && selectedMark !== undefined);
-  const query = useQuery({
-    queryKey: ["statistics", id, mark ?? period, selectedMark?.at],
-    meta: { characterAccess: true },
-    enabled: active && readAllowed,
-    refetchInterval: active ? 20000 : false,
-    queryFn: ({ signal }) =>
-      api<Result>(
-        "/api/characters/" +
-          id +
-          "/statistics?" +
-          new URLSearchParams(mark ? { mark } : { range: period }), { signal },
-      ),
-  });
+  const query = useStatisticsHistory(id, period, selectedMark, active && readAllowed);
 
   const series = readAllowed ? query.data : undefined;
   const buckets = series?.buckets ?? [];
@@ -196,7 +237,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
       <div className="row">
         <div className="actions">
           <div className="segmented" role="group" aria-label={t("statisticsHistory")}>
-            {Object.entries(ranges).map(([p, title]) => (
+            {(Object.keys(ranges) as StatisticsPeriod[]).map((p) => (
               <Button
                 key={p}
                 size="sm"
@@ -207,7 +248,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
                   setPeriod(p);
                 }}
               >
-                {t(title)}
+                {t(ranges[p])}
               </Button>
             ))}
           </div>
