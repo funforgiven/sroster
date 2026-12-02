@@ -227,3 +227,103 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(read(&owner, "").await.1["guilds"].as_array().unwrap().len(), 2);
     server.abort();
 }
+
+#[tokio::test]
+async fn live_storage_updates_private_views_and_keeps_only_the_newest_observation() {
+    let (_temp, app, friend) = fixture().await;
+    let api = router(app.clone());
+    let publisher = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&publisher);
+    let at = chrono::Utc::now().timestamp() - 12;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let send = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let read = async |path: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 16_000).await.unwrap()).unwrap()
+    };
+    let old = "a".repeat(32);
+    let new = "b".repeat(32);
+    let report = |at, login: &str| json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,
+        "game_account_id":77,"game_session":login,"guild":"Birch"});
+    let regular = |at, containers: Value| json!({"server":"Legion","name":"Blade","at":at,"containers":containers});
+    let live = |anchor, observed, login: &str, guild: &str, contents| {
+        let mut frame = regular(anchor, contents);
+        frame["storage_observation"] = json!({"at":observed,"game_session":login,"guild":guild});
+        frame
+    };
+    let stock = json!({"storage":{"size":4,"items":[{"slot":1,"name":"Personal blade","quantity":1}]},
+        "guild":{"size":4,"items":[{"slot":2,"name":"Guild elixir","quantity":3}],"observed":true,"gold":42}});
+    let unavailable = json!({"storage":null,"guild":null});
+    let containers = "/api/characters/1/containers";
+    let history = "/api/history/guild-storage?character=1&same_guild=true";
+
+    let accepted = send("/v1/report", report(at, &old)).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(accepted.headers()["x-sroster-live-storage"], "1");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"guild_storage","character":1,"same_guild":true}]}"#.into())).await.unwrap();
+    assert_eq!(guild_frame(&mut socket).await["guilds"], json!([]));
+
+    let upload = "/v1/containers";
+    assert_eq!(send(upload, live(at, at, &old, "Birch", stock.clone())).await.status(), 400);
+    assert_eq!(send(upload, live(at, at+2, &new, "Birch", stock.clone())).await.status(), 409);
+    assert_eq!(send(upload, live(at, at+2, &old, "Different guild", stock.clone())).await.status(), 409);
+    assert_eq!(send(upload, live(at, at+2, &old, "Birch", stock.clone())).await.status(), 204);
+    let first = guild_frame(&mut socket).await;
+    assert_eq!(first, read(history).await);
+    assert_eq!(first["guilds"][0]["observers"][0]["contents"]["gold"], 42);
+    assert_eq!(read(containers).await["containers"]["storage"]["at"], at + 2);
+    assert_eq!(read("/api/items?source=storage").await["items"][0]["item"]["name"], "Personal blade");
+    assert_eq!(read("/api/items?source=guild").await["items"][0]["item"]["name"], "Guild elixir");
+
+    assert_eq!(send(upload, live(at, at+2, &old, "Birch", unavailable.clone())).await.status(), 204);
+    assert_eq!(send("/v1/report", report(at+1, &old)).await.status(), 204);
+    assert_eq!(send(upload, regular(at+1, unavailable.clone())).await.status(), 204);
+    assert_eq!(read(history).await, first);
+    assert_eq!(read(containers).await["containers"]["storage"]["changed_at"], at+2);
+
+    let observed_empty = json!({"storage":{"size":4,"items":[]},
+        "guild":{"size":4,"items":[],"observed":true,"gold":0}});
+    assert_eq!(send(upload, live(at+1, at+3, &old, "Birch", observed_empty)).await.status(), 204);
+    let empty = guild_frame(&mut socket).await;
+    let observer = &empty["guilds"][0]["observers"][0];
+    assert_eq!(observer["changed_at"], at+3);
+    assert_eq!(observer["available"], true);
+    assert_eq!(observer["contents"]["gold"], 0);
+    assert_eq!(read(containers).await["containers"]["storage"]["contents"]["items"], json!([]));
+    assert_eq!(read("/api/items?source=guild").await["items"], json!([]));
+
+    assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at+1,"events":[{
+        "id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+4,"disconnect_session":old
+    }]})).await.status(), 204);
+    assert_eq!(guild_frame(&mut socket).await["guilds"][0]["observers"][0]["available"], false);
+    assert_eq!(send(upload, live(at+1, at+4, &old, "Birch", stock.clone())).await.status(), 409);
+    assert_eq!(send("/v1/report", report(at+5, &new)).await.status(), 204);
+    assert_eq!(read(containers).await["containers"]["storage"], Value::Null);
+    assert_eq!(read(history).await["guilds"][0]["observers"][0]["available"], false);
+    assert_eq!(send(upload, live(at+5, at+6, &new, "Birch", stock)).await.status(), 204);
+    assert_eq!(guild_frame(&mut socket).await["guilds"][0]["observers"][0]["available"], true);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(guild_frame(&mut socket).await.is_null());
+    server.abort();
+}

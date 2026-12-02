@@ -14,7 +14,7 @@ import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 class PublisherTests(unittest.TestCase):
@@ -64,6 +64,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
             "X-Sroster-Live-Town-Shops": "1",
+            "X-Sroster-Live-Storage": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
@@ -71,7 +72,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
-                                                                    town_shops=True, console_navigation=True))
+                                                                    town_shops=True, console_navigation=True, storage=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -8646,6 +8647,60 @@ class PublisherTests(unittest.TestCase):
             uploads = [call for call in post.call_args_list if call.args[2:3] == ("containers",)]
             self.assertEqual([call.args[1]["containers"] for call in uploads],
                              [captured, {"pickup_pet":None}, changed])
+            self.assertTrue(all(call.kwargs["expected_credential"] == hashlib.sha256(self.token.encode()).digest()
+                                for call in uploads))
+
+    def test_live_storage_sends_only_changed_native_contents_in_the_confirmed_scope(self):
+        plugin = self.plugin
+        publisher = plugin.LiveMeasurementPublisher()
+        me = dict(plugin.get_character_data(), guild="Birch")
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        confirmed = scope, 100
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = confirmed
+        plugin.game_loading = False
+        session = plugin.game_session_id(plugin.game_epoch)
+        self.assertIsNotNone(scope[-1])
+
+        def thread(*, target, args, daemon):
+            return SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False)
+
+        guild = {"size": 2, "items": [None, {"name": "Willow", "quantity": 4}], "gold": 0}
+        with patch.object(plugin, "post") as post, \
+             patch.object(plugin.phBot, "get_guild_storage", create=True, return_value=guild) as read_guild, \
+             patch.object(plugin.threading, "Thread", side_effect=thread), \
+             patch.object(plugin.time, "time", return_value=100) as clock:
+            publisher.publish_storage(self.config, me, confirmed, session, 1)
+            publisher.storage_frame = confirmed
+            publisher.guild_name = "Birch"
+            publisher.publish_storage(self.config, me, confirmed, session, 2)
+            read_guild.assert_not_called()
+            post.assert_not_called()
+
+            clock.return_value = 101
+            publisher.publish_storage(self.config, me, confirmed, session, 3)
+            payload = post.call_args.args[1]
+            self.assertEqual(payload["at"], 100)
+            self.assertEqual(payload["storage_observation"], {"at": 101, "game_session": session, "guild": "Birch"})
+            self.assertEqual(payload["containers"]["storage"]["items"][0]["name"], "Stored potion")
+            self.assertEqual(payload["containers"]["guild"], {"size": 2, "items": [
+                {"slot": 1, "name": "Willow", "quantity": 4}], "gold": 0, "observed": True})
+            self.assertEqual(post.call_args.args[2:], ("containers", scope[-1]))
+
+            clock.return_value = 102
+            publisher.publish_storage(self.config, me, confirmed, session, 4)
+            self.assertEqual(post.call_count, 1)
+            read_guild.reset_mock()
+            clock.return_value = 103
+            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 5)
+            payload = post.call_args.args[1]
+            self.assertEqual(set(payload["containers"]), {"storage"})
+            self.assertIsNone(payload["storage_observation"]["guild"])
+            read_guild.assert_not_called()
+
+            plugin.game_epoch += 1
+            publisher.send_storage(self.config, confirmed, plugin.game_epoch - 1, payload)
+            self.assertEqual(post.call_count, 2)
+            self.assertIsNone(publisher.last_storage)
 
     def test_personal_storage_requires_a_current_visit_to_show_empty_slots_and_zero_balance(self):
         plugin = self.plugin
@@ -8699,8 +8754,6 @@ class PublisherTests(unittest.TestCase):
             plugin.disconnected()
             plugin.joined_game()
             self.assertEqual(read(empty), (None, None))
-            self.assertTrue(all(call.kwargs["expected_credential"] == hashlib.sha256(self.token.encode()).digest()
-                                for call in uploads))
 
     def test_job_equipment_marks_only_a_confirmed_vsro_slot(self):
         slots = self.plugin.get_inventory.return_value["items"]

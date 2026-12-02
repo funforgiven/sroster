@@ -809,7 +809,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;
     if previous.as_ref().is_some_and(|old| old.installation != Some(install) || old.account != account
         || old.game_session.as_deref() != session) {
-        crate::containers::reset_cargo(&tx, target)?;
+        crate::containers::reset_session_containers(&tx, target)?;
         crate::map::radar::sampling::clear(&tx, target)?;
     }
     if let Some(premium) = premium {
@@ -977,6 +977,7 @@ pub async fn ingest(
         (crate::console::native_log::NAVIGATION_HEADER, "1"),
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
+        ("x-sroster-live-storage", "1"),
         ("x-sroster-live-guild", "1"),
         ("x-sroster-live-academy", "1"),
         ("x-sroster-live-quests", "1"),

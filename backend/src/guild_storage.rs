@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
+    roster::{GAME_DISCONNECTED_AT, VISIBLE},
 };
 use axum::{
     Json,
@@ -41,7 +41,8 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, character: Option<i64>, sam
     }
     let mut query = db.prepare(&format!(
         "SELECT c.owner_id,c.server,o.guild,c.id,c.name,o.changed_at,o.at,o.contents,
-                    i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-90 AND s.at>=unixepoch()-390 AND
+                    i.revoked_at IS NULL AND {GAME_DISCONNECTED_AT} IS NULL
+                    AND unixepoch(c.received_at)>=unixepoch()-90 AND s.at>=unixepoch()-390 AND
                     (json_extract(s.contents,'$.observed') IS 1 OR json_array_length(s.contents,'$.items')>0
                      OR coalesce(json_extract(s.contents,'$.gold'),0)>0)
              FROM guild_store_observations o JOIN sroster_character c ON c.id=o.character

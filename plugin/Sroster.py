@@ -4341,8 +4341,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation",
-                                defaults=(False,) * 9)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage",
+                                defaults=(False,) * 10)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4500,7 +4500,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Level-Ups") == "1",
                                           response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
                                           response.getheader("X-Sroster-Live-Town-Shops") == "1",
-                                          response.getheader("X-Sroster-Console-Navigation") == "1")
+                                          response.getheader("X-Sroster-Console-Navigation") == "1",
+                                          response.getheader("X-Sroster-Live-Storage") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9462,6 +9463,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.alchemy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.alchemy_attempts else None
     live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
+    live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
     live_measurements.guild_name = social_label(data.get("guild"))
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
@@ -9960,6 +9962,10 @@ class LiveMeasurementPublisher:
         self.next_inventory = 0
         self.inventory_retry = 0
         self.inventory_sequence = 0
+        self.storage_frame = None
+        self.storage_worker = None
+        self.last_storage = None
+        self.next_storage_read = 0
 
     def read_details(self, name, bag, party, locale):
         details = {}
@@ -9988,6 +9994,7 @@ class LiveMeasurementPublisher:
         if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
             return
         session = game_session_id(game_epoch)
+        self.publish_storage(config, me, confirmed, session, now)
         guild_scope = confirmed, session, me.get("guild")
         if self.guild_frame == confirmed and (self.guild_scope != guild_scope or now >= self.next_guild_read):
             self.guild_scope = guild_scope
@@ -10192,6 +10199,47 @@ class LiveMeasurementPublisher:
         except (OSError, ValueError):
             self.inventory_retry = time.monotonic() + 2
             self.last_inventory = None
+
+    def publish_storage(self, config, me, confirmed, session, now):
+        if (self.storage_frame != confirmed or now < self.next_storage_read
+                or (self.storage_worker and self.storage_worker.is_alive())):
+            return
+        scope, report_at = confirmed
+        observed_at = int(time.time())
+        if observed_at <= report_at:
+            return
+        self.next_storage_read = now + 1
+        catalog = read_item_catalog(config, scope[0])
+        state = character_inventory.roll_state
+        observed = state.chests.copy() if state is not None else {}
+        storage = character_inventory.snapshot_personal_storage(me, optional_read("get_storage"), catalog)
+        containers = {"storage": storage}
+        guild = social_label(me.get("guild"))
+        if guild is not None and guild == self.guild_name:
+            containers["guild"] = guild_container(me, optional_read("get_guild_storage"), catalog)
+        else:
+            guild = None
+            observed.pop("guild", None)
+        character_inventory.project_chest_rolls(config, me, scope, observed, containers)
+        identity = scope, session, guild, containers
+        if identity == self.last_storage:
+            return
+        self.last_storage = identity
+        body = {"server": scope[0], "name": scope[1], "at": report_at, "containers": containers,
+                "storage_observation": {"at": observed_at, "game_session": session, "guild": guild}}
+        self.storage_worker = threading.Thread(target=self.send_storage, args=(config, confirmed, game_epoch, body), daemon=True)
+        self.storage_worker.start()
+
+    def send_storage(self, config, confirmed, epoch, body):
+        try:
+            if not game_loading and game_epoch == epoch and active_game_frame == last_confirmed_game_frame == confirmed:
+                post(config, body, "containers", confirmed[0][-1])
+                return
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError):
+            pass
+        self.last_storage = None
 
 
 live_measurements = LiveMeasurementPublisher()

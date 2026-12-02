@@ -175,8 +175,8 @@ pub(crate) fn record_avatar(
     Ok(())
 }
 
-pub(crate) fn reset_cargo(db: &Connection, character: i64) -> Result<()> {
-    db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind IN ('pickup_pet','job_pouch','transport')",
+pub(crate) fn reset_session_containers(db: &Connection, character: i64) -> Result<()> {
+    db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind IN ('pickup_pet','job_pouch','transport','storage','guild')",
         [character])?;
     Ok(())
 }
@@ -186,6 +186,15 @@ pub struct Report {
     #[serde(flatten)]
     target: ReportTarget,
     containers: BTreeMap<String, Option<Container>>,
+    storage_observation: Option<StorageObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StorageObservation {
+    at: i64,
+    game_session: String,
+    guild: Option<String>,
 }
 
 pub async fn ingest(
@@ -204,9 +213,30 @@ pub async fn ingest(
             "Invalid container snapshot.",
         ));
     }
+    if report.storage_observation.as_ref().is_some_and(|observation| {
+        observation.at <= report.target.at
+            || observation.at.abs_diff(chrono::Utc::now().timestamp()) > crate::telemetry::REPORT_CLOCK_SKEW as u64
+            || !crate::social::valid_session(&observation.game_session)
+            || observation.guild.as_deref().is_some_and(|guild| !label(guild, 120))
+            || report.containers.keys().any(|kind| !matches!(kind.as_str(), "storage" | "guild"))
+            || report.containers.contains_key("guild") != observation.guild.is_some()
+    }) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live storage observation."));
+    }
     let (character, changed, guild_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
+        let at = if let Some(observation) = report.storage_observation {
+            if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
+                  AND session=?4 AND game_disconnected_at IS NULL AND (?5 IS NULL OR guild IS ?5)")?
+                .exists(params![character, installation, account, observation.game_session, observation.guild])?
+            {
+                return Err(ApiError(StatusCode::CONFLICT, "The storage observation does not match the current game login."));
+            }
+            observation.at
+        } else {
+            report.target.at
+        };
         let mut containers = report.containers;
         let roll_kind = |kind: &str| matches!(kind, "equipment" | "pickup_pet" | "storage" | "guild");
         let has_roll_scope = account.is_some() && containers.iter().any(|(kind, value)| roll_kind(kind) && value.is_some())
@@ -227,7 +257,7 @@ pub async fn ingest(
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let publish_rolls = has_roll_scope && roll_kind(&kind) && (kind != "guild" || has_guild_scope);
             let contents = container.map(|container| container.contents(&kind, publish_rolls));
-            let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
+            let accepted = store(&tx, (character, installation, account), &kind, at, contents.as_deref())?;
             changed |= accepted;
             guild_changed |= accepted && kind == "guild";
             if accepted && observed_guild {
@@ -238,7 +268,7 @@ pub async fn ingest(
                      ON CONFLICT(character) DO UPDATE SET at=excluded.at,contents=excluded.contents,
                        changed_at=CASE WHEN guild_store_observations.contents=excluded.contents
                          THEN guild_store_observations.changed_at ELSE excluded.at END",
-                    params![character,report.target.at,contents],
+                    params![character,at,contents],
                 )?;
             }
         }
