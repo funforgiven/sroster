@@ -214,6 +214,7 @@ export function World3dViewer({
     enabled: Boolean(session.data?.user) && !paused && consented && currentRegion != null,
     refetchInterval: (query) => {
       const state = query.state.data?.state;
+      if (state === "loading" && !query.state.data?.region_ready) return 750;
       if (state === "loading") return 2000;
       if (state === "stalled") return 5000;
       return 30000;

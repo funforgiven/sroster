@@ -592,13 +592,25 @@ async fn asset_consent_demand_publisher_upload_and_serving() {
     different_region["assets"][0]["key"] = json!("region-0x61cf");
     assert_eq!(post(want_path, different_region).await.0, StatusCode::BAD_REQUEST);
 
-    let (status, want_res) = post(want_path, want(false)).await;
-    assert_eq!(status, StatusCode::OK);
+    let ((status, jobs), (want_status, want_res)) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        async {
+            tokio::join!(
+                publish("/v1/3d/assets/next?wait=4", target.clone()),
+                async {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    post(want_path, want(false)).await
+                },
+            )
+        },
+    )
+    .await
+    .expect("publisher woke before its wait expired");
+    assert_eq!(want_status, StatusCode::OK);
     assert_eq!(want_res["assets"][0]["status"], "pending");
     let mut twin = target.clone();
     twin["name"] = json!("Twin");
     assert_eq!(publish(claim, twin.clone()).await, (StatusCode::OK, json!([])));
-    let (status, jobs) = publish(claim, target.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(jobs.as_array().unwrap().len(), 1);
     let mut upload = target.clone();
@@ -630,6 +642,7 @@ async fn asset_consent_demand_publisher_upload_and_serving() {
     assert_eq!(publish(result, twin).await.0, StatusCode::CONFLICT);
     assert_eq!(publish(result, upload).await.0, StatusCode::NO_CONTENT);
     assert_eq!(get(status_path).await.1["state"], "ready");
+    assert_eq!(post(want_path, want(false)).await.1["assets"][0]["status"], "ready");
     assert_eq!(get(region_path).await, (StatusCode::OK, region_bundle));
     assert_eq!(get("/api/characters/1/3d/assets/blob/mesh/..%2Fsecret").await.0, StatusCode::BAD_REQUEST);
 

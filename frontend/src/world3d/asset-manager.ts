@@ -235,7 +235,7 @@ export class World3dAssetManager {
     const pending = new Map(batchEntries.map(([id, item]) => [id, item]));
     for (let attempt = 0; attempt < 16 && pending.size > 0 && !this.disposed; attempt++) {
       if (attempt > 0) {
-        const delay = attempt < 4 ? 1100 : attempt < 9 ? 2000 : 3200;
+        const delay = attempt < 4 ? 500 : attempt < 9 ? 2000 : 3200;
         await new Promise((r) => window.setTimeout(r, delay));
         if (this.disposed) break;
       }
@@ -279,7 +279,7 @@ export class World3dAssetManager {
     if (this.disposed || !this.csrf) return false;
     for (let attempt = 0; attempt < 14 && !this.disposed; attempt++) {
       if (attempt > 0) {
-        await new Promise((r) => window.setTimeout(r, attempt < 4 ? 1200 : 2500));
+        await new Promise((r) => window.setTimeout(r, attempt < 4 ? 500 : 2500));
         if (this.disposed) return false;
       }
       try {

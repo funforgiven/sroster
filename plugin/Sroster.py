@@ -4813,7 +4813,7 @@ class ReportCapabilities(SimpleNamespace):
         )
 
 
-def post(config, data, route="report", expected_credential=None):
+def post(config, data, route="report", expected_credential=None, *, query=""):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
     if (url.scheme != "https" or not url.hostname or url.username is not None
@@ -4823,6 +4823,8 @@ def post(config, data, route="report", expected_credential=None):
         if not url.path.endswith("/v1/report"):
             raise ValueError("Expected a versioned publisher endpoint")
         endpoint = endpoint[:-len("report")] + route
+        if query:
+            endpoint += "?" + query
     token = (CONFIG.parent / config["token_file"]).read_text(encoding="ascii").strip()
     if not re.fullmatch(r"sroster_[A-Za-z0-9_-]{43}", token):
         raise ValueError("Invalid installation credential")
@@ -10044,6 +10046,8 @@ class NativeAssetSupply:
         self.confirmed = None
         self.worker = None
         self.next_poll = 0
+        self.world3d_worker = None
+        self.next_world3d_poll = 0
 
     def source(self, server, discovery):
         if discovery is None:
@@ -10066,54 +10070,66 @@ class NativeAssetSupply:
         if not confirmed or not frame or (frame[0], epoch) != confirmed[0]:
             return
         now = time.monotonic()
-        if now < self.next_poll or self.worker and self.worker.is_alive():
-            return
-        self.next_poll = now + 5
-        self.worker = threading.Thread(target=self.transfer, args=(confirmed,), daemon=True)
-        self.worker.start()
+        if now >= self.next_poll and (self.worker is None or not self.worker.is_alive()):
+            self.next_poll = now + 5
+            self.worker = threading.Thread(target=self.transfer, args=(confirmed,), daemon=True)
+            self.worker.start()
+        if now >= self.next_world3d_poll and (self.world3d_worker is None or not self.world3d_worker.is_alive()):
+            self.next_world3d_poll = now + 5
+            self.world3d_worker = threading.Thread(target=self.transfer_world3d, args=(confirmed,), daemon=True)
+            self.world3d_worker.start()
+
+    def matching_source(self, confirmed):
+        session, _, _, _, local = confirmed
+        current = self.confirmed
+        if current and current[0] == session and current[4][0]["build"] == local[0]["build"]:
+            return current
+        return None
 
     def transfer(self, confirmed):
-        session, config, envelope, installation, local = confirmed
-        source, runtime, script = local
         try:
-            jobs = post(config, envelope, "native-assets/next", installation)
-            if jobs:
-                payload = payload_bytes({"source": source, "jobs": jobs})
-                command = subprocess.run([str(runtime), str(script)], input=payload, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, timeout=70, check=True,
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                for result in json.loads(command.stdout):
-                    current = self.confirmed
-                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
-                        break
-                    try:
-                        post(current[1], dict(current[2], **result), "native-assets/result", current[3])
-                    except error.HTTPError as exc:
-                        exc.close()
-                        if exc.code != 409:
-                            break
-            jobs3d = post(config, envelope, "3d/assets/next", installation)
-            if jobs3d:
-                payload3d = payload_bytes({"mode": "world3d", "source": source, "jobs": jobs3d})
-                command3d = subprocess.run([str(runtime), str(script)], input=payload3d, stdout=subprocess.PIPE,
-                                           stderr=subprocess.DEVNULL, timeout=70, check=True,
-                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                for result in json.loads(command3d.stdout):
-                    current = self.confirmed
-                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
-                        break
-                    try:
-                        post(current[1], dict(current[2], **result), "3d/assets/result", current[3])
-                    except error.HTTPError as exc:
-                        exc.close()
-                        if exc.code != 409:
-                            break
-                # Drain queued cold-start 3D asset batches promptly while work remains.
-                self.next_poll = min(self.next_poll, time.monotonic() + 0.5)
+            self.transfer_batch(confirmed, "native-assets")
         except (OSError, ValueError, subprocess.SubprocessError):
-            # Archive paths and transport errors can contain private data. The
-            # API leases expire and another report can pick up remaining work.
+            # Archive paths and transport errors can contain private data.
+            # Unfinished leases expire server-side.
             return
+
+    def transfer_world3d(self, confirmed):
+        try:
+            # Wait only on the first claim. Drain other queued batches
+            # immediately and let the next tick resume waiting when empty.
+            if self.transfer_batch(confirmed, "3d/assets", mode="world3d", query="wait=4"):
+                while self.transfer_batch(confirmed, "3d/assets", mode="world3d"):
+                    pass
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return
+
+    def transfer_batch(self, confirmed, endpoint, *, mode=None, query=""):
+        current = self.matching_source(confirmed)
+        if current is None:
+            return False
+        _, config, envelope, installation, local = current
+        source, runtime, script = local
+        jobs = post(config, envelope, endpoint + "/next", installation, query=query)
+        if not jobs or self.matching_source(confirmed) is None:
+            return False
+        arguments = {"source": source, "jobs": jobs}
+        if mode:
+            arguments["mode"] = mode
+        command = subprocess.run([str(runtime), str(script)], input=payload_bytes(arguments), stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=70, check=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for result in json.loads(command.stdout):
+            current = self.matching_source(confirmed)
+            if current is None:
+                return False
+            try:
+                post(current[1], dict(current[2], **result), endpoint + "/result", current[3])
+            except error.HTTPError as exc:
+                exc.close()
+                if exc.code != 409:
+                    return False
+        return True
 
 
 native_assets = NativeAssetSupply()

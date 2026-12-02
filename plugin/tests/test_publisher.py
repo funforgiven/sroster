@@ -203,10 +203,59 @@ class PublisherTests(unittest.TestCase):
         response.read.side_effect = [json.dumps(live_claim).encode(), json.dumps(jobs).encode(), b"x" * 32769]
         with patch.object(self.plugin, "publisher_client", return_value=opener):
             self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/live/next"), live_claim)
-            self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next"), jobs)
+            self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next", query="wait=4"), jobs)
+            self.assertEqual(opener.open.call_args.args[0].full_url, "https://local.example/v1/3d/assets/next?wait=4")
             with self.assertRaisesRegex(ValueError, "Unexpected publisher response"):
                 self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
         self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 32769, 32769])
+
+    def test_world3d_work_does_not_wait_for_2d_and_drains_available_batches(self):
+        plugin = self.plugin
+        supply = plugin.NativeAssetSupply()
+        scope = ("Legion", "Blade")
+        envelope = {"server": "Legion", "name": "Blade", "at": 17}
+        supply.confirmed = ((scope, 2), self.config, envelope, b"credential", ({"build": "test"}, "python", "worker"))
+        supply.worker = MagicMock()
+        supply.worker.is_alive.return_value = True
+        with patch.object(plugin.threading, "Thread") as start:
+            supply.tick((scope, 17), 2)
+        start.assert_called_once_with(target=supply.transfer_world3d, args=(supply.confirmed,), daemon=True)
+
+        jobs = [[{"id": "first"}], [{"id": "second"}], []]
+        claims = [
+            SimpleNamespace(stdout=json.dumps([{"id": "first"}])),
+            SimpleNamespace(stdout=json.dumps([{"id": "second", "data_base64": "c2Vjb25k"}])),
+        ]
+
+        def exchange(config, submitted, route, expected, **kwargs):
+            if route == "3d/assets/next":
+                return jobs.pop(0)
+            return None
+
+        with (patch.object(plugin, "post", side_effect=exchange) as post,
+              patch.object(plugin.subprocess, "run", side_effect=claims) as run):
+            supply.transfer_world3d(supply.confirmed)
+        self.assertEqual([call.args[2] for call in post.call_args_list],
+                         ["3d/assets/next", "3d/assets/result", "3d/assets/next", "3d/assets/result", "3d/assets/next"])
+        self.assertEqual([call.kwargs.get("query") for call in post.call_args_list], ["wait=4", None, "", None, ""])
+        self.assertEqual([json.loads(call.kwargs["input"])["mode"] for call in run.call_args_list], ["world3d", "world3d"])
+
+    def test_world3d_drops_an_extraction_when_the_source_build_changes(self):
+        plugin = self.plugin
+        supply = plugin.NativeAssetSupply()
+        session = (("Legion", "Blade"), 2)
+        envelope = {"server": "Legion", "name": "Blade", "at": 17}
+        confirmed = (session, self.config, envelope, b"credential", ({"build": "old"}, "python", "worker"))
+        supply.confirmed = confirmed
+
+        def extract(*args, **kwargs):
+            supply.confirmed = (session, self.config, envelope, b"credential", ({"build": "new"}, "python", "worker"))
+            return SimpleNamespace(stdout=json.dumps([{"id": "old", "data_base64": "b2xk"}]))
+
+        with (patch.object(plugin, "post", return_value=[{"id": "old"}]) as post,
+              patch.object(plugin.subprocess, "run", side_effect=extract)):
+            supply.transfer_world3d(confirmed)
+        post.assert_called_once_with(self.config, envelope, "3d/assets/next", b"credential", query="wait=4")
 
     def test_normal_report_interval_preserves_legacy_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
