@@ -3432,6 +3432,12 @@ A late phBot death callback can now complete a 30-minute window ending at an alr
 
 The written fixture delivers the middle death last and checks the exact 30-minute boundary, a previous-account death, a transport death, a replay and one further death. It checks the source event in all four channels. In final verification, compare ordinary and delayed sequences with the same opted-in recipient and verify that retries and grant withdrawal preserve the expected delivery behavior.
 
+#### Quiet hours after a settings change — 2026-12-02
+
+Discord, Web Push and Telegram check the event, queue-entry and dispatch times. Before replacing a quiet-hours policy, the receiver uses the previous revision to mark pending deliveries muted if their event or queue-entry time fell in that window. Those jobs stay muted even if a player turns quiet hours off before the worker runs. In-app receipts, explicit channel tests and allowed exceptions keep their existing behavior. [Quiet-hours API](docs/api.md#quiet-hours)
+
+Written regressions cover a delayed job crossing the quiet window, both occurrences of a daylight-saving repeat, a settings edit before dispatch, gameplay events and note reminders in all three queues, an exception, a test and a separate recipient. During final verification, use the test destinations to delay and release a provider queue after a quiet period and confirm the visible receipt states.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

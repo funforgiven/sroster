@@ -80,10 +80,9 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
     }
 }
 
-pub(super) fn audible(db: &Connection, source: &Source, now: i64) -> Result<bool> {
+pub(super) fn audible(db: &Connection, source: &Source, created: i64, now: i64) -> Result<bool> {
     Ok(source.kind == "test"
-        || (quiet::permits(db,source.player,&source.kind,source.occurred_at)?
-            && quiet::permits(db,source.player,&source.kind,now)?))
+        || quiet::permits(db, source.player, &source.kind, [source.occurred_at, created, now])?)
 }
 
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {

@@ -130,7 +130,7 @@ pub(super) fn claim(db: &mut Connection, now: i64, bot: i64) -> Result<Option<Jo
         } else if let Some(destination) = row.destination
             && let Some(content) = delivery::content(&tx, &row.source)?
         {
-            if delivery::audible(&tx, &row.source, now)? {
+            if delivery::audible(&tx, &row.source, row.created, now)? {
                 let locale = Locale::for_player(&tx, row.source.player)?;
                 tx.execute("UPDATE telegram_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",params![row.id,now])?;
                 tx.commit()?;
