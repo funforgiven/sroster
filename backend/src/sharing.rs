@@ -272,6 +272,13 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         let offline_at = last_report + ONLINE_SECONDS + 1;
         let mut next_change = None;
         let mut measurement_expiry = None;
+        let level = if let Some((level, expires)) = measurements.current_character_level(&tx, character)? {
+            next_change = Some(offline_at);
+            measurement_expiry = Some(expires);
+            json!(level)
+        } else {
+            source["level"].clone()
+        };
         let mut sections = json!({});
         for section in selected {
             sections[&section] = match section.as_str() {
@@ -324,7 +331,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
             }
         }
         let data = json!({
-            "character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},
+            "character":{"name":name,"server":server,"level":level,"role":source["role"]},
             "sections":sections
         });
         Ok(PublicSnapshot { link, character, next_change, measurement_expiry, data })

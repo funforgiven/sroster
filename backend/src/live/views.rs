@@ -189,6 +189,7 @@ pub(crate) enum Change {
     TownShops(i64),
     QuestCatalog(i64),
     PartyRoster(i64),
+    CharacterLevel(i64),
     Taxi(i64),
     GuildRoster(i64),
     Academy(i64),

@@ -257,6 +257,7 @@ struct Frame {
 #[derive(Default)]
 struct Changes {
     measurements: bool,
+    character_level: bool,
     map_area: bool,
     map_height: Option<f64>,
     location: bool,
@@ -358,6 +359,12 @@ impl Measurements {
 
     pub(crate) fn current_monster_names(&self, db: &Connection, id: i64) -> Result<Option<(Value, Instant)>> {
         self.current(db, id, |sample| Some((sample.values.get("mobs")?.clone(), sample.received + MAX_AGE)))
+    }
+
+    pub(crate) fn current_character_level(&self, db: &Connection, id: i64) -> Result<Option<(u64, Instant)>> {
+        self.current(db, id, |sample| {
+            Some((sample.values.get("level")?.as_u64()?, sample.received + MAX_AGE))
+        })
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
@@ -469,6 +476,7 @@ impl Measurements {
             && previous.and_then(|prior| prior.values.get("zone")) != sample.values.get("zone");
         let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
             || zone_changed;
+        let character_level = previous.and_then(|prior| prior.values.get("level")) != sample.values.get("level");
         let training_sightings = zone_changed
             || previous.and_then(|prior| prior.point).map(|point| point.region) != sample.point.map(|point| point.region)
             || previous.and_then(|prior| prior.values.get("mobs")) != sample.values.get("mobs");
@@ -491,7 +499,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
+        Ok(Changes { measurements: changed, character_level, map_area: area_changed, map_height, location: location_changed,
             training_sightings,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, town_shops: town_shops_changed,
@@ -813,6 +821,9 @@ pub async fn ingest(
     }).await?;
     if changes.measurements {
         let _ = app.view_changes.send(crate::live::Change::Overview(id));
+    }
+    if changes.character_level {
+        let _ = app.view_changes.send(crate::live::Change::CharacterLevel(id));
     }
     if changes.map_area {
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));

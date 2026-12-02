@@ -3764,6 +3764,12 @@ The shared roster and Overview grid waits for the exact release rectangle's coll
 
 Written cases compare every release coordinate, separate gestures at the same position, two previews on the same settings revision, and the saved geometry and displaced blocks. In final browser verification, delay the second preview and move or resize into its cell immediately before releasing. Confirm only the exact release persists. Repeat with a rejected preview, Cancel and Escape after release, a phone preview switch and a competing save in another tab. Compare keyboard coordinate entry and mouse, pen and touch on both layout editors.
 
+#### Live level on public character links — 2026-12-02
+
+Both anonymous profile transports prefer the current level reported by phBot before the next full report. The socket wakes for a change to the level of that character. It returns to the full-report value when the sample is omitted, expires or loses its reporter scope. The link’s section selections still control every optional field. [Public profile contract](docs/api.md#sharing) · [phBot character API](https://plugins.phbot.org/phbot-api/character#get_character_data)
+
+Written cases compare two open guest streams and the public HTTP read with an earlier full report, a newer native level, an out-of-order sample, a missing valid level, expiry and a confirmed game disconnect. During final verification, hold the periodic report on a disposable publisher, introduce a level change and compare the private roster and both guest views. Repeat through HTTP fallback and compare the guest responses after revoking one of the links.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
