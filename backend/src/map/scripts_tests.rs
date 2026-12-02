@@ -194,6 +194,9 @@ async fn live_route_libraries_follow_committed_changes_and_current_character_acc
         request.headers_mut().insert("origin", app.origin.parse().unwrap());
         request.headers_mut().insert("cookie", format!("sroster_session={token}").parse().unwrap());
         let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
         let views: Vec<_> = characters.iter()
             .map(|id| json!({"topic":"route_library","character":id})).collect();
         socket.send(Message::Text(json!({"type":"subscribe","views":views}).to_string().into()))
