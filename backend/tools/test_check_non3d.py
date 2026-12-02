@@ -1,6 +1,6 @@
 import unittest
 
-from check_non3d import check_coverage, required_features
+from check_non3d import PENDING_DETAIL, check_coverage, prepare_register, required_features
 
 
 REVISION = "1" * 40
@@ -61,6 +61,38 @@ class Non3dCoverageTest(unittest.TestCase):
         report = check_coverage(CATALOG, REVISION, record(check(REQUIRED[1:])))
         self.assertFalse(report["coverage_complete"])
         self.assertEqual(report["missing"], REQUIRED[:1])
+
+    def test_preparing_a_register_lists_all_applicable_ids_as_pending(self):
+        generated = prepare_register(CATALOG, REVISION, record())
+        self.assertEqual(generated["revision"], REVISION)
+        self.assertEqual([item["ids"] for item in generated["checks"]], [[feature] for feature in REQUIRED])
+        legacy = generated["checks"][1]
+        self.assertEqual(legacy["catalog"], {"path": "FEATURES.md", "line": 6, "section": "Sroster features"})
+        report = check_coverage(CATALOG, REVISION, generated)
+        self.assertEqual(report["pending"], REQUIRED)
+        self.assertEqual(report["missing"], [])
+        self.assertFalse(report["coverage_complete"])
+
+    def test_preparing_again_preserves_grouped_results_and_edited_pending_entries(self):
+        original = record(
+            check(REQUIRED[:2]),
+            {"ids": [REQUIRED[2]], "result": "pending", "detail": "Waiting for the native field capture."},
+        )
+        expanded = prepare_register(CATALOG, REVISION, original)
+        self.assertEqual(expanded["checks"][:2], original["checks"])
+        self.assertEqual(len(original["checks"]), 2)
+        self.assertEqual([item["ids"] for item in expanded["checks"][2:]], [[feature] for feature in REQUIRED[3:]])
+        self.assertEqual(prepare_register(CATALOG, REVISION, expanded), expanded)
+        with self.assertRaisesRegex(ValueError, "exact release candidate"):
+            prepare_register(CATALOG, "2" * 40, original)
+        with self.assertRaisesRegex(ValueError, "exact release candidate"):
+            prepare_register(CATALOG, REVISION, None)
+
+    def test_a_generated_placeholder_needs_an_outcome_before_it_can_pass(self):
+        candidate = check(REQUIRED[:1])
+        candidate["detail"] = PENDING_DETAIL
+        with self.assertRaisesRegex(ValueError, "what was checked or decided"):
+            check_coverage(CATALOG, REVISION, record(candidate))
 
     def test_rejects_wrong_revision_duplicates_out_of_scope_and_missing_proof(self):
         with self.assertRaisesRegex(ValueError, "exact release candidate"):

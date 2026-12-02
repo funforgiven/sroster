@@ -38,6 +38,15 @@ Run one API replica with a `Recreate` update strategy and a `ReadWriteOnce` volu
 
 During final verification, use `check_non3d.py` to compare a result register with the catalog in the exact committed candidate. Include every applicable non-3D catalog ID, including individual native configuration fields, the Conditions builder, access checks, and legacy PartyStats regressions. For catalog rows that cover both the 2D map and the 3D viewer, record the applicable non-3D checks here. Record the 3D checks after the gate passes.
 
+Prepare a register from the candidate commit. Each generated entry starts pending and points to the section and line in that commit’s `FEATURES.md`.
+
+```sh
+sroster_candidate=$(git rev-parse HEAD)
+python3 -B backend/tools/check_non3d.py --prepare --revision "$sroster_candidate" > /path/to/verification.json
+```
+
+To fill in missing IDs in a partial register, pass that file along with `--prepare` and write the result to a separate path. The tool validates the pinned revision and preserves existing entries, including grouped checks. A prepared register still needs recorded outcomes and the normal coverage check.
+
 Use an array named `checks`. Each entry lists one or more exact `ids`, a `result`, and a short `detail` describing the exercised scope or remaining work. An outcome can cover several IDs when its evidence covers every listed acceptance case. Use `passed`, `failed`, `pending`, or `excluded`. For a pass, `evidence` points to the dated result with roles, fixture or live state, and outcome. For an exclusion it points to the approved scope decision. When several checks apply to one ID, record their combined outcome and link the individual results from its evidence. Keep raw credentials and private captures out of the register.
 
 ```json
@@ -54,7 +63,7 @@ Use an array named `checks`. Each entry lists one or more exact `ids`, a `result
 ```
 
 ```sh
-python3 -B backend/tools/check_non3d.py /path/to/verification.json --revision "$(git rev-parse HEAD)"
+python3 -B backend/tools/check_non3d.py /path/to/verification.json --revision "$sroster_candidate"
 ```
 
 Exit code `0` means every required ID has a passed or approved-excluded entry. Exit code `1` lists failed, pending and missing IDs. Exit code `2` indicates invalid input, including duplicate IDs or evidence from another revision. Review the linked evidence against the actual acceptance cases, then record the dated gate decision and candidate revision in `PLAN.md`. [Non-3D release gate](../PLAN.md#non-3d-gate-and-3d-visual-reference--2026-12-02)

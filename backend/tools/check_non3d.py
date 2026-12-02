@@ -9,9 +9,11 @@ import sys
 
 
 FEATURE_ROW = re.compile(r"^\|\s*([A-Z0-9]+(?:-[A-Z0-9]+)+)\s*\|")
+HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 AFTER_GATE = {"RELEASE-3D", "RELEASE-PUBLIC-HTTPS", "RELEASE-TRANSITION", "BROWSER-3D"}
 RESULTS = ("passed", "excluded", "failed", "pending")
+PENDING_DETAIL = "Awaiting verification against this candidate."
 
 
 def required_features(markdown):
@@ -58,6 +60,8 @@ def check_coverage(markdown, revision, record):
             raise ValueError(f"Check {index} must list one or more exact catalog IDs.")
         if result not in RESULTS or not nonempty_text(detail):
             raise ValueError(f"Check {index} must record a result and describe its scope or remaining work.")
+        if result != "pending" and detail.strip() == PENDING_DETAIL:
+            raise ValueError(f"Check {index} needs a description of what was checked or decided.")
         if result in ("passed", "excluded") and not nonempty_text(evidence):
             raise ValueError(f"Check {index} needs an evidence or approval reference.")
         for feature in ids:
@@ -81,11 +85,33 @@ def check_coverage(markdown, revision, record):
     }
 
 
+def prepare_register(markdown, revision, record):
+    """Fill absent IDs with pending entries sourced from the candidate catalog."""
+    coverage = check_coverage(markdown, revision, record)
+    missing = set(coverage["missing"])
+    section = None
+    pending = []
+    for line_number, line in enumerate(markdown.splitlines(), 1):
+        if heading := HEADING.match(line):
+            section = heading[1].strip()
+        if (feature := FEATURE_ROW.match(line)) and feature[1] in missing:
+            pending.append({
+                "ids": [feature[1]],
+                "result": "pending",
+                "detail": PENDING_DETAIL,
+                "catalog": {"path": "FEATURES.md", "line": line_number, "section": section},
+            })
+    return {**record, "checks": [*record["checks"], *pending]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("record", type=Path, help="JSON verification records")
+    parser.add_argument("record", type=Path, nargs="?", help="JSON verification records")
     parser.add_argument("--revision", required=True, help="Full Git commit hash of the release candidate")
+    parser.add_argument("--prepare", action="store_true", help="Write a register with pending entries for absent catalog IDs")
     args = parser.parse_args()
+    if args.record is None and not args.prepare:
+        parser.error("Provide the verification record, or use --prepare to start a new one.")
     try:
         if not COMMIT.fullmatch(args.revision):
             raise ValueError("Provide the full Git commit hash for the release candidate.")
@@ -93,7 +119,12 @@ def main():
             ["git", "show", f"{args.revision}:FEATURES.md"],
             cwd=Path(__file__).resolve().parents[2], check=True, capture_output=True, encoding="utf-8",
         ).stdout
-        record = json.loads(args.record.read_text(encoding="utf-8"))
+        record = {"revision": args.revision, "checks": []}
+        if args.record is not None:
+            record = json.loads(args.record.read_text(encoding="utf-8"))
+        if args.prepare:
+            print(json.dumps(prepare_register(catalog, args.revision, record), ensure_ascii=False, indent=2))
+            return 0
         report = check_coverage(catalog, args.revision, record)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
