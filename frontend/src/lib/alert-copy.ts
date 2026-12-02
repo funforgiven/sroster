@@ -37,6 +37,9 @@ export const alertKindCopy = {
 } satisfies Record<string, Translation>;
 
 export const alertCopy = {
+  disconnectGroup: ["Several characters disconnected", "Birden fazla karakterin bağlantısı kesildi", "Mehrere Charaktere wurden getrennt", "Varios personajes se desconectaron", "Vários personagens foram desconectados"],
+  disconnectGroupOnServer: ["Characters disconnected from {server}", "Karakterlerin {server} sunucusuyla bağlantısı kesildi", "Charaktere wurden von {server} getrennt", "Varios personajes se desconectaron de {server}", "Personagens foram desconectados de {server}"],
+  disconnectMemberOnServer: ["{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})"],
   alerts: shellCopy.alerts,
   notifications: shellCopy.notifications,
   close: notesCopy.close,
@@ -110,6 +113,23 @@ export const alertGroupCopy = {
 } satisfies Record<string, Translation>;
 
 export type AlertPosition = { region: number; x: number; y: number; zone?: string };
+export type AlertCharacter = { character: number; name: string; server: string };
+
+export function disconnectAlertContent(characters: AlertCharacter[] | null | undefined, locale: Locale) {
+  if (!characters || characters.length < 2) return null;
+  const server = characters[0].server;
+  const sameServer = characters.every((character) => character.server === server);
+  const t = copyFor(alertCopy, locale);
+  const names = characters.map((character) => sameServer ? character.name : t("disconnectMemberOnServer", character));
+  const list = new Intl.ListFormat(locale);
+  let index = 0;
+  return {
+    title: sameServer ? t("disconnectGroupOnServer", { server }) : t("disconnectGroup"),
+    parts: list.formatToParts(names).map((part) => ({
+      text: part.value, character: part.type === "element" ? characters[index++].character : null,
+    })),
+  };
+}
 
 export function alertKindLabel(kind: string, locale: Locale) {
   return Object.hasOwn(alertKindCopy, kind)

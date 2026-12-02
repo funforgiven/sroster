@@ -2556,9 +2556,15 @@ body:has(.stream-page) {
 }
 .alert-recent-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: .75rem;
+}
+.alert-recent-item > div,
+.alert-bell-rows li > .row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .alert-recent-item h3 {
   margin: 0;

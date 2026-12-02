@@ -5,7 +5,8 @@ import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
 import { api, post } from "./lib/api";
-import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, type AlertPosition } from "./lib/alert-copy";
+import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, disconnectAlertContent,
+  type AlertCharacter, type AlertPosition } from "./lib/alert-copy";
 import { describeStallSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
@@ -35,6 +36,7 @@ type Alert = {
   character: number | null;
   name: string | null;
   server: string | null;
+  characters?: AlertCharacter[] | null;
   label: string | null;
   amount: number | null;
   position?: AlertPosition | null;
@@ -72,6 +74,18 @@ function useAlertRead(csrf: string) {
   });
 }
 
+function AlertSummary({ alert, linked = false }: { alert: Alert; linked?: boolean }) {
+  const locale = useLocale();
+  const grouped = disconnectAlertContent(alert.characters, locale);
+  const title = grouped?.title ?? alertTitle(alert.kind, alert.amount, locale);
+  return <>
+    {linked ? <h3>{title}</h3> : <strong>{title}</strong>}
+    {grouped && <p>{grouped.parts.map((part) => linked && part.character !== null
+      ? <Link key={part.character} to="/characters/$id" params={{ id: String(part.character) }}>{part.text}</Link>
+      : part.text)}</p>}
+  </>;
+}
+
 export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const copy = useCopy(shellCopy);
   const t = useCopy(alertCopy);
@@ -103,13 +117,13 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
             : recent.length ? <ul className="alert-bell-rows">
               {recent.map((alert) => <li key={alert.id}>
                 <div className="row">
-                  <strong>{alertTitle(alert.kind, alert.amount, locale)}</strong>
+                  <div><AlertSummary alert={alert} /></div>
                   {!alert.read && <small>{t("unread")}</small>}
                 </div>
                 {alert.label && <p>{alert.label}</p>}
                 {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}
                 <small>
-                  {alert.character && `${alert.name} · ${alert.server} · `}
+                  {alert.character && !alert.characters && `${alert.name} · ${alert.server} · `}
                   <time dateTime={new Date(alert.at * 1000).toISOString()}>{alertAge(alert.at, now, locale)}</time>
                 </small>
                 {alert.position && <p>{alertLocation(alert.position, locale)}</p>}
@@ -336,8 +350,8 @@ export function Alerts({ csrf }: { csrf: string }) {
                 {inbox.data.alerts.map((a) => (
                   <article className="alert-recent-item" key={a.id}>
                     <div>
-                      <h3>{alertTitle(a.kind, a.amount, locale)}</h3>
-                      {a.character && (
+                      <AlertSummary alert={a} linked />
+                      {a.character && !a.characters && (
                         <p>
                           <Link
                             to="/characters/$id"

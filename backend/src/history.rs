@@ -568,6 +568,7 @@ pub async fn ingest(
                 let id = tx.last_insert_rowid();
                 if let Some(session) = disconnect {
                     game_presence_changed = true;
+                    crate::alerts::disconnects::attach(&tx, id, target, e.at, now)?;
                     crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
                     crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;

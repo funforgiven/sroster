@@ -7,7 +7,8 @@ import { appearanceDraftUpdate, type AppearanceDraft } from "../src/lib/appearan
 import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
-import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
+import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle,
+  disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
@@ -823,6 +824,25 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
   assert.equal(alertAge(1200, 1100, "de"), "jetzt");
+});
+
+test("grouped disconnects retain the exact visible characters in all five languages", () => {
+  const server = "Legion {server} $&";
+  const first = { character: 17, name: "Taoísta {name}", server };
+  const second = { ...first, character: 26, name: "Bıçak $&" };
+  assert.equal(disconnectAlertContent([first], "en"), null);
+  assert.equal(disconnectAlertContent(null, "tr"), null);
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const names = new Intl.ListFormat(locale);
+    const same = disconnectAlertContent([first, second], locale)!;
+    assert.ok(same.title.includes(server));
+    assert.equal(same.parts.map((part) => part.text).join(""), names.format([first.name, second.name]));
+    assert.deepEqual(same.parts.flatMap((part) => part.character ?? []), [17, 26]);
+    const mixed = disconnectAlertContent([first, { ...second, server: "Other server" }], locale)!;
+    assert.equal(mixed.title, copyFor(alertCopy, locale)("disconnectGroup"));
+    assert.equal(mixed.parts.map((part) => part.text).join(""),
+      names.format([`${first.name} (${server})`, `${second.name} (Other server)`]));
+  }
 });
 
 test("Delivery receipts cover both queues and distinguish push provider acceptance", () => {

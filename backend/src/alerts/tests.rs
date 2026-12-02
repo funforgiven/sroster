@@ -7,6 +7,126 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn native_disconnect_alerts_group_only_visible_members_at_read_time() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = crate::auth::random();
+    let digest = crate::auth::digest(&owner);
+    let token = format!("sroster_{}", crate::auth::random());
+    let publisher = crate::auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [digest])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+            (2,'Wizard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+            (3,'Scout','Other server',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+            (4,'Gatherer','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute_batch("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2);
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(2,1,1,1,'[\"game_disconnect\"]');
+            INSERT INTO social_frames(character,installation,session)
+            SELECT id,1,printf('%032d',id) FROM sroster_character;")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let disconnect = async |character: i64, name: &str, server: &str, offset: i64| {
+        let body = json!({"server":server,"name":name,"at":at,"events":[{
+            "id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+offset,
+            "disconnect_session":format!("{character:032}")
+        }]});
+        let reply = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+    };
+    let read = async |path: &str, viewer: &str| {
+        let reply = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 16_384).await.unwrap()).unwrap()
+    };
+    let mark = async |id: i64| {
+        api.clone().oneshot(Request::post(format!("/api/alerts/{id}/read"))
+            .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+            .body(Body::empty()).unwrap()).await.unwrap().status()
+    };
+    let first = json!({"character":1,"name":"Blade","server":"Legion"});
+    let second = json!({"character":2,"name":"Wizard","server":"Legion"});
+    let third = json!({"character":3,"name":"Scout","server":"Other server"});
+    disconnect(1, "Blade", "Legion", 0).await;
+    let solo = read("/api/alerts", &friend).await;
+    assert_eq!(solo["unread"], 1);
+    assert!(solo["alerts"][0]["characters"].is_null());
+    let receipt = solo["alerts"][0]["id"].as_i64().unwrap();
+
+    disconnect(3, "Scout", "Other server", 2).await;
+    assert_eq!(read("/api/alerts", &friend).await, solo);
+    disconnect(2, "Wizard", "Legion", 1).await;
+    disconnect(2, "Wizard", "Legion", 1).await;
+    let shared = read("/api/alerts", &friend).await;
+    assert_eq!(shared["unread"], 1);
+    assert_eq!(shared["alerts"][0]["id"], receipt);
+    assert_eq!(shared["alerts"][0]["characters"], json!([first.clone(), second.clone()]));
+    let owned = read("/api/alerts", &owner).await;
+    assert_eq!(owned["unread"], 1);
+    assert_eq!(owned["alerts"][0]["characters"], json!([first, second, third]));
+    assert_eq!(read("/api/history?kind=connection", &owner).await["events"].as_array().unwrap().len(), 3);
+
+    assert_eq!(mark(owned["alerts"][0]["id"].as_i64().unwrap()).await, StatusCode::NOT_FOUND);
+    assert_eq!(mark(receipt).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("/api/alerts", &friend).await["unread"], 0);
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 1);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let reduced = read("/api/alerts", &friend).await;
+    assert_eq!(reduced["alerts"][0]["character"], 2);
+    assert!(reduced["alerts"][0]["characters"].is_null());
+    assert_eq!(reduced["unread"], 0);
+    assert_eq!(mark(receipt).await, StatusCode::NO_CONTENT);
+
+    disconnect(4, "Gatherer", "Legion", 8).await;
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 2);
+}
+
+#[tokio::test]
+async fn disconnect_grouping_bounds_elapsed_time_and_separates_owners_and_repeat_logins() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Second PC','other',CURRENT_TIMESTAMP,2);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+            (2,'Wizard','Legion',1,1,CURRENT_TIMESTAMP,100,'{}','[]'),
+            (3,'Friend','Legion',2,2,CURRENT_TIMESTAMP,100,'{}','[]'),
+            (4,'Scout','Legion',1,1,CURRENT_TIMESTAMP,100,'{}','[]'),
+            (5,'Gatherer','Legion',1,1,CURRENT_TIMESTAMP,100,'{}','[]');")?;
+        let attach = |character: i64, key: &str, at: i64, received: i64| -> Result<(i64, i64)> {
+            let event = db.query_row(
+                "INSERT INTO character_events(character,event_key,at,kind) VALUES(?1,?2,?3,'game_disconnect') RETURNING id",
+                params![character,key,at], |row| row.get(0),
+            )?;
+            disconnects::attach(db, event, character, at, received)?;
+            Ok((event, db.query_row("SELECT batch FROM alert_disconnect_events WHERE event=?1", [event], |row| row.get(0))?))
+        };
+        let (anchor, group) = attach(1, "initial", 100, 104)?;
+        assert_eq!(group, anchor);
+        assert_eq!(attach(2, "late", 98, 105)?.1, anchor);
+        let (other, group) = attach(3, "different owner", 102, 105)?;
+        assert_eq!(group, other);
+        let (repeat, group) = attach(1, "another login", 106, 106)?;
+        assert_eq!(group, repeat);
+        let (late, group) = attach(4, "too late for the first receipt window", 101, 112)?;
+        assert_eq!(group, repeat);
+        assert_ne!(group, late);
+        let (distant, group) = attach(5, "different observed time", 114, 113)?;
+        assert_eq!(group, distant);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_late_native_death_completes_the_same_window_for_every_channel() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {

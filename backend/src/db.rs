@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 143;
+const SCHEMA_VERSION: i64 = 144;
 
 #[derive(Clone)]
 pub struct App {
@@ -550,6 +550,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_144_preserves_existing_disconnect_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE alert_disconnect_events;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(1,1,'legacy',10,'game_disconnect');
+            INSERT INTO gameplay_alerts(id,recipient,event,kind,at,read_at) VALUES(1,1,1,'game_disconnect',10,20);
+            PRAGMA user_version=143;").unwrap();
+        initialize(&mut db).unwrap();
+        let inbox = crate::alerts::inbox_snapshot(&db, 1).unwrap();
+        assert_eq!(inbox["unread"], 0);
+        assert_eq!(inbox["alerts"][0]["id"], 1);
+        assert_eq!(inbox["alerts"][0]["characters"], serde_json::Value::Null);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_143_groups_existing_encounters_by_native_model_and_keeps_latest_known_name() {

@@ -817,6 +817,15 @@ CREATE TABLE IF NOT EXISTS gameplay_alerts (
 );
 CREATE INDEX IF NOT EXISTS alerts_by_recipient ON gameplay_alerts(recipient,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS alert_disconnect_events (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    batch INTEGER NOT NULL,
+    opened INTEGER NOT NULL,
+    anchor_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alert_disconnects_by_opened ON alert_disconnect_events(opened);
+CREATE INDEX IF NOT EXISTS alert_disconnects_by_batch ON alert_disconnect_events(batch);
+
 CREATE TABLE IF NOT EXISTS discord_alert_settings (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
