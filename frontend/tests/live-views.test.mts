@@ -163,6 +163,20 @@ test("today's Statistics frames stay with their character and time zone", () => 
   assert.deepEqual(received, [{ buckets: [{ at: 1800, xp_percent_per_hour: 0 }] }, null]);
 });
 
+test("saved training maps isolate exact character, profile and area selections", () => {
+  const views = new LiveViews();
+  const target = { topic: "training_area_map", character: 42, selection: { profile: "", area: "North" } } as const;
+  const received: unknown[] = [];
+  views.add({ ...target, character: 84 }, () => assert.fail("different reporter"));
+  views.add({ ...target, selection: { ...target.selection, profile: "Default" } }, () => assert.fail("different profile"));
+  views.add({ ...target, selection: { ...target.selection, area: "north" } }, () => assert.fail("different area"));
+  views.add(target, (data) => received.push(data));
+  views.connect(() => {}, ["training_area_map"]);
+  views.receive(target, { monsters: { nearby: 0 } });
+  views.receive(target, null);
+  assert.deepEqual(received, [{ monsters: { nearby: 0 } }, null]);
+});
+
 test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
   const views = new LiveViews();
   const all = { topic: "history_head", character: null } as const;

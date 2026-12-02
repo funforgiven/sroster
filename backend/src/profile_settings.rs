@@ -589,7 +589,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             "Unknown or invalid saved setting.",
         ));
     }
-    app.db(move|db|{
+    let character = app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character,installation,account)=frame.target.resolve(&tx,&hash)?;
         let (profile,revision,keys):(Option<String>,Option<String>,Option<String>)=tx.query_row(
@@ -653,8 +653,11 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 tx.execute("DELETE FROM training_script_catalogs WHERE character=?1", [character])?;
             }
         }
-        tx.commit()?;Ok(())
+        tx.commit()?;Ok(character)
     }).await?;
+    if matches!(panel, Panel::Training) {
+        let _ = app.view_changes.send(crate::live::Change::TrainingAreas(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,9 +1,8 @@
 use crate::{
     activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
-    db::{ApiError, Result},
+    db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange},
-    live_measurements::Measurements,
-    map, market, progress, reminders, roster, schedules, sharing, social, stall_rules,
+    map, market, profile_settings::area_map, progress, reminders, roster, schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -20,6 +19,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today",
     "grants_given", "grants_received",
+    "training_area_map",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -104,6 +104,10 @@ pub(super) enum View {
         character: i64,
         filter: map::events::Filter,
     },
+    TrainingAreaMap {
+        character: i64,
+        selection: area_map::Selection,
+    },
     Radar {
         character: i64,
         group: Uuid,
@@ -142,6 +146,7 @@ pub(crate) enum Change {
     Social(i64),
     Map(i64),
     MapFocus(i64),
+    TrainingAreas(i64),
     Position(i64),
     NewMapEvent,
     HistoryEvents(i64),
@@ -166,6 +171,7 @@ pub(crate) enum Change {
 impl View {
     pub(super) fn valid(&self) -> bool {
         match *self {
+            Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {} => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
@@ -237,6 +243,7 @@ impl View {
             | (Self::AlchemySummary { character }, Change::Alchemy(id) | Change::Containers(id))
             | (Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
             | (Self::MapEvents { character, .. }, Change::MapFocus(id))
+            | (Self::TrainingAreaMap { character, .. }, Change::Overview(id) | Change::Map(id) | Change::TrainingAreas(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => *character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
@@ -250,6 +257,9 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::TrainingAreaMap { .. }) {
+            return previous.is_some_and(|data| data["live_fast"] == true);
+        }
         if matches!(self, Self::Pets { .. }) {
             return previous.is_some_and(|data| data["pets_live"] == true);
         }
@@ -304,9 +314,10 @@ impl View {
     pub(super) fn snapshot(
         &self,
         db: &Connection,
-        live_data: &Measurements,
+        app: &App,
         viewer: i64,
     ) -> Result<Option<Value>> {
+        let live_data = &app.live_measurements;
         let result = match *self {
             Self::Admissions {} => admissions::list_snapshot(db, viewer),
             Self::AdmissionReviewCount {} => admissions::review_count_snapshot(db, viewer),
@@ -344,6 +355,10 @@ impl View {
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, live_data, viewer, character, filter),
+            Self::TrainingAreaMap { character, ref selection } => {
+                area_map::snapshot(db, app, viewer, character, selection, false)
+                    .map(|data| serde_json::json!(data))
+            }
             Self::Radar { character, group } => {
                 map::radar::group_snapshot(db, live_data, viewer, character, group)
             }
@@ -364,6 +379,18 @@ impl View {
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::TrainingAreaMap { .. })
+            && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
+            && let (Some(prior_monsters), Some(next_monsters)) = (
+                prior.get("monsters").and_then(Value::as_object),
+                next.get("monsters").and_then(Value::as_object),
+            )
+        {
+            return prior.len() == next.len() && prior.iter().all(|(key, value)| {
+                key == "monsters" || next.get(key) == Some(value)
+            }) && prior_monsters.iter().filter(|(key, _)| key.as_str() != "at")
+                .eq(next_monsters.iter().filter(|(key, _)| key.as_str() != "at"));
+        }
         if matches!(self, Self::StatisticsToday { .. }) {
             return ["start", "bucket_seconds", "buckets"].into_iter()
                 .all(|key| prior.get(key) == next.get(key));

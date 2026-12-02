@@ -66,13 +66,18 @@ pub(crate) struct Point {
     pub(crate) region: u16,
     pub(crate) x: f64,
     pub(crate) y: f64,
-    z: f64,
+    pub(crate) z: f64,
 }
 
 impl Point {
     pub(crate) fn area(self) -> MapArea {
         MapArea::new(self.region, Some(self.x), Some(self.y))
     }
+}
+
+pub(crate) struct MapObservation {
+    pub(crate) position: Point,
+    pub(crate) monsters: Option<(i64, Vec<MonsterMarker>)>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -266,6 +271,15 @@ impl Measurements {
 
     pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
         self.current(db, id, |sample| sample.point)
+    }
+
+    pub(crate) fn current_map_observation(&self, db: &Connection, id: i64) -> Result<Option<MapObservation>> {
+        self.current(db, id, |sample| {
+            let position = sample.point?;
+            let monsters = sample.nearby.as_ref().and_then(|nearby| nearby.monsters.as_ref())
+                .map(|markers| (sample.observed_at.unwrap_or(sample.received_at), markers.clone()));
+            Some(MapObservation { position, monsters })
+        })
     }
 
     pub(crate) fn current_location(&self, db: &Connection, id: i64) -> Result<Option<(Point, Option<String>, Instant)>> {

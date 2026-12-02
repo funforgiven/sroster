@@ -99,7 +99,7 @@ pub struct Frame {
     layers: Layers,
 }
 
-fn decode_layers(raw: &str) -> Result<Layers> {
+pub(crate) fn decode_layers(raw: &str) -> Result<Layers> {
     serde_json::from_str(raw).map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Map observations unavailable.")
     })

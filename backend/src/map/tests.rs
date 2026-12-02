@@ -98,6 +98,121 @@ async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scop
 }
 
 #[tokio::test]
+async fn saved_training_map_stream_uses_current_native_positions_and_sightings() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn area_frame(socket: &mut Socket, view: &Value) -> Value {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(&frame["view"], view);
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("Training map subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training/area-map?profile=&area=Circle")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let report = |at| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"",
+        "game_session":session,"game_account_id":17,"region":32775,"x":3,"y":0,"z":0});
+    publish("/v1/report", report(at)).await;
+    let areas = json!([{"name":"Circle","enabled":true,"radius_based":true,
+        "region":32775,"x":0,"y":0,"z":0,"radius":6}]);
+    publish("/v1/training", json!({"server":"Legion","name":"Blade","at":at,"profile":"","areas":areas})).await;
+    publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at,"layers":{
+        "monsters":[{"name":"Earlier","model":12,"region":32775,"x":1,"y":0}]
+    }})).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let view = json!({"topic":"training_area_map","character":1,"selection":{"profile":"","area":"Circle"}});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let first = area_frame(&mut socket, &view).await;
+    assert_eq!(first, read().await.1);
+    assert_eq!(first["live_fast"], false);
+    assert_eq!(first["monsters"]["species"][0]["name"], "Earlier");
+
+    let live = |sequence, region, x, monsters| json!({
+        "server":"Legion","name":"Blade","at":at,"game_session":session,"sequence":sequence,
+        "teleport":0,"observed_at":at+sequence,"position":{"region":region,"x":x,"y":0,"z":0},
+        "nearby":{"region":region,"x":x,"y":0,"monsters":monsters}
+    });
+    publish("/v1/telemetry/live", live(1, 32775, 4, json!([
+        {"name":"Wolf","model":15,"region":32775,"x":5,"y":0,"z":0},
+        {"name":"Bear","model":16,"region":32776,"x":5,"y":0,"z":0}
+    ]))).await;
+    let current = area_frame(&mut socket, &view).await;
+    assert_eq!(current, read().await.1);
+    assert_eq!(current["live_fast"], true);
+    assert_eq!(current["live"]["x"], 4.0);
+    assert_eq!(current["monsters"]["at"], at + 1);
+    assert_eq!(current["monsters"]["nearby"], 1);
+    assert_eq!(current["monsters"]["species"][0]["model"], 15);
+    publish("/v1/telemetry/live", live(2, 32775, 5, json!([]))).await;
+    let empty = area_frame(&mut socket, &view).await;
+    assert_eq!(empty["monsters"]["nearby"], 0);
+    publish("/v1/telemetry/live", live(3, 32776, 5, json!([]))).await;
+    let elsewhere = area_frame(&mut socket, &view).await;
+    assert_eq!(elsewhere["live_on_map"], false);
+    assert!(elsewhere["monsters"].is_null());
+    publish("/v1/report", report(at + 4)).await;
+    let next = area_frame(&mut socket, &view).await;
+    assert_eq!(next["live_fast"], false);
+    assert_eq!(next["live"]["x"], 3.0);
+    assert!(next["monsters"].is_null());
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(area_frame(&mut socket, &view).await.is_null());
+    assert_eq!(read().await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     let (_tmp, app, reader) = fixture().await;
     let service = router(app.clone());

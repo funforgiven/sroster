@@ -190,14 +190,14 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             }
         }
         if !selected.is_empty() {
-            let live = app.live_measurements.clone();
+            let state = app.clone();
             let Ok(snapshots) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
                     selected
                         .into_iter()
                         .map(|view| {
-                            let data = view.snapshot(&tx, &live, player.id)?.unwrap_or(Value::Null);
+                            let data = view.snapshot(&tx, &state, player.id)?.unwrap_or(Value::Null);
                             Ok((view, data))
                         })
                         .collect::<Result<Vec<_>>>()

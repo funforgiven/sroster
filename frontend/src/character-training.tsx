@@ -135,7 +135,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
       </div>
       <div className="stack">
         {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
-          area={selectedArea.name} sampledAt={sample.at} />}
+          area={selectedArea.name} />}
       </div>
     </div>}
     {monsterTarget && canWrite && <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
