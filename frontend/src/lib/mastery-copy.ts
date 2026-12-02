@@ -66,6 +66,8 @@ export const masteryCopy = {
   autoLeveling: ["Auto leveling", "Otomatik seviye atlama", "Automatischer Stufenaufstieg", "Subida automática de nivel", "Evolução automática"],
   currentProfile: ["Active profile · {profile}", "Etkin profil · {profile}", "Aktives Profil · {profile}", "Perfil activo · {profile}", "Perfil ativo · {profile}"],
   missingAuto: ["Saved auto leveling settings are unavailable.", "Kayıtlı otomatik seviye atlama ayarları kullanılamıyor.", "Gespeicherte Einstellungen zum automatischen Stufenaufstieg sind nicht verfügbar.", "Los ajustes guardados de subida automática de nivel no están disponibles.", "As configurações salvas de evolução automática estão indisponíveis."],
+  savedSettingsChanged: profileEditorCopy.savedSettingsChanged,
+  waitingForSavedSettings: profileEditorCopy.waitingForSavedSettings,
   save: ["Auto leveling save", "Otomatik seviye atlama kaydı", "Speichern des automatischen Stufenaufstiegs", "Guardado de la subida automática de nivel", "Gravação da evolução automática"],
   gearAndBuffs: ["Equipment and buffs", "Ekipman ve güçlendirmeler", "Ausrüstung und Buffs", "Equipo y mejoras", "Equipamento e bônus"],
   inContext: ["{name} in {context}", "{context} içinde {name}", "{name} in {context}", "{name} en {context}", "{name} em {context}"],

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { activityCopy, petLabels } from "./lib/activity-copy";
@@ -21,6 +21,7 @@ import {
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
 import { useLiveView } from "./lib/live-views";
+import { useSession } from "./lib/session";
 import { useCharacterTab } from "./lib/use-character-tab";
 
 type Quest = {
@@ -63,13 +64,15 @@ export type Mastery = {
 const activityTopics = { pets: "pets", quests: "active_quests", mastery: "masteries", town_shops: "town_shops" } as const;
 
 export function useActivity(id: string, focus?: keyof typeof activityTopics) {
-  const key = focus ? ["character-activity", id, focus] : ["character-activity", id];
-  const live = useLiveView({ topic: activityTopics[focus ?? "pets"], character: Number(id) }, key, !!focus);
+  const cacheScope = useSession(false).data?.cache_scope;
+  const key = ["character-activity", id, focus, cacheScope];
+  const live = useLiveView({ topic: activityTopics[focus ?? "pets"], character: Number(id) }, key, !!focus && !!cacheScope);
   const query = focus ? `?${focus}_only=true` : "";
   return useQuery({
     queryKey: key,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${query}`, { signal }),
+    enabled: !!cacheScope,
+    queryFn: cacheScope ? ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${query}`, { signal, cacheScope }) : skipToken,
     refetchInterval: live ? false : 10000,
     refetchOnWindowFocus: !live,
   });

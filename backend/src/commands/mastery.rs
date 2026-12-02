@@ -134,5 +134,22 @@ mod tests {
             Ok(())
         }).await.unwrap();
         assert!(claim().await["command"].is_null());
+
+        let refreshed_revision = "b".repeat(64);
+        let refreshed = refreshed_revision.clone();
+        app.db(move |db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','','$.mastery_edit_revision',?1)
+                WHERE id=1", [&refreshed])?;
+            db.execute("UPDATE activity_frames SET observations=json_set(observations,'$.mastery.edit_revision',?1,
+                '$.mastery.auto.masteries',json('[\"Fire\"]'),'$.mastery.auto.gap',4,
+                '$.mastery.auto.skills',json('[\"Shield\",\"Aura \"]')) WHERE character=1", [&refreshed])?;
+            Ok(())
+        }).await.unwrap();
+        let mut reordered = json!({"profile":"","expected_revision":revision,
+            "settings":{"gap":4,"masteries":["Fire"],"skills":["Aura ","Shield"]}});
+        assert_eq!(send(reordered.clone()).await, 409);
+        reordered["expected_revision"] = json!(refreshed_revision);
+        assert_eq!(send(reordered.clone()).await, 202);
+        assert_eq!(claim().await["command"]["parameters"], reordered);
     }
 }

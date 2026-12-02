@@ -7,7 +7,7 @@ import type { Character } from "./lib/api";
 import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
-import { missingAutoNames } from "./lib/mastery-tree";
+import { autoMasteryChanges, missingAutoNames } from "./lib/mastery-tree";
 import { nativeNameMatcher } from "./lib/native-labels";
 import { MasteryTree } from "./mastery-tree";
 import { display, ReportedBuffs } from "./measurements";
@@ -19,6 +19,7 @@ type Update = {
   request_id: string;
   parameters: { profile: string; expected_revision: string; settings: AutoMastery };
 };
+type MasteryDraft = { scope: string; changes: Partial<AutoMastery>; reviewRevision: string | null };
 
 function OrderedSettings({ field, rows, options, disabled, save }: {
   field: "masteries" | "skills"; rows: string[]; options: string[]; disabled: boolean; save: (values: string[]) => void;
@@ -60,14 +61,15 @@ function OrderedSettings({ field, rows, options, disabled, save }: {
   </section>;
 }
 
-function MasteryEditor({ settings, draft, confirming, masteries, skills, disabled, profile, update, save }: {
-  settings: AutoMastery; draft: AutoMastery; confirming: boolean; masteries: string[]; skills: string[]; disabled: boolean;
-  profile: string; update: (next: AutoMastery, review?: boolean) => void; save: (values: AutoMastery) => void;
+function MasteryEditor({ settings, draft, confirming, reviewChanged, masteries, skills, disabled, profile, update, discard, save }: {
+  settings: AutoMastery; draft: AutoMastery; confirming: boolean; reviewChanged: boolean;
+  masteries: string[]; skills: string[]; disabled: boolean; profile: string;
+  update: (next: AutoMastery, review?: boolean) => void; discard?: () => void; save: (values: AutoMastery) => void;
 }) {
   const t = useCopy(masteryCopy);
   const locale = useLocale();
-  const equal = draft.gap === settings.gap && JSON.stringify([draft.masteries, draft.skills])
-    === JSON.stringify([settings.masteries, settings.skills]);
+  const changes = autoMasteryChanges(settings, draft);
+  const equal = Object.keys(changes).length === 0;
   const duplicate = new Set(draft.masteries).size !== draft.masteries.length || new Set(draft.skills).size !== draft.skills.length;
   const tooMany = draft.masteries.length > 32 || draft.skills.length > 256;
   const unavailable = [...new Set([
@@ -85,6 +87,7 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
       save={(rows) => update({ ...draft, masteries: rows })} />
     <OrderedSettings field="skills" rows={draft.skills} options={skills} disabled={disabled}
       save={(rows) => update({ ...draft, skills: rows })} />
+    {reviewChanged && !equal && <p role="status">{t("savedSettingsChanged")}</p>}
     {duplicate && <p role="status">{t("duplicates")}</p>}
     {tooMany && <p role="status">{t("limits", { masteries: (32).toLocaleString(locale), skills: (256).toLocaleString(locale) })}</p>}
     {unavailable.length > 0 && <p role="status">{t("choicesChanged", {
@@ -93,8 +96,8 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
     {confirming && <section aria-label={t("review")}>
       <h3 ref={reviewTitle} tabIndex={-1}>{t("review")}</h3>
       <p>{t("reload", { profile: profileLabel(profile, locale) })}</p>
-      {draft.gap !== settings.gap && <p>{t("gapChange", { before: settings.gap.toLocaleString(locale), after: draft.gap.toLocaleString(locale) })}</p>}
-      {(["masteries", "skills"] as const).map((field) => JSON.stringify(settings[field]) === JSON.stringify(draft[field]) ? null
+      {changes.gap !== undefined && <p>{t("gapChange", { before: settings.gap.toLocaleString(locale), after: draft.gap.toLocaleString(locale) })}</p>}
+      {(["masteries", "skills"] as const).map((field) => changes[field] === undefined ? null
         : <dl key={field}>
           <dt>{t("before", { field: t(field === "masteries" ? "autoMasteries" : "autoSkills") })}</dt><dd>{settings[field].join(", ") || t("none")}</dd>
           <dt>{t("after", { field: t(field === "masteries" ? "autoMasteries" : "autoSkills") })}</dt><dd>{draft[field].join(", ") || t("none")}</dd>
@@ -105,7 +108,7 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
         <Button disabled={!allowed} onClick={() => { if (allowed) save(draft); }}>{t("confirm")}</Button>
         <Button variant="outline" onClick={() => update(draft)}>{t("cancelReview")}</Button>
       </> : <Button disabled={!allowed} onClick={() => update(draft, true)}>{t("reviewChanges")}</Button>}
-      <Button variant="outline" disabled={equal || disabled} onClick={() => update(settings)}>{t("discard")}</Button>
+      <Button variant="outline" disabled={!discard || disabled} onClick={discard}>{t("discard")}</Button>
     </div>
   </>;
 }
@@ -120,15 +123,22 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const [school, setSchool] = useState("");
   const [tab, setTab] = useCharacterTab(id, "masteries");
   const [search, setSearch] = useState("");
-  const [edit, setEdit] = useState<{ scope: string; settings: AutoMastery; review: boolean } | null>(null);
+  const [edit, setEdit] = useState<MasteryDraft | null>(null);
+  const [submitted, setSubmitted] = useState<{ scope: string; revision: string; previousReceipt: string | null }>();
   const client = useQueryClient();
   const save = useProfileSave<Update>(id, csrf, canWrite);
+  const scope = typeof character.profile === "string" ? JSON.stringify([id, character.profile]) : null;
+  const appliedReceipt = submitted && save.status === "done" && submitted.previousReceipt !== save.receipt ? save.receipt : null;
+  const submittedScope = submitted?.scope;
   useEffect(() => {
-    if (save.status === "done") {
-      setEdit(null);
+    setEdit((current) => current?.scope === scope ? current : null);
+  }, [scope]);
+  useEffect(() => {
+    if (appliedReceipt) {
+      setEdit((current) => current?.scope === submittedScope ? null : current);
       void client.invalidateQueries({ queryKey: ["character-activity", id] });
     }
-  }, [client, id, save.status]);
+  }, [appliedReceipt, client, id, submittedScope]);
   const disciplines = snapshot?.disciplines ?? [];
   const disciplineNames = new Map(disciplines.map(({ id, name }) => [id, name]));
   const disciplineName = (value: number | null) => value === null ? undefined : disciplineNames.get(value);
@@ -142,14 +152,21 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const books = snapshot?.catalog?.filter((row) => matches(row.name, row.mastery));
   const revision = snapshot?.edit_revision;
   const profile = snapshot?.profile;
-  const writable = canWrite && Boolean(csrf) && character.online && result.data?.fresh === true && profile != null && profile === character.profile
+  const awaitingReadback = !!appliedReceipt && submittedScope === scope && submitted?.revision === revision;
+  const writable = scope !== null && canWrite && Boolean(csrf) && character.online && result.data?.fresh === true && profile != null && profile === character.profile
     && revision != null && revision === character.mastery_edit_revision;
-  const scope = writable && snapshot?.auto ? JSON.stringify([id, profile, revision]) : null;
   const activeEdit = edit?.scope === scope ? edit : null;
-  const draft = activeEdit?.settings ?? snapshot?.auto ?? null;
+  const saved = snapshot?.auto;
+  const draft = saved ? { ...saved, ...activeEdit?.changes } : null;
+  const reviewRevision = activeEdit?.reviewRevision;
+  const confirming = reviewRevision != null && reviewRevision === revision;
+  const reviewChanged = reviewRevision != null && !confirming;
+  const disabled = save.blocked || awaitingReadback;
 
   function update(settings: AutoMastery, review = false) {
-    if (scope !== null && !save.blocked) setEdit({ scope, settings, review });
+    if (!writable || scope === null || revision == null || !saved || disabled) return;
+    const changes = autoMasteryChanges(saved, settings);
+    setEdit(Object.keys(changes).length ? { scope, changes, reviewRevision: review ? revision : null } : null);
   }
 
   const maxMastery = Math.max(character.level || 1, ...disciplines.map((d) => d.level ?? 0));
@@ -158,7 +175,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
     {disciplines.length > 0 ? (
       <div className="card-grid" aria-label={t("masteries")}>
         {disciplines.map((row) => {
-          const autoOn = snapshot?.auto?.masteries.includes(row.name);
+          const autoOn = saved?.masteries.includes(row.name);
           const pct = row.level != null ? Math.max(0, Math.min(100, (row.level / maxMastery) * 100)) : 0;
           return (
             <section className="panel mastery-card" key={row.id}>
@@ -172,7 +189,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
                 <span style={{ width: `${pct}%` }} />
               </div>
               <small className="muted">
-                {row.category ? `${row.category} · ` : ""}{t(autoOn ? "autoOn" : "autoOff")}
+                {row.category ? `${row.category} · ` : ""}{t(autoOn == null ? "unavailable" : autoOn ? "autoOn" : "autoOff")}
               </small>
             </section>
           );
@@ -202,8 +219,8 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
             <option value="">{t("allMasteries")}</option>{disciplines.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
           </select></label>
         </div>
-        {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={draft} blocked={save.blocked}
-          school={school} matchesLabel={matchesLabel} change={scope !== null ? (next) => update(next, true) : undefined} />
+        {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={writable ? draft : saved ?? null} blocked={disabled}
+          school={school} matchesLabel={matchesLabel} change={writable && saved ? (next) => update(next, true) : undefined} />
           : <p>{t("missingMasteries")}</p>
           : tab === "learned" ? learned == null ? <p>{t("missingLearned")}</p>
           : learned.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("learned")}><table>
@@ -226,19 +243,22 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
         <section className="panel stack">
           <h2 className="card-label">{t("autoLeveling")}</h2>
           {profile != null && <small className="muted">{t("currentProfile", { profile: profileLabel(profile, locale) })}</small>}
-          {snapshot?.auto == null ? <p>{t("missingAuto")}</p>
-            : writable && profile != null && revision != null && draft ? <MasteryEditor key={revision}
-              settings={snapshot.auto} draft={draft} confirming={activeEdit?.review === true} profile={profile}
+          {saved == null ? <p>{t("missingAuto")}</p>
+            : writable && scope !== null && profile != null && revision != null && draft ? <MasteryEditor key={scope}
+              settings={saved} draft={draft} confirming={confirming} reviewChanged={reviewChanged} profile={profile}
               masteries={[...new Set(disciplines.map((row) => row.name))].sort()}
-              skills={[...new Set([...(snapshot.skills ?? []), ...(snapshot.catalog ?? [])].map((row) => row.name))].sort()}
-              disabled={save.blocked} update={update} save={(settings) => {
+              skills={[...new Set([...(snapshot?.skills ?? []), ...(snapshot?.catalog ?? [])].map((row) => row.name))].sort()}
+              disabled={disabled} update={update} discard={activeEdit ? () => setEdit(null) : undefined} save={(settings) => {
+                if (!confirming || disabled) return;
+                setSubmitted({ scope, revision, previousReceipt: save.receipt });
                 save.submit({ action: "set_auto_mastery", request_id: crypto.randomUUID(),
                   parameters: { profile, expected_revision: revision, settings } });
-                setEdit((current) => current && { ...current, review: false });
+                setEdit((current) => current && { ...current, reviewRevision: null });
               }} />
-            : <dl><div><dt>{t("gap")}</dt><dd>{snapshot.auto.gap.toLocaleString(locale)}</dd></div>
-              <div><dt>{t("autoMasteries")}</dt><dd>{snapshot.auto.masteries.join(", ") || t("none")}</dd></div>
-              <div><dt>{t("autoSkills")}</dt><dd>{snapshot.auto.skills.join(", ") || t("none")}</dd></div></dl>}
+            : <dl><div><dt>{t("gap")}</dt><dd>{saved.gap.toLocaleString(locale)}</dd></div>
+              <div><dt>{t("autoMasteries")}</dt><dd>{saved.masteries.join(", ") || t("none")}</dd></div>
+              <div><dt>{t("autoSkills")}</dt><dd>{saved.skills.join(", ") || t("none")}</dd></div></dl>}
+          {awaitingReadback && <p role="status">{t("waitingForSavedSettings")}</p>}
           {canWrite && <ProfileSaveFeedback save={save} label={t("save")} />}
         </section>
         <section className="panel">

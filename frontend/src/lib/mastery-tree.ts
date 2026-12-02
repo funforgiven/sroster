@@ -1,4 +1,4 @@
-import type { Mastery } from "../character-activity";
+import type { AutoMastery, Mastery } from "../character-activity";
 
 type Book = NonNullable<Mastery["catalog"]>[number];
 type LearnedSkill = NonNullable<Mastery["skills"]>[number];
@@ -52,4 +52,15 @@ export function applyAutoNames(current: string[], names: string[], enable: boole
 export function missingAutoNames(saved: string[], requested: string[], available: string[]) {
   const known = new Set([...saved, ...available]);
   return requested.filter((name) => !known.has(name));
+}
+
+export function autoMasteryChanges(saved: AutoMastery, requested: AutoMastery): Partial<AutoMastery> {
+  const changes: Partial<AutoMastery> = {};
+  if (saved.gap !== requested.gap) changes.gap = requested.gap;
+  for (const list of ["masteries", "skills"] as const) {
+    if (saved[list].length !== requested[list].length || saved[list].some((name, index) => name !== requested[list][index])) {
+      changes[list] = requested[list];
+    }
+  }
+  return changes;
 }

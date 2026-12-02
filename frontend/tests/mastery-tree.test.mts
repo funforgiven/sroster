@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
+import { applyAutoNames, autoMasteryChanges, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
 import { nativeNameMatcher } from "../src/lib/native-labels.ts";
 
 test("books stay scoped to a mastery and series zero uses unlock order", () => {
@@ -33,6 +33,17 @@ test("a mastery review retains saved native names and flags newly unavailable ch
   assert.deepEqual(missingAutoNames(saved, draft, ["Aura ", "New book"]), []);
   assert.deepEqual(missingAutoNames(saved, draft, ["Aura"]), ["Aura ", "New book"]);
   assert.deepEqual(missingAutoNames(saved, ["Legacy"], []), []);
+});
+
+test("untouched auto-leveling settings follow the latest native save", () => {
+  const before = { gap: 0, masteries: ["Fire"], skills: ["Aura ", "Shield"] };
+  const edited = { ...before, skills: ["Shield", "Aura "] };
+  const draft = autoMasteryChanges(before, edited);
+  const latest = { ...before, gap: 3, masteries: ["Fire", "Cold"] };
+  assert.deepEqual(draft, { skills: ["Shield", "Aura "] });
+  assert.deepEqual({ ...latest, ...draft }, { gap: 3, masteries: ["Fire", "Cold"], skills: ["Shield", "Aura "] });
+  assert.deepEqual(autoMasteryChanges(latest, { ...latest, skills: [] }), { skills: [] });
+  assert.deepEqual(autoMasteryChanges(latest, { ...latest, skills: [...latest.skills] }), {});
 });
 
 test("partial book catalogs retain observed skill names and match book identity within each mastery", () => {

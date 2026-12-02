@@ -224,25 +224,35 @@ async fn town_shops_follow_live_region_teleport_and_access() {
 #[tokio::test]
 async fn mastery_view_streams_changed_native_choices_and_staleness() {
     let (_tmp, app, viewer) = fixture().await;
+    let other_session = auth::random();
+    let other_digest = auth::digest(&other_session);
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
     let at = chrono::Utc::now().timestamp() - 6;
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600)", [other_digest])?;
         Ok(())
     }).await.unwrap();
     let service = router(app.clone());
+    let response = service.clone().oneshot(Request::get("/api/session")
+        .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let session: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    let cache_scope = session["cache_scope"].as_str().unwrap();
     let publish = async |path: &str, value: Value| service.clone().oneshot(Request::post(path)
         .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
         .body(Body::from(value.to_string())).unwrap()).await.unwrap().status();
-    let read = async |filter: &str| {
+    let read_with = async |filter: &str, cookie: &str| {
         let response = service.clone().oneshot(Request::get(format!("/api/characters/1/activity?{filter}"))
-            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+            .header("cookie", format!("sroster_session={cookie}"))
+            .header("x-sroster-cache-scope", cache_scope).body(Body::empty()).unwrap()).await.unwrap();
         let status = response.status();
         let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap();
         (status, data)
     };
+    let read = async |filter: &str| read_with(filter, &viewer).await;
     let session = "a".repeat(32);
     let revision = "b".repeat(64);
     let book = json!({"id":9,"mastery":3,"series":0,"name":"Future skill","required_level":65});
@@ -255,6 +265,11 @@ async fn mastery_view_streams_changed_native_choices_and_staleness() {
                 "auto":{"gap":2,"masteries":[],"skills":["Legacy"]},"edit_revision":revision}}});
     assert_eq!(publish("/v1/report", report(at, &session, json!([book]), None)).await, 204);
     assert_eq!(read("mastery_only=true&pets_only=true").await.0, 400);
+    for focus in ["", "mastery_only=true", "pets_only=true", "quests_only=true", "town_shops_only=true"] {
+        let (status, data) = read_with(focus, &other_session).await;
+        assert_eq!(status, 409);
+        assert_eq!(data["error"], "The browser session changed. Try again.");
+    }
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
