@@ -1,0 +1,91 @@
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled, valid, heartbeat = false }: {
+  path: string;
+  namespace: string;
+  scope: string | null;
+  query: string;
+  enabled: boolean;
+  valid: (data: T) => boolean;
+  heartbeat?: boolean;
+}) {
+  const client = useQueryClient();
+  const connection = enabled && scope ? JSON.stringify([path, scope, query]) : null;
+  const [live, setLive] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!connection || !scope) return;
+    const key = { queryKey: [namespace, scope, query], exact: true };
+    const url = new URL(path + "?" + query, location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    let socket: WebSocket | undefined;
+    let retry: ReturnType<typeof setTimeout>;
+    let delay = 750;
+    let lastSignal = 0;
+
+    function disconnect() {
+      clearTimeout(retry);
+      const previous = socket;
+      socket = undefined;
+      previous?.close();
+    }
+
+    function connect() {
+      if (socket || document.hidden) return;
+      let current: WebSocket;
+      try { current = new WebSocket(url); } catch { return; }
+      socket = current;
+      lastSignal = Date.now();
+      current.onmessage = ({ data }) => {
+        if (socket !== current) return;
+        if (heartbeat && data === '{"type":"heartbeat"}') {
+          lastSignal = Date.now();
+          return;
+        }
+        let value: T;
+        try { value = JSON.parse(data); } catch { return; }
+        if (!valid(value)) return;
+        lastSignal = Date.now();
+        delay = 750;
+        void client.cancelQueries(key);
+        client.setQueryData(key.queryKey, value);
+        setLive(connection);
+      };
+      current.onclose = ({ code }) => {
+        if (socket !== current) return;
+        socket = undefined;
+        setLive(null);
+        if (code === 1008) {
+          void client.resetQueries(key);
+          return;
+        }
+        retry = setTimeout(connect, delay);
+        delay = Math.min(15_000, delay * 2);
+      };
+    }
+
+    function visibility() {
+      if (document.hidden) {
+        disconnect();
+        setLive(null);
+      } else {
+        connect();
+      }
+    }
+    document.addEventListener("visibilitychange", visibility);
+    connect();
+    const timer = heartbeat ? setInterval(() => {
+      if (!socket) return;
+      if (Date.now() - lastSignal > 40_000) socket.close();
+      else if (socket.readyState === WebSocket.OPEN) socket.send('{"type":"heartbeat"}');
+    }, 15_000) : undefined;
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      clearInterval(timer);
+      disconnect();
+      setLive(null);
+    };
+  }, [client, connection, heartbeat, namespace, path, query, scope, valid]);
+  return connection !== null && live === connection;
+}

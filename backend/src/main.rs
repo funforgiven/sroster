@@ -401,6 +401,7 @@ fn router(state: db::App) -> Router {
             axum::routing::delete(history::marks::remove),
         )
         .route("/api/items", get(items::search))
+        .route("/api/items/live", get(items::live::upgrade))
         .route("/api/public/market", get(market::browse))
         .route(
             "/api/characters/{id}/stall",

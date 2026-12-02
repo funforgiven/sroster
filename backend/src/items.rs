@@ -11,7 +11,7 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -28,6 +28,8 @@ pub struct Search {
     #[serde(default)]
     offset: usize,
 }
+
+pub(crate) mod live;
 
 pub(crate) const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
 pub(crate) fn equipment_category(tid1: Option<u8>, tid2: Option<u8>) -> Option<&'static str> {
@@ -217,18 +219,34 @@ pub async fn search(
     Query(input): Query<Search>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let source = input.source.unwrap_or_else(|| "all".to_owned());
-    if input.q.chars().count() > 120
-        || input.q.chars().any(char::is_control)
-        || !(matches!(
-            source.as_str(),
-            "all" | "carried" | "on_character" | "stall"
-        ) || containers::is_kind(&source))
-        || input.offset > 1_000_000
-    {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
+    let filter = SearchFilter::new(input)?;
+    app.db(move |db| search_snapshot(db, user.id, &filter).map(Json)).await
+}
+
+#[derive(Clone)]
+struct SearchFilter {
+    words: Vec<String>,
+    source: String,
+    offset: usize,
+}
+
+impl SearchFilter {
+    fn new(input: Search) -> Result<Self> {
+        let source = input.source.unwrap_or_else(|| "all".to_owned());
+        if input.q.chars().count() > 120
+            || input.q.chars().any(char::is_control)
+            || !(matches!(source.as_str(), "all" | "carried" | "on_character" | "stall")
+                || containers::is_kind(&source))
+            || input.offset > 1_000_000
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
+        }
+        let words = input.q.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        Ok(Self { words, source, offset: input.offset })
     }
-    let query = input.q.to_lowercase();
+}
+
+fn search_snapshot(db: &Connection, viewer: i64, filter: &SearchFilter) -> Result<Value> {
     let sql = format!("WITH visible AS (
         SELECT c.id,c.server,c.name,c.installation_id,c.account_id FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
@@ -248,36 +266,32 @@ pub async fn search(
         JOIN stall_items i ON i.character=s.character WHERE ?2 IN ('all','stall') AND s.open=1
     ) SELECT id,server,name,source,at,item FROM slots
       ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)", crate::market::private_item());
-    let results = app.db(move |db| {
-        let words: Vec<_> = query.split_whitespace().collect();
-        let mut stmt = db.prepare(&sql)?;
-        let mut rows = stmt.query(params![user.id,source])?;
-        let mut items = Vec::new();
-        let mut places = 0;
-        let mut quantity_total: u128 = 0;
-        let mut unknown_quantity_places = 0;
-        while let Some(row) = rows.next()? {
-            let raw: String = row.get(5)?;
-            let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
-            let Some(name) = item["name"].as_str() else { continue };
-            let name = name.to_lowercase();
-            if !words.iter().all(|word| name.contains(word)) {
-                continue;
-            }
-            if places >= input.offset && items.len() < PAGE_SIZE {
-                items.push(json!({
-                    "character_id":row.get::<_,i64>(0)?,"server":row.get::<_,String>(1)?,
-                    "character":row.get::<_,String>(2)?,"source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item,
-                }));
-            }
-            places += 1;
-            match item["quantity"].as_u64() {
-                Some(quantity) => quantity_total += u128::from(quantity),
-                None => unknown_quantity_places += 1,
-            }
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params![viewer, filter.source])?;
+    let mut items = Vec::new();
+    let mut places = 0;
+    let mut quantity_total: u128 = 0;
+    let mut unknown_quantity_places = 0;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(5)?;
+        let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
+        let Some(name) = item["name"].as_str() else { continue };
+        let name = name.to_lowercase();
+        if !filter.words.iter().all(|word| name.contains(word.as_str())) {
+            continue;
         }
-        let next = (places > input.offset + PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
-        Ok(json!({"items":items,"next_offset":next,"places":places,"quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
-    }).await?;
-    Ok(Json(results))
+        if places >= filter.offset && items.len() < PAGE_SIZE {
+            items.push(json!({
+                "character_id":row.get::<_,i64>(0)?,"server":row.get::<_,String>(1)?,
+                "character":row.get::<_,String>(2)?,"source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item,
+            }));
+        }
+        places += 1;
+        match item["quantity"].as_u64() {
+            Some(quantity) => quantity_total += u128::from(quantity),
+            None => unknown_quantity_places += 1,
+        }
+    }
+    let next = (places > filter.offset + PAGE_SIZE).then_some(filter.offset + PAGE_SIZE);
+    Ok(json!({"items":items,"next_offset":next,"places":places,"quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
 }

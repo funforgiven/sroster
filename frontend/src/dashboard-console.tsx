@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
@@ -7,6 +7,7 @@ import { api, type Character } from "./lib/api";
 import { consoleCopy, consoleLogCategories } from "./lib/console-copy";
 import { consoleMessage, type ConsoleEntry } from "./lib/console-events";
 import { consoleLogRequest, visibleConsoleReporter } from "./lib/console-scope";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { copyFor, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -21,72 +22,11 @@ const sources = [
   ["events", "sourceEvents"], ["commands", "sourceCommands"], ["log", "sourceLog"],
 ] as const;
 
-const consoleKey = (scope: string | null, query: string) => ["dashboard-console", scope, query] as const;
+const consoleKey = "dashboard-console";
 type ConsoleResult = { events: ConsoleEntry[] };
 
-function useConsoleStream(scope: string | null, query: string, enabled: boolean) {
-  const client = useQueryClient();
-  const connection = enabled && scope ? JSON.stringify([scope, query]) : null;
-  const [live, setLive] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!connection || !scope) return;
-    const key = consoleKey(scope, query);
-    const url = new URL("/api/console/live?" + query, location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    let socket: WebSocket | undefined;
-    let retry: ReturnType<typeof setTimeout>;
-    let delay = 750;
-
-    function disconnect() {
-      clearTimeout(retry);
-      const previous = socket;
-      socket = undefined;
-      previous?.close();
-    }
-
-    function connect() {
-      if (socket || document.hidden) return;
-      const current = new WebSocket(url);
-      socket = current;
-      current.onmessage = ({ data }) => {
-        if (socket !== current) return;
-        let value: ConsoleResult;
-        try { value = JSON.parse(data); } catch { return; }
-        if (!Array.isArray(value?.events)) return;
-        delay = 750;
-        void client.cancelQueries({ queryKey: key, exact: true });
-        client.setQueryData(key, value);
-        setLive(connection);
-      };
-      current.onclose = ({ code }) => {
-        if (socket !== current) return;
-        socket = undefined;
-        setLive(null);
-        if (code === 1008) {
-          void client.resetQueries({ queryKey: key, exact: true });
-          return;
-        }
-        retry = setTimeout(connect, delay);
-        delay = Math.min(15_000, delay * 2);
-      };
-    }
-
-    function visibility() {
-      if (document.hidden) {
-        disconnect();
-        setLive(null);
-      } else connect();
-    }
-    document.addEventListener("visibilitychange", visibility);
-    connect();
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      disconnect();
-      setLive(null);
-    };
-  }, [client, connection, query, scope]);
-  return connection !== null && live === connection;
+function validConsole(frame: ConsoleResult) {
+  return Array.isArray(frame?.events);
 }
 
 export default function DashboardConsole({
@@ -115,12 +55,14 @@ export default function DashboardConsole({
   );
   const sessionScope = useSession().data?.cache_scope ?? null;
   const observing = !!sessionScope && open && tab === "log";
-  const live = useConsoleStream(sessionScope, query, observing);
+  const live = useFilteredLiveRead({
+    path: "/api/console/live", namespace: consoleKey, scope: sessionScope, query, enabled: observing, valid: validConsole,
+  });
   const events = useQuery({
-    queryKey: consoleKey(sessionScope, query),
+    queryKey: [consoleKey, sessionScope, query],
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<ConsoleResult>("/api/console?" + query, { signal }),
-    enabled: observing && !live,
+    enabled: (query) => observing && (!live || query.state.data === undefined),
     refetchInterval: observing && !live ? (shown.log && categories.size ? 1500 : 5000) : false,
   });
   const rows = events.data?.events ?? [];

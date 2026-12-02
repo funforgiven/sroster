@@ -3,9 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Item } from "./lib/api";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { containerCopy } from "./lib/inventory-copy";
 import { itemSearchCopy } from "./lib/item-search-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useSession } from "./lib/session";
 import { display } from "./measurements";
 import { ItemCard } from "./item-card";
 import { RequestErrorText } from "./request-error-text";
@@ -14,6 +16,7 @@ const sourceCopy = { ...containerCopy, stall: itemSearchCopy.stall };
 const sourceIds = Object.keys(sourceCopy) as (keyof typeof sourceCopy)[];
 const quickScopes = ["all", "on_character", "storage", "guild", "stall"] as const;
 const columns = ["item", "quantity", "character", "container", "slot", "reported"] as const;
+const searchKey = "items";
 
 interface Match {
   character_id: number;
@@ -22,6 +25,19 @@ interface Match {
   source: keyof typeof sourceCopy;
   at: number;
   item: Item;
+}
+
+interface ItemPage {
+  items: Match[];
+  next_offset: number | null;
+  places: number;
+  quantity_total: string;
+  unknown_quantity_places: number;
+}
+
+function validItemPage(frame: ItemPage) {
+  return Array.isArray(frame?.items) && typeof frame.places === "number"
+    && typeof frame.unknown_quantity_places === "number" && /^\d+$/.test(frame.quantity_total);
 }
 
 export function ItemSearch() {
@@ -40,33 +56,24 @@ export function ItemSearch() {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [text]);
+  const sessionScope = useSession().data?.cache_scope ?? null;
+  const observing = sessionScope !== null && term !== null && term === text.trim();
+  const searchParams = new URLSearchParams({ q: term ?? "", source, offset: String(offset) }).toString();
+  const live = useFilteredLiveRead({ path: "/api/items/live", namespace: searchKey,
+    scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true });
   const query = useQuery({
-    enabled: term !== null,
+    enabled: (query) => observing && (!live || query.state.data === undefined),
     meta: { characterAccess: true },
-    queryKey: ["items", term, source, offset],
-    queryFn: () =>
-      api<{
-        items: Match[];
-        next_offset: number | null;
-        places: number;
-        quantity_total: string;
-        unknown_quantity_places: number;
-      }>(
-        "/api/items?" +
-          new URLSearchParams({
-            q: term ?? "",
-            source,
-            offset: String(offset),
-          }),
-      ),
-    refetchInterval: 10000,
+    queryKey: [searchKey, sessionScope, searchParams],
+    queryFn: ({ signal }) => api<ItemPage>("/api/items?" + searchParams, { signal }),
+    refetchInterval: observing && !live ? 10000 : false,
   });
   function search(e: FormEvent) {
     e.preventDefault();
     if (Array.from(text.trim()).length < 2) return;
     setOffset(0);
     setTerm(text.trim());
-    if (text.trim() === term && offset === 0) void query.refetch();
+    if (observing && !live && offset === 0) void query.refetch();
   }
   const results = query.data;
   return (

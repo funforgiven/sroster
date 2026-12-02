@@ -164,7 +164,7 @@ struct Scope {
     at: i64,
 }
 
-fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<()> {
+fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<bool> {
     let updated = db.execute(
         "INSERT INTO character_stalls(character,installation,account,at,open,received,native)
          SELECT ?1,?2,?3,?4,?5,unixepoch(received_at),?6 FROM sroster_character WHERE id=?1
@@ -185,7 +185,7 @@ fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<()>
                 item.unit_gold, item.total_gold, item.model, item.details.map(|details| details.to_string())])?;
         }
     }
-    Ok(())
+    Ok(updated != 0)
 }
 
 pub(crate) fn record_native(
@@ -200,7 +200,8 @@ pub(crate) fn record_native(
         .and_then(|raw| NativeStock::deserialize(raw).ok())
         .and_then(|stock| stock.checked(report.measurements.get("stall_item_details")));
     if let Some(stock) = stock {
-        save(db, Scope { id, installation, account, at: report.at }, stock, true)
+        save(db, Scope { id, installation, account, at: report.at }, stock, true)?;
+        Ok(())
     } else {
         db.execute("DELETE FROM character_stalls WHERE character=?1 AND native=1", [id])?;
         Ok(())
@@ -226,13 +227,16 @@ pub async fn ingest(
             "Invalid stall inventory.",
         ));
     }
-    app.db(move |db| {
+    let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (id, installation, account) = frame.target.resolve(&tx, &hash)?;
-        save(&tx, Scope { id, installation, account, at: frame.target.at }, frame.stock, false)?;
+        let changed = save(&tx, Scope { id, installation, account, at: frame.target.at }, frame.stock, false)?;
         tx.commit()?;
-        Ok(())
+        Ok(changed.then_some(id))
     }).await?;
+    if let Some(id) = changed {
+        let _ = app.view_changes.send(crate::live::Change::StallStock(id));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -73,6 +73,7 @@ pub(super) enum View {
 #[derive(Clone, Copy)]
 pub(crate) enum Change {
     Containers(i64),
+    StallStock(i64),
     Overview(i64),
     Social(i64),
     Map(i64),
