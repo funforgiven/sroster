@@ -7,6 +7,15 @@ type TerrainFocus = { id: number; server: string; region: number; x: number; y: 
 type TrainingTerrain = { kind: "training"; profile: string; area: string };
 type FlowerTerrain = { kind: "flower"; profile: string; slot: number };
 type RouteTerrain = { kind: "route"; request: string; expires_at: number; leg: number; waypoint: number };
+export type MonsterTerrain = {
+  kind: "monster";
+  source: "sightings" | "spawns";
+  level: number;
+  model: number;
+  location: string;
+  seenAt?: number;
+};
+export type MapTerrainSource = RouteTerrain | TrainingTerrain | FlowerTerrain | MonsterTerrain;
 type Bounds = { left: number; bottom: number; right: number; top: number };
 type Tile = { id: string; bounds: Bounds };
 type Terrain = {
@@ -38,7 +47,7 @@ function viewportBounds(x: number, y: number, factor: number, width: number, hei
 
 export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, projectY, size = [800, 400] }: {
   focus: TerrainFocus;
-  source?: RouteTerrain | TrainingTerrain | FlowerTerrain;
+  source?: MapTerrainSource;
   centerX: number;
   centerY: number;
   factor: number;
@@ -51,14 +60,19 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
   const bounds = viewportBounds(centerX, centerY, factor, ...size);
   const training = source?.kind === "training" ? source : undefined;
   const flower = source?.kind === "flower" ? source : undefined;
+  const monster = source?.kind === "monster" ? source : undefined;
   const route = source?.kind === "route" ? source : undefined;
   const characterPath = `/api/characters/${focus.id}`;
   const path = route ? `${characterPath}/routes/calculations/${encodeURIComponent(route.request)}/terrain/${route.leg}/${route.waypoint}`
     : training ? `${characterPath}/training/area-map/terrain`
-      : flower ? `${characterPath}/training/flowers/${flower.slot}/terrain` : `${characterPath}/map/terrain`;
-  const selection = training ? new URLSearchParams({ profile: training.profile, area: training.area }).toString()
-    : flower ? new URLSearchParams({ profile: flower.profile }).toString() : "";
-  const query = new URLSearchParams(selection);
+      : flower ? `${characterPath}/training/flowers/${flower.slot}/terrain`
+        : monster ? `${characterPath}/training/monster-areas/terrain` : `${characterPath}/map/terrain`;
+  const query = training ? new URLSearchParams({ profile: training.profile, area: training.area })
+    : flower ? new URLSearchParams({ profile: flower.profile }) : monster ? new URLSearchParams({
+      source: monster.source, level: String(monster.level), model: String(monster.model), location: monster.location,
+    }) : new URLSearchParams();
+  if (monster?.seenAt !== undefined) query.set("seen_at", String(monster.seenAt));
+  const selection = query.toString();
   for (const [key, value] of Object.entries(bounds)) query.set(key, String(value));
   const expires = route?.expires_at;
   const [expired, setExpired] = useState<number>();

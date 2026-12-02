@@ -17,6 +17,10 @@ async fn native_spawns_use_exact_server_read_access_and_stable_paging() {
     std::fs::write(root.join("legion.json"), json!({"version":1,"server":"Legion","locale":"vSRO","spawns":rows}).to_string()).unwrap();
     std::fs::write(root.join("empty.json"), json!({"version":1,"server":"Empty","locale":"vSRO","spawns":[]}).to_string()).unwrap();
     app.monster_spawns = Some(Arc::new(Catalog::load(&root).unwrap()));
+    std::fs::write(temp.path().join("manifest.json"), json!({"version":1,"tiles":[
+        {"server":"Legion","id":"native_field","region":null,"bounds":{"left":6336,"bottom":960,"right":6528,"top":1152}}
+    ]}).to_string()).unwrap();
+    app.terrain = Some(Arc::new(Terrain::load(temp.path()).unwrap()));
     let api = router(app.clone());
     let read = async |token: &str, query: &str| {
         let response = api.clone().oneshot(Request::get(format!("/api/characters/1/training/monster-areas?level=31{query}"))
@@ -47,11 +51,25 @@ async fn native_spawns_use_exact_server_read_access_and_stable_paging() {
     assert_eq!(last["areas"][0]["spawn_id"], 129);
     assert_eq!(last["previous_offset"], 0);
     assert!(last["next_offset"].is_null());
+    let terrain_path = "/api/characters/1/training/monster-areas/terrain";
+    let terrain = async |model, location| {
+        api.clone().oneshot(Request::get(format!(
+            "{terrain_path}?source=spawns&level=31&model={model}&location={location}&left=6336&bottom=960&right=6528&top=1152"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let preview = terrain(30, 129).await;
+    assert_eq!(preview.status(), 200);
+    let preview: Value = serde_json::from_slice(&to_bytes(preview.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(preview["tiles"][0]["id"], "native_field");
+    assert_eq!(preview["outdoor"], true);
+    assert_eq!(terrain(31, 129).await.status(), 404);
+    assert_eq!(terrain(30, 130).await.status(), 404);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.game_locale',18) WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(read(&friend, "&source=preferred").await.1["source"], "sightings");
+    assert_eq!(terrain(30, 129).await.status(), 404);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET server='Empty',latest=json_set(latest,'$.game_locale',22) WHERE id=1", [])?;
         Ok(())

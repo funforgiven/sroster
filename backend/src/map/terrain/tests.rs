@@ -396,6 +396,9 @@ async fn monster_location_catalog_keeps_stacked_floors_and_merges_recent_sightin
     upper["altitude"] = json!({"min":10,"max":50});
     let dir = temp.path();
     std::fs::write(dir.join("manifest.json"), json!({"version":1,"tiles":[lower,upper]}).to_string()).unwrap();
+    let png = resvg::tiny_skia::Pixmap::new(1,1).unwrap().encode_png().unwrap();
+    std::fs::write(dir.join("upper.png"), &png).unwrap();
+    std::fs::write(dir.join("lower.png"), &png).unwrap();
     app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
@@ -433,6 +436,32 @@ async fn monster_location_catalog_keeps_stacked_floors_and_merges_recent_sightin
     assert!(areas[1]["z"].is_null());
     assert_eq!(areas[2]["floor"], json!([10.,50.]));
     assert_eq!(areas[2]["z"], 22.);
+
+    let path = "/api/characters/1/training/monster-areas/terrain";
+    let viewport = "left=6300&bottom=960&right=6600&top=1140";
+    let selection = |area: &Value| format!("source=sightings&level=31&model=30&location={}&seen_at={}",
+        area["sighting_id"].as_str().unwrap(), area["seen_at"].as_i64().unwrap());
+    for (area, tile) in [(0, Some("lower")), (1, None), (2, Some("upper"))] {
+        let listing = read(&app, &friend, &format!("{path}?{viewport}&{}", selection(&areas[area]))).await;
+        assert_eq!(listing.status(), 200);
+        let data: Value = serde_json::from_slice(&to_bytes(listing.into_body(), 16_000).await.unwrap()).unwrap();
+        let ids = data["tiles"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids, tile.into_iter().collect::<Vec<_>>());
+    }
+    let upper = selection(&areas[2]);
+    let image = read(&app, &friend, &format!("{path}/upper?{upper}")).await;
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(&to_bytes(image.into_body(), 1024).await.unwrap()[..], png.as_slice());
+    assert_eq!(read(&app, &friend, &format!("{path}/lower?{upper}")).await.status(), 404);
+    assert_eq!(read(&app, "", &format!("{path}/upper?{upper}")).await.status(), 401);
+    assert_eq!(read(&app, &friend, &format!("{path}/upper?{}", upper.replace("model=30","model=31"))).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{path}/upper?{}", upper.replace("&seen_at=", "0&seen_at="))).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE monster_area_sightings SET seen_at=seen_at+1 WHERE model=30 AND z=22", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &format!("{path}/upper?{upper}")).await.status(), 404);
 }
 
 #[tokio::test]

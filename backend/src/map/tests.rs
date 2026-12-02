@@ -480,7 +480,11 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
 
     let visible = read(&friend,"?level=31&model=1933").await.1;
     assert_eq!(visible["monsters"], json!([{"model":1933,"name":"Wolf","area_count":3},{"model":1934,"name":"Wolf","area_count":1}]));
-    assert_eq!(visible["areas"], json!([
+    let mut locations = visible["areas"].clone();
+    for row in locations.as_array_mut().unwrap() {
+        assert!(row.as_object_mut().unwrap().remove("sighting_id").unwrap().is_string());
+    }
+    assert_eq!(locations, json!([
         {"region":32775,"x":-15.0,"y":9.0,"z":-8.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
         {"region":32775,"x":-1.0,"y":9.0,"z":-7.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
         {"region":32775,"x":1.0,"y":9.0,"z":null,"floor":null,"zone":"Fixture cave","seen_at":at+2}
@@ -498,12 +502,25 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
         db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 4);
+    let shared = read(&friend,"?level=31&model=1933").await.1;
+    assert_eq!(shared["monsters"][0]["area_count"], 4);
+    let bard = shared["areas"].as_array().unwrap().iter().find(|area| area["x"] == 80.).unwrap();
+    let bard_terrain = format!("/terrain?source=sightings&level=31&model=1933&location={}&seen_at={}&left=0&bottom=0&right=192&top=192",
+        bard["sighting_id"].as_str().unwrap(), bard["seen_at"].as_i64().unwrap());
+    assert_eq!(read(&friend, &bard_terrain).await.0, 200);
     app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&friend, &bard_terrain).await.0, 404);
+    assert_eq!(read(&owner, &bard_terrain).await.0, 200);
+    app.db(|db| {
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         db.execute("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(7,'Legion',7,1)", [])?;
         db.execute("UPDATE sroster_character SET account_id=7 WHERE id=2", [])?;
         Ok(())
     }).await.unwrap();
+    assert_eq!(read(&friend, &bard_terrain).await.0, 404);
     assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
     app.db(|db| {
         db.execute("UPDATE monster_area_sightings SET seen_at=unixepoch()-2592001 WHERE character=1", [])?;

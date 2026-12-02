@@ -6,7 +6,7 @@ import { useLiveView } from "./lib/live-views";
 import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
-import { MapTerrain } from "./map-terrain";
+import { MapTerrain, type MapTerrainSource } from "./map-terrain";
 import { RequestErrorText } from "./request-error-text";
 
 type Position = { region: number; x: number; y: number; z?: number | null };
@@ -28,6 +28,7 @@ type Preview = {
   spawn_catalog?: boolean;
   spawns?: MonsterOverlay | null;
 };
+type PreviewTerrain = { id: number; server: string; source: Extract<MapTerrainSource, { kind: "training" | "monster" }> };
 
 function identity(monster: Monster, useModel = true) {
   return JSON.stringify([(useModel ? monster.model : null) ?? monster.name, monster.level ?? null]);
@@ -36,7 +37,7 @@ function identity(monster: Monster, useModel = true) {
 function PreviewMap({ preview, source, terrain }: {
   preview: Preview;
   source?: "sightings" | "spawns";
-  terrain?: { id: number; server: string; profile: string };
+  terrain?: PreviewTerrain;
 }) {
   const t = useCopy(trainingAreaCopy);
   const locale = useLocale();
@@ -186,7 +187,7 @@ function PreviewMap({ preview, source, terrain }: {
           onLostPointerCapture={() => { panDrag.current = null; setPanning(false); }}
           aria-label={t(source === "spawns" ? "spawnMap" : source === "sightings" ? "sightingMap" : "geometryMap", { name: area })}>
           {terrain && <MapTerrain focus={{ id: terrain.id, server: terrain.server, ...center }}
-            source={{ kind: "training", profile: terrain.profile, area }} size={[600, 340]}
+            source={terrain.source} size={[600, 340]}
             centerX={cx} centerY={cy} factor={factor} projectX={projectX} projectY={projectY} />}
           <path d={`M 0 ${centerPy} H 600 M ${centerPx} 0 V 340`} className="training-map-grid" aria-hidden="true" />
           {radius !== null && <circle className="map-ring" cx={centerPx} cy={centerPy} r={radius * factor}>
@@ -196,7 +197,7 @@ function PreviewMap({ preview, source, terrain }: {
             <title>{t("pickupValue", { radius: n(pickup) })}</title>
           </circle>}
           <path className="training-map-center" d={`M ${centerPx - 4} ${centerPy} H ${centerPx + 4} M ${centerPx} ${centerPy - 4} V ${centerPy + 4}`}>
-            <title>{t(terrain ? "savedCenter" : "selectedLocation")}</title>
+            <title>{t(terrain?.source.kind === "training" ? "savedCenter" : "selectedLocation")}</title>
           </path>
           {sightings.map((marker, index) => {
             const active = !highlight || identity(marker, hasModelGroups) === highlight;
@@ -239,15 +240,16 @@ function PreviewMap({ preview, source, terrain }: {
   </div>;
 }
 
-export function TrainingMonsterMap({ center, name, level, locations, radius, pickup, source }: {
+export function TrainingMonsterMap({ center, name, level, locations, radius, pickup, source, terrain }: {
   center: Position; name: string; level: number; locations: Position[]; radius: number | null; pickup: number | null;
   source: "sightings" | "spawns";
+  terrain?: PreviewTerrain;
 }) {
-  const sightings = locations.filter((point) => point.region === center.region).map((point) => ({ ...point, name, level,
+  const sightings = locations.map((point) => ({ ...point, name, level,
     in_radius: radius === null ? null : Math.hypot(point.x - center.x, point.y - center.y) <= radius,
   }));
   const inside = radius === null ? null : sightings.filter((point) => point.in_radius).length;
-  return <PreviewMap source={source} preview={{ area: name, center, live: null, radius, pick_radius: pickup,
+  return <PreviewMap source={source} terrain={terrain} preview={{ area: name, center, live: null, radius, pick_radius: pickup,
     monsters: { nearby: sightings.length, in_radius: inside, species: [], sightings } }} />;
 }
 
@@ -291,7 +293,7 @@ export function TrainingAreaMap({ id, character, profile, area }: {
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : display ? <PreviewMap key={JSON.stringify([profile, area, ...geometry])} preview={display}
         source={renderSpawns ? "spawns" : undefined}
-        terrain={{ id: character.id, server: character.server, profile }} />
+        terrain={{ id: character.id, server: character.server, source: { kind: "training", profile, area } }} />
         : <p role="status">{t("loadingMap")}</p>}
   </section>;
 }

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-use super::{coordinates::{SECTION_WIDTH, outdoor_region}, native};
+use super::{coordinates::{SECTION_WIDTH, outdoor_region}, monsters, native};
 use crate::{auth, db::{ApiError, App, Result}, native_assets, profile_settings::{area_map, flowers},
     roster::VISIBLE, telemetry::label};
 
@@ -182,6 +182,19 @@ pub struct Bounds {
 pub(crate) struct TrainingBounds {
     #[serde(flatten)]
     selection: area_map::Selection,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    top: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MonsterBounds {
+    source: monsters::Source,
+    level: u8,
+    model: u32,
+    location: String,
+    seen_at: Option<i64>,
     left: f64,
     bottom: f64,
     right: f64,
@@ -548,14 +561,18 @@ async fn tile_image(app: &App, scope: &Scope, tile_id: &str) -> Result<Response>
             return Err(unavailable());
         }
         let png = image.bytes().ok_or_else(unavailable)?;
-        return Ok(crate::item_cards::art::response(png));
+        return Ok(terrain_png(png));
     }
     let terrain = terrain.ok_or_else(unavailable)?;
     terrain.servers.get(&scope.server)
         .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile, &floor)).ok_or_else(unavailable)?;
     let png = terrain.png(tile_id).await?;
-    Ok(([(header::CONTENT_TYPE, "image/png"), (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png)
-        .into_response())
+    Ok(terrain_png(png))
+}
+
+fn terrain_png(png: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store"),
+        (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png).into_response()
 }
 
 async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area_map::Selection) -> Result<Scope> {
@@ -582,6 +599,37 @@ pub(crate) async fn training_image(
     State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap, Query(selection): Query<area_map::Selection>,
 ) -> Result<Response> {
     let scope = training_scope(&app, &headers, id, selection).await?;
+    tile_image(&app, &scope, &tile).await
+}
+
+async fn monster_scope(app: &App, headers: &HeaderMap, id: i64, selection: monsters::TerrainSelection) -> Result<Scope> {
+    let viewer = auth::user(app, headers).await?.id;
+    let catalog = app.monster_spawns.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let (server, (region, x, y, z)) = monsters::terrain_position(&tx, catalog.as_deref(), viewer, id, selection)?;
+        let outdoor = outdoor_region(x, y) == Some(region);
+        if !outdoor && region < 0x8000 {
+            return Err(unavailable());
+        }
+        Ok(Scope { viewer, character: id, server, region: Some(region), outdoor, z: if outdoor { None } else { z }, live: false })
+    }).await
+}
+
+pub(crate) async fn monster_list(
+    State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(query): Query<MonsterBounds>,
+) -> Result<Json<Value>> {
+    let MonsterBounds { source, level, model, location, seen_at, left, bottom, right, top } = query;
+    let selection = monsters::TerrainSelection { source, level, model, location, seen_at };
+    let scope = monster_scope(&app, &headers, id, selection).await?;
+    list_tiles(&app, &scope, Bounds { left, bottom, right, top }).await
+}
+
+pub(crate) async fn monster_image(
+    State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap,
+    Query(selection): Query<monsters::TerrainSelection>,
+) -> Result<Response> {
+    let scope = monster_scope(&app, &headers, id, selection).await?;
     tile_image(&app, &scope, &tile).await
 }
 
