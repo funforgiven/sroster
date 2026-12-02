@@ -137,7 +137,7 @@ fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static 
         training_script::ACTION if parameters["scope"] == "lure" => &[ATTACK],
         training_script::ACTION => &[TRAINING],
         "set_training" if crate::profile_settings::standalone::is_edit(action, parameters) => {
-            if crate::profile_settings::standalone::writes_script(parameters) { &[CONDITIONS, RUN_BOT] } else { &[CONDITIONS] }
+            if crate::profile_settings::standalone::writes_local_action(parameters) { &[CONDITIONS, RUN_BOT] } else { &[CONDITIONS] }
         }
         "set_training" => match parameters["changes"].as_object() {
             Some(changes) if changes.contains_key("loop.ConditionExecuteDuringScript") => {

@@ -75,14 +75,22 @@ export type ConditionDraftPredicate =
   | { kind: "weekday"; day: number }
   | { kind: "time"; clock: string; comparison: "at_or_after" | "at_or_before" }
   | { kind: "not_botting" | "not_tracing" };
-export type ConditionDraftAction = { kind: "script"; script_id: string } | { kind: "disable_all" };
+export type ConditionDraftAction =
+  | { kind: "script"; script_id: string }
+  | { kind: "local_python"; function_id: string }
+  | { kind: "disable_all" };
 export type ConditionDraft = { predicates: ConditionDraftPredicate[]; actions: ConditionDraftAction[] };
 export type StandalonePredicate = ConditionDraftPredicate
   | { kind: "item_count"; item: string; count: number }
   | { kind: "unsupported" };
 type StandaloneAction = "script" | "local_python" | "disable_all" | "unsupported";
 export type StandaloneRule = { enabled: boolean | null; predicates: StandalonePredicate[]; actions: StandaloneAction[] };
-export type StandaloneBuilder = { scripts: { id: string; label: string }[]; editable_rules: (ConditionDraft | null)[] };
+type ConditionLocalChoice = { id: string; label: string };
+export type StandaloneBuilder = {
+  scripts: ConditionLocalChoice[];
+  functions?: ConditionLocalChoice[];
+  editable_rules: (ConditionDraft | null)[];
+};
 type Profile = {
   profile: string | null;
   at: number | null;

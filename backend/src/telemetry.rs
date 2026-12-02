@@ -999,6 +999,7 @@ pub async fn ingest(
         ("x-sroster-live-cargo", "1"),
         ("x-sroster-live-storage", "1"),
         ("x-sroster-live-avatar", "1"),
+        ("x-sroster-condition-functions", "1"),
         ("x-sroster-live-guild", "1"),
         ("x-sroster-live-academy", "1"),
         ("x-sroster-live-quests", "1"),

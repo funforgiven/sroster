@@ -1429,7 +1429,7 @@ def native_standalone_predicate(step):
         return {"if": native, "op": operator, "value_1": value, "value_2": ""}
 
 
-def native_standalone_draft(draft, paths):
+def native_standalone_draft(draft, paths, functions):
     if (not isinstance(draft, dict) or set(draft) != {"predicates", "actions"}
             or any(not isinstance(draft[key], list) or not 1 <= len(draft[key]) <= 32 for key in draft)):
         return None
@@ -1440,15 +1440,24 @@ def native_standalone_draft(draft, paths):
     for step in draft["actions"]:
         if step == {"kind": "disable_all"}:
             actions.append({"then": 74, "value": "", "value_2": ""})
-        elif (isinstance(step, dict) and set(step) == {"kind", "script_id"} and step["kind"] == "script"
-              and isinstance(step["script_id"], str) and (path := paths.get(step["script_id"])) is not None):
-            actions.append({"then": 34, "value": str(path), "value_2": ""})
         else:
-            return None
+            if not isinstance(step, dict):
+                return None
+            kind = step.get("kind")
+            if kind == "script":
+                field, native, choices = "script_id", 34, paths
+            elif kind == "local_python":
+                field, native, choices = "function_id", 17, functions
+            else:
+                return None
+            token = step.get(field)
+            if set(step) != {"kind", field} or not isinstance(token, str) or token not in choices:
+                return None
+            actions.append({"then": native, "value": str(choices[token]), "value_2": ""})
     return {"Enabled": False, "if": predicates, "then": actions}
 
 
-def editable_standalone_rule(rule, script_ids):
+def editable_standalone_rule(rule, script_ids, function_ids):
     if (not isinstance(rule, dict) or set(rule) != {"Enabled", "if", "then"} or type(rule["Enabled"]) is not bool
             or any(not isinstance(rule[key], list) or not 1 <= len(rule[key]) <= 32 for key in ("if", "then"))):
         return None
@@ -1465,18 +1474,24 @@ def editable_standalone_rule(rule, script_ids):
             actions.append({"kind": kind})
         elif kind == "script" and (token := script_ids.get(Path(row["value"]))) is not None:
             actions.append({"kind": kind, "script_id": token})
+        elif kind == "local_python" and (token := function_ids.get(row["value"])) is not None:
+            actions.append({"kind": kind, "function_id": token})
         else:
             return None
     return {"predicates": predicates, "actions": actions}
 
 
-def standalone_condition_builder(rules, frame, scripts):
-    ids = {path: token for token, _, path in scripts}
+def standalone_condition_builder(rules, frame, scripts, functions=()):
+    script_ids = {path: token for token, _, path in scripts}
+    function_ids = {name: token for token, _, name in functions}
     builder = {
         "scripts": [{"id": token, "label": label} for token, label, _ in scripts],
-        "editable_rules": [editable_standalone_rule(rule, ids) if summary["predicates"] != [{"kind": "unsupported"}]
+        "editable_rules": [editable_standalone_rule(rule, script_ids, function_ids)
+                           if summary["predicates"] != [{"kind": "unsupported"}]
                            else None for rule, summary in zip(rules, frame["rules"])],
     }
+    if functions:
+        builder["functions"] = [{"id": token, "label": label} for token, label, _ in functions]
     if len(payload_bytes(builder)) + len(payload_bytes(frame)) > 120 * 1024:
         builder["editable_rules"] = [None] * len(rules)
     return builder
@@ -1513,6 +1528,7 @@ def prepare_standalone_condition(config, me, command, saved, session):
         if operation not in ("add", "replace", "enable"):
             return None
         scripts = list(local_condition_scripts(config, me, session, params["profile"]))
+        functions = list(local_condition_functions(config, me, session, params["profile"]))
         if operation == "add":
             if set(change) != {"operation", "rule"} or len(rules) >= 128:
                 return None
@@ -1522,13 +1538,16 @@ def prepare_standalone_condition(config, me, command, saved, session):
             fields = {"operation", "index", expected_field} | ({"rule"} if operation == "replace" else set())
             if set(change) != fields or row is None or row.get("Enabled") is not False:
                 return None
-            draft = editable_standalone_rule(row, {path: token for token, _, path in scripts})
-            if draft is None or expected != [step["script_id"] for step in draft["actions"] if step["kind"] == "script"]:
+            draft = editable_standalone_rule(row, {path: token for token, _, path in scripts},
+                                             {name: token for token, _, name in functions})
+            if draft is None or expected != [step.get("script_id", step.get("function_id"))
+                                             for step in draft["actions"] if step["kind"] != "disable_all"]:
                 return None
         if operation == "enable":
             rules[index]["Enabled"] = True
         else:
-            desired = native_standalone_draft(change["rule"], {token: path for token, _, path in scripts})
+            desired = native_standalone_draft(change["rule"], {token: path for token, _, path in scripts},
+                                              {token: name for token, _, name in functions})
             if desired is None:
                 return None
             if operation == "add":
@@ -4633,8 +4652,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar",
-                                defaults=(False,) * 11)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions",
+                                defaults=(False,) * 12)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4808,7 +4827,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Town-Shops") == "1",
                                           response.getheader("X-Sroster-Console-Navigation") == "1",
                                           response.getheader("X-Sroster-Live-Storage") == "1",
-                                          response.getheader("X-Sroster-Live-Avatar") == "1")
+                                          response.getheader("X-Sroster-Live-Avatar") == "1",
+                                          response.getheader("X-Sroster-Condition-Functions") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9832,7 +9852,6 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data["training_conditions_edit_revision"] = condition_revision
     data.pop("standalone_conditions_revision", None)
     standalone_conditions = None
-    standalone_builder = None
     rules = standalone_condition_state(profile)
     if rules is not None:
         revision = None
@@ -9840,9 +9859,6 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             revision = standalone_condition_revision(data["game_session"], active_profile, rules)
             data["standalone_conditions_revision"] = revision
         standalone_conditions = standalone_condition_frame(rules, revision)
-        if revision is not None:
-            scripts = list(local_condition_scripts(config, data, data["game_session"], active_profile))
-            standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts)
     flower_state = training_flower_state(profile)
     flowers = project_training_flowers(flower_state)
     if flowers is None or flowers["slots"] is None:
@@ -9930,6 +9946,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if outcome != "sent":
         last_containers = None
         return
+    standalone_builder = None
+    if standalone_conditions is not None and standalone_conditions["revision"] is not None:
+        scripts = list(local_condition_scripts(config, data, data["game_session"], active_profile))
+        functions = []
+        if isinstance(capabilities, ReportCapabilities) and capabilities.condition_functions:
+            functions = list(local_condition_functions(config, data, data["game_session"], active_profile))
+        standalone_builder = standalone_condition_builder(rules, standalone_conditions, scripts, functions)
     confirmed = (scope, data["at"])
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
@@ -12826,6 +12849,14 @@ def local_condition_scripts(config, me, session, profile):
         if path not in seen and valid_label(str(path), 1024):
             seen.add(path)
             yield token, label, path
+
+
+def local_condition_functions(config, me, session, profile):
+    seen = set()
+    for label, name in configured_local_choices(config, me, "standalone_conditions", "condition_python_functions"):
+        if isinstance(name, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,119}", name) and name not in seen:
+            seen.add(name)
+            yield mastery_revision(session, "condition-python:" + profile, [label, name]), label, name
 
 
 def native_training_script_choices(definitions, session, profile):

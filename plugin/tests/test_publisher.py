@@ -66,6 +66,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Town-Shops": "1",
             "X-Sroster-Live-Storage": "1",
             "X-Sroster-Live-Avatar": "1",
+            "X-Sroster-Condition-Functions": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
@@ -73,7 +74,8 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
-                                                                    town_shops=True, console_navigation=True, storage=True, avatar=True))
+                                                                    town_shops=True, console_navigation=True, storage=True, avatar=True,
+                                                                    condition_functions=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -6359,6 +6361,56 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(edit(native, {"operation": "add", "rule": {**draft, "actions": [{"kind": "script", "path": str(route)}]}}))
         unknown = dict(saved, Conditions=[{**saved["Conditions"][0], "if": [None]}])
         self.assertIsNone(edit(unknown, {"operation": "enable", "index": 0, "script_ids": [token]}))
+
+    def test_standalone_builder_maps_only_approved_native_function_names(self):
+        plugin = self.plugin
+        character = {"server": "Legion", "name": "Blade"}
+        settings = {**character, "settings": ["standalone_conditions"], "condition_python_functions": {
+            "Finish route": "finish_route_probe", "Raw expression": "finish_route_probe()",
+            "Arguments": "finish_route_probe,0", "Duplicate route": "finish_route_probe",
+        }}
+        # The publisher uses the first configured label in sorted order for an approved name.
+        config = dict(self.config, command_characters=[settings])
+        session = plugin.game_session_id(plugin.game_epoch)
+        profile = "Hunt"
+        functions = list(plugin.local_condition_functions(config, character, session, profile))
+        self.assertEqual([(label, name) for _, label, name in functions], [("Duplicate route", "finish_route_probe")])
+        self.assertEqual(list(plugin.local_condition_functions(config, {**character, "name": "Bard"}, session, profile)), [])
+        token = functions[0][0]
+        self.assertNotEqual(token, next(plugin.local_condition_functions(config, character, session, "Other"))[0])
+        local_python = {"kind": "local_python", "function_id": token}
+        draft = {"predicates": [{"kind": "not_tracing"}], "actions": [local_python, {"kind": "disable_all"}, local_python]}
+
+        def edit(current, operation, selected_config=config):
+            revision = plugin.standalone_condition_revision(session, profile, current)
+            command = {"action": "set_training", "parameters": {"profile": profile, "expected_revision": revision,
+                                                                 "standalone_change": operation}}
+            return plugin.prepare_profile_edit(selected_config, character, command, {"Conditions": current})
+
+        rows, _ = edit([], {"operation": "add", "rule": draft})
+        self.assertIs(rows[0]["Enabled"], False)
+        raw_function = {"then": 17, "value": "finish_route_probe", "value_2": ""}
+        self.assertEqual(rows[0]["then"], [raw_function, {"then": 74, "value": "", "value_2": ""}, raw_function])
+        frame = plugin.standalone_condition_frame(rows, "a" * 64)
+        self.assertEqual(frame["rules"][0]["actions"], ["local_python", "disable_all", "local_python"])
+        self.assertEqual(plugin.standalone_condition_builder(rows, frame, [])["editable_rules"], [None])
+        builder = plugin.standalone_condition_builder(rows, frame, [], functions)
+        self.assertEqual(builder["editable_rules"], [draft])
+        self.assertEqual(builder["functions"], [{"id": token, "label": "Duplicate route"}])
+        self.assertNotIn("finish_route_probe", json.dumps(builder))
+
+        activation = {"operation": "enable", "index": 0, "script_ids": [token, token]}
+        activated, _ = edit(rows, activation)
+        self.assertIs(activated[0]["Enabled"], True)
+        unapproved = {**config, "command_characters": [{**settings, "condition_python_functions": {}}]}
+        self.assertIsNone(edit(rows, activation, unapproved))
+        self.assertIsNone(edit(rows, {**activation, "script_ids": [token]}))
+        self.assertIsNone(edit([], {"operation": "add", "rule": {**draft, "actions": [
+            {"kind": "local_python", "function_id": "finish_route_probe"},
+        ]}}))
+        self.assertIsNone(edit([], {"operation": "add", "rule": {**draft, "actions": [
+            {"kind": "script", "script_id": token},
+        ]}}))
 
     def test_standalone_conditions_hide_local_values_and_save_only_the_reviewed_row(self):
         plugin = self.plugin

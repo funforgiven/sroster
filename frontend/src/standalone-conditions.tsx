@@ -7,7 +7,7 @@ import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings,
   type ConditionDraft, type StandaloneRule } from "./profile-settings";
-import { ConditionBuilder, ConditionSteps, conditionRequest, conditionScriptIds, type ConditionContext,
+import { ConditionBuilder, ConditionSteps, conditionRequest, conditionLocalIds, type ConditionContext,
   type ConditionRequest, type ConditionScope, type ConditionTarget } from "./condition-builder";
 import { RequestErrorText } from "./request-error-text";
 
@@ -32,7 +32,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
     profile != null && profile === character.profile && revision != null && revision === character.standalone_conditions_revision;
   function editableRule(index: number) {
     const draft = frame?.builder?.editable_rules[index];
-    return draft && (canRun || conditionScriptIds(draft).length === 0) ? draft : undefined;
+    return draft && (canRun || conditionLocalIds(draft).length === 0) ? draft : undefined;
   }
   const current = editable && review !== null && review.profile === profile && review.revision === revision &&
     (review.change.operation !== "enable" || JSON.stringify(review.draft) === JSON.stringify(editableRule(review.change.index)));
@@ -47,7 +47,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
     const draft = operation === "enable" ? editableRule(index) : undefined;
     if (operation === "enable" && !draft) return;
     const change: Change = operation === "enable"
-      ? { operation, index, script_ids: draft ? conditionScriptIds(draft) : [] }
+      ? { operation, index, script_ids: draft ? conditionLocalIds(draft) : [] }
       : { operation, index };
     opener.current = button;
     setReview({ profile, revision, rule, change, draft });
@@ -99,7 +99,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
           finalFocus={() => opener.current?.isConnected && !opener.current.disabled ? opener.current : heading.current}>
           {review && <>
             <Dialog.Title>{t(reviewCopy[review.change.operation], { number: number(review.change.index) })}</Dialog.Title>
-            {current ? <ConditionSteps {...(review.draft ?? review.rule)} scripts={frame?.builder?.scripts} />
+            {current ? <ConditionSteps {...(review.draft ?? review.rule)} catalog={frame?.builder} />
               : <p role="status">{t("changed")}</p>}
             <div className="actions">
               <Button type="button" disabled={!current || save.blocked} onClick={confirm}>{t("confirm")}</Button>

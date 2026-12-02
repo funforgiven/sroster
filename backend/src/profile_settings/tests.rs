@@ -730,7 +730,7 @@ async fn training_current_position_is_previewed_for_the_exact_report_and_edit_sc
 }
 
 #[tokio::test]
-async fn standalone_builder_rechecks_script_choices_and_permission_at_claim() {
+async fn standalone_builder_rechecks_local_choices_and_permission_at_claim() {
     let (_temp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
@@ -758,12 +758,16 @@ async fn standalone_builder_rechecks_script_choices_and_permission_at_claim() {
     };
     let revision = "a".repeat(64);
     let path = "b".repeat(64);
-    let next_path = "c".repeat(64);
+    let function = "c".repeat(64);
+    let next_function = "d".repeat(64);
     let native_if = json!([{"kind":"weekday","day":2},{"kind":"time","comparison":"at_or_after","clock":"22:10"}]);
-    let rule = |id: &str| json!({"predicates":native_if,"actions":[{"kind":"script","script_id":id},{"kind":"disable_all"}]});
+    let rule = |id: &str| json!({"predicates":native_if,"actions":[{"kind":"script","script_id":path},
+        {"kind":"disable_all"},{"kind":"local_python","function_id":id}]});
     let native_frame = |id: &str| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
-        "standalone":{"revision":revision,"rules":[{"enabled":false,"predicates":native_if,"actions":["script","disable_all"]}]},
-        "standalone_builder":{"scripts":[{"id":id,"label":"Night route"}],"editable_rules":[rule(id)]}});
+        "standalone":{"revision":revision,"rules":[{"enabled":false,"predicates":native_if,
+            "actions":["script","disable_all","local_python"]}]},
+        "standalone_builder":{"scripts":[{"id":path,"label":"Night route"}],"functions":[{"id":id,"label":"Finish route"}],
+            "editable_rules":[rule(id)]}});
     let queue = async |change: Value| send("/api/characters/1/commands", json!({"action":"set_training",
         "request_id":uuid::Uuid::new_v4(),"parameters":{"profile":"Hunt","expected_revision":revision,"standalone_change":change}})).await.status();
     let claim = async || {
@@ -771,21 +775,23 @@ async fn standalone_builder_rechecks_script_choices_and_permission_at_claim() {
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap()["command"].clone()
     };
-    assert_eq!(send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
-        "profile":"Hunt","bot_controls":true,"standalone_conditions_revision":revision})).await.status(), 204);
-    let mut invalid = native_frame(&path);
-    invalid["standalone_builder"]["editable_rules"][0]["actions"][0]["script_id"] = json!(next_path);
+    let report = send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"standalone_conditions_revision":revision})).await;
+    assert_eq!(report.status(), 204);
+    assert_eq!(report.headers()["x-sroster-condition-functions"], "1");
+    let mut invalid = native_frame(&function);
+    invalid["standalone_builder"]["editable_rules"][0]["actions"][2]["function_id"] = json!(path);
     assert_eq!(send("/v1/training", invalid).await.status(), 400);
-    assert_eq!(send("/v1/training", native_frame(&path)).await.status(), 204);
+    assert_eq!(send("/v1/training", native_frame(&function)).await.status(), 204);
     assert!(read().await.get("builder").is_none());
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(read().await["builder"], json!({"scripts":[],"editable_rules":[null]}));
-    assert_eq!(queue(json!({"operation":"add","rule":rule(&path)})).await, 404);
+    assert_eq!(queue(json!({"operation":"add","rule":rule(&function)})).await, 404);
     assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[]})).await, 409);
-    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path]})).await, 404);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 404);
     let safe = json!({"predicates":[{"kind":"not_botting"}],"actions":[{"kind":"disable_all"}]});
     assert_eq!(queue(json!({"operation":"replace","index":0,"previous_script_ids":[],"rule":safe})).await, 409);
     assert_eq!(queue(json!({"operation":"add","rule":safe})).await, 202);
@@ -796,11 +802,14 @@ async fn standalone_builder_rechecks_script_choices_and_permission_at_claim() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read().await["builder"]["scripts"][0]["label"], "Night route");
-    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path]})).await, 202);
-    assert_eq!(send("/v1/training", native_frame(&next_path)).await.status(), 204);
+    assert_eq!(read().await["builder"]["functions"][0]["label"], "Finish route");
+    assert_eq!(queue(json!({"operation":"add","rule":rule(&path)})).await, 409);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[function,path]})).await, 409);
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 202);
+    assert_eq!(send("/v1/training", native_frame(&next_function)).await.status(), 204);
     assert!(claim().await.is_null());
-    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path]})).await, 409);
-    let replace = json!({"operation":"replace","index":0,"previous_script_ids":[next_path],"rule":rule(&next_path)});
+    assert_eq!(queue(json!({"operation":"enable","index":0,"script_ids":[path,function]})).await, 409);
+    let replace = json!({"operation":"replace","index":0,"previous_script_ids":[path,next_function],"rule":safe});
     assert_eq!(queue(replace.clone()).await, 202);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;

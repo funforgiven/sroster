@@ -76,7 +76,18 @@ impl Predicate {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DraftAction {
     Script { script_id: String },
+    LocalPython { function_id: String },
     DisableAll,
+}
+
+impl DraftAction {
+    fn local_id(&self) -> Option<&str> {
+        match self {
+            Self::Script { script_id } => Some(script_id),
+            Self::LocalPython { function_id } => Some(function_id),
+            Self::DisableAll => None,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,22 +98,20 @@ struct Draft {
 }
 
 impl Draft {
-    fn script_ids(&self) -> impl Iterator<Item = &str> {
-        self.actions.iter().filter_map(|action| match action {
-            DraftAction::Script { script_id } => Some(script_id.as_str()),
-            DraftAction::DisableAll => None,
-        })
+    fn local_ids(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().filter_map(DraftAction::local_id)
     }
 
     fn valid(&self) -> bool {
         (1..=STEP_LIMIT).contains(&self.predicates.len()) && (1..=STEP_LIMIT).contains(&self.actions.len())
-            && self.predicates.iter().all(Predicate::authorable) && self.script_ids().all(hex_revision)
+            && self.predicates.iter().all(Predicate::authorable) && self.local_ids().all(hex_revision)
     }
 
     fn matches_rule(&self, rule: &Rule) -> bool {
         rule.enabled.is_some() && self.predicates == rule.predicates && self.actions.len() == rule.actions.len()
             && self.actions.iter().zip(&rule.actions).all(|pair| matches!(pair,
-                (DraftAction::Script { .. }, Action::Script) | (DraftAction::DisableAll, Action::DisableAll)))
+                (DraftAction::Script { .. }, Action::Script) | (DraftAction::LocalPython { .. }, Action::LocalPython)
+                    | (DraftAction::DisableAll, Action::DisableAll)))
     }
 }
 
@@ -110,12 +119,18 @@ impl Draft {
 #[serde(deny_unknown_fields)]
 pub(super) struct Builder {
     scripts: Vec<LocalScript>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    functions: Vec<LocalScript>,
     editable_rules: Vec<Option<Draft>>,
 }
 
 impl Builder {
     fn accepts(&self, rule: &Draft) -> bool {
-        rule.valid() && rule.script_ids().all(|id| self.scripts.iter().any(|script| script.id.as_str() == id))
+        rule.valid() && rule.actions.iter().all(|action| match action {
+            DraftAction::Script { script_id } => self.scripts.iter().any(|choice| &choice.id == script_id),
+            DraftAction::LocalPython { function_id } => self.functions.iter().any(|choice| &choice.id == function_id),
+            DraftAction::DisableAll => true,
+        })
     }
 }
 
@@ -137,7 +152,9 @@ impl Frame {
             && self.rules.iter().all(|rule| rule.predicates.len() <= STEP_LIMIT && rule.actions.len() <= STEP_LIMIT
                 && rule.predicates.iter().all(Predicate::valid))
             && self.builder.as_ref().is_none_or(|builder| self.revision.is_some()
-                && valid_local_scripts(&builder.scripts) && builder.editable_rules.len() == self.rules.len()
+                && valid_local_scripts(&builder.scripts) && valid_local_scripts(&builder.functions)
+                && builder.functions.iter().all(|function| builder.scripts.iter().all(|script| script.id != function.id))
+                && builder.editable_rules.len() == self.rules.len()
                 && builder.editable_rules.iter().zip(&self.rules).all(|(draft, rule)|
                     draft.as_ref().is_none_or(|draft| builder.accepts(draft) && draft.matches_rule(rule))))
     }
@@ -173,8 +190,9 @@ pub(super) fn read_for_viewer(db: &Connection, viewer: i64, character: i64) -> R
             frame.builder = None;
         } else if !can_run && let Some(builder) = frame.builder.as_mut() {
             builder.scripts.clear();
+            builder.functions.clear();
             for draft in &mut builder.editable_rules {
-                if draft.as_ref().is_some_and(|draft| draft.script_ids().next().is_some()) {
+                if draft.as_ref().is_some_and(|draft| draft.local_ids().next().is_some()) {
                     *draft = None;
                 }
             }
@@ -205,10 +223,10 @@ pub(crate) fn is_edit(action: &str, value: &Value) -> bool {
     action == "set_training" && value.get("standalone_change").is_some()
 }
 
-pub(crate) fn writes_script(parameters: &Value) -> bool {
+pub(crate) fn writes_local_action(parameters: &Value) -> bool {
     Edit::parse(parameters.clone()).is_ok_and(|edit| match edit.standalone_change {
-        Change::Add { rule } => rule.script_ids().next().is_some(),
-        Change::Replace { rule, previous_script_ids, .. } => !previous_script_ids.is_empty() || rule.script_ids().next().is_some(),
+        Change::Add { rule } => rule.local_ids().next().is_some(),
+        Change::Replace { rule, previous_script_ids, .. } => !previous_script_ids.is_empty() || rule.local_ids().next().is_some(),
         Change::Enable { script_ids, .. } => !script_ids.is_empty(),
         _ => false,
     })
@@ -240,7 +258,7 @@ impl Edit {
         let enabled = |index: usize| frame.rules.get(index).and_then(|rule| rule.enabled);
         let current_rule = |builder: &Builder, index: usize, expected: &[String]| {
             builder.editable_rules.get(index).and_then(Option::as_ref).is_some_and(|draft|
-                draft.script_ids().eq(expected.iter().map(String::as_str)))
+                draft.local_ids().eq(expected.iter().map(String::as_str)))
         };
         Ok(frame.revision() == Some(self.expected_revision.as_str()) && match &self.standalone_change {
             Change::Disable { index } => enabled(*index) == Some(true),

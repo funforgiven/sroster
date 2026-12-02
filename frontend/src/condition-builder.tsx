@@ -27,15 +27,21 @@ export function conditionRequest(scope: ConditionScope, change: ConditionChange)
   } };
 }
 
-export function conditionScriptIds(rule: ConditionDraft) {
-  return rule.actions.flatMap((action) => action.kind === "script" ? [action.script_id] : []);
+function localActionId(action: ConditionDraftAction) {
+  if (action.kind === "script") return action.script_id;
+  if (action.kind === "local_python") return action.function_id;
+  return null;
+}
+
+export function conditionLocalIds(rule: ConditionDraft) {
+  return rule.actions.map(localActionId).filter((id) => id !== null);
 }
 
 type ConditionStepName = "disable_all" | "script" | "local_python" | "unsupported";
-type ScriptOption = StandaloneBuilder["scripts"][number];
+type LocalChoices = Pick<StandaloneBuilder, "scripts" | "functions">;
 
-export function ConditionSteps({ predicates, actions, scripts = [] }: {
-  predicates: StandalonePredicate[]; actions: (ConditionStepName | ConditionDraftAction)[]; scripts?: ScriptOption[];
+export function ConditionSteps({ predicates, actions, catalog }: {
+  predicates: StandalonePredicate[]; actions: (ConditionStepName | ConditionDraftAction)[]; catalog?: LocalChoices;
 }) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
@@ -50,8 +56,12 @@ export function ConditionSteps({ predicates, actions, scripts = [] }: {
   function describeAction(action: ConditionStepName | ConditionDraftAction) {
     if (typeof action === "string") return t(action);
     if (action.kind === "disable_all") return t(action.kind);
-    const label = scripts.find((script) => script.id === action.script_id)?.label;
-    return label ? t("scriptNamed", { script: label }) : t("scriptUnavailable");
+    if (action.kind === "script") {
+      const label = catalog?.scripts.find((script) => script.id === action.script_id)?.label;
+      return label ? t("scriptNamed", { script: label }) : t("scriptUnavailable");
+    }
+    const label = catalog?.functions?.find((choice) => choice.id === action.function_id)?.label;
+    return label ? t("functionNamed", { name: label }) : t("functionUnavailable");
   }
   return <div className="columns">
     <div>
@@ -69,7 +79,6 @@ const predicateKinds = ["time", "weekday", "not_botting", "not_tracing"] as cons
 const weekdays = [1, 2, 3, 4, 5, 6, 0];
 const stepLimit = 32;
 const blankTime: ConditionDraftPredicate = { kind: "time", clock: "", comparison: "at_or_after" };
-const blankAction: ConditionDraftAction = { kind: "script", script_id: "" };
 type Row<T> = { id: string; step: T };
 const newRow = <T,>(step: T): Row<T> => ({ id: crypto.randomUUID(), step });
 
@@ -98,26 +107,32 @@ function ConditionInput({ step, change }: { step: ConditionDraftPredicate; chang
   </>;
 }
 
-function ActionInput({ step, scripts, change }: {
-  step: ConditionDraftAction | null; scripts: ScriptOption[]; change: (step: ConditionDraftAction | null) => void;
+function ActionInput({ step, catalog, change }: {
+  step: ConditionDraftAction | null; catalog?: LocalChoices; change: (step: ConditionDraftAction | null) => void;
 }) {
   const t = useCopy(standaloneConditionCopy);
-  const selected = step?.kind === "script" ? step.script_id : null;
+  const selected = step && localActionId(step);
+  const python = step?.kind === "local_python";
+  const choices = (python ? catalog?.functions : catalog?.scripts) ?? [];
+  const placeholder = t(python ? "chooseFunction" : "chooseScript");
   return <>
     <label>{t("selectAction")}{" "}<select value={step?.kind ?? ""} onChange={(event) => {
-      if (event.target.value === "script") change(blankAction);
+      if (event.target.value === "script") change({ kind: "script", script_id: "" });
+      else if (event.target.value === "local_python") change({ kind: "local_python", function_id: "" });
       else if (event.target.value === "disable_all") change({ kind: "disable_all" });
       else change(null);
     }}>
       <option value="">—</option>
-      <option value="script" disabled={!scripts.length}>{t("script")}</option>
+      <option value="script" disabled={!catalog?.scripts.length}>{t("script")}</option>
+      <option value="local_python" disabled={!catalog?.functions?.length}>{t("local_python")}</option>
       <option value="disable_all">{t("disable_all")}</option>
     </select></label>
-    {selected !== null && <label>{t("chooseScript")}{" "}<select value={selected} onChange={(event) =>
-      change({ kind: "script", script_id: event.target.value })}>
-      <option value="">{t("chooseScript")}</option>
-      {selected && !scripts.some((script) => script.id === selected) && <option value={selected} disabled>{t("scriptUnavailable")}</option>}
-      {scripts.map((script) => <option key={script.id} value={script.id}>{script.label}</option>)}
+    {selected !== null && <label>{placeholder}{" "}<select value={selected} onChange={(event) =>
+      change(python ? { kind: "local_python", function_id: event.target.value } : { kind: "script", script_id: event.target.value })}>
+      <option value="">{placeholder}</option>
+      {selected && !choices.some((choice) => choice.id === selected) &&
+        <option value={selected} disabled>{t(python ? "functionUnavailable" : "scriptUnavailable")}</option>}
+      {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
     </select></label>}
   </>;
 }
@@ -131,7 +146,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const profile = query.data?.profile;
   const revision = frame?.revision;
   const builder = frame?.builder;
-  const scripts = canRun ? builder?.scripts ?? [] : [];
+  const catalog = canRun ? builder : undefined;
   const [scope, setScope] = useState<ConditionScope | null>(target);
   const [predicates, setPredicates] = useState(() => (target?.rule.predicates ?? [blankTime]).map(newRow));
   const [actions, setActions] = useState<Row<ConditionDraftAction | null>[]>(() => (target?.rule.actions ?? []).map(newRow));
@@ -142,13 +157,17 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const previous = target === null ? null : builder?.editable_rules[target.index];
   const atLimit = target === null && (frame?.rules.length ?? 0) >= 128;
   const sameTarget = target === null || (!!previous && frame?.rules[target.index]?.enabled === false &&
-    JSON.stringify(previous) === JSON.stringify(target.rule) && (canRun || conditionScriptIds(target.rule).length === 0));
+    JSON.stringify(previous) === JSON.stringify(target.rule) && (canRun || conditionLocalIds(target.rule).length === 0));
   const completed = save.status === "done";
   const ready = !!scope && published && scope.profile === profile && scope.revision === revision && sameTarget && !atLimit && !completed;
   const draft = { predicates: predicates.map(({ step }) => step), actions: actions.flatMap(({ step }) => step ? [step] : []) };
   const validDraft = (rule: ConditionDraft) => rule.predicates.length > 0 && rule.actions.length > 0 &&
     rule.predicates.every((step) => step.kind !== "time" || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(step.clock)) &&
-    conditionScriptIds(rule).every((id) => scripts.some((script) => script.id === id));
+    rule.actions.every((step) => {
+      if (step.kind === "disable_all") return true;
+      const choices = step.kind === "script" ? catalog?.scripts : catalog?.functions;
+      return choices?.some((choice) => choice.id === localActionId(step)) === true;
+    });
   const complete = actions.length === draft.actions.length && validDraft(draft);
   const valid = complete && (!target || JSON.stringify(target.rule) !== JSON.stringify(draft));
 
@@ -172,7 +191,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   function confirm() {
     if (!ready || !scope || !review || !validDraft(review) || save.blocked) return;
     const change: ConditionChange = target
-      ? { operation: "replace", index: target.index, previous_script_ids: conditionScriptIds(target.rule), rule: review }
+      ? { operation: "replace", index: target.index, previous_script_ids: conditionLocalIds(target.rule), rule: review }
       : { operation: "add", rule: review };
     save.submit(conditionRequest(scope, change));
   }
@@ -201,7 +220,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
           <fieldset className="stack" disabled={!ready || save.blocked}>
             <legend>{t("actions")}</legend>
             {actions.map(({ id, step }, index) => <div key={id} className="actions">
-              <ActionInput step={step} scripts={scripts}
+              <ActionInput step={step} catalog={catalog}
                 change={(next) => setActions((rows) => rows.map((row) => row.id === id ? { id, step: next } : row))} />
               <Button type="button" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>{t("moveUp")}</Button>
               <Button type="button" variant="outline" disabled={index === actions.length - 1} onClick={() => move(index, 1)}>{t("moveDown")}</Button>
@@ -211,7 +230,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
               onClick={() => setActions((rows) => [...rows, newRow(null)])}>{t("addAction")}</Button>
           </fieldset>
         </div>
-        <ConditionSteps {...draft} scripts={scripts} />
+        <ConditionSteps {...draft} catalog={catalog} />
         {ready && !complete && <p className="muted">{t("buildNeedsSteps")}</p>}
         <div className="actions"><Button ref={reviewButton} type="button" aria-haspopup="dialog" disabled={!ready || !valid || save.blocked}
           onClick={() => setReview(draft)}>{t("review")}</Button></div>
@@ -223,7 +242,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
         <Dialog.Popup className="panel pin-dialog stack" finalFocus={() => reviewButton.current}>
           <Dialog.Title>{t("saveDisabled")}</Dialog.Title>
           {review && <>
-            <ConditionSteps {...review} scripts={scripts} />
+            <ConditionSteps {...review} catalog={catalog} />
             {!ready && <p role="status">{t("changed")}</p>}
             <div className="actions">
               <Button type="button" disabled={!ready || !validDraft(review) || save.blocked} onClick={confirm}>{t("confirm")}</Button>

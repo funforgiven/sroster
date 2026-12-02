@@ -1980,7 +1980,7 @@ The main agent opened the two searchable selectors in the signed-in browser on D
 | BUILDER-ACTION-STOP-PET-PICK | Stop pet pick | — |
 | BUILDER-ACTION-CAST-RECAST | Cast (recast) | Skill |
 | BUILDER-ACTION-RETURN-TO-TOWN | Return to town | — |
-| BUILDER-ACTION-PYTHON | Python | Function |
+| BUILDER-ACTION-PYTHON | Python | Function · Sroster offers approved names from the reporter’s phBot configuration as opaque choices. Compare a disposable function’s execution and removal from the approval list. [Acceptance](PLAN.md#approved-phbot-functions-in-conditions--2026-12-02) |
 | BUILDER-ACTION-CHANGE-SCRIPT | Change script | Script |
 | BUILDER-ACTION-CHANGE-TRAINING-AREA | Change training area | Training area |
 | BUILDER-ACTION-CHAT-GENERAL | Chat general | Message |
