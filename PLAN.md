@@ -4,6 +4,12 @@
 
 The [website layout and settings walkthrough](FEATURES.md#website-layout-and-settings-walkthrough) records the main agent’s inspections in the signed-in browser. The background catalog agent organized the evidence and lacked access to that browser. Start with the [navigation and evidence index](FEATURES.md#navigation-and-evidence-index). Use its `UI-*` entries for desktop and phone composition, navigation, nested settings, exact choices, observed values and dependencies. The [dated follow-up](#reference-follow-up-layouts-and-site-settings) records page-specific observations. Use the existing evidence with Sroster’s own visual design and reopen the browser for a named [remaining fixture](FEATURES.md#remaining-browser-fixtures) or a change in the reference.
 
+## Personal roster groups across the dashboard — 2026-12-02
+
+Character shortcuts and Daily Summary use the signed-in player’s roster grouping and order, as do Console, Map, History and dashboard character pickers. Each view groups only the characters it can display. Sidebar groups collapse independently. Roster group titles keep their name on one line and show the full name on hover when space is limited. The existing private API stores one document per player and continues filtering memberships by current access. [Roster API](docs/api.md#personal-roster-organization)
+
+Final verification is pending. Test two players who can see the same shared character and assign different groups and orders. Compare their displays after renaming, moving and revoking access, after a reload, with WebSocket fallback and after switching accounts in one browser. Check Daily Summary on a past date with activity for only some characters. While a picker is open, change grouping in another tab and check that its selected character and draft remain intact. Inspect long roster titles, sidebar disclosures, filter controls and group cards on desktop and phone in light and dark themes. Run the frontend grouping and backend organization regressions in the final pass.
+
 ## Setup record — 2026-11-30
 
 | Check | Finding | Next verification |

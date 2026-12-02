@@ -23,6 +23,7 @@ import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterListGroups, GroupedCharacterChoices } from "./roster-character-choices";
 export { SharedCharacter } from "./shared-character";
 
 type Installation = {
@@ -340,15 +341,13 @@ function InstallationSettings({ csrf, scope, canWrite }: {
           <section className="panel" id="chat-keys" aria-labelledby="chat-key-heading">
             <h2 id="chat-key-heading">{t("chatKeys")}</h2>
             {ownedCharacters.length ? (
-              <ul className="divided-list">
-                {ownedCharacters.map((character) => (
-                  <li key={character.id}>
-                    <Link to="/characters/$id" params={{ id: String(character.id) }} hash="game-chat">
-                      {character.server} · {character.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <CharacterListGroups characters={ownedCharacters} className="divided-list" render={(character) => (
+                <li>
+                  <Link to="/characters/$id" params={{ id: String(character.id) }} hash="game-chat">
+                    {character.server} · {character.name}
+                  </Link>
+                </li>
+              )} />
             ) : <p>{t("chatKeysWaiting")}</p>}
           </section>
         </div>
@@ -597,6 +596,7 @@ export function GrantForm({
   const save = useWrite<void>("/api/grants", csrf, ["grants"]);
   const [message, setMessage] = useState<"saved" | "unavailableReview" | "chooseTargets" | null>(null);
   const [address, setAddress] = useState("");
+  const [selectedTargets, setSelectedTargets] = useState<number[]>([]);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const [preset, setPreset] = useState<GrantPreset>("read");
   const [custom, setCustom] = useState<GrantPermission[]>([]);
@@ -619,6 +619,7 @@ export function GrantForm({
     save.mutate(payload, {
       onSuccess: () => {
         form.reset();
+        setSelectedTargets([]);
         setAddress("");
         setPreset("read");
         setCustom([]);
@@ -676,6 +677,16 @@ export function GrantForm({
   const fixedSelectionChanged = review && fromRoster
     && (targets.length !== review.targets.length || targets.some((target) => !review.payload.targets.includes(target.id)));
   const reviewOutdated = save.error instanceof ApiError && [404, 409].includes(save.error.status);
+  function targetChoice(target: Target) {
+    return <label key={target.id} className="checkbox-option">
+      <input type="checkbox" name="targets" value={target.id} checked={selectedTargets.includes(target.id)}
+        onChange={(event) => {
+          const checked = event.currentTarget.checked;
+          setSelectedTargets((current) => checked ? [...current, target.id] : current.filter((id) => id !== target.id));
+        }} />
+      {targetName(target, locale)}
+    </label>;
+  }
   return (
     <section className="panel">
       <h2>{heading}</h2>
@@ -691,12 +702,7 @@ export function GrantForm({
         ) : (
           <fieldset>
             <legend>{t(scope === "account" ? "accounts" : "characters")}</legend>
-            {targets.map((target) => (
-              <label key={target.id}>
-                <input type="checkbox" name="targets" value={target.id} />{" "}
-                {targetName(target, locale)}
-              </label>
-            ))}
+            {scope === "character" ? <GroupedCharacterChoices characters={targets} render={targetChoice} /> : targets.map(targetChoice)}
           </fieldset>
         )}
         <label>

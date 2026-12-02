@@ -29,8 +29,11 @@ import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import { useRosterOrganization, type Organization } from "./lib/roster-organization";
+import { characterSections } from "./lib/roster-grouping";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { MapViewerSettings, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterRowGroups, GroupedCharacterChoices, GroupedCharacterSelect } from "./roster-character-choices";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number; z?: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
@@ -703,7 +706,7 @@ function Scene({
       </fieldset>}
       <fieldset>
         <legend>{t("characters")}</legend>
-        {members.map((c) => (
+        <GroupedCharacterChoices characters={members} render={(c) => (
           <label key={c.id}>
             <input
               type="checkbox"
@@ -718,7 +721,7 @@ function Scene({
             />
             {c.name}
           </label>
-        ))}
+        )} />
       </fieldset>
     </>
   );
@@ -1108,26 +1111,24 @@ function Scene({
                   <th>{t("updated")}</th>
                 </tr>
               </thead>
-              <tbody>
-                {members.map((c) => {
-                  const a = camp(c, focus);
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <Link to="/characters/$id" params={{ id: String(c.id) }}>
-                          {c.name}
-                        </Link>
-                      </td>
-                      <td>
-                        {coordinatesLabel(c)}
-                      </td>
-                      <td>{a ? coordinatesLabel(a) : "—"}</td>
-                      <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
-                      <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+              <CharacterRowGroups characters={members} columns={5} render={(c) => {
+                const a = camp(c, focus);
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <Link to="/characters/$id" params={{ id: String(c.id) }}>
+                        {c.name}
+                      </Link>
+                    </td>
+                    <td>
+                      {coordinatesLabel(c)}
+                    </td>
+                    <td>{a ? coordinatesLabel(a) : "—"}</td>
+                    <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
+                    <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
+                  </tr>
+                );
+              }} />
             </table>
           </div>
         </div>
@@ -1285,12 +1286,13 @@ function FleetMap({
   embedded?: boolean;
 }) {
   const t = useCopy(mapCopy);
+  const rosterText = useCopy(rosterTableCopy);
   const session = useSession();
   const { selected, drafts } = workspace;
   const [planningFor, setPlanningFor] = useState<number>();
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
-  const { query: organization } = useRosterOrganization(!embedded && !viewer.paused);
+  const { query: organization } = useRosterOrganization(!viewer.paused);
   if (roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
   if (!roster.data) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
@@ -1300,6 +1302,7 @@ function FleetMap({
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
   const groups = organization.isError ? [] : organization.data?.groups ?? [];
+  const reporterSections = characterSections(routeReporters, organization.isError ? undefined : organization.data);
   const radarGroup = groups.find(({ id }) => id === workspace.radarGroup)?.id ?? "";
   return (
     <>
@@ -1316,7 +1319,7 @@ function FleetMap({
             <div className="actions">
               <label className="map-inline-field">
                 <span>{t(embedded ? "liveCharacter" : "focusCharacter")}</span>
-                <select
+                <GroupedCharacterSelect characters={positions}
                   value={focus?.id ?? ""}
                   onChange={(event) => {
                     const value = event.target.value;
@@ -1325,12 +1328,7 @@ function FleetMap({
                   }}
                 >
                   {!focus && <option value="">{t("chooseCharacter")}</option>}
-                  {positions.map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.server} · {c.name}
-                    </option>
-                  ))}
-                </select>
+                </GroupedCharacterSelect>
               </label>
               {!planningFor && routeReporters.length > 1 && (
                 <Menu.Root>
@@ -1341,11 +1339,16 @@ function FleetMap({
                   <Menu.Portal>
                     <Menu.Positioner sideOffset={6} className="theme-positioner">
                       <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
-                        {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
-                          onClick={() => {
-                            setPlanningFor(id);
-                            setWorkspace((previous) => ({ ...previous, selected: id }));
-                          }}>{server} · {name}</Menu.Item>)}
+                        {reporterSections.map(({ group, members }) => <Menu.Group key={group?.id ?? "ungrouped"}>
+                          {(group || reporterSections.length > 1) && <Menu.GroupLabel className="character-group-label">
+                            {group?.name ?? rosterText("ungrouped")}
+                          </Menu.GroupLabel>}
+                          {members.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
+                            onClick={() => {
+                              setPlanningFor(id);
+                              setWorkspace((previous) => ({ ...previous, selected: id }));
+                            }}>{server} · {name}</Menu.Item>)}
+                        </Menu.Group>)}
                       </Menu.Popup>
                     </Menu.Positioner>
                   </Menu.Portal>

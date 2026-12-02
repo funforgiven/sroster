@@ -9,6 +9,8 @@ import { historyDayParam, historySampleTime, localDay, observesDailySummary, off
 import { levelDuration } from "./lib/history-events";
 import { dailyCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { useCharacterSections } from "./lib/roster-organization";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
@@ -166,9 +168,11 @@ export function TodayPanel() {
 export function DailySummary({ date, onDateChange }: { date?: string; onDateChange: (date: string) => void }) {
   const locale = useLocale();
   const t = useCopy(dailyCopy);
+  const rosterText = useCopy(rosterTableCopy);
   const today = useLocalDay();
   const day = date && date <= today ? date : today;
   const { result, timezone } = useDay(day, today);
+  const sections = useCharacterSections(result.data?.characters ?? []);
   const sampleTime = useMemo(() => historySampleTime(timezone, locale), [timezone, locale]);
   const gold = new Map<number, number | null>(
     result.data?.gold.characters.map((row) => [row.id, row.change]),
@@ -231,54 +235,62 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
               </div>
             ))}
           </dl>
-          <div className="card-grid">
-            {result.data.characters.map((c) => (
-              <section className="panel" key={c.id}>
-                <h2>
-                  <Link to="/characters/$id" params={{ id: String(c.id) }}>
-                    {c.name}
-                  </Link>
-                </h2>
-                <p>
-                  {c.server}
-                  {c.from_level != null &&
-                    c.to_level != null &&
-                    ` · ${t("levelRange", { first: number(c.from_level, locale), last: number(c.to_level, locale) })}`}
-                </p>
-                <dl>
-                  {[
-                    [t("xpChange"), number(c.xp_change, locale)],
-                    [t("levelsGained"), number(c.levels_change, locale, 3)],
-                    ...(gold.has(c.id) ? [[t("goldChange"), number(gold.get(c.id) ?? null, locale)]] : []),
-                    [t("spChange"), number(c.sp_change, locale)],
-                    [t("kills"), number(c.kills, locale)],
-                    [t("deaths"), number(c.deaths, locale)],
-                    [t("rareDrops"), number(c.rare_drops, locale)],
-                    [t("botTime"), levelDuration(c.bot_seconds, locale) ?? "—"],
-                  ].map(([k, v]) => (
-                    <div key={k}>
-                      <dt>{k}</dt>
-                      <dd>{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <small>
-                  {c.samples > 0 && c.first_at != null && c.last_at != null
-                    ? c.samples === 1
-                      ? t("oneReport", {
-                        count: c.samples.toLocaleString(locale),
-                        time: sampleTime(c.first_at),
-                      })
-                      : t("multipleReports", {
-                        count: c.samples.toLocaleString(locale),
-                        first: sampleTime(c.first_at),
-                        last: sampleTime(c.last_at),
-                      })
-                    : t((c.bot_seconds ?? 0) > 0 ? "botTimeAfterMidnight" : "eventsOnly")}
-                </small>
-              </section>
-            ))}
-          </div>
+          {sections.map(({ group, members }) => {
+            const label = group?.name ?? (sections.length > 1 ? rosterText("ungrouped") : undefined);
+            const Container = label ? "section" : "div";
+            const Heading = label ? "h3" : "h2";
+            return <Container key={group?.id ?? "ungrouped"} aria-label={label} className="summary-character-group">
+              {label && <h2>{label}</h2>}
+              <div className="card-grid">
+                {members.map((c) => (
+                  <section className="panel" key={c.id}>
+                    <Heading>
+                      <Link to="/characters/$id" params={{ id: String(c.id) }}>
+                        {c.name}
+                      </Link>
+                    </Heading>
+                    <p>
+                      {c.server}
+                      {c.from_level != null &&
+                        c.to_level != null &&
+                        ` · ${t("levelRange", { first: number(c.from_level, locale), last: number(c.to_level, locale) })}`}
+                    </p>
+                    <dl>
+                      {[
+                        [t("xpChange"), number(c.xp_change, locale)],
+                        [t("levelsGained"), number(c.levels_change, locale, 3)],
+                        ...(gold.has(c.id) ? [[t("goldChange"), number(gold.get(c.id) ?? null, locale)]] : []),
+                        [t("spChange"), number(c.sp_change, locale)],
+                        [t("kills"), number(c.kills, locale)],
+                        [t("deaths"), number(c.deaths, locale)],
+                        [t("rareDrops"), number(c.rare_drops, locale)],
+                        [t("botTime"), levelDuration(c.bot_seconds, locale) ?? "—"],
+                      ].map(([k, v]) => (
+                        <div key={k}>
+                          <dt>{k}</dt>
+                          <dd>{v}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <small>
+                      {c.samples > 0 && c.first_at != null && c.last_at != null
+                        ? c.samples === 1
+                          ? t("oneReport", {
+                            count: c.samples.toLocaleString(locale),
+                            time: sampleTime(c.first_at),
+                          })
+                          : t("multipleReports", {
+                            count: c.samples.toLocaleString(locale),
+                            first: sampleTime(c.first_at),
+                            last: sampleTime(c.last_at),
+                          })
+                        : t((c.bot_seconds ?? 0) > 0 ? "botTimeAfterMidnight" : "eventsOnly")}
+                    </small>
+                  </section>
+                ))}
+              </div>
+            </Container>;
+          })}
         </>
       )}
     </>

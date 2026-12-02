@@ -6,6 +6,7 @@ import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { sharingCopy } from "./lib/sharing-copy";
 import { RequestErrorText } from "./request-error-text";
+import { CharacterListGroups } from "./roster-character-choices";
 
 type Grant = {
   id: number;
@@ -65,16 +66,14 @@ export default function ReceivedGrants() {
                 )}
               </p>
               {grant.characters.length ? (
-                <ul>
-                  {grant.characters.map((c) => (
-                    <li key={c.id}>
-                      <Link to="/characters/$id" params={{ id: String(c.id) }}>
-                        {c.name}
-                        {c.server && ` · ${c.server}`}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <CharacterListGroups characters={grant.characters} render={(c) => (
+                  <li>
+                    <Link to="/characters/$id" params={{ id: String(c.id) }}>
+                      {c.name}
+                      {c.server && ` · ${c.server}`}
+                    </Link>
+                  </li>
+                )} />
               ) : (
                 <p>{t("noCharacters")}</p>
               )}

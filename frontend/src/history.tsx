@@ -29,6 +29,7 @@ import {
   type HistoryEvent,
 } from "./lib/history-events";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterSelect } from "./roster-character-choices";
 
 const journals = {
   Events: {
@@ -202,16 +203,10 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
       {mark.characters.length > 1 && (
         <label lang={locale}>
           {t("chartCharacter")}{" "}
-          <select
+          <GroupedCharacterSelect characters={mark.characters}
             value={selected}
             onChange={(e) => setId(Number(e.target.value))}
-          >
-            {mark.characters.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.server} · {c.name}
-              </option>
-            ))}
-          </select>
+          />
         </label>
       )}
       <Suspense fallback={null}>
@@ -424,7 +419,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           )}
           {characterId === undefined && <label>
             {t("character")}{" "}
-            <select
+            <GroupedCharacterSelect characters={availableCharacters}
               value={character}
               onChange={(e) => {
                 setCharacterFilter(e.target.value);
@@ -432,12 +427,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               }}
             >
               <option value="">{t("allCharacters")}</option>
-              {availableCharacters?.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.server} · {c.name}
-                </option>
-              ))}
-            </select>
+            </GroupedCharacterSelect>
           </label>}
           <div className="filter-search">
             <input

@@ -10,6 +10,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterChoices } from "./roster-character-choices";
 
 type Selection = {
   revision: number;
@@ -156,11 +157,11 @@ function GoldExclusions({ characters, excluded, disabled, loading, onChange }: {
             <Popover.Title>{t("exclude")}</Popover.Title>
             {loading ? <p role="status">{t("loading")}</p> : characters.length === 0 ? <p>{t("empty")}</p>
               : <div className="gold-exclusion-choices">
-                {characters.map(({ id, name, server }) => <label key={id} className="gold-preference-choice">
+                <GroupedCharacterChoices characters={characters} render={({ id, name, server }) => <label className="gold-preference-choice">
                   <input type="checkbox" checked={excluded.includes(id)} disabled={disabled}
                     onChange={(event) => onChange(event.target.checked ? [...excluded, id] : excluded.filter((value) => value !== id))} />
                   <span>{name} · {server}</span>
-                </label>)}
+                </label>} />
               </div>}
             <Popover.Close type="button" className={buttonVariants({ variant: "ghost" })}>{t("close")}</Popover.Close>
           </Popover.Popup>

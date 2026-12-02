@@ -18,6 +18,7 @@ import { usePublicToken, usePublicView } from "./lib/public";
 import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterChoices } from "./roster-character-choices";
 
 interface OverlayState {
   revision: number;
@@ -286,7 +287,7 @@ function SettingsForm({
       <fieldset disabled={pending}>
         <legend>{t("characters")}</legend>
         {state.characters.length ? (
-          state.characters.map((c) => (
+          <GroupedCharacterChoices characters={state.characters} render={(c) => (
             <label className="checkbox-option" key={c.id}>
               <input
                 type="checkbox"
@@ -302,7 +303,7 @@ function SettingsForm({
               />
               <span>{c.name} <small>{c.server}</small></span>
             </label>
-          ))
+          )} />
         ) : (
           <p>{t("noCharacters")}</p>
         )}

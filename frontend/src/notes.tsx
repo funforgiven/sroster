@@ -15,6 +15,7 @@ import { shellCopy } from "./lib/shell-copy";
 
 import { ReminderFields, type Reminder } from "./reminders";
 import { RequestErrorText } from "./request-error-text";
+import { GroupedCharacterChoices, GroupedCharacterSelect } from "./roster-character-choices";
 
 type Todo = { id: string; text: string; done: boolean };
 type Note = {
@@ -214,16 +215,13 @@ export function Notes({ csrf }: { csrf: string }) {
               value={q} maxLength={200} onChange={(event) => setQ(event.target.value)} />
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
-          <select aria-label={t("characterFilter")} value={activeCharacter} onChange={(event) => {
+          <GroupedCharacterSelect characters={targets.data?.characters} aria-label={t("characterFilter")} value={activeCharacter} onChange={(event) => {
             setCharacter(event.target.value);
             setOffset(0);
           }}>
             <option value="">{t("everyCharacter")}</option>
             <option value="none">{t("noCharacter")}</option>
-            {targets.data?.characters.map((c) => (
-              <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
-            ))}
-          </select>
+          </GroupedCharacterSelect>
           <div className="segmented" role="group" aria-label={t("statusFilter")}>
             {statusFilters.map(([value, label]) => (
               <Button
@@ -545,7 +543,7 @@ function Editor({
             </fieldset>
             <fieldset>
               <legend>{t("linked")}</legend>
-              {roster.map((c) => (
+              <GroupedCharacterChoices characters={roster} render={(c) => (
                 <label key={c.id}>
                   <input
                     type="checkbox"
@@ -561,7 +559,7 @@ function Editor({
                   />{" "}
                   {c.server} · {c.name}
                 </label>
-              ))}
+              )} />
             </fieldset>
             <ReminderFields
               key={draft.revision}
