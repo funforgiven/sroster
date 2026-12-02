@@ -70,7 +70,7 @@ export function useLiveRoster(scope: string | null) {
           client.setQueryData(key, event.data);
           setConnected(scope);
           if (event.access_changed) {
-            views?.reset();
+            views?.resetAccess();
             void client.resetQueries({
               predicate: (query) => query.meta?.characterAccess === true,
             });

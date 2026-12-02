@@ -6,7 +6,7 @@ import { api, type Item } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { containerCopy } from "./lib/inventory-copy";
 import { itemSearchCopy } from "./lib/item-search-copy";
-import { previousPageOffset } from "./lib/offset-pagination";
+import { currentPageResult, previousPageOffset } from "./lib/offset-pagination";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
@@ -64,7 +64,7 @@ export function ItemSearch() {
   const observing = sessionScope !== null && term !== null && term === nextTerm;
   const searchParams = new URLSearchParams({ q: term ?? "", source, offset: String(offset) }).toString();
   const live = useFilteredLiveRead({ path: "/api/items/live", namespace: searchKey,
-    scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true });
+    scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true, characterAccess: true });
   const query = useQuery({
     enabled: (query) => observing && (!live || query.state.data === undefined),
     meta: { characterAccess: true },
@@ -73,11 +73,10 @@ export function ItemSearch() {
     staleTime: 0,
     refetchInterval: observing && !live ? 10000 : false,
   });
-  const results = query.data;
+  const results = currentPageResult(query, live);
   const previousOffset = previousPageOffset(offset, results?.places, results?.previous_offset);
   const emptyLaterPage = offset > 0 && results != null && results.items.length === 0;
-  const canRecoverPage = observing && emptyLaterPage && !query.isError && !query.isFetching
-    && (live || query.isFetchedAfterMount);
+  const canRecoverPage = observing && emptyLaterPage && !query.isError && !query.isFetching;
   useEffect(() => {
     if (canRecoverPage && previousOffset != null) {
       setOffset((current) => current === offset ? previousOffset : current);
@@ -154,9 +153,9 @@ export function ItemSearch() {
         <p role="status">{t("searching")}</p>
       ) : query.isError ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : query.isPending || emptyLaterPage ? (
+      ) : !results || emptyLaterPage ? (
         <p role="status">{t("searching")}</p>
-      ) : results && results.items.length > 0 ? (
+      ) : results.items.length > 0 ? (
         <section className="data-card">
           {results.quantity_total != null && (
             <div className="data-card-toolbar">
@@ -224,7 +223,7 @@ export function ItemSearch() {
       )}
       {term !== null &&
         term === nextTerm &&
-        (offset > 0 || query.data?.next_offset != null) && (
+        (offset > 0 || results?.next_offset != null) && (
           <nav aria-label={t("pages")} className="actions">
             <Button
               variant="outline"
@@ -235,10 +234,10 @@ export function ItemSearch() {
             </Button>
             <Button
               variant="outline"
-              disabled={query.data?.next_offset == null}
+              disabled={results?.next_offset == null}
               onClick={() => {
-                if (query.data?.next_offset != null)
-                  setOffset(query.data.next_offset);
+                if (results?.next_offset != null)
+                  setOffset(results.next_offset);
               }}
             >
               {t("next")}

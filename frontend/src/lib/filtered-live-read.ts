@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { LiveViewsContext } from "./live-views";
 
-export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled, valid, heartbeat = false }: {
+export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled, valid, heartbeat = false, characterAccess = false }: {
   path: string;
   namespace: string;
   scope: string | null;
@@ -9,8 +10,11 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
   enabled: boolean;
   valid: (data: T) => boolean;
   heartbeat?: boolean;
+  characterAccess?: boolean;
 }) {
   const client = useQueryClient();
+  const views = useContext(LiveViewsContext);
+  const access = characterAccess ? views : null;
   const connection = enabled && scope ? JSON.stringify([path, scope, query]) : null;
   const [live, setLive] = useState<string | null>(null);
 
@@ -73,6 +77,11 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
         connect();
       }
     }
+    const stopWatchingAccess = access?.onAccessChange(() => {
+      disconnect();
+      setLive(null);
+      connect();
+    });
     document.addEventListener("visibilitychange", visibility);
     connect();
     const timer = heartbeat ? setInterval(() => {
@@ -81,11 +90,12 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
       else if (socket.readyState === WebSocket.OPEN) socket.send('{"type":"heartbeat"}');
     }, 15_000) : undefined;
     return () => {
+      stopWatchingAccess?.();
       document.removeEventListener("visibilitychange", visibility);
       clearInterval(timer);
       disconnect();
       setLive(null);
     };
-  }, [client, connection, heartbeat, namespace, path, query, scope, valid]);
+  }, [access, client, connection, heartbeat, namespace, path, query, scope, valid]);
   return connection !== null && live === connection;
 }

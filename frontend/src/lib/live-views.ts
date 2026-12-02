@@ -107,6 +107,7 @@ type Subscription = { view: View; listeners: Set<ViewListener>; latest?: { data:
 
 export class LiveViews {
   private subscriptions = new Map<string, Subscription>();
+  private accessListeners = new Set<() => void>();
   private topics = new Set(legacyTopics);
   private send?: (views: View[]) => void;
 
@@ -148,8 +149,14 @@ export class LiveViews {
     for (const listener of record.listeners) listener(data, true);
   }
 
-  reset() {
+  onAccessChange(listener: () => void) {
+    this.accessListeners.add(listener);
+    return () => { this.accessListeners.delete(listener); };
+  }
+
+  resetAccess() {
     for (const record of this.subscriptions.values()) record.latest = undefined;
+    for (const listener of this.accessListeners) listener();
   }
 
   disconnect() {

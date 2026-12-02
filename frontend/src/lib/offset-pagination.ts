@@ -9,3 +9,10 @@ export function previousPageOffset(offset: number, matchCount?: number, supplied
     ? Math.floor(Math.max(0, matchCount - 1) / pageSize) * pageSize
     : Math.max(0, offset - pageSize);
 }
+
+export function currentPageResult<Page>(
+  query: { data: Page | undefined; isFetchedAfterMount: boolean }, live: boolean,
+): Page | undefined {
+  // A cached page may describe stock or access from before the latest navigation.
+  return live || query.isFetchedAfterMount ? query.data : undefined;
+}
