@@ -714,6 +714,12 @@ The OBS source and owner Preview project the same current phBot measurements for
 
 Written regressions compare the owner Preview, public HTTP and WebSocket with a held full report, measured zero, incomplete EXP, a changed and lost job, sequence replay, a retired login, expiry and a simultaneously open split drops source. In the final pass, compare live HP, MP and EXP in OBS and SROverseer during the same safe phBot observation, then check switching the three field groups and name visibility while the source is open. Verify a newly reported job nickname, two selected reporters, socket fallback, stale readings, and unrelated or revoked sources.
 
+#### Live OBS session progress — 2026-12-02
+
+Session-only panels now follow the current phBot EXP and kill observations. OBS, its public HTTP fallback and the owner’s Preview read the same scoped values. The provisional delta and the next committed interval use the existing progress calculation across a level-up and a kill counter reset. A live interval expires with its sample. Gold uses confirmed wallet and storage events. Deaths and drops use event counts. [Stream overlay API](docs/api.md#stream-overlays)
+
+Schema v128 records the latest accepted report for each owned character when an overlay session starts or resets. The saved boundary excludes intervals that straddle the reset, including with a publisher clock ahead of the server. Existing sessions keep their timestamp boundary until reset. Written cases cover a session-only source, a level-up, a sparse kill-only update and counter reset, exact replacement by the next full report, a live sample anchored before reset, a publisher clock ahead, a measured zero, sample expiry, split-source isolation and a v127 upgrade. In final verification, compare the same reporter in OBS, SROverseer and Preview through a level-up, dropout and reset. Check sample expiry and recovery through HTTP fallback.
+
 #### Live observed gains — 2026-12-02
 
 Statistics Details and Overview extra measurements now read one provisional interval between the exact accepted full report and the current native sample. The backend applies the same EXP, Job EXP, SP, gold and kill gain rules that it uses for the durable interval. A fresh result includes the native observation time and advances elapsed in-game time. It drops back to the committed span when the sample expires, and the next full report replaces the estimate. [Overview measurement contract](docs/api.md#private-overview-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)

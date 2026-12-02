@@ -201,6 +201,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         CASE WHEN kind='no_progress' THEN (SELECT amount FROM character_events e WHERE e.id=gameplay_alerts.event) END AS no_progress_minutes
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),
+    ("overlay_session_reports", "SELECT character,report_at FROM overlay_session_reports WHERE owner=?1 ORDER BY character", &[]),
     ("overlay_previews", "SELECT kind,started FROM overlay_preview_samples WHERE owner=?1 ORDER BY kind", &[]),
     ("outgoing_grants", "SELECT g.access,g.permissions,g.character_id,g.account_id,g.all_accounts_owner IS NOT NULL AS all_accounts,
         coalesce(n.nickname,p.display_name) AS friend,x.expires_at

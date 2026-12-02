@@ -78,6 +78,12 @@ impl IntervalChange {
     }
 }
 
+pub(crate) fn live_combat_gains(report_at: i64, baseline: &Value, values: &Value) -> (Option<f64>, Option<i64>) {
+    let prior = Previous::measured(report_at, baseline);
+    let measured = IntervalChange::measure(Some(&prior), values, None);
+    (measured.xp_gain, measured.kills)
+}
+
 pub(crate) struct JobProgress {
     xp: i64,
     levels: Option<f64>,

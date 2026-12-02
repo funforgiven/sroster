@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 127;
+const SCHEMA_VERSION: i64 = 128;
 
 #[derive(Clone)]
 pub struct App {
@@ -483,6 +483,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_128_preserves_existing_overlay_sessions_without_inventing_report_anchors() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE overlay_session_reports;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO stream_overlays(owner,revision,settings,session_at,session_event)
+            VALUES(1,3,'{}',120,42);
+            PRAGMA user_version=127;").unwrap();
+        initialize(&mut db).unwrap();
+        let session = db.query_row("SELECT revision,session_at,session_event FROM stream_overlays WHERE owner=1",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))).unwrap();
+        assert_eq!(session, (3, 120, 42));
+        assert_eq!(db.query_row("SELECT count(*) FROM overlay_session_reports", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
 
     #[test]
     fn version_123_keeps_existing_command_receipts_and_claims() {

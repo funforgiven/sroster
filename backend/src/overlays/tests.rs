@@ -31,6 +31,135 @@ fn live_job_name_and_progress_follow_the_overlay_settings() {
 }
 
 #[tokio::test]
+async fn session_only_panels_use_one_live_interval_and_clear_it_on_reset() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next_frame(socket: &mut Socket) -> Value {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "frame" {
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("overlay closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, _) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let publisher = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&publisher);
+    let now = chrono::Utc::now().timestamp();
+    let started = now + 20;
+    let anchor = started + 1;
+    let login = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [started - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let manage = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let send = async |path: &str, body: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {publisher}")).header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let full = async |at, level, xp, kills, gold| {
+        send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":level,
+            "xp":xp,"max_xp":100,"kill_count":kills,"gold":gold,"game_account_id":17,"game_session":login})).await;
+    };
+    let live = async |at: i64, sequence, values: Value| {
+        send("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
+            "sequence":sequence,"observed_at":at+1,"teleport":0,"values":values})).await;
+    };
+
+    let settings = json!({"characters":[1],"corner":"top_left","panels":true,"level_xp":false,"hp_mp":false,"job":false,
+        "session_totals":true,"hide_names":true,"split":true,"drops":true});
+    response(manage("PUT", "/api/overlay", json!({"revision":0,"settings":settings})).await).await;
+    let links = response(manage("POST", "/api/overlay/links", json!({"revision":1})).await).await;
+    let token = |kind: &str| links[kind].as_str().unwrap().split_once('#').unwrap().1.to_owned();
+    full(started, 51, 80, 11, 430).await;
+    full(anchor, 51, 95, 20, 400).await;
+    let read = async |kind: &str| {
+        response(api.clone().oneshot(Request::get("/api/public/stream")
+            .header("authorization", format!("Bearer {}", token(kind)))
+            .body(Body::empty()).unwrap()).await.unwrap()).await
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut request = format!("ws://{address}/api/public/stream/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(json!({"token":token("panel")}).to_string().into())).await.unwrap();
+    let totals = |frame: &Value| frame["panels"][0]["session"].clone();
+    let committed = totals(&next_frame(&mut socket).await);
+    assert_eq!(committed["xp_change"], 15.0);
+    assert_eq!(committed["kills"], 9);
+    assert_eq!(committed["adjusted_gold_change"], -30);
+
+    live(anchor, 1, json!({"level":52,"xp":5,"max_xp":100,"kill_count":23,"gold":300})).await;
+    let changed = next_frame(&mut socket).await;
+    assert_eq!(changed["panels"][0], json!({"name":"Character 1","alias_number":1,"session":{
+        "deaths":0,"drops":0,"xp_change":25.0,"kills":12,"carried_gold_change":-30,"adjusted_gold_change":-30}}));
+    assert_eq!(read("panel").await, changed);
+    assert_eq!(response(manage("GET", "/api/overlay/preview", Value::Null).await).await["panels"], changed["panels"]);
+    assert_eq!(read("drops").await["panels"], json!([]));
+    live(anchor, 2, json!({"kill_count":25})).await;
+    let sparse = totals(&next_frame(&mut socket).await);
+    assert_eq!(sparse["kills"], 14);
+    assert_eq!(sparse["xp_change"], 15.0);
+    live(anchor, 3, json!({"level":52,"xp":5,"max_xp":100,"kill_count":0})).await;
+    assert_eq!(totals(&next_frame(&mut socket).await)["kills"], 9);
+    live(anchor, 4, json!({"level":52,"xp":5,"max_xp":100,"kill_count":25})).await;
+    assert_eq!(totals(&next_frame(&mut socket).await)["kills"], 14);
+    full(anchor + 1, 52, 5, 25, 400).await;
+    let settled = totals(&read("panel").await);
+    assert_eq!(settled["xp_change"], 25.0);
+    assert_eq!(settled["kills"], 14);
+
+    assert_eq!(manage("POST", "/api/overlay/session", json!({"revision":2})).await.status(), 204);
+    let reset = totals(&next_frame(&mut socket).await);
+    assert_eq!(reset["xp_change"], Value::Null);
+    assert_eq!(reset["kills"], Value::Null);
+    live(anchor + 1, 5, json!({"level":52,"xp":9,"kill_count":26})).await;
+    assert_eq!(totals(&read("panel").await), reset);
+    let (reset_at, excluded_report): (i64, i64) = app.db(|db| Ok(db.query_row(
+        "SELECT o.session_at,r.report_at FROM stream_overlays o JOIN overlay_session_reports r ON r.owner=o.owner
+         WHERE o.owner=1 AND r.character=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)).await.unwrap();
+    assert!(reset_at < excluded_report);
+    assert_eq!(excluded_report, anchor + 1);
+    full(excluded_report + 1, 52, 10, 27, 400).await;
+    live(excluded_report + 1, 6, json!({"level":52,"xp":10,"kill_count":27})).await;
+    let zero = totals(&next_frame(&mut socket).await);
+    assert_eq!(zero["xp_change"], 0.0);
+    assert_eq!(zero["kills"], 0);
+    let expired = totals(&next_frame(&mut socket).await);
+    assert_eq!(expired["xp_change"], Value::Null);
+    assert_eq!(expired["kills"], Value::Null);
+    assert_eq!(expired, totals(&read("panel").await));
+    server.abort();
+}
+
+#[tokio::test]
 async fn public_stream_delivers_current_panels_and_drops_without_a_full_report() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;

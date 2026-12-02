@@ -204,12 +204,13 @@ pub async fn save(
             tx.query_row("SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",params![char_id,owner],|_|Ok(()))?;
         }
         // Changing source boundaries invalidates previously issued bearer capabilities.
-        let revoke=match old{Some((_,raw))=>decode(&raw)?.split!=edit.settings.split,None=>false} || edit.settings.characters.is_empty();
+        let revoke=match &old{Some((_,raw))=>decode(raw)?.split!=edit.settings.split,None=>false} || edit.settings.characters.is_empty();
         let revision=edit.revision.checked_add(1).ok_or_else(conflict)?;
         tx.execute("INSERT INTO stream_overlays(owner,revision,settings,session_at,session_event) VALUES(?1,?2,?3,unixepoch(),(SELECT coalesce(max(id),0) FROM character_events))
             ON CONFLICT(owner) DO UPDATE SET settings=excluded.settings,revision=excluded.revision,
             panel_digest=CASE WHEN ?4 THEN NULL ELSE panel_digest END,drops_digest=CASE WHEN ?4 THEN NULL ELSE drops_digest END",
             params![owner,revision,json!(edit.settings).to_string(),revoke])?;
+        if old.is_none() {capture_session_reports(&tx, owner)?;}
         tx.commit()?;Ok(Json(json!({"revision":revision})))
     }).await?;
     let _ = app.view_changes.send(Change::OverlaySettings(owner));
@@ -254,6 +255,13 @@ pub async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn capture_session_reports(db: &Connection, owner: i64) -> Result<()> {
+    db.execute("DELETE FROM overlay_session_reports WHERE owner=?1", [owner])?;
+    db.execute("INSERT INTO overlay_session_reports(owner,character,report_at)
+        SELECT owner_id,id,reported_at FROM sroster_character WHERE owner_id=?1", [owner])?;
+    Ok(())
+}
+
 pub async fn reset(
     State(app): State<App>,
     headers: HeaderMap,
@@ -261,7 +269,10 @@ pub async fn reset(
 ) -> Result<StatusCode> {
     let owner = auth::writer(&app, &headers).await?.id;
     app.db(move |db|{
-        if db.execute("UPDATE stream_overlays SET session_at=unixepoch(),session_event=(SELECT coalesce(max(id),0) FROM character_events),revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE stream_overlays SET session_at=unixepoch(),session_event=(SELECT coalesce(max(id),0) FROM character_events),revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
+        capture_session_reports(&tx, owner)?;
+        tx.commit()?;
         Ok(())
     }).await?;
     let _ = app.view_changes.send(Change::OverlaySettings(owner));
@@ -273,7 +284,7 @@ const HP_AND_MP: &[&str] = &["hp", "hp_max", "mp", "mp_max"];
 const JOB_PROGRESS: &[&str] = &["job_level", "job_xp", "job_max_xp"];
 
 pub(crate) fn panel_measurements_changed(previous: Option<&Map<String, Value>>, current: &Map<String, Value>) -> bool {
-    [LEVEL_AND_XP, HP_AND_MP, JOB_PROGRESS, &["job_type", "job_name"]].into_iter().flatten().any(|field| {
+    [LEVEL_AND_XP, HP_AND_MP, JOB_PROGRESS, &["job_type", "job_name", "kill_count"]].into_iter().flatten().any(|field| {
         previous.and_then(|values| values.get(*field)) != current.get(*field)
     })
 }
@@ -332,7 +343,8 @@ enum View {
 
 impl View {
     fn shows_live_panels(self, settings: &Settings) -> bool {
-        self != View::DropSource && settings.panels && (settings.level_xp || settings.hp_mp || settings.job)
+        self != View::DropSource && settings.panels
+            && (settings.level_xp || settings.hp_mp || settings.job || settings.session_totals)
     }
 }
 
@@ -357,14 +369,16 @@ fn data(
         started.max(cutoff + 1)
     };
     for (ordinal, id) in settings.characters.iter().enumerate() {
-        let row: Option<(String, String, Option<i64>, String)> = db
+        let row: Option<(String, String, Option<i64>, String, i64, Option<i64>)> = db
             .query_row(
-                "SELECT name,latest,account_id,server FROM sroster_character WHERE owner_id=?1 AND id=?2",
+                "SELECT c.name,c.latest,c.account_id,c.server,c.reported_at,r.report_at
+                 FROM sroster_character c LEFT JOIN overlay_session_reports r ON r.owner=c.owner_id AND r.character=c.id
+                 WHERE c.owner_id=?1 AND c.id=?2",
                 params![owner, id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .optional()?;
-        let Some((name, raw, account, server)) = row else {
+        let Some((name, raw, account, server, report_at, session_report)) = row else {
             continue;
         };
         let display = if settings.hide_names {
@@ -374,12 +388,19 @@ fn data(
         };
         if view != View::DropSource && settings.panels {
             let mut stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
+            let (mut live_xp, mut live_kills) = (None, None);
+            let progress_start = session_report.map_or(started, |at| at.saturating_add(1));
             if view.shows_live_panels(settings)
-                && let Some(report) = stats.as_object_mut()
-                && let Some((values, expires)) = measurements.current_values(db, *id)?
+                && let Some(live) = measurements.current_values(db, *id)?
             {
-                apply_live_panel_values(report, &values);
-                panel_expiry = panel_expiry.into_iter().chain([expires]).min();
+                let values = Value::Object(live.values);
+                if settings.session_totals && report_at >= progress_start && live.observed_at.is_some_and(|at| at > report_at) {
+                    (live_xp, live_kills) = crate::progress::live_combat_gains(report_at, &stats, &values);
+                }
+                if let (Some(report), Some(values)) = (stats.as_object_mut(), values.as_object()) {
+                    apply_live_panel_values(report, values);
+                }
+                panel_expiry = panel_expiry.into_iter().chain([live.expires]).min();
             }
             let mut panel = panel(settings, &display, &stats);
             if settings.hide_names {
@@ -397,7 +418,9 @@ fn data(
                 )?;
                 let (xp,kills):(Option<f64>,Option<i64>)=db.query_row(
                     "SELECT sum(xp_gain),sum(kills) FROM progress_intervals WHERE character=?1 AND account IS ?2 AND since>=?3",
-                    params![id,account,started],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                    params![id,account,progress_start],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                let xp = live_xp.map(|delta| xp.unwrap_or(0.0) + delta).or(xp);
+                let kills = live_kills.and_then(|delta| kills.unwrap_or(0).checked_add(delta)).or(kills);
                 panel["session"] = json!({
                     "deaths":deaths,"drops":items,"xp_change":xp,"kills":kills,
                     "carried_gold_change":gold,

@@ -279,6 +279,12 @@ pub(crate) struct BottingSample {
     pub(crate) received_at: i64,
 }
 
+pub(crate) struct CurrentValues {
+    pub(crate) values: Map<String, Value>,
+    pub(crate) observed_at: Option<i64>,
+    pub(crate) expires: Instant,
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Scope {
     server: Option<String>,
@@ -333,8 +339,10 @@ impl Measurements {
         })
     }
 
-    pub(crate) fn current_values(&self, db: &Connection, id: i64) -> Result<Option<(Map<String, Value>, Instant)>> {
-        self.current(db, id, |sample| Some((sample.values.clone(), sample.received + MAX_AGE)))
+    pub(crate) fn current_values(&self, db: &Connection, id: i64) -> Result<Option<CurrentValues>> {
+        self.current(db, id, |sample| Some(CurrentValues {
+            values: sample.values.clone(), observed_at: sample.observed_at, expires: sample.received + MAX_AGE,
+        }))
     }
 
     pub(crate) fn current_pets(&self, db: &Connection, id: i64) -> Result<Option<(i64, PetFrame)>> {
@@ -400,7 +408,8 @@ impl Measurements {
             || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
-        let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values);
+        let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values)
+            || previous.and_then(|sample| sample.observed_at).is_some() != sample.observed_at.is_some();
         let changed = previous.is_none_or(|previous| {
             previous.teleport != sample.teleport
                 || previous.point != sample.point

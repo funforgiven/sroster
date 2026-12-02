@@ -551,6 +551,13 @@ CREATE TABLE IF NOT EXISTS stream_overlays (
     session_event INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS overlay_session_reports (
+    owner INTEGER NOT NULL REFERENCES stream_overlays(owner) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    PRIMARY KEY(owner, character)
+);
+
 CREATE TABLE IF NOT EXISTS installation_rotations (
     installation INTEGER PRIMARY KEY REFERENCES sroster_installation(id) ON DELETE CASCADE,
     pending_digest TEXT UNIQUE,
