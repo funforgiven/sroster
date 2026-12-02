@@ -4,11 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
-import { api } from "./lib/api";
+import { api, ApiError } from "./lib/api";
 import { galleryPath, useGalleryChange, type OwnPublication, type PublicationPreview,
   type Surface, type Visibility } from "./lib/layout-gallery";
 import type { GalleryOrigin, GallerySource } from "./lib/layout-gallery-origin";
 import { layoutCopy } from "./lib/layout-copy";
+import { useLiveView } from "./lib/live-views";
 import { useCopy } from "./lib/locale";
 import type { Device } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
@@ -46,7 +47,7 @@ export function StopUsingLayout({ id, source, disabled = false, onStop }: {
 }
 
 type PublicationLabels = { title: string; author: string; visibility: Visibility };
-type PublicationDraft = PublicationLabels & { publication?: Pick<OwnPublication, "id" | "revision"> };
+type PublicationDraft = { labels: Partial<PublicationLabels>; basis: string };
 
 export function ShareLayout({
   source, surface, device, disabled = false, open: controlledOpen, onOpenChange, showTrigger = true,
@@ -61,8 +62,8 @@ export function ShareLayout({
     onOpenChange?.(next);
   };
   const [screen, setScreen] = useState(device);
-  const [confirm, setConfirm] = useState(false);
-  const [drafts, setDrafts] = useState<Partial<Record<Device, PublicationDraft>>>({});
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Partial<Record<string, PublicationDraft>>>({});
   const [status, setStatus] = useState<"sharingSaved" | "published" | "unpublished">();
   const visibilityHint = useId();
   const session = useSession();
@@ -76,73 +77,92 @@ export function ShareLayout({
       setDrafts({});
       setScreen(device);
       setStatus(undefined);
-      setConfirm(false);
+      setConfirmation(null);
       change.reset();
     }
     wasActive.current = active;
   }, [active, device]);
+  const previewKey = ["layout-gallery", scope, "preview", surface, source?.id, screen];
+  const canRead = active && !!session.data?.user;
+  const live = useLiveView({ topic: "layout_publication_preview", surface, source: source?.id ?? "", device: screen },
+    previewKey, canRead, { cacheNull: true });
+  const preview = useQuery({
+    queryKey: previewKey,
+    queryFn: async ({ signal }) => {
+      const query = new URLSearchParams({ source: source!.id, surface, device: screen });
+      try {
+        return await api<PublicationPreview>(`${galleryPath}/preview?${query}`, { signal });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    enabled: canRead && !live,
+    refetchInterval: live ? false : 10_000,
+    gcTime: 0,
+  });
+  const legacy = !!preview.data && !Object.hasOwn(preview.data, "publication");
   const mine = useQuery({
     queryKey: ["layout-gallery", scope, "mine"],
-    queryFn: () => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`),
-    enabled: active && !!session.data?.user,
-  });
-  const preview = useQuery({
-    queryKey: ["layout-gallery", scope, "preview", surface, source?.id, screen],
-    queryFn: () => {
-      const query = new URLSearchParams({ source: source!.id, surface, device: screen });
-      return api<PublicationPreview>(`${galleryPath}/preview?${query}`);
-    },
-    enabled: active && !!session.data?.user,
+    queryFn: ({ signal }) => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`, { signal }),
+    enabled: canRead && legacy,
+    refetchInterval: legacy ? 10_000 : false,
   });
   const matchesPublication = (entry: OwnPublication) => entry.surface === surface && entry.source === source?.id && entry.device === screen;
-  const existing = mine.data?.entries.find(matchesPublication);
+  const publication = legacy ? mine.data?.entries.find(matchesPublication) : preview.data?.publication;
+  const readError = preview.error ?? (legacy ? mine.error : null);
+  const draftKey = JSON.stringify([scope, surface, source?.id, screen]);
+  const basis = preview.data && (!legacy || mine.data) && !readError
+    ? JSON.stringify([draftKey, preview.data.source_version, publication?.id, publication?.revision]) : null;
+  const draft = drafts[draftKey];
+  const confirm = confirmation !== null;
+  const stale = (draft !== undefined && draft.basis !== basis) || (confirm && confirmation !== basis);
   const saving = locked || disabled || change.isPending;
-  const draft: PublicationDraft = drafts[screen] ?? {
-    title: existing?.title ?? source?.name ?? "",
-    author: existing?.author ?? t("community"),
-    visibility: existing?.visibility ?? "public",
-    publication: existing,
+  const labels: PublicationLabels = {
+    title: publication?.title ?? source?.name ?? "",
+    author: publication?.author ?? t("community"),
+    visibility: publication?.visibility ?? "public",
+    ...draft?.labels,
   };
-  const { publication, ...labels } = draft;
   const publicPath = publication ? `${galleryPath}/${publication.id}` : galleryPath;
-  const previewReady = !!preview.data && !preview.isError && !preview.isFetching;
+  const canWrite = !saving && !stale && basis !== null && !preview.isFetching && !(legacy && mine.isFetching);
 
   function selectScreen(next: Device) {
     setScreen(next);
     setStatus(undefined);
-    setConfirm(false);
+    setConfirmation(null);
     change.reset();
   }
 
   function updateDraft(patch: Partial<PublicationLabels>) {
-    setDrafts((previous) => ({ ...previous, [screen]: { ...(previous[screen] ?? draft), ...patch } }));
+    if (basis === null) return;
+    setDrafts((previous) => ({ ...previous, [draftKey]: {
+      basis: previous[draftKey]?.basis ?? basis, labels: { ...previous[draftKey]?.labels, ...patch },
+    } }));
     setStatus(undefined);
   }
 
   function saved(message: NonNullable<typeof status>) {
     setDrafts((previous) => {
       const next = { ...previous };
-      delete next[screen];
+      delete next[draftKey];
       return next;
     });
-    setConfirm(false);
+    setConfirmation(null);
     setStatus(message);
   }
 
   function reload() {
     change.reset();
-    void mine.refetch().then(({ data, isSuccess }) => {
-      if (!isSuccess) return;
-      const latest = data?.entries.find(matchesPublication);
-      setDrafts((previous) => {
-        const current = previous[screen]?.publication;
-        if (current?.id === latest?.id && current?.revision === latest?.revision) return previous;
-        const next = { ...previous };
-        delete next[screen];
-        return next;
-      });
-    });
+    if (legacy) void mine.refetch();
     void preview.refetch();
+  }
+
+  function reviewLatest() {
+    if (basis === null || saving) return;
+    if (draft) setDrafts((previous) => ({ ...previous, [draftKey]: { ...draft, basis } }));
+    setConfirmation(null);
+    change.reset();
   }
 
   return <Dialog.Root open={active} onOpenChange={(next) => {
@@ -166,39 +186,44 @@ export function ShareLayout({
         }}>
           <option value="computer">{t("computer")}</option><option value="phone">{t("phone")}</option>
         </select></label>
-        {preview.error ? <p role="alert"><RequestErrorText error={preview.error} /></p> : preview.data
+        {readError ? <p role="alert"><RequestErrorText error={readError} /></p> : preview.data
           ? <LayoutPreview layout={preview.data} label={t("devicePreview", { device: t(screen) })} />
+          : preview.data === null ? <p role="status">{t("sourceUnavailable")}</p>
           : <p role="status">{t("loadingPreview")}</p>}
-        {mine.error ? <p role="alert"><RequestErrorText error={mine.error} /></p> : !mine.data ? <p role="status">{t("loadingSharing")}</p> : (
-          <form className="stack" onSubmit={(event) => {
+        {legacy && !mine.data && !readError && <p role="status">{t("loadingSharing")}</p>}
+        {basis !== null && (
+          <form className="stack" noValidate onSubmit={(event) => {
             event.preventDefault();
-            if (saving || confirm || (!publication && !previewReady)) return;
+            if (!canWrite || confirm) return;
             change.mutate({ url: publicPath, method: publication ? "PUT" : "POST",
               body: publication ? { ...labels, revision: publication.revision } : {
                 ...labels, source: source.id, surface, device: screen, source_version: preview.data?.source_version,
               },
             }, { onSuccess: () => saved(publication ? "sharingSaved" : "published") });
           }}>
-            <label>{t("title")} <input name="title" required maxLength={80} disabled={saving} value={draft.title}
+            <label>{t("title")} <input name="title" required disabled={saving} value={labels.title}
               onChange={(event) => updateDraft({ title: event.target.value })} /></label>
-            <label>{t("author")} <input name="author" required maxLength={80} disabled={saving} value={draft.author}
+            <label>{t("author")} <input name="author" required disabled={saving} value={labels.author}
               onChange={(event) => updateDraft({ author: event.target.value })} /></label>
-            <label>{t("visibility")} <select name="visibility" value={draft.visibility} disabled={saving} aria-describedby={visibilityHint}
+            <label>{t("visibility")} <select name="visibility" value={labels.visibility} disabled={saving} aria-describedby={visibilityHint}
               onChange={(event) => updateDraft({ visibility: event.target.value === "link" ? "link" : "public" })}>
               <option value="public">{t("public")}</option><option value="link">{t("linkOnly")}</option>
             </select></label>
-            <p id={visibilityHint}>{t(draft.visibility === "public" ? "publicHelp" : "linkHelp")}</p>
+            <p id={visibilityHint}>{t(labels.visibility === "public" ? "publicHelp" : "linkHelp")}</p>
+            {stale && <p role="status">{t("sharingChanged")}</p>}
             <div className="actions">
-              <Button type="submit" disabled={saving || confirm || (!publication && !previewReady)}>
+              <Button type="submit" variant={stale || confirm ? "outline" : "default"} disabled={!canWrite || confirm}>
                 {t(publication ? "saveSharing" : "shareLayout")}
               </Button>
-              {existing && existing.id === publication?.id && <>
-                <Link to="/layouts/$id" params={{ id: existing.id }} search={{ surface }}>{t("openShared")}</Link>
-                <Button type="button" variant="outline" disabled={saving} onClick={() => {
-                  if (!confirm) setConfirm(true);
-                  else change.mutate({ url: publicPath, method: "DELETE" }, { onSuccess: () => saved("unpublished") });
+              {stale && <Button type="button" disabled={saving} onClick={reviewLatest}>{t("reviewLatestSharing")}</Button>}
+              {publication && <>
+                <Link to="/layouts/$id" params={{ id: publication.id }} search={{ surface }}>{t("openShared")}</Link>
+                <Button type="button" variant={confirm ? "destructive" : "outline"} disabled={!canWrite} onClick={() => {
+                  if (!confirm) setConfirmation(basis);
+                  else change.mutate({ url: `${publicPath}?revision=${publication.revision}`, method: "DELETE" },
+                    { onSuccess: () => saved("unpublished") });
                 }}>{t(confirm ? "confirmStop" : "stopSharing")}</Button>
-                {confirm && <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirm(false)}>{t("cancel")}</Button>}
+                {confirm && <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirmation(null)}>{t("cancel")}</Button>}
               </>}
             </div>
             {confirm && <p>{t("stopHelp")}</p>}
@@ -207,7 +232,7 @@ export function ShareLayout({
         {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
         {status && <p role="status">{t(status)}</p>}
         <div className="actions">
-          {(change.error || preview.error || mine.error) && <Button variant="outline" onClick={reload}>{t("reloadSharing")}</Button>}
+          {(change.error || readError) && <Button variant="outline" onClick={reload}>{t("reloadSharing")}</Button>}
           <Dialog.Close render={<Button variant="outline" disabled={change.isPending} />}>{t("close")}</Dialog.Close>
         </div>
       </Dialog.Popup>

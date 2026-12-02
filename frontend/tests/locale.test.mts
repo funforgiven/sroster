@@ -193,6 +193,14 @@ test("layout copy keeps titles, block identity and audiences available in every 
   const t = copyFor(layoutCopy, "tr");
   assert.equal(t("previewTitle", { name: "Legion {name}" }), "Legion {name} düzenini önizle");
   assert.equal(t("linkOnly"), "Yalnızca bağlantıyla");
+  const labelError = "Use a title and a public author name of 1 to 80 characters.";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const sharing = copyFor(layoutCopy, locale);
+    assert.equal(new Set([sharing("sharingChanged"), sharing("reviewLatestSharing"), sharing("sourceUnavailable")]).size, 3);
+    assert.deepEqual(requestErrorText(labelError, locale), {
+      text: copyFor(requestErrorCopy, locale)(labelError), locale,
+    });
+  }
   assert.equal(copyFor(overviewBlockCopy, "pt-BR")("now"), "Agora");
   assert.deepEqual(Object.keys(layoutLabels(rosterBlockCopy, "tr")), Object.keys(layoutLabels(rosterBlockCopy, "de")));
   assert.equal(copyFor(layoutEditorCopy, "es")("copiedOverview", { name: "Legion" }), "Copia de Legion");

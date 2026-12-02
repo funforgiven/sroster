@@ -14,7 +14,11 @@ export type OverviewBoard = { blocks: OverviewBlock[]; grid?: Board<Card> };
 export type Adoption<T> = { id: string; title: string; revision: number; board: T };
 export type Adoptions<T> = Record<Device, Adoption<T> | null>;
 export type LayoutShape = { surface: "roster"; board: RosterBoard } | { surface: "overview"; board: OverviewBoard };
-export type PublicationPreview = LayoutShape & { device: Device; source_version: string };
+export type PublicationPreview = LayoutShape & {
+  device: Device;
+  source_version: string;
+  publication?: Pick<Publication, "id" | "revision" | "title" | "author" | "visibility"> | null;
+};
 export type Publication = {
   id: string; title: string; author: string; revision: number; visibility: Visibility;
   device: Device; created: number; likes: number; uses: number; mine: boolean; liked: boolean; in_use: boolean;

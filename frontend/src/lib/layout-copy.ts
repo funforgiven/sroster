@@ -71,6 +71,18 @@ export const layoutCopy = {
   confirmStop: ["Confirm stop sharing", "Paylaşmayı durdurmayı onayla", "Ende der Freigabe bestätigen", "Confirmar que se deja de compartir", "Confirmar fim do compartilhamento"],
   stopHelp: ["The shared link will stop working. People using this layout will return to the default.", "Paylaşım bağlantısı kapanacak. Bu düzeni kullananlar varsayılan düzene dönecek.", "Der Freigabelink wird deaktiviert. Personen, die dieses Layout verwenden, kehren zum Standard zurück.", "El enlace compartido dejará de funcionar. Quienes usen este diseño volverán al predeterminado.", "O link compartilhado deixará de funcionar. Quem usa este layout voltará ao padrão."],
   reloadSharing: ["Reload sharing settings", "Paylaşım ayarlarını yeniden yükle", "Freigabeeinstellungen neu laden", "Volver a cargar los ajustes para compartir", "Recarregar configurações de compartilhamento"],
+  sourceUnavailable: ["This layout is no longer available.", "Bu düzen artık kullanılamıyor.", "Dieses Layout ist nicht mehr verfügbar.", "Este diseño ya no está disponible.", "Este layout não está mais disponível."],
+  sharingChanged: [
+    "The layout or its sharing settings changed. Review the current version before continuing.",
+    "Düzen veya paylaşım ayarları değişti. Devam etmeden önce güncel sürümü incele.",
+    "Das Layout oder seine Freigabeeinstellungen haben sich geändert. Prüfe die aktuelle Version, bevor du fortfährst.",
+    "El diseño o sus ajustes para compartir han cambiado. Revisa la versión actual antes de continuar.",
+    "O layout ou suas configurações de compartilhamento mudaram. Revise a versão atual antes de continuar.",
+  ],
+  reviewLatestSharing: [
+    "Review current version", "Güncel sürümü incele", "Aktuelle Version prüfen",
+    "Revisar versión actual", "Revisar versão atual",
+  ],
   cancel: ["Cancel", "İptal", "Abbrechen", "Cancelar", "Cancelar"],
   close: inventoryCopy.close,
 } satisfies Record<string, Translation>;

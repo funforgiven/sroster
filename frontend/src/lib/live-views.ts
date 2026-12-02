@@ -27,6 +27,7 @@ type View = { topic: "admissions" | "admission_review_count" | "installations" |
   | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" | "map_preferences" }
   | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
+  | { topic: "layout_publication_preview"; surface: "overview" | "roster"; source: string; device: "computer" | "phone" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "note_detail"; note: string }
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
@@ -59,6 +60,7 @@ const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "co
 function identity(view: View): string {
   if (view.topic === "command_receipts") return JSON.stringify([view.topic, view.ids.map((id) => id.toLowerCase())]);
   if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
+  if (view.topic === "layout_publication_preview") return JSON.stringify([view.topic, view.surface, view.source.toLowerCase(), view.device]);
   if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
   if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);
   if (view.topic === "note_list") {

@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
-    organization::{self, gallery::Surface},
+    organization::{self, gallery::{Device, Surface}},
     schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history", "combat",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
+    "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
     "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
     "map_preferences",
 ];
@@ -36,6 +36,7 @@ pub(super) enum View {
     GrantsGiven {},
     GrantsReceived {},
     LayoutSettings { surface: Surface },
+    LayoutPublicationPreview { surface: Surface, source: Uuid, device: Device },
     GoldToday { character: Option<i64>, timezone: String },
     GoldPreferences {},
     ChatPreferences {},
@@ -274,7 +275,7 @@ impl View {
             | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {} | Self::RosterOrganization {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
-            | Self::LayoutSettings { .. }
+            | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
             | Self::RosterColumns {} | Self::MapPreferences {}
             | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
@@ -364,7 +365,7 @@ impl View {
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::Installations {}, Change::Installations(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
-            (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
+            (Self::LayoutSettings { surface } | Self::LayoutPublicationPreview { surface, .. }, Change::LayoutSettings(player, changed)) => {
                 player == viewer && *surface == changed
             }
             (Self::LayoutSettings { .. }, Change::LayoutPublication(id)) => previous.is_none_or(|snapshot| {
@@ -570,6 +571,8 @@ impl View {
             Self::GrantsGiven {} => sharing::outgoing_snapshot(db, viewer),
             Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
             Self::LayoutSettings { surface } => surface.snapshot(db, viewer),
+            Self::LayoutPublicationPreview { surface, source, device } =>
+                organization::gallery::preview_snapshot(db, viewer, surface, source, device),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::AlertSettings {} => alerts::settings_snapshot(db, viewer),
             Self::AlertGroups {} => alerts::groups::snapshot(db, viewer).map(|groups| serde_json::json!(groups)),
