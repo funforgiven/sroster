@@ -50,6 +50,80 @@ fn recurrence_handles_weekends_and_clock_changes() {
 }
 
 #[tokio::test]
+async fn schedule_requests_require_the_matching_browser_session_when_scoped() {
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let second_browser = auth::random();
+    let digests = [auth::digest(&owner), auth::digest(&second_browser)];
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES
+            (?1,1,'fixture-csrf',unixepoch()+600), (?2,1,'fixture-csrf',unixepoch()+600)", digests)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let scope = async |session: &str| {
+        let request = Request::get("/api/session")
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()["cache_scope"].as_str().unwrap().to_owned()
+    };
+    let active_scope = scope(&owner).await;
+    let send = async |method: &str, path: &str, scope: &str, body: Value| {
+        let request = Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}"))
+            .header("x-sroster-cache-scope", scope)
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap();
+        api.clone().oneshot(request).await.unwrap()
+    };
+    let path = format!("/api/schedules/{}", Uuid::new_v4());
+    let receipts = format!("{path}/receipts");
+    let delete = format!("{path}?revision=1");
+    let list = "/api/schedules";
+    let preview = "/api/schedules/preview";
+    let draft = json!({
+        "scope": "all_owned", "character": null, "action": "stop_bot",
+        "time": "12:00", "days": [1], "timezone": "Europe/Istanbul", "enabled": false,
+    });
+    let mut create = draft.clone();
+    create["revision"] = json!(0);
+    assert_eq!(send("PUT", &path, &active_scope, create).await.status(), StatusCode::OK);
+    let mut edit = draft.clone();
+    edit["revision"] = json!(1);
+    edit["time"] = json!("15:00");
+    for stale_scope in [scope(&friend).await, scope(&second_browser).await] {
+        for (method, endpoint, body) in [
+            ("GET", list, Value::Null),
+            ("GET", receipts.as_str(), Value::Null),
+            ("POST", preview, draft.clone()),
+            ("PUT", path.as_str(), edit.clone()),
+            ("PATCH", path.as_str(), json!({"revision": 1, "enabled": true})),
+            ("DELETE", delete.as_str(), Value::Null),
+        ] {
+            let response = send(method, endpoint, &stale_scope, body).await;
+            assert_eq!(response.status(), StatusCode::CONFLICT, "{method} {endpoint}");
+            let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(),
+                json!({"error":"The browser session changed. Try again."}));
+        }
+    }
+    for endpoint in [list, receipts.as_str()] {
+        assert_eq!(send("GET", endpoint, &active_scope, Value::Null).await.status(), StatusCode::OK);
+    }
+    assert_eq!(send("POST", preview, &active_scope, draft).await.status(), StatusCode::OK);
+    let response = send("GET", list, &active_scope, Value::Null).await;
+    let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+    let current: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(current["schedules"][0]["revision"], 1);
+    assert_eq!(current["schedules"][0]["time"], "12:00");
+    assert_eq!(current["schedules"][0]["enabled"], false);
+}
+
+#[tokio::test]
 async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;

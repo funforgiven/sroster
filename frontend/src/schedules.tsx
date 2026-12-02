@@ -7,6 +7,7 @@ import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
 import { type SchedulePreviewDraft, useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
+import { advanceSavedScheduleDraft } from "./lib/schedule-draft";
 import {
   scheduleClock, scheduleClockPattern, scheduleCopy, scheduleOccurrence, schedulePresets, schedulePresetIds,
   schedulePreset, scheduleRecurrence, weekdayName,
@@ -135,7 +136,7 @@ function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: st
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryFn: ({ signal }) =>
       api<{ at: number | null; commands: ScheduleReceipt[] }>(
-        `/api/schedules/${id}/receipts`, { signal },
+        `/api/schedules/${id}/receipts`, { signal, cacheScope: scope },
       ),
     refetchInterval: !live && scope !== null ? 5000 : false,
   });
@@ -167,7 +168,7 @@ export function Schedules({ csrf }: { csrf: string }) {
   const client = useQueryClient();
   const session = useSession();
   const scope = session.data?.cache_scope ?? null;
-  const canWrite = !!csrf && !session.data?.user?.locked;
+  const canWrite = scope !== null && !!csrf && !session.data?.user?.locked;
   const [notice, setNotice] = useState<ScheduleNotice | null>(null);
   const key = ["schedules", scope];
   const live = useLiveView({ topic: "schedule_list" }, key, scope !== null);
@@ -176,48 +177,50 @@ export function Schedules({ csrf }: { csrf: string }) {
     queryKey: key,
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryFn: ({ signal }) =>
-      api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal }),
+      api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal, cacheScope: scope }),
     refetchInterval: !live && scope !== null ? 10000 : false,
   });
-  const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
+  const writeOptions = {
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    cacheScope: scope,
+  };
   const change = useMutation({
     mutationFn: async (
       action:
         { kind: "save"; data: Draft }
         | { kind: "toggle"; data: Schedule }
         | { kind: "delete"; data: Schedule },
-    ): Promise<ScheduleNotice> => {
+    ): Promise<{ notice: ScheduleNotice; revision?: number }> => {
       const { data } = action;
       if (action.kind === "delete") {
         await api(`/api/schedules/${data.id}?revision=${data.revision}`, {
           method: "DELETE",
-          headers,
+          ...writeOptions,
         });
-        return "removed";
+        return { notice: "removed" };
       }
       if (action.kind === "toggle") {
         await api(`/api/schedules/${data.id}`, {
           method: "PATCH",
-          headers,
+          ...writeOptions,
           body: JSON.stringify({ revision: data.revision, enabled: !data.enabled }),
         });
-        return data.enabled ? "paused" : "resumed";
+        return { notice: data.enabled ? "paused" : "resumed" };
       }
       const d = action.data;
-      await api(`/api/schedules/${d.id}`, {
+      const saved = await api<{ revision: number }>(`/api/schedules/${d.id}`, {
         method: "PUT",
-        headers,
+        ...writeOptions,
         body: JSON.stringify({ revision: d.revision, ...scheduleFields(d) }),
       });
-      return d.revision ? "updated" : "added";
+      return { notice: d.revision ? "updated" : "added", revision: saved.revision };
     },
-    onSuccess: async (message, action) => {
-      setNotice(message);
-      if (action.data.id === draft.id) {
-        setDraft(blank());
-        setInvalidTime(false);
-      }
+    onSuccess: async ({ notice, revision }, action) => {
+      setNotice(notice);
       await client.invalidateQueries({ queryKey: key, exact: true });
+      if (action.kind === "save" && revision !== undefined) {
+        setDraft((current) => advanceSavedScheduleDraft(current, action.data, revision) ?? blank());
+      }
     },
     onError: () => client.invalidateQueries({ queryKey: key, exact: true }),
   });
@@ -249,7 +252,7 @@ export function Schedules({ csrf }: { csrf: string }) {
     queryKey: previewKey,
     enabled: (query) => previewReady && (!previewLive || query.state.data === undefined),
     queryFn: ({ signal }) => api<SchedulePreview>("/api/schedules/preview", {
-      method: "POST", headers, body: previewBody, signal,
+      method: "POST", ...writeOptions, body: previewBody, signal,
     }),
     refetchInterval: previewReady && !previewLive ? 15_000 : false,
     refetchOnWindowFocus: !previewLive,

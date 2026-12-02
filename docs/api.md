@@ -1126,6 +1126,8 @@ Ready scripts keep regional cave walk lines, world-coordinate outdoor lines, dir
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.
 
+The dashboard sends `X-Sroster-Cache-Scope` for schedule HTTP reads, previews and writes. When supplied, it must match the active cookie's browser session. A mismatch returns 409 before the receiver reads a schedule or applies a change.
+
 `GET /api/schedules` lists the signed-in player's schedules and characters they can operate through ownership, full gameplay access or the `run_bot` permission. Each entry has an ID, revision, target, action, local time, selected days, IANA timezone, enabled state, next occurrence and the last occurrence’s queued target count. The target choices are `{id,name,server,binding}`. A saved target becomes unavailable when bot permission ends or its game account changes. The schedule response withholds the unavailable target’s name and ID.
 
 The list and its socket subscription pair the Unix `next_at` and `last_at` values with `next_utc_offset_seconds` and `last_utc_offset_seconds`. Each offset is calculated for that instant in the saved schedule time zone, using the same rules as the preview. A missing occurrence or unrecognized stored zone yields a null offset. The dashboard uses the server offset when present, then its browser's time-zone data, then a labelled UTC time if the zone is unavailable there too.
