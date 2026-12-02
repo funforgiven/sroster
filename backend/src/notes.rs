@@ -18,6 +18,9 @@ use uuid::Uuid;
 const BODY_LIMIT: usize = 5000;
 const LEGACY_BODY_LIMIT: usize = 16000;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize, Deserialize)]
 pub struct Todo {
     id: Uuid,
@@ -39,7 +42,7 @@ pub struct Edit {
     characters: BTreeSet<i64>,
     reminders: Option<Vec<crate::reminders::Definition>>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Filter {
     #[serde(default)]
     q: String,
@@ -47,6 +50,25 @@ pub struct Filter {
     character: Option<String>,
     #[serde(default)]
     offset: u32,
+}
+
+impl Filter {
+    fn character_scope(&self) -> Result<(Option<i64>, bool)> {
+        if self.q.chars().count() > 200 || self.offset > 1_000_000 {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid note search."));
+        }
+        match self.character.as_deref() {
+            None => Ok((None, false)),
+            Some("none") => Ok((None, true)),
+            Some(id) => id.parse::<i64>().ok().filter(|id| *id > 0)
+                .map(|id| (Some(id), false))
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid note character filter.")),
+        }
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.character_scope().is_ok()
+    }
 }
 #[derive(Deserialize)]
 pub struct Version {
@@ -89,6 +111,14 @@ fn get(db: &Connection, user: i64, id: &str) -> Result<Value> {
     Ok(db.query_row(&sql, params![user, id], note)?)
 }
 
+pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: Uuid) -> Result<Value> {
+    match get(db, viewer, &id.to_string()) {
+        Ok(note) => Ok(json!({"note":note})),
+        Err(ApiError(StatusCode::NOT_FOUND, _)) => Ok(json!({"note":null})),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn detail(
     State(app): State<App>,
     headers: HeaderMap,
@@ -101,16 +131,17 @@ pub async fn detail(
 }
 pub async fn characters(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let characters = app.db(move |db| {
-        let mut statement = db.prepare(&format!(
-            "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
-        ))?;
-        let rows = statement.query_map([user.id], |r| Ok(json!({
-            "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?
-        })))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }).await?;
-    Ok(Json(json!({"characters":characters})))
+    Ok(Json(app.db(move |db| characters_snapshot(db, user.id)).await?))
+}
+
+pub(crate) fn characters_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut statement = db.prepare(&format!(
+        "SELECT c.id,c.name,c.server FROM sroster_character c WHERE {VISIBLE} ORDER BY c.server,c.name,c.id"
+    ))?;
+    let rows = statement.query_map([viewer], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?
+    })))?;
+    Ok(json!({"characters":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
 }
 
 pub async fn list(
@@ -119,59 +150,44 @@ pub async fn list(
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    if filter.q.chars().count() > 200 || filter.offset > 1_000_000 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid note search."));
-    }
-    let (character, unlinked) = match filter.character.as_deref() {
-        None => (None, false),
-        Some("none") => (None, true),
-        Some(id) => {
-            let id = id.parse::<i64>().ok().filter(|id| *id > 0)
-                .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid note character filter."))?;
-            (Some(id), false)
-        }
-    };
+    Ok(Json(app.db(move |db| list_snapshot(db, user.id, &filter)).await?))
+}
+
+pub(crate) fn list_snapshot(db: &Connection, viewer: i64, filter: &Filter) -> Result<Value> {
+    let (character, unlinked) = filter.character_scope()?;
     let needle = filter.q.trim().to_lowercase();
     let linked = format!("EXISTS(SELECT 1 FROM note_characters nc JOIN sroster_character c ON c.id=nc.character
         WHERE nc.note=n.id AND (?3 IS NULL OR c.id=?3) AND {VISIBLE})");
     let sql = format!("SELECT {} FROM notes n WHERE n.owner=?1 AND (?2 IS NULL OR n.done=?2)
         AND CASE WHEN ?4 THEN NOT {linked} ELSE (?3 IS NULL OR {linked}) END
         ORDER BY n.updated DESC,n.id", columns());
-    let data = app
-        .db(move |db| {
-            let mut stmt = db.prepare(&sql)?;
-            let mut rows = stmt.query(params![user.id, filter.done, character, unlinked])?;
-            let mut notes = Vec::new();
-            let mut skip = filter.offset;
-            let mut next = None;
-            while let Some(row) = rows.next()? {
-                let value = note(row)?;
-                let matches = |v: &Value| {
-                    v.as_str()
-                        .is_some_and(|s| s.to_lowercase().contains(&needle))
-                };
-                if !matches(&value["title"])
-                    && !matches(&value["body"])
-                    && !value["todos"]
-                        .as_array()
-                        .is_some_and(|todos| todos.iter().any(|t| matches(&t["text"])))
-                {
-                    continue;
-                }
-                if skip > 0 {
-                    skip -= 1;
-                    continue;
-                }
-                if notes.len() == 50 {
-                    next = Some(filter.offset + 50);
-                    break;
-                }
-                notes.push(value);
-            }
-            Ok(json!({"notes":notes,"next_offset":next}))
-        })
-        .await?;
-    Ok(Json(data))
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params![viewer, filter.done, character, unlinked])?;
+    let mut notes = Vec::new();
+    let mut skip = filter.offset;
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        let value = note(row)?;
+        let matches = |v: &Value| {
+            v.as_str().is_some_and(|s| s.to_lowercase().contains(&needle))
+        };
+        if !matches(&value["title"])
+            && !matches(&value["body"])
+            && !value["todos"].as_array().is_some_and(|todos| todos.iter().any(|t| matches(&t["text"])))
+        {
+            continue;
+        }
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        if notes.len() == 50 {
+            next = Some(filter.offset + 50);
+            break;
+        }
+        notes.push(value);
+    }
+    Ok(json!({"notes":notes,"next_offset":next}))
 }
 
 fn conflict() -> ApiError {
@@ -204,8 +220,8 @@ pub async fn save(
             "Invalid note title, text, tasks or characters.",
         ));
     }
-    let id = id.to_string();
     let (created,value)=app.db(move|db|{
+        let id = id.to_string();
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior: Option<(u32, String)> = tx.query_row(
             "SELECT revision,body FROM notes WHERE owner=?1 AND id=?2", params![user.id,id],
@@ -238,6 +254,7 @@ pub async fn save(
         tx.commit()?;
         Ok((prior.is_none(),saved))
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::Notes(viewer, id));
     let _ = app.view_changes.send(crate::live::Change::ReminderInbox(Some(viewer)));
     Ok((
         if created {
@@ -256,7 +273,8 @@ pub async fn complete(
     Json(completion): Json<Completion>,
 ) -> Result<Json<Value>> {
     let user = auth::writer(&app, &headers).await?;
-    app.db(move |db| {
+    let viewer = user.id;
+    let (saved, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = id.to_string();
         let (revision, done): (u32, bool) = tx.query_row(
@@ -272,8 +290,12 @@ pub async fn complete(
         }
         let saved = get(&tx, user.id, &id)?;
         tx.commit()?;
-        Ok(Json(saved))
-    }).await
+        Ok((saved, done != completion.done))
+    }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::Notes(viewer, id));
+    }
+    Ok(Json(saved))
 }
 pub async fn remove(
     State(app): State<App>,
@@ -299,6 +321,7 @@ pub async fn remove(
         Ok(())
     })
     .await?;
+    let _ = app.view_changes.send(crate::live::Change::Notes(viewer, id));
     let _ = app.view_changes.send(crate::live::Change::ReminderInbox(Some(viewer)));
     Ok(StatusCode::NO_CONTENT)
 }

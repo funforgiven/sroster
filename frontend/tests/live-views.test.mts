@@ -2,6 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveViews } from "../src/lib/live-views.ts";
 
+test("notes keep each filter, page and open editor on its own subscription", () => {
+  const views = new LiveViews();
+  const filter = { q: "shield", done: false, character: "42", offset: 0 };
+  const open = { topic: "note_list", filter } as const;
+  const done = { ...open, filter: { ...filter, done: true } };
+  const next = { ...open, filter: { ...filter, offset: 50 } };
+  const detail = { topic: "note_detail", note: "3b65422d-a6eb-4502-8bf4-60225d30a011" } as const;
+  const other = { ...detail, note: "3b65422d-a6eb-4502-8bf4-60225d30a012" };
+  const sent: unknown[] = [];
+  const listFrames: unknown[] = [];
+  const detailFrames: unknown[] = [];
+  const close = views.add(open, (data) => listFrames.push(data));
+  const closeDetail = views.add(detail, (data) => detailFrames.push(data));
+  views.connect((requested) => sent.push(requested), ["note_list", "note_detail"]);
+  assert.deepEqual(sent.at(-1), [open, detail]);
+  views.receive(done, { notes: [] });
+  views.receive(next, { notes: [] });
+  views.receive(other, { note: null });
+  assert.deepEqual(listFrames, []);
+  assert.deepEqual(detailFrames, []);
+  const page = { notes: [], next_offset: null };
+  views.receive(open, page);
+  views.receive(detail, { note: null });
+  assert.deepEqual(listFrames, [page]);
+  assert.deepEqual(detailFrames, [{ note: null }]);
+  closeDetail();
+  assert.deepEqual(sent.at(-1), [open]);
+  close();
+  assert.deepEqual(sent.at(-1), []);
+});
+
 test("subscriptions are shared and reset while the socket reconnects", () => {
   const views = new LiveViews();
   const bag = { topic: "containers", character: 42, carried_and_worn: true } as const;

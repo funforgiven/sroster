@@ -22,8 +22,10 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
-  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" }
+  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" }
   | { topic: "schedule_run"; schedule: string }
+  | { topic: "note_detail"; note: string }
+  | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
   | { topic: "console_uniques" | "history_head"; character: number | null }
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
@@ -47,6 +49,11 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
+  if (view.topic === "note_list") {
+    const { q, done, character, offset } = view.filter;
+    return JSON.stringify([view.topic, q, done, character, offset]);
+  }
+  if (view.topic === "note_detail") return JSON.stringify([view.topic, view.note.toLowerCase()]);
   if (view.topic === "gold_history") {
     const { timezone, days, start, basis, character, group } = view.filter;
     return JSON.stringify([view.topic, timezone, days, start, basis, character, group?.toLowerCase()]);

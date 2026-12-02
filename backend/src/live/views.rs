@@ -2,7 +2,7 @@ use crate::{
     activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange},
-    map, market, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
+    map, market, notes, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
     schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "history_marks", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
@@ -36,6 +36,9 @@ pub(super) enum View {
     },
     AlertInbox {},
     ReminderInbox {},
+    NoteList { filter: notes::Filter },
+    NoteDetail { note: Uuid },
+    NoteCharacters {},
     Character {
         character: i64,
     },
@@ -205,6 +208,7 @@ pub(crate) enum Change {
     SharingNames,
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
+    Notes(i64, Uuid),
 }
 
 fn outside_height_range(range: &Value, height: f64) -> bool {
@@ -218,7 +222,8 @@ impl View {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
-            | Self::HistoryMarks {} => true,
+            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} => true,
+            Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
             Self::StatisticsToday { character, ref timezone } => {
@@ -262,9 +267,12 @@ impl View {
 
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
-            (Self::AlertInbox {}, Change::AlertInbox(recipient)) | (Self::ReminderInbox {}, Change::ReminderInbox(recipient)) => {
+            (Self::AlertInbox {}, Change::AlertInbox(recipient))
+            | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
+            (Self::NoteList { .. }, Change::Notes(author, _)) => author == viewer,
+            (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
@@ -415,6 +423,9 @@ impl View {
             Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
+            Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
+            Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
+            Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
