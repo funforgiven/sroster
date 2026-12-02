@@ -1,5 +1,11 @@
 use super::{coordinates::outdoor_region, routes};
-use crate::{auth, commands, db::{ApiError, App, Result}, roster::{ONLINE_SECONDS, VISIBLE}, telemetry};
+use crate::{
+    auth, commands,
+    db::{ApiError, App, Result},
+    live::Change,
+    roster::{ONLINE_SECONDS, VISIBLE},
+    telemetry,
+};
 use axum::{
     Json,
     extract::{Path, State},
@@ -178,7 +184,12 @@ pub async fn queue(
         tx.commit()?;
         Ok(receipt)
     }).await?;
+    publish_calculation(&app, actor, character);
     Ok((StatusCode::ACCEPTED,Json(receipt)))
+}
+
+pub(super) fn publish_calculation(app: &App, actor: i64, character: i64) {
+    let _ = app.view_changes.send(Change::RouteCalculation { actor, character });
 }
 
 pub(super) fn enqueue_reverse(
@@ -306,28 +317,32 @@ pub async fn status(
     let actor = auth::user(&app,&headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction()?;
-        let scope = scope(&tx, actor, character)?.ok_or_else(unavailable)?;
-        let calculation = Calculation::read(&tx, &scope, actor, character, request)?;
-        let mut preview = calculation.preview()?;
-        if let (Some(preview), Some(raw)) = (&mut preview, &calculation.fares) {
-            let fares = serde_json::from_str(raw).map_err(|_| unavailable())?;
-            let quote = routes::FareQuote { at: calculation.quoted_at, fares,
-                walk_on_steps: calculation.walk_on_steps()?, recorded_itinerary: None };
-            if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
-                return Err(unavailable());
-            }
-        }
-        if let (Some(preview), Some(raw)) = (&mut preview, &calculation.itinerary) {
-            let plan: Itinerary = serde_json::from_str(raw).map_err(|_| unavailable())?;
-            if let Some(training) = plan.training {
-                preview.set_training(&training, scope.report["radius"].as_f64());
-            }
-        }
-        if let Some(preview) = preview.as_mut().filter(|_| calculation.state == "ready") {
-            preview.set_terrain_source(request, calculation.expires.saturating_add(RESULT_LIFETIME));
-        }
-        Ok(Json(json!({"status":calculation.state,"script":calculation.script,"preview":preview})))
+        calculation_snapshot(&tx, actor, character, request).map(Json)
     }).await
+}
+
+pub(crate) fn calculation_snapshot(db: &Connection, actor: i64, character: i64, request: Uuid) -> Result<Value> {
+    let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
+    let calculation = Calculation::read(db, &scope, actor, character, request)?;
+    let mut preview = calculation.preview()?;
+    if let (Some(preview), Some(raw)) = (&mut preview, &calculation.fares) {
+        let fares = serde_json::from_str(raw).map_err(|_| unavailable())?;
+        let quote = routes::FareQuote { at: calculation.quoted_at, fares,
+            walk_on_steps: calculation.walk_on_steps()?, recorded_itinerary: None };
+        if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
+            return Err(unavailable());
+        }
+    }
+    if let (Some(preview), Some(raw)) = (&mut preview, &calculation.itinerary) {
+        let plan: Itinerary = serde_json::from_str(raw).map_err(|_| unavailable())?;
+        if let Some(training) = plan.training {
+            preview.set_training(&training, scope.report["radius"].as_f64());
+        }
+    }
+    if let Some(preview) = preview.as_mut().filter(|_| calculation.state == "ready") {
+        preview.set_terrain_source(request, calculation.expires.saturating_add(RESULT_LIFETIME));
+    }
+    Ok(json!({"status":calculation.state,"script":calculation.script,"preview":preview}))
 }
 
 pub(super) fn quote_for_script(
@@ -356,7 +371,7 @@ pub async fn next(
     State(app): State<App>, headers: HeaderMap, Json(target): Json<commands::Target>,
 ) -> Result<Json<Value>> {
     let hash = telemetry::installation_hash(&headers)?;
-    app.db(move |db| {
+    let (result, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,character) = commands::target(&tx,&hash,&target.server,&target.name)?;
         let now = Utc::now().timestamp();
@@ -370,23 +385,28 @@ pub async fn next(
             },
         ).optional()?;
         let Some((id,actor,account,mode,raw,expires)) = request else {
-            return Ok(Json(json!({"route":null})));
+            return Ok((json!({"route":null}), None));
         };
         let destination: Destination = serde_json::from_str(&raw).map_err(|_|unavailable())?;
         let valid = scope(&tx,actor,character)?.is_some_and(|s| {
             s.installation == installation && s.account == account
                 && s.supports(&mode, &destination)
         });
-        if !valid {
+        let route = if valid {
+            tx.execute("UPDATE native_route_requests SET status='running',dispatched=?2 WHERE id=?1",params![id,now])?;
+            json!({"id":id,"server":target.server,"name":target.name,
+                "mode":mode,"destination":destination,"expires":expires})
+        } else {
             tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1",[id])?;
-            tx.commit()?;
-            return Ok(Json(json!({"route":null})));
-        }
-        tx.execute("UPDATE native_route_requests SET status='running',dispatched=?2 WHERE id=?1",params![id,now])?;
+            Value::Null
+        };
         tx.commit()?;
-        Ok(Json(json!({"route":{"id":id,"server":target.server,"name":target.name,
-            "mode":mode,"destination":destination,"expires":expires}})))
-    }).await
+        Ok((json!({"route":route}), Some((actor, character))))
+    }).await?;
+    if let Some((actor, character)) = changed {
+        publish_calculation(&app, actor, character);
+    }
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]
@@ -411,7 +431,7 @@ pub async fn finish(
     State(app): State<App>, Path(request): Path<Uuid>, headers: HeaderMap, Json(result): Json<Finish>,
 ) -> Result<StatusCode> {
     let hash = telemetry::installation_hash(&headers)?;
-    app.db(move |db| {
+    let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,character) = commands::target(&tx,&hash,&result.target.server,&result.target.name)?;
         let id = request.to_string();
@@ -456,12 +476,15 @@ pub async fn finish(
             .filter(|fares| fares.iter().any(Option::is_some))
             .map(|fares| json!(fares).to_string());
         if old != "running" {
-            return if old == state && old_script == result.script && old_fares == fares { Ok(()) } else { Err(unavailable()) };
+            return if old == state && old_script == result.script && old_fares == fares { Ok(None) } else { Err(unavailable()) };
         }
         tx.execute("UPDATE native_route_requests SET status=?2,script=?3,teleport_fares=?4 WHERE id=?1",
             params![id,state,result.script,fares])?;
         tx.commit()?;
-        Ok(())
+        Ok(Some((actor, character)))
     }).await?;
+    if let Some((actor, character)) = changed {
+        publish_calculation(&app, actor, character);
+    }
     Ok(StatusCode::NO_CONTENT)
 }

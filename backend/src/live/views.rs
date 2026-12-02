@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "picture_links", "public_links",
+    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -43,6 +43,7 @@ pub(super) enum View {
     NoteDetail { note: Uuid },
     NoteCharacters {},
     RouteLibrary { character: i64 },
+    RouteCalculation { character: i64, request: Uuid },
     PictureLinks { character: i64 },
     PublicLinks { character: i64 },
     Character {
@@ -219,6 +220,7 @@ pub(crate) enum Change {
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
+    RouteCalculation { actor: i64, character: i64 },
     PictureLinks(i64),
 }
 
@@ -268,6 +270,7 @@ impl View {
             | Self::SavedItemRules { character, .. }
             | Self::PickRuleCatalog { character }
             | Self::RouteLibrary { character }
+            | Self::RouteCalculation { character, .. }
             | Self::PictureLinks { character }
             | Self::PublicLinks { character }
             | Self::Social { character }
@@ -289,6 +292,9 @@ impl View {
             (Self::NoteList { .. }, Change::Notes(author, _)) => author == viewer,
             (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
             (Self::RouteLibrary { .. }, Change::RouteLibrary(author)) => author == viewer,
+            (Self::RouteCalculation { character, .. }, Change::RouteCalculation { actor, character: target }) => {
+                viewer == actor && *character == target
+            }
             (Self::PictureLinks { character }, Change::PictureLinks(id)) => *character == id,
             (Self::PublicLinks { character }, Change::PublicProfileLink(_, id)) => *character == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
@@ -377,6 +383,9 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::RouteCalculation { .. }) {
+            return matches!(previous.and_then(|data| data["status"].as_str()), Some("queued" | "running"));
+        }
         if matches!(self, Self::RecentEvents { .. }) {
             return previous.and_then(|data| data["expires_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
@@ -470,6 +479,7 @@ impl View {
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
             Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
             Self::RouteLibrary { character } => map::scripts::snapshot(db, viewer, character),
+            Self::RouteCalculation { character, request } => map::native::calculation_snapshot(db, viewer, character, request),
             Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),
             Self::PublicLinks { character } => sharing::link_snapshot(db, viewer, character),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),

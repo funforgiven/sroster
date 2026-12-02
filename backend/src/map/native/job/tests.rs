@@ -1,5 +1,5 @@
 use super::*;
-use crate::{auth, router, tests::fixture};
+use crate::{auth, live::Change, router, tests::fixture};
 use axum::{Router, body::{Body, to_bytes}, http::{Request, StatusCode}};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -98,7 +98,9 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     }
     let target = json!({"server":"Legion","name":"Blade"});
     assert!(publisher(&api, &credential, "/v1/routes/next", target).await.1["route"].is_null());
+    let mut changes = app.view_changes.subscribe();
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert!(matches!(changes.try_recv(), Ok(Change::RouteCalculation { actor: 2, character: 1 })));
     assert_eq!(claimed.start.xy(), [6461.0,1095.0]);
     assert_eq!(claimed.start.z, Some(0.0));
     assert_eq!(claimed.destination.z, None);
@@ -111,6 +113,7 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     let script = "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0";
     let output = planner.outcome(&claimed, Some(scripted(script)));
     complete(&app, claimed, output).await.unwrap();
+    assert!(matches!(changes.try_recv(), Ok(Change::RouteCalculation { actor: 2, character: 1 })));
     let status = format!("/api/characters/1/routes/calculations/{id}");
     let result = request(&api, Some(&viewer), &status, None, false).await.1;
     assert_eq!(result["status"], "ready");

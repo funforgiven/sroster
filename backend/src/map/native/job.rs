@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
-use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
+use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, publish_calculation, routes, scope};
 use crate::{db::{App, Result}, telemetry::label};
 
 mod inspection;
@@ -673,7 +673,7 @@ impl Stored {
 }
 
 async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
-    app.db(move |db| {
+    let (job, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().timestamp();
         let queued: Option<(String, i64, i64, i64, Option<i64>, String, i64, String, Option<String>)> = tx.query_row(
@@ -683,7 +683,9 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
             [now],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)),
         ).optional()?;
-        let Some((id, actor, character, installation, account, raw, expires, mode, raw_itinerary)) = queued else { return Ok(None) };
+        let Some((id, actor, character, installation, account, raw, expires, mode, raw_itinerary)) = queued else {
+            return Ok((None, None));
+        };
         let visible = scope(&tx, actor, character)?;
         let travel = match visible.as_ref().filter(|_| mode == ANY) {
             Some(current) => travel_state(&tx, current, character)?,
@@ -714,12 +716,17 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
             tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1", [id])?;
         }
         tx.commit()?;
-        Ok(job)
-    }).await
+        Ok((job, Some((actor, character))))
+    }).await?;
+    if let Some((actor, character)) = changed {
+        publish_calculation(app, actor, character);
+    }
+    Ok(job)
 }
 
 async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
-    app.db(move |db| {
+    let (actor, character) = (job.actor, job.character);
+    let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let valid = if let Some(current) = scope(&tx, job.actor, job.character)? {
             current.installation == job.installation && current.account == job.account && current.server == job.server
@@ -728,13 +735,17 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
                 && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
         } else { false };
         let output = if valid { output } else { Stored::with_status("cancelled") };
-        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
+        let changed = tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
             WHERE id=?1 AND (mode='job_ferries' OR itinerary IS NOT NULL) AND status='running'
                 AND dispatched=?2 AND expires>unixepoch()",
             params![job.id, job.dispatched, output.state, output.script, output.fares, output.preview, output.walk_on])?;
         tx.commit()?;
-        Ok(())
-    }).await
+        Ok(changed)
+    }).await?;
+    if changed != 0 {
+        publish_calculation(app, actor, character);
+    }
+    Ok(())
 }
 
 pub(crate) async fn run(app: App) {

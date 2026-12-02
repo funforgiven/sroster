@@ -120,21 +120,21 @@ pub async fn reverse(
     headers: HeaderMap,
     Json(input): Json<Reverse>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let player = auth::csrf_user(&app, &headers).await?;
+    let actor = auth::csrf_user(&app, &headers).await?.id;
     let planner = app.job_routes.clone();
-    app.db(move |db| {
+    let result = app.db(move |db| {
         let behavior = if input.request_id.is_some() { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred };
         let tx = db.transaction_with_behavior(behavior)?;
-        let server = visible_server(&tx, player.id, character)?;
+        let server = visible_server(&tx, actor, character)?;
         let unverified = || ApiError(StatusCode::CONFLICT, "Every teleport needs a verified return link to reverse this route.");
         let quote = input.fare_source.map(|source| {
-            route_quote(&tx, player.id, character, &server, source, &input.script)?.ok_or_else(unverified)
+            route_quote(&tx, actor, character, &server, source, &input.script)?.ok_or_else(unverified)
         }).transpose()?;
         if let Some(quote) = quote.as_ref().filter(|quote| !quote.walk_on_steps.is_empty()) {
             let id = input.request_id.ok_or(ApiError(StatusCode::CONFLICT, "Provide a request ID to calculate a return route through recorded portal crossings."))?;
             let preview = parse_with_walk_on(&input.script, &quote.walk_on_steps)?;
             let itinerary = quote.recorded_itinerary.clone();
-            let receipt = native::enqueue_reverse(&tx, planner.as_deref(), player.id, character, id, &preview, itinerary)?;
+            let receipt = native::enqueue_reverse(&tx, planner.as_deref(), actor, character, id, &preview, itinerary)?;
             tx.commit()?;
             return Ok((StatusCode::ACCEPTED, Json(receipt)));
         }
@@ -148,7 +148,11 @@ pub async fn reverse(
             }
         }
         Ok((StatusCode::OK, Json(json!({"script":script,"preview":preview}))))
-    }).await
+    }).await?;
+    if result.0 == StatusCode::ACCEPTED {
+        native::publish_calculation(&app, actor, character);
+    }
+    Ok(result)
 }
 
 pub async fn save(

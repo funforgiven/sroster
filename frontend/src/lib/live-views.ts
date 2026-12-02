@@ -42,6 +42,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "saved_item_rules"; catalog: SavedItemRuleCatalog }
   | { topic: "pick_rule_catalog" | "quest_catalog" }
   | { topic: "route_library" | "picture_links" | "public_links" }
+  | { topic: "route_calculation"; request: string }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "masteries" | "town_shops" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }
@@ -54,6 +55,7 @@ const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "co
 function identity(view: View): string {
   if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
   if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
+  if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);
   if (view.topic === "note_list") {
     const { q, done, character, offset } = view.filter;
     return JSON.stringify([view.topic, q, done, character, offset]);

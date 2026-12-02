@@ -3456,6 +3456,12 @@ Queued and running route calculations now end when a native disconnect matches t
 
 The written API regressions cover overlapping grants, restoration, expiry renewal, a result following relog, an ignored disconnect from a retired login and a new calculation after reconnect. The local worker fixture checks that a valid computed result cannot replace a cancelled receipt after relog. In final verification, confirm browser receipts and exact-target publisher behavior with a provisioned read friend and the Blade. Exercise an in-flight local waypoint request during a login change and confirm the old result is discarded and a new request succeeds.
 
+#### Live route calculation receipts — 2026-12-02
+
+The open planner subscribes to scoped receipts for phBot calculations, local waypoint calculations and queued return routes. Claims and outcomes wake the requester’s subscription after commit. The same projection serves the socket and the GET, and pending expiry can update without a publisher report. The browser polls the GET while a live subscription is unavailable. [Calculation API](docs/api.md#calculate-a-route-from-the-live-position)
+
+The written regressions cover queue, claim, ready, expiry, reconnect, requester isolation from the character owner, receipt clearing after revocation, and local worker notifications. In final verification, time the displayed result against the committed receipt for a local route and a Blade calculation, interrupt the socket during a pending route, and confirm that the HTTP fallback and a newly connected socket converge on the same preview. Check that changes to the selected character or route draft cannot apply an earlier route.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

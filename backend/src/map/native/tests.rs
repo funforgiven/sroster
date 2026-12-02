@@ -3,7 +3,14 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -398,4 +405,120 @@ async fn pending_routes_end_on_access_loss_or_native_login_change() {
     assert_eq!(claim().await["id"], recovered.to_string());
     assert_eq!(finish(recovered).await, 204);
     assert_eq!(status(recovered).await.1["status"], "ready");
+}
+
+#[tokio::test]
+async fn route_subscriptions_deliver_current_private_results_and_expiry() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1",
+            [json!({"route_walk":true,"region":25000}).to_string()])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    let next = async |socket: &mut Socket| {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(frame) = socket.next().await {
+                let Message::Text(text) = frame.unwrap() else { continue };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"]["topic"] == "route_calculation" {
+                    return frame;
+                }
+            }
+            panic!("Route calculation subscription closed");
+        }).await.unwrap()
+    };
+    let subscribe = async |token: &str, ids: &[Uuid]| {
+        let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+        handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+        handshake.headers_mut().insert("cookie", format!("sroster_session={token}").parse().unwrap());
+        let (mut socket, _) = connect_async(handshake).await.unwrap();
+        let roster = tokio::time::timeout(Duration::from_secs(4), socket.next()).await.unwrap().unwrap().unwrap();
+        let roster: Value = serde_json::from_str(roster.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
+        let views: Vec<_> = ids.iter()
+            .map(|id| json!({"topic":"route_calculation","character":1,"request":id})).collect();
+        socket.send(Message::Text(json!({"type":"subscribe","views":views}).to_string().into())).await.unwrap();
+        socket
+    };
+    let send = async |request: Request<Body>| {
+        let reply = api.clone().oneshot(request).await.unwrap();
+        let status = reply.status();
+        let body = to_bytes(reply.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let web = async |token: &str, path: &str, body: Option<Value>| {
+        let builder = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        send(builder.header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |data| Body::from(data.to_string()))).unwrap()).await
+    };
+    let publish = async |path: &str, data: Value| {
+        send(Request::post(path).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(data.to_string())).unwrap()).await
+    };
+    let queue = async |id: Uuid| web(&friend, "/api/characters/1/routes/calculate", Some(json!({
+        "request_id":id,"mode":"walking","destination":{"region":25000,"x":4,"y":5,"z":0}
+    }))).await.0;
+
+    let id = Uuid::new_v4();
+    let status = format!("/api/characters/1/routes/calculations/{id}");
+    let mut stream = subscribe(&friend, &[id]).await;
+    assert!(next(&mut stream).await["data"].is_null());
+    assert_eq!(queue(id).await, 202);
+    assert_eq!(next(&mut stream).await["data"]["status"], "queued");
+    assert_eq!(publish("/v1/routes/next", json!({"server":"Legion","name":"Blade"})).await.1["route"]["id"],
+        id.to_string());
+    assert_eq!(next(&mut stream).await["data"]["status"], "running");
+    assert_eq!(publish(&format!("/v1/routes/{id}/result"), json!({"server":"Legion","name":"Blade",
+        "status":"ready","script":"walk,0,0,0\nwalk,3,4,0"})).await.0, 204);
+    let ready = next(&mut stream).await["data"].clone();
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(web(&friend, &status, None).await.1, ready);
+    let mut owner_stream = subscribe(&owner, &[id]).await;
+    assert!(next(&mut owner_stream).await["data"].is_null());
+    assert_eq!(web(&owner, &status, None).await.0, 404);
+
+    drop(stream);
+    let waiting_id = Uuid::new_v4();
+    let mut stream = subscribe(&friend, &[id, waiting_id]).await;
+    for _ in 0..2 {
+        let frame = next(&mut stream).await;
+        if frame["view"]["request"] == id.to_string() {
+            assert_eq!(frame["data"], ready);
+        } else {
+            assert_eq!(frame["view"]["request"], waiting_id.to_string());
+            assert!(frame["data"].is_null());
+        }
+    }
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(waiting_id).await, 202);
+    let frame = next(&mut stream).await;
+    assert_eq!(frame["view"]["request"], waiting_id.to_string());
+    assert_eq!(frame["data"]["status"], "queued");
+    app.db(move |db| {
+        db.execute("UPDATE native_route_requests SET expires=unixepoch()-1 WHERE id=?1", [waiting_id.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(next(&mut stream).await["data"]["status"], "expired");
+    assert_eq!(web(&owner, "/api/grants/1/revoke", Some(json!({}))).await.0, 204);
+    for _ in 0..2 {
+        assert!(next(&mut stream).await["data"].is_null());
+    }
+    server.abort();
 }

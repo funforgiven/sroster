@@ -2,6 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveViews } from "../src/lib/live-views.ts";
 
+test("route calculation frames target one request and reporter", () => {
+  const views = new LiveViews();
+  const outbound = { topic: "route_calculation", character: 7, request: "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f" } as const;
+  const returning = { ...outbound, request: "84a7dfc4-4b71-4137-9181-ba7539d98c8c" };
+  const requests: unknown[] = [];
+  const received: unknown[] = [];
+  const close = views.add(outbound, (data) => received.push(["outbound", data]));
+  views.add(returning, (data) => received.push(["returning", data]));
+  views.connect((current) => requests.push(current));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((current) => requests.push(current), ["route_calculation"]);
+  assert.deepEqual(requests.at(-1), [outbound, returning]);
+  views.receive({ ...outbound, character: 8 }, { status: "ready" });
+  views.receive({ ...outbound, request: outbound.request.toUpperCase() }, { status: "running" });
+  views.receive(returning, null);
+  assert.deepEqual(received, [["outbound", { status: "running" }], ["returning", null]]);
+  close();
+  assert.deepEqual(requests.at(-1), [returning]);
+});
+
 test("item card subscriptions follow the exact character, source and slot", () => {
   const views = new LiveViews();
   const card = { topic: "item_card", character: 7, source: "carried", index: 13 } as const;
