@@ -63,12 +63,12 @@ export default function DashboardConsole({
   const observing = !!sessionScope && open && tab === "log" && emptySelection === null;
   const live = useFilteredLiveRead({
     path: "/api/console/live", namespace: consoleKey, scope: sessionScope, query, enabled: observing, valid: validConsole,
-    heartbeat: true, characterAccess: true,
+    heartbeat: true, characterAccess: true, sessionBound: true,
   });
   const events = useQuery({
     queryKey: [consoleKey, sessionScope, query],
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<ConsoleResult>("/api/console?" + query, { signal }),
+    queryFn: ({ signal }) => api<ConsoleResult>("/api/console?" + query, { signal, cacheScope: sessionScope }),
     enabled: (query) => observing && (!live || query.state.data === undefined),
     refetchInterval: observing && !live ? (shown.log && categories.size ? 1500 : 5000) : false,
   });

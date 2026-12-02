@@ -379,7 +379,7 @@ impl User {
         digest(&format!("browser-cache:{}", self.session_digest()))
     }
 
-    pub(crate) fn check_cache_scope(&self, expected: Option<&[u8]>) -> Result<()> {
+    fn check_cache_scope(&self, expected: Option<&[u8]>) -> Result<()> {
         if expected.is_some_and(|value| value != self.cache_scope().as_bytes()) {
             return Err(ApiError(StatusCode::CONFLICT, "The browser session changed. Try again."));
         }
@@ -388,6 +388,10 @@ impl User {
 }
 
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
+    user_with_scope(app, headers, None).await
+}
+
+pub(crate) async fn user_with_scope(app: &App, headers: &HeaderMap, query_scope: Option<String>) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     let device = sessions::device(headers);
     let expected_scope = headers.get("x-sroster-cache-scope").cloned();
@@ -403,6 +407,7 @@ pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
             session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?},r.get::<_,bool>(6)?)))
             .optional()?.ok_or_else(unauthenticated)?;
         user.check_cache_scope(expected_scope.as_ref().map(HeaderValue::as_bytes))?;
+        user.check_cache_scope(query_scope.as_deref().map(str::as_bytes))?;
         let changed = touch
             && db.execute("UPDATE browser_session_details SET device=coalesce(device,?2),last_used=unixepoch()
                 WHERE session=?1 AND (last_used IS NULL OR last_used<=unixepoch()-60 OR (device IS NULL AND ?2 IS NOT NULL))",

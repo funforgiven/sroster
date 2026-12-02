@@ -1047,8 +1047,7 @@ pub async fn upgrade(
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
-    let viewer = auth::user(&app, &headers).await?;
-    viewer.check_cache_scope(scope.cache_scope.take().as_deref().map(str::as_bytes))?;
+    let viewer = auth::user_with_scope(&app, &headers, scope.cache_scope.take()).await?;
     validate_scope(&scope)?;
     Ok(ws.max_message_size(1024).max_frame_size(1024)
         .on_upgrade(move |socket| stream(socket, app, viewer, scope)).into_response())

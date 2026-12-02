@@ -91,12 +91,12 @@ function useDay(day: string, today: string) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ date: day, timezone, live: String(current) }).toString();
   const live = useFilteredLiveRead({ path: "/api/history/summary/live", namespace, scope, query: params,
-    enabled: observing, valid: validSummary, heartbeat: true, characterAccess: true });
+    enabled: observing, valid: validSummary, heartbeat: true, characterAccess: true, sessionBound: true });
   const result = useQuery<Summary>({
     meta: { characterAccess: true },
     enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryKey: [namespace, scope, params],
-    queryFn: ({ signal }) => api<Summary>("/api/history/summary?" + params, { signal }),
+    queryFn: ({ signal }) => api<Summary>("/api/history/summary?" + params, { signal, cacheScope: scope }),
     refetchInterval: observing && !live ? 15000 : false,
   });
   return { result, timezone };

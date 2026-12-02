@@ -630,6 +630,8 @@ test("inventory and item search localize containers, results, accessibility and 
     items: results("manyItems", { count: "1.028" }),
     places: results("singlePlace", { count: "1" }),
   }), "1.028 Gegenstände an 1 Fundstelle");
+  assert.equal(results("results"), "Suchergebnisse für Gegenstände");
+  assert.equal(new Set(Object.keys(localeNames).map((locale) => copyFor(itemSearchCopy, locale as Locale)("results"))).size, 5);
   assert.equal(copyFor(equipmentSlotCopy, "es")("emptySlot", { slot: "Espacio 0" }), "Espacio 0: vacío");
   assert.equal(copyFor(inventorySortCopy, "tr")("failed"), "phBot düzenlemeyi reddetti.");
 });

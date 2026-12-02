@@ -24,6 +24,7 @@ export const itemSearchCopy = {
   missingQuantityMany: ["Quantity unavailable in {count} places", "{count} konumda miktar bilinmiyor", "Menge an {count} Fundstellen unbekannt", "Cantidad no disponible en {count} lugares", "Quantidade indisponível em {count} locais"],
   reported: ["Last reported", "Son rapor", "Letzte Meldung", "Último informe", "Último relatório"],
   noMatches: ["No matching items.", "Eşleşen eşya yok.", "Keine passenden Gegenstände.", "No hay objetos que coincidan.", "Nenhum item correspondente."],
+  results: ["Item search results", "Eşya arama sonuçları", "Suchergebnisse für Gegenstände", "Resultados de búsqueda de objetos", "Resultados da busca de itens"],
   pages: ["Result pages", "Sonuç sayfaları", "Ergebnisseiten", "Páginas de resultados", "Páginas de resultados"],
   title: shellCopy.items,
   character: shellCopy.character,

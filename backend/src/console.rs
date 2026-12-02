@@ -23,6 +23,7 @@ pub(crate) mod native_log;
 
 #[derive(Deserialize)]
 pub struct Filter {
+    cache_scope: Option<String>,
     source: Option<String>,
     character: Option<i64>,
     after: Option<String>,
@@ -212,12 +213,12 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
 }
 
 pub async fn upgrade(
-    State(app): State<App>, headers: HeaderMap, Query(filter): Query<Filter>, ws: WebSocketUpgrade,
+    State(app): State<App>, headers: HeaderMap, Query(mut filter): Query<Filter>, ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
-    auth::user(&app, &headers).await?;
+    auth::user_with_scope(&app, &headers, filter.cache_scope.take()).await?;
     let filter = FilterQuery::try_from(filter)?;
     Ok(ws.max_message_size(1024).max_frame_size(1024)
         .on_upgrade(move |socket| stream(socket, app, headers, filter)).into_response())

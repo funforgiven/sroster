@@ -259,6 +259,13 @@ async fn browser_recovery_uses_the_session_that_owns_its_cache_scope() {
     let previous_scope = read_scope(&previous).await;
     let current_scope = read_scope(&current).await;
     assert_ne!(previous_scope, current_scope);
+    let date = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let summary = format!("date={date}&timezone=UTC&live=false");
+    let filtered_views = [
+        ("/api/items", "/api/items/live", "q=potion&source=carried"),
+        ("/api/console", "/api/console/live", "character=1&source=events"),
+        ("/api/history/summary", "/api/history/summary/live", summary.as_str()),
+    ];
 
     let digest = auth::digest(&current);
     let old_last_used = chrono::Utc::now().timestamp() - 120;
@@ -268,6 +275,14 @@ async fn browser_recovery_uses_the_session_that_owns_its_cache_scope() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read("/api/console/chat?before=2", Some(&current), Some(&previous_scope)).await.0, StatusCode::CONFLICT);
+    for (path, _, query) in filtered_views {
+        let path = format!("{path}?{query}");
+        assert_eq!(read(&path, Some(&current), Some(&previous_scope)).await, (
+            StatusCode::CONFLICT, serde_json::json!({"error": "The browser session changed. Try again."}),
+        ), "{path}");
+        assert_eq!(read(&path, Some(&sibling), Some(&previous_scope)).await.0, StatusCode::CONFLICT, "{path}");
+        assert_eq!(read(&path, None, Some(&current_scope)).await.0, StatusCode::UNAUTHORIZED, "{path}");
+    }
     let last_used = app.db(move |db| {
         Ok(db.query_row("SELECT last_used FROM browser_session_details WHERE session=?1", [digest], |row| row.get::<_, i64>(0))?)
     }).await.unwrap();
@@ -344,6 +359,41 @@ async fn browser_recovery_uses_the_session_that_owns_its_cache_scope() {
                 read("/api/party", Some(&current), Some(&current_scope)).await.1["access_revision"]);
         }
     }
+    let sibling_digest = auth::digest(&sibling);
+    let update_digest = sibling_digest.clone();
+    app.db(move |db| {
+        db.execute("UPDATE browser_session_details SET last_used=?2 WHERE session=?1", params![update_digest, old_last_used])?;
+        Ok(())
+    }).await.unwrap();
+    for (http_path, socket_path, query) in filtered_views {
+        let request = |session: Option<&str>, scope: &str| {
+            let mut request = format!("ws://{address}{socket_path}?{query}&cache_scope={scope}")
+                .into_client_request().unwrap();
+            request.headers_mut().insert("origin", app.origin.parse().unwrap());
+            if let Some(session) = session {
+                request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+            }
+            request
+        };
+        for (cookie, expected) in [(Some(current.as_str()), StatusCode::CONFLICT),
+            (Some(sibling.as_str()), StatusCode::CONFLICT), (None, StatusCode::UNAUTHORIZED)] {
+            let error = connect_async(request(cookie, &previous_scope)).await.err().expect("request rejected");
+            assert!(matches!(error, tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == expected), "{socket_path}");
+        }
+        let path = format!("{http_path}?{query}");
+        let (status, expected) = read(&path, Some(&current), Some(&current_scope)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(read(&path, Some(&current), None).await, (status, expected.clone()));
+        let (mut socket, _) = connect_async(request(Some(&current), &current_scope)).await.unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(frame.to_text().unwrap()).unwrap(), expected, "{socket_path}");
+    }
+    let last_used = app.db(move |db| {
+        Ok(db.query_row("SELECT last_used FROM browser_session_details WHERE session=?1", [sibling_digest],
+            |row| row.get::<_, i64>(0))?)
+    }).await.unwrap();
+    assert_eq!(last_used, old_last_used);
     server.abort();
 }
 

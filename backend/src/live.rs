@@ -65,8 +65,7 @@ pub async fn upgrade(
             "WebSocket origin rejected.",
         ));
     }
-    let viewer = auth::user(&app, &headers).await?;
-    viewer.check_cache_scope(query.cache_scope.as_deref().map(str::as_bytes))?;
+    let viewer = auth::user_with_scope(&app, &headers, query.cache_scope).await?;
     Ok(ws
         .max_message_size(MAX_DASHBOARD_MESSAGE)
         .max_frame_size(MAX_DASHBOARD_MESSAGE)

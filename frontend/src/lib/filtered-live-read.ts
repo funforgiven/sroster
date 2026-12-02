@@ -1,8 +1,11 @@
 import { useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { sessionSocketUrl } from "./api";
 import { LiveViewsContext } from "./live-views";
 
-export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled, valid, heartbeat = false, characterAccess = false }: {
+export function useFilteredLiveRead<T>({
+  path, namespace, scope, query, enabled, valid, heartbeat = false, characterAccess = false, sessionBound = false,
+}: {
   path: string;
   namespace: string;
   scope: string | null;
@@ -11,6 +14,7 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
   valid: (data: T) => boolean;
   heartbeat?: boolean;
   characterAccess?: boolean;
+  sessionBound?: boolean;
 }) {
   const client = useQueryClient();
   const views = useContext(LiveViewsContext);
@@ -21,8 +25,7 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
   useEffect(() => {
     if (!connection || !scope) return;
     const key = { queryKey: [namespace, scope, query], exact: true };
-    const url = new URL(path + "?" + query, location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = sessionSocketUrl(path + "?" + query, location.href, sessionBound ? scope : null);
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let delay = 750;
@@ -106,6 +109,6 @@ export function useFilteredLiveRead<T>({ path, namespace, scope, query, enabled,
       disconnect();
       setLive(null);
     };
-  }, [access, client, connection, heartbeat, namespace, path, query, scope, valid]);
+  }, [access, client, connection, heartbeat, namespace, path, query, scope, sessionBound, valid]);
   return connection !== null && live === connection;
 }

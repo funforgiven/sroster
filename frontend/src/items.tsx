@@ -64,12 +64,13 @@ export function ItemSearch() {
   const observing = sessionScope !== null && term !== null && term === nextTerm;
   const searchParams = new URLSearchParams({ q: term ?? "", source, offset: String(offset) }).toString();
   const live = useFilteredLiveRead({ path: "/api/items/live", namespace: searchKey,
-    scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage, heartbeat: true, characterAccess: true });
+    scope: sessionScope, query: searchParams, enabled: observing, valid: validItemPage,
+    heartbeat: true, characterAccess: true, sessionBound: true });
   const query = useQuery<ItemPage>({
     enabled: (query) => observing && (!live || query.state.data === undefined),
     meta: { characterAccess: true },
     queryKey: [searchKey, sessionScope, searchParams],
-    queryFn: ({ signal }) => api<ItemPage>("/api/items?" + searchParams, { signal }),
+    queryFn: ({ signal }) => api<ItemPage>("/api/items?" + searchParams, { signal, cacheScope: sessionScope }),
     staleTime: 0,
     refetchInterval: observing && !live ? 10000 : false,
   });
@@ -126,9 +127,10 @@ export function ItemSearch() {
             </Button>
           ))}
         </div>
-        <label>
+        <label htmlFor="item-search-container">
           {t("container")}{" "}
           <select
+            id="item-search-container"
             value={source}
             onChange={(e) => {
               setSource(e.target.value);
@@ -173,12 +175,12 @@ export function ItemSearch() {
               </p>
             </div>
           )}
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" tabIndex={0} aria-label={t("results")}>
             <table>
               <thead>
                 <tr>
                   {columns.map((column) => (
-                    <th key={column}>{t(column)}</th>
+                    <th key={column} scope="col">{t(column)}</th>
                   ))}
                 </tr>
               </thead>

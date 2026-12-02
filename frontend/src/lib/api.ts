@@ -200,10 +200,10 @@ export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> 
     throw new Error("The server response could not be read.", { cause: error });
   }
 }
-export function sessionSocketUrl(path: string, base: string, scope: string) {
+export function sessionSocketUrl(path: string, base: string, scope: string | null) {
   const url = new URL(path, base);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("cache_scope", scope);
+  if (scope !== null) url.searchParams.set("cache_scope", scope);
   return url;
 }
 export function post<T>(url: string, csrf: string, data: unknown = {}, options: Pick<ApiOptions, "signal" | "cacheScope"> = {}) {

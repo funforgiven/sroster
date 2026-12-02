@@ -11,6 +11,10 @@ test("private dashboard recovery sockets keep their expected session and telemet
   assert.equal(dashboard.href, "wss://sroster.example/api/live?cache_scope=active-scope");
   const focused = sessionSocketUrl("/api/telemetry/live?focus=7", "http://localhost:5173/map", "next-scope");
   assert.equal(focused.href, "ws://localhost:5173/api/telemetry/live?focus=7&cache_scope=next-scope");
+  const filtered = sessionSocketUrl("/api/items/live?q=%C4%B0ksir&offset=50", "https://sroster.example/items", "active-scope");
+  assert.equal(filtered.href, "wss://sroster.example/api/items/live?q=%C4%B0ksir&offset=50&cache_scope=active-scope");
+  const market = sessionSocketUrl("/api/public/market/live?offset=50", "https://sroster.example/market", null);
+  assert.equal(market.href, "wss://sroster.example/api/public/market/live?offset=50");
 });
 
 test("scoped account downloads preserve the response bytes and surface a replaced session", async (t) => {

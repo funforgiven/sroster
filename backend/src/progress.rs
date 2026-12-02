@@ -249,6 +249,7 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
 
 #[derive(Deserialize)]
 pub struct Day {
+    cache_scope: Option<String>,
     date: NaiveDate,
     timezone: String,
     #[serde(default)]

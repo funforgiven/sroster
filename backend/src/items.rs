@@ -22,6 +22,7 @@ pub(crate) const DROP_EVENT_KIND: &str = "CASE WHEN e.kind='drop' AND d.source='
 
 #[derive(Deserialize)]
 pub struct Search {
+    cache_scope: Option<String>,
     #[serde(default)]
     q: String,
     source: Option<String>,

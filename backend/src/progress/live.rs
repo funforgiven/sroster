@@ -12,13 +12,13 @@ use tokio::{sync::broadcast::error::RecvError, time::{MissedTickBehavior, interv
 pub async fn upgrade(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(input): Query<Day>,
+    Query(mut input): Query<Day>,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
-    auth::user(&app, &headers).await?;
+    auth::user_with_scope(&app, &headers, input.cache_scope.take()).await?;
     let day = CalendarDay::new(input, Utc::now())?;
     Ok(ws.max_message_size(256).max_frame_size(256)
         .on_upgrade(move |socket| stream(socket, app, headers, day)).into_response())

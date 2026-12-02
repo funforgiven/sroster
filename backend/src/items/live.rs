@@ -16,12 +16,12 @@ use std::{collections::BTreeSet, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, time::{MissedTickBehavior, interval}};
 
 pub async fn upgrade(
-    State(app): State<App>, headers: HeaderMap, Query(input): Query<Search>, ws: WebSocketUpgrade,
+    State(app): State<App>, headers: HeaderMap, Query(mut input): Query<Search>, ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
-    auth::user(&app, &headers).await?;
+    auth::user_with_scope(&app, &headers, input.cache_scope.take()).await?;
     let filter = SearchFilter::new(input)?;
     Ok(ws.max_message_size(256).max_frame_size(256)
         .on_upgrade(move |socket| stream(socket, app, headers, filter)).into_response())
