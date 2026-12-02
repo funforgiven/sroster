@@ -33,7 +33,7 @@ export type CardItem = {
 };
 export type CardTarget = { character: number; source: string; index: number };
 
-type Line = [string, string | number | null | undefined];
+type Line = [string, string | number | null | undefined, string?];
 
 function TipLines({ rows, className }: { rows: Line[]; className?: string }) {
   const locale = useLocale();
@@ -41,8 +41,8 @@ function TipLines({ rows, className }: { rows: Line[]; className?: string }) {
   if (!visible.length) return null;
   return (
     <div className={className}>
-      {visible.map(([label, value]) => (
-        <div key={label} className="item-tip-line">
+      {visible.map(([label, value, key]) => (
+        <div key={key ?? label} className="item-tip-line">
           {label}: {typeof value === "number" ? value.toLocaleString(locale) : value}
         </div>
       ))}
@@ -160,9 +160,17 @@ export function ItemCard({
       ? `${item.quantity.toLocaleString(locale)} / ${item.facts.max_stack.toLocaleString(locale)}`
       : item.quantity;
 
+  const requirements = item.facts?.requirements;
+  const hasRequiredLevel = requirements?.level != null || !!requirements?.masteries?.length;
   const metaRows: Line[] = [
     [t("type"), item.category && itemCategory(item.category)],
-    [t("itemLevel"), item.facts?.level],
+    [t("itemDegree"), item.facts?.degree],
+    [t("itemRace"), requirements?.race && t(requirements.race === "chinese" ? "itemChinese" : "itemEuropean")],
+    [t("itemGender"), requirements?.gender && t(requirements.gender === "female" ? "itemFemale" : "itemMale")],
+    [t("itemRequiredLevel"), requirements?.level],
+    ...(requirements?.masteries ?? []).map(({ id, name, level }): Line =>
+      [t("itemRequiredMastery"), `${name} · ${level.toLocaleString(locale)}`, `mastery-${id}`]),
+    [t("itemLevel"), hasRequiredLevel ? null : item.facts?.level],
     [t("quantity"), quantityLine],
     [t("maxStack"), item.quantity == null ? item.facts?.max_stack : null],
     [t("cashItem"), item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],

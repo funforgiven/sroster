@@ -1,4 +1,4 @@
-"""Prepare private equipment quality and seal data from matching vSRO Media.pk2 and phBot files."""
+"""Prepare private equipment quality, seal and requirement data from matching vSRO files."""
 
 import argparse
 import hashlib
@@ -79,9 +79,32 @@ def seal_grade(code, item_class, rarity, labels):
         return "Legend" if tier == 2 else labels.get(AWAKENED_GRADE_SYMBOLS[tier])
 
 
-def native_items(archive, items):
+def equipment_requirements(fields, masteries):
+    values = {}
+    if race := {"0": "chinese", "1": "european"}.get(fields[14]):
+        values["race"] = race
+    if gender := {"0": "female", "1": "male"}.get(fields[58]):
+        values["gender"] = gender
+    levels = {}
+    for column in range(32, 40, 2):
+        try:
+            kind, level = map(int, fields[column:column + 2])
+        except ValueError:
+            continue
+        if 1 <= level <= 255:
+            keep_observation(levels, kind, level)
+    if level := levels.get(1):
+        values["level"] = level
+    native_masteries = [{"id": kind, "name": masteries[kind], "level": level}
+                        for kind, level in levels.items() if kind in masteries and level is not None]
+    if native_masteries:
+        values["masteries"] = native_masteries
+    return values
+
+
+def native_items(archive, items, masteries):
     labels = seal_labels(archive)
-    degrees, hit_rates, seals = {}, {}, {}
+    degrees, hit_rates, seals, requirements = {}, {}, {}, {}
     for filename in archive_text(archive, "itemdata.txt"):
         filename = filename.strip().lower()
         if not ITEMDATA_FILE.fullmatch(filename):
@@ -99,7 +122,8 @@ def native_items(archive, items):
             if 1 <= item_class <= 90:
                 keep_observation(degrees, model, (code, (item_class + 2) // 3))
                 if native[2] == 1:
-                    keep_observation(seals, model, seal_grade(code, item_class, fields[14], labels))
+                    keep_observation(seals, model, seal_grade(code, item_class, fields[15], labels))
+                keep_observation(requirements, model, equipment_requirements(fields, masteries))
                 if native[1] == 6 and len(fields) > 115:
                     try:
                         increment = float(fields[115])  # Weapon HRInc, absent from phBot items.combat.
@@ -110,7 +134,9 @@ def native_items(archive, items):
             [[model, degrees[model][0], increment] for model, increment in sorted(hit_rates.items())
              if increment is not None and degrees.get(model) is not None],
             [[model, degrees[model][0], grade] for model, grade in sorted(seals.items())
-             if grade is not None and degrees.get(model) is not None])
+             if grade is not None and degrees.get(model) is not None],
+            [[model, degrees[model][0], values] for model, values in sorted(requirements.items())
+             if values and degrees.get(model) is not None])
 
 
 def option_bounds(words):
@@ -162,12 +188,20 @@ def prepare(archive, catalog):
         options = {option: (name, degree) for option, name, degree in db.execute(
             "SELECT id,name,degree FROM magicoption WHERE inc_dec=1"
         )}
-    item_rows, hit_rates, seals = native_items(archive, items)
+        masteries = {}
+        if {"id", "name"} <= {row[1] for row in db.execute("PRAGMA table_info(mastery)")}:
+            for kind, label in db.execute("SELECT id,name FROM mastery"):
+                if type(kind) is int and 1 < kind <= 65535 and isinstance(label, str):
+                    name = label.strip()
+                    if 1 <= len(name) <= 120 and name.isprintable():
+                        keep_observation(masteries, kind, name)
+            masteries = {kind: name for kind, name in masteries.items() if name is not None}
+    item_rows, hit_rates, seals, requirements = native_items(archive, items, masteries)
     option_rows = magic_ranges(archive, options)
     if not item_rows or not option_rows:
         raise ValueError("No matched item classes or magic options in these files")
     return {"version": 1, "catalog_sha256": signature, "items": item_rows, "options": option_rows,
-            "hit_rate_increments": hit_rates, "seal_grades": seals}
+            "hit_rate_increments": hit_rates, "seal_grades": seals, "requirements": requirements}
 
 
 def main():

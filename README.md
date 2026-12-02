@@ -339,13 +339,13 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 For native rarity and base equipment ranges in vSRO item cards and pictures, the publisher discovers the server’s phBot Data file and joins each record by exact model ID and game code. Use `item_catalogs` to specify a verified alternate file. For observed gear pickups, the same catalog supplies native blue-attribute lines in History, item pictures and Stream Overlay. [Item card API](docs/api.md#private-inventory-containers) · [Drop metadata](docs/api.md#equipment-drop-journal)
 
-To include native seal labels and blue-option quality percentages, use the installed vSRO client’s `Media.pk2` and the matching phBot Data file. Run the importer with Python 3.11 or later and the pinned `pk2api` dependency from `plugin/asset-worker-requirements.txt`.
+To include native seal labels, equipment degrees and requirements, and blue-option quality percentages, use the installed vSRO client’s `Media.pk2` and the matching phBot Data file. Run the importer with Python 3.11 or later and the pinned `pk2api` dependency from `plugin/asset-worker-requirements.txt`.
 
 ```sh
 python backend/tools/import_item_quality.py --media /path/to/Media.pk2 --catalog /path/to/Legion.db3
 ```
 
-Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update or to add seal labels and enhanced weapon hit-rate increments to an existing companion file. The publisher keeps available option magnitudes and generic rarity if the companion file is missing or built for a different catalog. [Native seal labels](docs/api.md#native-equipment-seal-labels) · [Native range and version checks](docs/api.md#native-blue-attribute-quality) · [Equipment instance values](docs/api.md#native-equipment-instance-values)
+Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update. Regenerating older files adds equipment requirements, the corrected seal lookup, and enhanced weapon hit-rate increments. The publisher keeps available option magnitudes and generic rarity if the companion file is missing or built for a different catalog. [Equipment requirements](docs/api.md#native-item-degree-and-equipment-requirements) · [Native seal labels](docs/api.md#native-equipment-seal-labels) · [Native range and version checks](docs/api.md#native-blue-attribute-quality) · [Equipment instance values](docs/api.md#native-equipment-instance-values)
 
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 

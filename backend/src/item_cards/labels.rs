@@ -1,4 +1,4 @@
-use crate::{items::EquipmentStat, locale::Locale};
+use crate::{items::{EquipmentStat, ItemGender, ItemRace}, locale::Locale};
 
 pub(super) struct Labels {
     pub unknown_item: &'static str,
@@ -8,6 +8,11 @@ pub(super) struct Labels {
     pub enhancement: &'static str,
     pub durability: &'static str,
     pub item_level: &'static str,
+    pub degree: &'static str,
+    pub race: &'static str,
+    pub gender: &'static str,
+    pub required_level: &'static str,
+    pub required_mastery: &'static str,
     pub max_stack: &'static str,
     pub cash_item: &'static str,
     pub rarity: &'static str,
@@ -45,6 +50,7 @@ pub(super) fn labels(locale: Locale) -> Labels {
         Locale::En => Labels {
             unknown_item: "Unknown item", kind: "Type", model: "Model", quantity: "Quantity",
             enhancement: "Enhancement", durability: "Durability", item_level: "Item level",
+            degree: "Degree", race: "Race", gender: "Gender", required_level: "Required level", required_mastery: "Required mastery",
             max_stack: "Max stack", cash_item: "Cash item", rarity: "Rarity", gold_per_item: "Gold per item",
             total_gold: "Total gold", blue_options: "Blue attributes",
             drop: "Drop", character: "Character", yes: "Yes", no: "No", rare: "Rare", standard: "Standard",
@@ -53,6 +59,7 @@ pub(super) fn labels(locale: Locale) -> Labels {
         Locale::Tr => Labels {
             unknown_item: "Bilinmeyen eşya", kind: "Tür", model: "Model", quantity: "Miktar",
             enhancement: "Güçlendirme", durability: "Dayanıklılık", item_level: "Eşya seviyesi",
+            degree: "Derece", race: "Irk", gender: "Cinsiyet", required_level: "Gerekli seviye", required_mastery: "Gerekli ustalık",
             max_stack: "Yığın sınırı", cash_item: "Mağaza eşyası", rarity: "Nadirlik", gold_per_item: "Eşya başına altın",
             total_gold: "Toplam altın", blue_options: "Mavi özellikler",
             drop: "Düşen eşya", character: "Karakter", yes: "Evet", no: "Hayır", rare: "Nadir", standard: "Normal",
@@ -61,6 +68,7 @@ pub(super) fn labels(locale: Locale) -> Labels {
         Locale::De => Labels {
             unknown_item: "Unbekannter Gegenstand", kind: "Art", model: "Modell", quantity: "Menge",
             enhancement: "Verstärkung", durability: "Haltbarkeit", item_level: "Gegenstandsstufe",
+            degree: "Grad", race: "Volk", gender: "Geschlecht", required_level: "Erforderliche Stufe", required_mastery: "Erforderliche Meisterschaft",
             max_stack: "Maximale Stapelgröße", cash_item: "Shopgegenstand", rarity: "Seltenheit", gold_per_item: "Gold pro Gegenstand",
             total_gold: "Gold gesamt", blue_options: "Blaue Attribute",
             drop: "Beute", character: "Charakter", yes: "Ja", no: "Nein", rare: "Selten", standard: "Standard",
@@ -69,6 +77,7 @@ pub(super) fn labels(locale: Locale) -> Labels {
         Locale::Es => Labels {
             unknown_item: "Objeto desconocido", kind: "Tipo", model: "Modelo", quantity: "Cantidad",
             enhancement: "Mejora", durability: "Durabilidad", item_level: "Nivel del objeto",
+            degree: "Grado", race: "Raza", gender: "Género", required_level: "Nivel requerido", required_mastery: "Maestría requerida",
             max_stack: "Tamaño máximo de la pila", cash_item: "Objeto de la tienda", rarity: "Rareza", gold_per_item: "Oro por objeto",
             total_gold: "Oro total", blue_options: "Atributos azules",
             drop: "Botín", character: "Personaje", yes: "Sí", no: "No", rare: "Raro", standard: "Normal",
@@ -77,6 +86,7 @@ pub(super) fn labels(locale: Locale) -> Labels {
         Locale::PtBr => Labels {
             unknown_item: "Item desconhecido", kind: "Tipo", model: "Modelo", quantity: "Quantidade",
             enhancement: "Melhoria", durability: "Durabilidade", item_level: "Nível do item",
+            degree: "Grau", race: "Raça", gender: "Gênero", required_level: "Nível exigido", required_mastery: "Maestria exigida",
             max_stack: "Pilha máxima", cash_item: "Item da loja", rarity: "Raridade", gold_per_item: "Ouro por item",
             total_gold: "Ouro total", blue_options: "Atributos azuis",
             drop: "Espólio", character: "Personagem", yes: "Sim", no: "Não", rare: "Raro", standard: "Comum",
@@ -100,6 +110,20 @@ pub(super) fn count(value: u64, locale: Locale) -> String {
         grouped.push(char::from(digit));
     }
     grouped
+}
+
+pub(super) fn item_race(race: ItemRace, locale: Locale) -> &'static str {
+    equipment_translation(locale, match race {
+        ItemRace::Chinese => ["Chinese", "Çinli", "Chinesisch", "China", "Chinesa"],
+        ItemRace::European => ["European", "Avrupalı", "Europäisch", "Europea", "Europeia"],
+    })
+}
+
+pub(super) fn item_gender(gender: ItemGender, locale: Locale) -> &'static str {
+    equipment_translation(locale, match gender {
+        ItemGender::Female => ["Female", "Kadın", "Weiblich", "Femenino", "Feminino"],
+        ItemGender::Male => ["Male", "Erkek", "Männlich", "Masculino", "Masculino"],
+    })
 }
 
 pub(super) fn base_stats(locale: Locale) -> &'static str {

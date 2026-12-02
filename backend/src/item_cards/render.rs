@@ -1,4 +1,4 @@
-use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels, stat_rolls, stat_values}};
+use super::{Item, Theme, labels::{base_stats, count, equipment_stat, item_gender, item_race, labels, stat_rolls, stat_values}};
 use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
@@ -111,13 +111,20 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
     let rarity_value = |is_rare| if is_rare { text.rare } else { text.standard }.to_owned();
     let model_rarity = item.facts.as_ref().and_then(|facts| facts.seal_grade.clone())
         .or_else(|| rarity.map(rarity_value));
+    let requirements = item.facts.as_ref().and_then(|facts| facts.requirements.as_ref());
+    let has_required_level = requirements.is_some_and(|values| values.level.is_some() || !values.masteries.is_empty());
     let stats = [
         (text.kind, item.category.as_deref().map(|value| text.category(value).to_owned())),
         (text.model, item.model.map(|value| value.to_string())),
         (text.quantity, item.quantity.map(number)),
         (text.enhancement, item.plus.map(|value| format!("+{value}"))),
         (text.durability, item.durability.map(number)),
-        (text.item_level, item.facts.as_ref().and_then(|facts| facts.level).map(|value| value.to_string())),
+        (text.degree, item.facts.as_ref().and_then(|facts| facts.degree).map(|value| number(u64::from(value)))),
+        (text.race, requirements.and_then(|values| values.race).map(|value| item_race(value, locale).to_owned())),
+        (text.gender, requirements.and_then(|values| values.gender).map(|value| item_gender(value, locale).to_owned())),
+        (text.required_level, requirements.and_then(|values| values.level).map(|value| number(u64::from(value)))),
+        (text.item_level, item.facts.as_ref().and_then(|facts| facts.level)
+            .filter(|_| !has_required_level).map(|value| value.to_string())),
         (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value.get())))),
         (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
@@ -127,10 +134,18 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         (text.total_gold, item.total_gold.as_deref().and_then(|total| total.parse::<u64>().ok()).map(number)),
         (text.drop, item.rare.map(rarity_value)),
     ];
-    for (label, value) in stats {
+    let mastery_rows = requirements.into_iter().flat_map(|values| &values.masteries).map(|mastery| {
+        (text.required_mastery, Some(format!("{} · {}", mastery.name, number(u64::from(mastery.level)))))
+    });
+    for (label, value) in stats.into_iter().chain(mastery_rows) {
         if let Some(value) = value {
-            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#, y - 27, escape(label), escape(&value)));
-            y += 43;
+            let rows = if label == text.required_mastery { lines(&value, 31) } else { vec![value] };
+            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text>"#,
+                y - 27, escape(label)));
+            for row in rows {
+                body.push_str(&format!(r#"<text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#, escape(&row)));
+                y += 43;
+            }
         }
     }
     if let Some(facts) = item.facts.as_ref().filter(|facts| facts.base_stats.keys().any(|stat| !item.stat_values.contains_key(stat))) {
@@ -234,6 +249,20 @@ mod tests {
         assert_eq!(count(1_234, Locale::Es), "1234");
         assert_eq!(count(12_345, Locale::Es), "12.345");
         assert_eq!(count(0, Locale::En), "0");
+    }
+
+    #[test]
+    fn renders_explicit_equipment_requirements_with_native_mastery_names() {
+        let item: Item = serde_json::from_str(r#"{
+            "name":"Native armor","model":512,"facts":{"level":111,"degree":12,"requirements":{
+                "race":"european","gender":"female","masteries":[{"id":518,"name":"Cleric & A","level":111}]}}
+        }"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::PtBr, false);
+        for expected in [">Grau</text>", ">12</text>", ">Raça</text>", ">Europeia</text>",
+            ">Gênero</text>", ">Feminino</text>", ">Maestria exigida</text>", ">Cleric &amp; A · 111</text>"] {
+            assert!(picture.contains(expected), "Expected {expected}");
+        }
+        assert!(!picture.contains("Nível do item"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, type ItemFacts } from "./lib/api";
+import { api, ApiError, type EquipmentRequirements, type ItemFacts } from "./lib/api";
 import { equipmentStatKeys, sameEquipmentStats } from "./lib/equipment-stats";
 import { useLiveView } from "./lib/live-views";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
@@ -17,13 +17,23 @@ type Details = {
   fingerprint: string;
 };
 
+function sameRequirements(expected: EquipmentRequirements | undefined, current: EquipmentRequirements | undefined) {
+  const earlier = expected?.masteries ?? [];
+  const latest = current?.masteries ?? [];
+  return expected?.race === current?.race && expected?.gender === current?.gender && expected?.level === current?.level
+    && earlier.length === latest.length && earlier.every(({ id, name, level }, index) =>
+      id === latest[index]?.id && name === latest[index]?.name && level === latest[index]?.level);
+}
+
 function sameItem(expected: CardItem, current: CardItem) {
   return (Object.keys(expected) as (keyof CardItem)[]).every((key) => {
     if (key === "name" && expected.name_known === false) return current.name_known === false;
     if (key === "facts") {
-      return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) =>
-        fact === "base_stats" ? sameEquipmentStats(expected.facts?.base_stats, current.facts?.base_stats)
-          : expected.facts?.[fact] === current.facts?.[fact]);
+      return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) => {
+        if (fact === "base_stats") return sameEquipmentStats(expected.facts?.base_stats, current.facts?.base_stats);
+        if (fact === "requirements") return sameRequirements(expected.facts?.requirements, current.facts?.requirements);
+        return expected.facts?.[fact] === current.facts?.[fact];
+      });
     }
     if (key === "blue_options") return expected.blue_options === current.blue_options;
     if (key === "stat_values") return !expected.stat_values || sameEquipmentStats(expected.stat_values, current.stat_values);

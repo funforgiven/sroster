@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     roster::VISIBLE,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     Json,
@@ -178,6 +178,65 @@ impl<'de> Deserialize<'de> for EquipmentInstance {
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ItemRace {
+    Chinese,
+    European,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ItemGender {
+    Female,
+    Male,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct RequiredMastery {
+    pub id: u16,
+    pub name: String,
+    pub level: u8,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct EquipmentRequirements {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub race: Option<ItemRace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gender: Option<ItemGender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub masteries: Vec<RequiredMastery>,
+}
+
+impl EquipmentRequirements {
+    fn read(value: &Value) -> Option<Self> {
+        let race = serde_json::from_value::<ItemRace>(value["race"].clone()).ok();
+        let gender = serde_json::from_value::<ItemGender>(value["gender"].clone()).ok();
+        let level = requirement_level(&value["level"]);
+        let mut masteries = value["masteries"].as_array().filter(|rows| rows.len() <= 4).into_iter().flatten()
+            .filter_map(|row| {
+                let id = u16::try_from(row["id"].as_u64()?).ok().filter(|id| *id > 1)?;
+                let name = row["name"].as_str()?.trim();
+                let level = requirement_level(&row["level"])?;
+                crate::telemetry::label(name, 120).then(|| RequiredMastery { id, name: name.to_owned(), level })
+            })
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        if !masteries.iter().all(|row| seen.insert(row.id)) {
+            masteries.clear();
+        }
+        (race.is_some() || gender.is_some() || level.is_some() || !masteries.is_empty())
+            .then_some(Self { race, gender, level, masteries })
+    }
+}
+
+fn requirement_level(value: &Value) -> Option<u8> {
+    value.as_u64().and_then(|level| u8::try_from(level).ok()).filter(|level| *level > 0)
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,6 +249,10 @@ pub(crate) struct Facts {
     pub rare: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seal_grade: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degree: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<EquipmentRequirements>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub base_stats: EquipmentRanges,
 }
@@ -203,9 +266,12 @@ impl Facts {
         let rare = value["rare"].as_bool();
         let seal_grade = value["seal_grade"].as_str().filter(|grade| rare == Some(true)
             && crate::telemetry::label(grade, 48)).map(|grade| grade.trim().to_owned());
+        let degree = requirement_level(&value["degree"]).filter(|degree| *degree <= 30);
+        let requirements = EquipmentRequirements::read(&value["requirements"]);
         let base_stats = equipment_ranges(&value["base_stats"]);
-        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty())
-            .then_some(Self { level, max_stack, cash_item, rare, seal_grade, base_stats })
+        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty()
+            || degree.is_some() || requirements.is_some())
+            .then_some(Self { level, max_stack, cash_item, rare, seal_grade, degree, requirements, base_stats })
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {

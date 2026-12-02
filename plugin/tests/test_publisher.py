@@ -1151,7 +1151,9 @@ class PublisherTests(unittest.TestCase):
 
     def test_report_size_keeps_generic_rarity_when_seal_grades_do_not_fit(self):
         report = self.plugin.collect(self.plugin.get_character_data())
-        facts = {"rare": True, "seal_grade": "星" * 48}
+        facts = {"rare": True, "seal_grade": "星" * 48, "degree": 12, "requirements": {
+            "race": "chinese", "level": 111, "masteries": [{"id": 257, "name": "Bicheon", "level": 111}],
+        }}
         report["inventory"] = [dict(slot=slot, name="N" * 110, quantity=1, model=4085, facts=facts)
                                for slot in range(13, 256)]
         self.assertGreater(len(self.plugin.payload_bytes(report)), 65536)
@@ -1163,6 +1165,7 @@ class PublisherTests(unittest.TestCase):
         self.assertLessEqual(len(body), 65536)
         self.assertEqual(json.loads(body)["inventory"], [dict(row, facts={"rare": True}) for row in report["inventory"]])
         self.assertIn("seal_grade", report["inventory"][0]["facts"])
+        self.assertIn("requirements", report["inventory"][0]["facts"])
 
     def test_large_inventory_transmissions_preserve_blue_counts_when_labels_do_not_fit(self):
         labels = [{"id": i, "label": "増" * 120} for i in range(1, 33)]
@@ -3558,6 +3561,9 @@ class PublisherTests(unittest.TestCase):
             "options": [[73, "MATTR_STR", 14, 1, 10], [70, "MATTR_STR", 10, 1, 6],
                         [91, "MATTR_DUR", 10, 25, 25]],
             "seal_grades": [[731, code, "Seal of Moon"], [731, "WRONG", "Legend"]],
+            "requirements": [[731, code, {"race":"european","gender":"male",
+                "masteries":[{"id":514,"name":"Wizard","level":101},{"id":518,"name":"Cleric","level":0}]}],
+                [731, "WRONG", {"race":"chinese","level":114}]],
         }
         manifest = catalog_path.with_suffix(".item-quality.json")
 
@@ -3575,7 +3581,10 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(label(73, 4), "Str 4 Increase")
             save()
             catalog = plugin.read_item_catalog(self.config, "Legion")
-            self.assertEqual(plugin.item_facts(731, {}, code, catalog), {"rare": True, "seal_grade": "Seal of Moon"})
+            self.assertEqual(plugin.item_facts(731, {}, code, catalog), {
+                "rare": True, "seal_grade": "Seal of Moon", "degree":10,
+                "requirements":{"race":"european","gender":"male","masteries":[{"id":514,"name":"Wizard","level":101}]},
+            })
             self.assertEqual(plugin.item_facts(731, {}, "WRONG", catalog), {})
             self.assertEqual(label(73, 1), "Str 1 Increase (+0%)")
             self.assertEqual(label(73, 4), "Str 4 Increase (+60%)")

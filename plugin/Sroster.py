@@ -1661,8 +1661,14 @@ def item_facts(model, native_model, native_code, catalog):
     rarity = catalog.rarities.get(key)
     if rarity is not None:
         facts["rare"] = rarity
-    if rarity is True and catalog.quality is not None and (grade := (catalog.quality.seal_grades or {}).get(key)):
-        facts["seal_grade"] = grade
+    quality = catalog.quality
+    if quality is not None:
+        if degree := quality.degrees.get(key):
+            facts["degree"] = degree
+        if requirements := (quality.requirements or {}).get(key):
+            facts["requirements"] = requirements
+        if rarity is True and (grade := (quality.seal_grades or {}).get(key)):
+            facts["seal_grade"] = grade
     combat = catalog.combat.get(key)
     if combat is not None and (stats := base_equipment_stats(*combat)):
         facts["base_stats"] = stats
@@ -2249,7 +2255,8 @@ def native_catalog_path(config, key, server):
 
 ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers trade_transports",
                          defaults=(None, None, None))
-ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades", defaults=(None,))
+ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades requirements",
+                         defaults=(None, None))
 MAX_ITEM_ATTRIBUTES = 32
 MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
 # vSRO: the native item type for trade transport summon items.
@@ -2361,6 +2368,34 @@ def item_quality_file(path):
         pass
 
 
+def item_requirement_values(values):
+    if not isinstance(values, dict):
+        return {}
+    result = {}
+    for key, allowed in (("race", ("chinese", "european")), ("gender", ("female", "male"))):
+        if values.get(key) in allowed:
+            result[key] = values[key]
+    if level := social_int(values.get("level"), 1, 255):
+        result["level"] = level
+    native = values.get("masteries")
+    if isinstance(native, list) and len(native) <= 4:
+        masteries = {}
+        for row in native:
+            if not isinstance(row, dict):
+                continue
+            kind = social_int(row.get("id"), 2, 65535)
+            name = social_label(row.get("name"))
+            level = social_int(row.get("level"), 1, 255)
+            if kind is not None and name is not None and level is not None:
+                choice = {"id": kind, "name": name, "level": level}
+                if masteries.setdefault(kind, choice) != choice:
+                    masteries[kind] = None
+        choices = [row for row in masteries.values() if row is not None]
+        if choices:
+            result["masteries"] = choices
+    return result
+
+
 def read_item_quality(source, catalog_path, rarities):
     if source is None:
         return None
@@ -2406,7 +2441,14 @@ def read_item_quality(source, catalog_path, rarities):
                 if key in seal_grades:
                     return None
                 seal_grades[key] = grade
-        return ItemQuality(degrees, options, ranges, hit_rate_increments, seal_grades)
+        requirements = {}
+        for model, code, raw in manifest.get("requirements", []):
+            key = (model, code)
+            if key in degrees and (values := item_requirement_values(raw)):
+                if key in requirements:
+                    return None
+                requirements[key] = values
+        return ItemQuality(degrees, options, ranges, hit_rate_increments, seal_grades, requirements)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -4295,6 +4337,23 @@ def without_inventory_source_fields(rows, *fields):
     return trimmed
 
 
+def without_item_facts(rows, *fields):
+    trimmed = []
+    for row in rows:
+        facts = row.get("facts") or {}
+        if any(field in facts for field in fields):
+            row = dict(row, facts={key: value for key, value in facts.items() if key not in fields})
+        trimmed.append(row)
+    return trimmed
+
+
+def trim_inventory_details(container):
+    if not container:
+        return container
+    rows = without_item_facts(container["items"], "requirements", "degree")
+    return dict(container, items=without_inventory_source_fields(rows, "blue_attributes", "stat_values"))
+
+
 PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
 }
@@ -4449,16 +4508,13 @@ def post(config, data, route="report", expected_credential=None):
     ):
         data = {**data, "inventory": without_inventory_source_fields(data["inventory"], "blue_attributes", "stat_values")}
         body = payload_bytes(data)
-    if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
-        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
-                     if "base_stats" in row.get("facts", {}) else row for row in data["inventory"]]
-        data = {**data, "inventory": inventory}
-        body = payload_bytes(data)
-    if route == "report" and len(body) > 65536 and any("seal_grade" in row.get("facts", {}) for row in data.get("inventory", [])):
-        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "seal_grade"})
-                     if "seal_grade" in row.get("facts", {}) else row for row in data["inventory"]]
-        data = {**data, "inventory": inventory}
-        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and data.get("inventory"):
+        for fields in (("requirements", "degree"), ("base_stats",), ("seal_grade",)):
+            inventory = without_item_facts(data["inventory"], *fields)
+            data = {**data, "inventory": inventory}
+            body = payload_bytes(data)
+            if len(body) <= 65536:
+                break
     if route == "report" and len(body) > 65536 and any("roll_source" in row for row in data.get("inventory", [])):
         inventory = [{key: value for key, value in row.items() if key != "roll_source"} for row in data["inventory"]]
         data = {**data, "inventory": inventory}
@@ -4501,18 +4557,15 @@ def post(config, data, route="report", expected_credential=None):
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     if route == "telemetry/inventory" and len(body) > 262144:
-        def trimmed(container):
-            return dict(container, items=without_inventory_source_fields(container["items"], "blue_attributes", "stat_values")) if container else None
-
         frame = {key: value for key, value in data.items() if key not in ("containers", "job_goods")}
         for kind in ("carried", "equipment"):
             if kind in frame:
-                frame[kind] = trimmed(frame[kind])
+                frame[kind] = trim_inventory_details(frame[kind])
         body = payload_bytes(frame)
         cargo = {}
         goods = data.get("job_goods", {})
         for kind, container in data.get("containers", {}).items():
-            candidate = {**cargo, kind: trimmed(container)}
+            candidate = {**cargo, kind: trim_inventory_details(container)}
             counts = {field: units for field, units in goods.items() if JOB_GOODS_CONTAINERS[field] in candidate}
             encoded = payload_bytes({**frame, "containers": candidate, "job_goods": counts})
             if len(encoded) <= 262144:
@@ -4520,8 +4573,7 @@ def post(config, data, route="report", expected_credential=None):
         if not cargo and "carried" not in frame:
             return None  # A complete oversized source can still use the regular container report.
     if route == "containers" and len(body) > 1_048_576:
-        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values")) if value else value
-                   for kind, value in data["containers"].items()}
+        trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
     status = publisher_socket.upload(config, url, token, route, body)
     if status == 204:

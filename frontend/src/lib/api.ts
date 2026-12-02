@@ -62,7 +62,16 @@ export interface Item {
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
 }
-export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; seal_grade?: string; base_stats?: BaseEquipmentStats };
+export type EquipmentRequirements = {
+  race?: "chinese" | "european";
+  gender?: "female" | "male";
+  level?: number;
+  masteries?: { id: number; name: string; level: number }[];
+};
+export type ItemFacts = {
+  level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; seal_grade?: string;
+  degree?: number; requirements?: EquipmentRequirements; base_stats?: BaseEquipmentStats;
+};
 export type BlueAttribute = { id: number; label: string };
 export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {
