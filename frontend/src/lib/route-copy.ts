@@ -1,5 +1,5 @@
 import { accountCopy } from "./account-copy.ts";
-import type { Translation } from "./locale.ts";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 import { mapCopy } from "./map-copy.ts";
 
 export const routeCopy = {
@@ -22,7 +22,9 @@ export const routeCopy = {
     "Ver llegada en el mapa", "Ver chegada no mapa"],
   clearScript: ["Clear script", "Betiği temizle", "Skript leeren", "Borrar script", "Limpar script"],
   distance: ["{number} units", "{number} birim", "{number} Einheiten", "{number} unidades", "{number} unidades"],
-  duration: ["{number} s estimated", "Tahmini {number} sn.", "Geschätzt {number} Sek.", "{number} s estimados", "{number} s estimados"],
+  durationSeconds: ["{seconds}s", "{seconds} sn.", "{seconds} Sek.", "{seconds} s", "{seconds} s"],
+  durationMinutesSeconds: ["{minutes}m {seconds}s", "{minutes} dk. {seconds} sn.", "{minutes} Min. {seconds} Sek.", "{minutes} min {seconds} s", "{minutes} min {seconds} s"],
+  durationHoursMinutes: ["{hours}h {minutes}m", "{hours} sa. {minutes} dk.", "{hours} Std. {minutes} Min.", "{hours} h {minutes} min", "{hours} h {minutes} min"],
   teleport: ["{number} teleport", "{number} ışınlanma", "{number} Teleport", "{number} teletransporte", "{number} teleporte"],
   teleports: ["{number} teleports", "{number} ışınlanma", "{number} Teleports", "{number} teletransportes", "{number} teleportes"],
   waiting: ["{number} s waiting", "{number} sn. bekleme", "{number} Sek. Wartezeit", "{number} s de espera", "{number} s de espera"],
@@ -107,6 +109,25 @@ export const routeCopy = {
   clear: ["Clear", "Temizle", "Leeren", "Limpiar", "Limpar"],
   pasteHelp: ["Paste a phBot walk script (walk,x,y,z or walk,rx,ry,x,y,z with teleport and wait lines).", "Bir phBot yürüme betiği yapıştır (teleport ve wait satırlarıyla walk,x,y,z veya walk,rx,ry,x,y,z).", "Füge ein phBot-Laufskript ein (walk,x,y,z oder walk,rx,ry,x,y,z mit Teleport- und Wartezeilen).", "Pega un script de caminata de phBot (walk,x,y,z o walk,rx,ry,x,y,z con líneas de teleport y wait).", "Cole um script de caminhada do phBot (walk,x,y,z ou walk,rx,ry,x,y,z com linhas de teleport e wait)."],
 } satisfies Record<string, Translation>;
+
+export function formatRouteDuration(seconds: number, locale: Locale) {
+  const total = Math.max(0, Math.round(seconds));
+  const t = copyFor(routeCopy, locale);
+  if (total < 60) return t("durationSeconds", { seconds: total.toLocaleString(locale) });
+
+  const minutes = Math.floor(total / 60);
+  const twoDigits = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 });
+  if (minutes < 60) {
+    return t("durationMinutesSeconds", {
+      minutes: minutes.toLocaleString(locale),
+      seconds: twoDigits.format(total % 60),
+    });
+  }
+  return t("durationHoursMinutes", {
+    hours: Math.floor(minutes / 60).toLocaleString(locale),
+    minutes: twoDigits.format(minutes % 60),
+  });
+}
 
 export const routeStatusCopy = {
   waiting_for_slot: ["Waiting for the calculation slot.", "Hesaplama sırasının açılması bekleniyor.",

@@ -45,7 +45,7 @@ import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
-import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { formatRouteDuration, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
@@ -652,6 +652,15 @@ test("route text localizes calculation and library feedback while preserving ser
   assert.equal(route("portalArrival", { area: "Mağara 32769", point: "X 0 · Y 2 · Z 0" }),
     "Varış · Mağara 32769 · X 0 · Y 2 · Z 0");
   assert.equal(copyFor(routeStatusCopy, "pt-BR")("running"), "O phBot está calculando a rota.");
+});
+
+test("route duration localizes complete units at the second, minute and hour boundaries", () => {
+  assert.equal(formatRouteDuration(0, "tr"), "0 sn.");
+  assert.equal(formatRouteDuration(59.4, "es"), "59 s");
+  assert.equal(formatRouteDuration(59.6, "de"), "1 Min. 00 Sek.");
+  assert.equal(formatRouteDuration(65, "en"), "1m 05s");
+  assert.equal(formatRouteDuration(3660, "pt-BR"), "1 h 01 min");
+  assert.equal(formatRouteDuration(3600000, "de"), "1.000 Std. 00 Min.");
 });
 
 test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {

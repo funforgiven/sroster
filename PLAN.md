@@ -436,6 +436,12 @@ The December 2 commit audit found 20 newer Axum error messages missing from the 
 
 In the final pass, review dynamically assembled copy, all routes and available conditional states on desktop and phone, translated errors, delivered notifications, and the phBot panel. Confirm switching locale preserves a draft, an open modal, active filters, permissions and native values. Run the written locale and publisher regressions as part of that pass.
 
+#### Dashboard UI and localization audit — 2026-12-02
+
+The follow-up source scan covered 128 non-3D TSX files and found no untranslated JSX text or accessible attributes outside the documented product names and literal examples. The route planner assembled its estimate with English unit abbreviations at runtime. It now uses complete translated duration messages and locale-aware numbers, with written regressions for all five languages and unit boundaries. In the browser pass, change languages with an estimate and an unsaved itinerary open. Check that the estimate and controls fit at phone width and that the draft, selection and native waypoints persist. [Localization acceptance](FEATURES.md#product-architecture-and-authorization)
+
+The style review moved remaining non-3D component color literals and local layer levels to the shared token definitions. It covered menus, dialogs, charts, item tooltips and the selected OBS browser-source palette. During final verification, check visible inputs, layout overflow, focus and layer order in Light, Dark and System modes with the desktop rail expanded and collapsed and at phone width. Check item hover, keyboard and touch, reduced-motion SOX highlights, and a detached OBS source with each overlay palette selected independently of the dashboard theme. Source inspection is complete for these changes. Browser and suite checks are pending. [UI layout rules](AGENTS.md#ui-layout-and-styling)
+
 #### Social roster localization — 2026-12-02
 
 Nearby Players, Party, Guild and Union, Taxi and Academy now use the saved language for roster headings, tabs, visible and accessible labels, unavailable and stale observations, Guild authority and Academy notice dialogs, and the Taxi countdown. The same formatters interpret counts, distances, coordinates, percentages and time without changing native IDs, names and notice content. [Social acceptance](FEATURES.md#character-configuration-and-native-settings) · [Party telemetry](docs/api.md#party-member-locations) · [Academy settings](docs/api.md#saved-academy-settings)

@@ -10,7 +10,7 @@ import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { itineraryArea, routeArrivalLeg, routePointArea } from "./lib/map-coordinates";
 import { nextRouteDispatch, type NativeRouteAttempt } from "./lib/route-calculation";
-import { routeCopy, routeStatusCopy } from "./lib/route-copy";
+import { formatRouteDuration, routeCopy, routeStatusCopy } from "./lib/route-copy";
 import {
   draftRequest, maxStops, orderedPoints, routedDraft,
   type CaveChoice, type Coordinates, type DraftRequest, type MapScriptDraft, type Placement,
@@ -23,19 +23,6 @@ import type { RoutePreview } from "./route-preview";
 import { RequestErrorText } from "./request-error-text";
 
 type ScriptPreview = { script: string; preview: RoutePreview };
-
-function formatDuration(seconds: number, locale: Locale) {
-  const total = Math.max(0, Math.round(seconds));
-  if (total < 60) return `${total.toLocaleString(locale)}s`;
-  if (total < 3600) {
-    const mins = Math.floor(total / 60);
-    const secs = total % 60;
-    return `${mins}m ${String(secs).padStart(2, "0")}s`;
-  }
-  const hours = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  return `${hours}h ${String(mins).padStart(2, "0")}m`;
-}
 
 function pointSummary(point: WaypointDraft, locale: Locale) {
   const x = Number(point.x);
@@ -476,7 +463,7 @@ export function RoutePlanner({
         </div>
         <div className="planner-kpi">
           <span>{t("timeLabel")}</span>
-          <strong>{route ? formatDuration(route.estimated_seconds, locale) : "—"}</strong>
+          <strong>{route ? formatRouteDuration(route.estimated_seconds, locale) : "—"}</strong>
         </div>
         <div className="planner-kpi">
           <span>{t("teleportsLabel")}</span>
