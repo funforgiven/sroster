@@ -2,7 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     live::Change,
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS, VISIBLE},
 };
 use axum::{
     Json,
@@ -69,10 +69,11 @@ pub fn sync(
         // Estimate the publisher's clock so a buffered event from before this reminder cannot deliver it.
         let online_at: Option<i64> = db
             .query_row(
-                "SELECT c.reported_at+max(0,unixepoch()-unixepoch(c.received_at))
-                 FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
-                 WHERE c.id=?1 AND i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-?2",
-                params![def.character, ONLINE_SECONDS],
+                &format!("SELECT c.reported_at+max(0,unixepoch()-unixepoch(c.received_at))
+                 FROM sroster_character c WHERE c.id=?1 AND {INSTALLATION_ACTIVE}
+                   AND unixepoch(c.received_at)>=unixepoch()-?2
+                   AND (NOT ?3 OR {GAME_DISCONNECTED_AT} IS NULL)"),
+                params![def.character, ONLINE_SECONDS, def.kind == "offline"],
                 |r| r.get(0),
             )
             .optional()?;
@@ -162,9 +163,10 @@ pub fn report(
     was_botting: bool,
 ) -> Result<()> {
     db.execute(
-        "UPDATE note_reminders SET armed=1,armed_after=(SELECT reported_at FROM sroster_character WHERE id=?1)
-         WHERE character=?1 AND kind!='time'
-         AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
+        &format!("UPDATE note_reminders AS r SET armed=1,armed_after=c.reported_at
+         FROM sroster_character c WHERE c.id=?1 AND r.character=c.id AND r.kind!='time'
+           AND (r.armed=0 OR r.armed_after IS NULL) AND r.fired IS NULL
+           AND (r.kind!='offline' OR {GAME_DISCONNECTED_AT} IS NULL)"),
         [target],
     )?;
     let died = was_alive && values["dead"].as_bool() == Some(true);
@@ -203,9 +205,9 @@ pub fn native_event(db: &Connection, target: i64, kind: &str, event_at: i64, now
 pub fn tick(db: &Connection, now: i64) -> Result<usize> {
     deliver(
         db,
-        "(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
-         (SELECT 1 FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
-          WHERE c.id=r.character AND i.revoked_at IS NULL AND unixepoch(c.received_at)<?1-?2))",
+        &format!("(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
+         (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {INSTALLATION_ACTIVE}
+           AND {GAME_DISCONNECTED_AT} IS NULL AND unixepoch(c.received_at)<?1-?2))"),
         "CASE WHEN r.kind='offline' THEN 'report_timeout' END",
         params![now, ONLINE_SECONDS],
     )

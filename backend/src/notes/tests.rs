@@ -139,3 +139,87 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
     assert_eq!(inbox.1, json!({"unread":0,"notifications":[]}));
     server.abort();
 }
+
+#[tokio::test]
+async fn offline_reminders_wait_for_a_new_login_after_a_confirmed_disconnect() {
+    let (_temp, app, writer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let publish = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let create = async |title: &str| {
+        let note = Uuid::new_v4();
+        let reminder = Uuid::new_v4();
+        let reply = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={writer}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(json!({"revision":0,"title":title,"characters":[1],"reminders":[
+                {"id":reminder,"kind":"offline","character":1,"threshold":null}
+            ]}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 201);
+        note
+    };
+    let arming = async |note: Uuid| {
+        app.db(move |db| {
+            Ok(db.query_row("SELECT armed,armed_after FROM note_reminders WHERE note=?1",
+                [note.to_string()], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i64>>(1)?)))?)
+        }).await.unwrap()
+    };
+    let report = |sent, session: &str| json!({"version":1,"server":"Legion","name":"Blade",
+        "at":sent,"level":114,"game_session":session,"game_account_id":17});
+
+    let login = "a".repeat(32);
+    assert_eq!(publish("/v1/report", report(at, &login)).await, 204);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-8 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let before_delivery = create("Report in transit").await;
+    let (armed, cutoff) = arming(before_delivery).await;
+    assert!(armed);
+    assert!(cutoff.is_some_and(|value| value > at + 2));
+
+    // This callback was captured before the first reminder was armed.
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
+        {"id":Uuid::new_v4(),"kind":"game_disconnect","at":at+2,"disconnect_session":login}
+    ]})).await, 204);
+    let while_offline = create("Wait for the next login").await;
+    assert_eq!(arming(while_offline).await, (false, None));
+    assert_eq!(publish("/v1/report", report(at + 1, &login)).await, 204);
+    assert_eq!(arming(while_offline).await, (false, None));
+    assert_eq!(app.db(move |db| crate::reminders::tick(db, at + 180)).await.unwrap(), 0);
+
+    assert_eq!(publish("/v1/report", report(at + 3, &"b".repeat(32))).await, 204);
+    assert_eq!(arming(while_offline).await, (true, Some(at + 3)));
+    app.db(|db| {
+        let seen: i64 = db.query_row("SELECT unixepoch(received_at) FROM sroster_character WHERE id=1",
+            [], |row| row.get(0))?;
+        assert_eq!(crate::reminders::tick(db, seen + 90)?, 0);
+        assert_eq!(crate::reminders::tick(db, seen + 91)?, 2);
+        assert_eq!(crate::reminders::tick(db, seen + 92)?, 0);
+        Ok(())
+    }).await.unwrap();
+
+    let reply = api.oneshot(Request::get("/api/notifications")
+        .header("cookie", format!("sroster_session={writer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let inbox: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(inbox["unread"], 2);
+    let entries = inbox["notifications"].as_array().unwrap();
+    for note in [before_delivery, while_offline] {
+        assert!(entries.iter().any(|entry| entry["note"] == note.to_string() && entry["cause"] == "report_timeout"));
+    }
+}

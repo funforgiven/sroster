@@ -3822,6 +3822,12 @@ For a disconnect carrying an opaque session, the receiver now qualifies the curr
 
 Written regressions arm an offline reminder on each of two logins, compare History and Alerts with the first disconnect, replay its UUID under the new login, and send a retired-login callback carrying a timestamp past the new reminder’s cutoff. A fresh callback for the new login then delivers the second reminder. During final verification, compare the matching native phBot disconnect and relog with the open roster, journal, alert and notification inbox, including an authorized outbound delivery destination. [phBot events](https://plugins.phbot.org/phbot-api/events)
 
+#### Arm offline reminders from an online login — 2026-12-02
+
+An offline reminder created during a confirmed native logout waits for the next connected report. A delayed full report from the disconnected login preserves the pending state. The timeout check uses the same presence source and leaves a reminder pending if a confirmed logout happened before its arming cutoff. A later connected login can still trigger one native disconnect or report-timeout delivery. [Reminder contract](docs/api.md#note-reminders-and-notifications)
+
+The written regression creates one reminder before a buffered logout arrives and another after the logout is accepted. It observes an in-flight same-login report, then a new login and the 90- and 91-second timeout boundaries. It checks both receipts and their cause through Notifications. During final verification, compare both native and missing-report cases with the Notes editor and live inbox open, including a linked read friend whose grant ends before delivery.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
