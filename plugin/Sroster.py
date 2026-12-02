@@ -5934,6 +5934,16 @@ class CharacterInventory:
                     rolls.pop(slot, None)
                     if (roll := rolled_item(pickup)) is not None:
                         rolls[slot] = roll
+            elif operation == SERVER_ADD_ITEM:
+                if len(data) < 3 or data[2] >= 0xFE:
+                    rolls.clear()
+                else:
+                    slot = data[2]
+                    rolls.pop(slot, None)
+                    # The slot is followed by an opaque byte and a complete inventory item.
+                    record = read_vsro_item_record(data, 4, character_data=True)
+                    if record is not None and record[0] == len(data) and (roll := rolled_item(record[1])) is not None:
+                        rolls[slot] = roll
             elif operation in (NPC_BUY, NPC_BUYBACK, NPC_TOKEN_BUY, ITEM_MALL_BUY):
                 destinations = shop_purchase_slots(data)
                 if destinations is None:
@@ -6003,7 +6013,7 @@ class CharacterInventory:
 
 # Successful vSRO 0xB034 operations with exactly one affected player slot.
 INVENTORY_ROLL_MOVE_OFFSETS = {
-    0x07: 2, 0x09: 2, 0x0E: 2, 0x0F: 2,  # Drop, NPC sale, server add/delete.
+    0x07: 2, 0x09: 2, 0x0F: 2,  # Drop, NPC sale, server deletion.
     0x2F: 2, 0x30: 3,  # Player to/from Job equipment.
 }
 # Own and other inventories can change independently. These operations affect
@@ -6726,6 +6736,7 @@ EXCHANGE_OFFER = 0x308C
 EXCHANGE_COMPLETED = 0x3087
 EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
 EXCHANGE_SLOTS = 12
+SERVER_ADD_ITEM = 0x0E
 PICKUP_TO_BAG = 0x06
 PICKUP_TO_PET = 0x11
 PARTY_PICKUP_TO_BAG = 0x1C

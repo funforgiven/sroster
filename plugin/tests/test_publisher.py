@@ -3902,7 +3902,8 @@ class PublisherTests(unittest.TestCase):
         me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
         scope = plugin.event_scope(config, "Legion", "Blade", 17)
         models = {731: {"name": "Native weapon", "servername": "ITEM_NATIVE_WEAPON", "tid1": 1, "tid2": 6, "max_stack": 1},
-                  732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1}}
+                  732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1},
+                  733: {"name": "Native potion", "tid1": 3, "tid2": 3}}
         catalog = plugin.ItemCatalog({(731, "ITEM_NATIVE_WEAPON"): False}, {
             321: ("Strength", "Strength %1 Increase (+%2%)"),
         }, {})
@@ -3965,6 +3966,27 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, bytes((1, 6, 13)) + record(731, 4))
             slots[13] = weapon
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            plugin.active_config = config
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.get_character_data.return_value = me
+            added = bytes((1, plugin.SERVER_ADD_ITEM, 13, 0x23))
+            plugin.handle_joymax(0xB034, bytes((2, plugin.SERVER_ADD_ITEM)))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 25, (321, 8)))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 25, 14: 31})
+            self.assertEqual(sources()[13]["blue_attributes"], [{"id": 321, "label": "Strength 8 Increase"}])
+            plugin.handle_joymax(0xB034, added + record(731, 26) + b"\x00")
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 25))
+            plugin.handle_joymax(0xB034, added + struct.pack("<IIH", 0, 733, 2))
+            slots[13] = {"model": 733, "name": "Native potion", "quantity": 2}
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})
+            plugin.handle_joymax(0xB034, added + record(731, 19))
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})  # phBot still reports the potion.
+            plugin.handle_joymax(0xB034, added + record(731, 4))
+            slots[13] = weapon
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            self.assertFalse(plugin.event_buffer)
             plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27, (321, 6), (999, 2)))
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 27})
             self.assertEqual(sources()[14]["blue_options"], 2)
