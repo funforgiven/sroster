@@ -453,8 +453,28 @@ fn equipment_variance_reads_family_specific_order_and_rejects_unknown_widths() {
 async fn native_stall_sales_follow_game_session_and_character_grants() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};
+    use futures_util::{SinkExt, StreamExt};
     use serde_json::Value;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
     use tower::ServiceExt;
+
+    async fn sale_version(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(frame["view"], json!({"topic":"stall_sales","character":1}));
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("Sales subscription closed");
+        }).await.unwrap()
+    }
 
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
@@ -499,12 +519,13 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
     let current = "a".repeat(32);
     let old = "b".repeat(32);
     let report = |time, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
-        "game_account_id":17,"game_session":current,"stall_sale_observation":enabled});
-    let sale = |session: &str, listing| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":"stall_sale","sale_session":session,
+        "game_account_id":17,"game_session":current,"gold":1000,"stall_sale_observation":enabled});
+    let sale = |session: &str, listing| json!({"id":uuid::Uuid::new_v4(),"at":at+2,"kind":"stall_sale","sale_session":session,
         "stall_sale":{"slot":2,"buyer":"Native buyer","listing":listing}});
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
     let listing = json!({"model":731,"name":"Native item","quantity":3,"total_gold":9007199254740993i64});
-    let receipt = sale(&current, listing.clone());
+    let mut receipt = sale(&current, listing.clone());
+    receipt["balance_from_at"] = json!(at+1);
     assert_eq!(post("/v1/report", report(at, false)).await, 204);
     assert_eq!(post("/v1/events", batch(at, json!([receipt.clone()]))).await, 204);
     assert_eq!(read(&owner, "range=24h").await["events"], json!([]));
@@ -512,15 +533,33 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
     let mut invalid = sale(&current, listing);
     invalid["stall_sale"]["listing"]["quantity"] = json!(0);
     assert_eq!(post("/v1/events", batch(at + 1, json!([invalid]))).await, 400);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"stall_sales","character":1}]}).to_string().into())).await.unwrap();
+    assert_eq!(sale_version(&mut socket).await, json!({"latest_id":null}));
+
     let accepted = batch(at + 1, json!([receipt, sale(&old, Value::Null), sale(&current, Value::Null)]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
-    assert_eq!(post("/v1/events", accepted).await, 204);
+    let sale_head = sale_version(&mut socket).await;
+    assert!(sale_head["latest_id"].as_i64().is_some());
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM gold_stall_credits")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
     let sales = read(&friend, "range=7d").await;
     let rows = sales["events"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["stall_sale"]["listing"], Value::Null);
     assert_eq!(rows[1]["stall_sale"]["listing"]["total_gold"], "9007199254740993");
-    assert!(rows.iter().all(|row| row.get("sale_session").is_none()));
+    assert!(rows.iter().all(|row| row.get("sale_session").is_none() && row.get("balance_from_at").is_none()));
     let alerts = inbox(&friend).await;
     assert_eq!(alerts["unread"], 2);
     assert_eq!(alerts["alerts"][0]["stall_sale"], rows[0]["stall_sale"]);
@@ -530,7 +569,21 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
     let anonymous = api.clone().oneshot(Request::get("/api/history?kind=stall_sale")
         .body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(anonymous.status(), 401);
+    let mut closing = report(at + 2, true);
+    closing["gold"] = json!(1100);
+    assert_eq!(post("/v1/report", closing).await, 204);
+    // This replay uses an altered price at the exact adjacent report boundary.
+    let mut replay = accepted["events"][0].clone();
+    replay.as_object_mut().unwrap().remove("kind");
+    replay["stall_sale"]["listing"]["total_gold"] = json!(5);
+    let mut next = report(at + 3, true);
+    next["gold"] = json!(1200);
+    next["stall_sale_events"] = json!([replay]);
+    assert_eq!(post("/v1/report", next).await, 204);
     app.db(|db| {
+        let credits = db.prepare("SELECT amount FROM gold_stall_credits ORDER BY at")?
+            .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(credits, ["9007199254740993"]);
         assert_eq!(db.query_row("SELECT count(*) FROM discord_alert_deliveries WHERE kind='stall_sale' AND state='queued'",
             [], |r| r.get::<_,i64>(0))?, 2);
         assert_eq!(db.query_row("SELECT count(*) FROM push_alert_deliveries WHERE kind='stall_sale' AND state='queued'",
@@ -538,6 +591,8 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    assert!(sale_version(&mut socket).await.is_null());
     assert_eq!(read(&friend, "range=7d").await["events"], json!([]));
     assert_eq!(inbox(&friend).await["unread"], 0);
     app.db(|db| {
@@ -546,6 +601,7 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read(&owner, "range=7d").await["events"], json!([]));
+    server.abort();
 }
 
 #[tokio::test]

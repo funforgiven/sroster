@@ -4182,6 +4182,9 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
+ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales")
+
+
 def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
@@ -4305,7 +4308,8 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:
         if response.status == 204:
             if route == "report":
-                return response.getheader("X-Sroster-Native-Console") == "1"
+                return ReportCapabilities(response.getheader("X-Sroster-Native-Console") == "1",
+                                          response.getheader("X-Sroster-Live-Stall-Sales") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -4321,9 +4325,9 @@ def post(config, data, route="report", expected_credential=None):
 def send(config, data, expected_credential=None):
     global outcome
     try:
-        live_console = post(config, data, expected_credential=expected_credential)
+        capabilities = post(config, data, expected_credential=expected_credential)
         outcome = "sent"
-        return live_console
+        return capabilities
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
         exc.close()
@@ -8244,6 +8248,7 @@ class LiveGameEvents:
     def __init__(self):
         self.worker = None
         self.next_attempt = 0
+        self.stall_sale_frame = None
 
     def tick(self, config, now):
         if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
@@ -8255,10 +8260,13 @@ class LiveGameEvents:
         if scope[3] != config["endpoint"] or not selected(config, {"server": scope[0], "name": scope[1]}):
             return
         wall_time = int(time.time())
+        sale_session = game_session_id(game_epoch) if self.stall_sale_frame == frame else None
         with event_lock:
             events = [event for target, event, _ in event_buffer
-                      if target == scope and event["kind"] in ("unique", "drop", "rare_drop", "death")
-                      and wall_time - 86400 <= event["at"] <= wall_time + 75]
+                      if target == scope and wall_time - 86400 <= event["at"] <= wall_time + 75
+                      and (event["kind"] in ("unique", "drop", "rare_drop", "death")
+                           or (event["kind"] == "stall_sale" and sale_session is not None
+                               and event.get("sale_session") == sale_session))]
         if not events:
             return
         batch = sized_event_batch(scope, at, events)
@@ -8820,12 +8828,16 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     asset_source = native_assets.source(data["server"], asset_discovery)
     if asset_source is not None:
         data["native_asset_build"] = asset_source[0]["build"]
-    live_console = send(config, data, scope[-1])
+    capabilities = send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
         return
-    last_confirmed_game_frame = (scope, data["at"])
-    native_console.accept(scope, log_source, data, containers, console_log and live_console is True)
+    confirmed = (scope, data["at"])
+    live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
+    live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
+    last_confirmed_game_frame = confirmed
+    live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
+    native_console.accept(scope, log_source, data, containers, console_log and live_console)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):

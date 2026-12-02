@@ -59,7 +59,8 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.status = 204
         opener.open.return_value.__enter__.return_value.getheader.return_value = "1"
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
-            self.assertTrue(self.plugin.send(self.config, report))
+            result = self.plugin.send(self.config, report)
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -8049,6 +8050,31 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
             self.assertEqual([event["kind"] for event in post.call_args.args[1]["events"]], ["transport_death", "attack"])
+
+    def test_live_stall_sales_require_the_capable_confirmed_report_and_exact_login(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = (scope, at)
+        session = plugin.game_session_id(plugin.game_epoch)
+        receipt = {"id": str(uuid4()), "at": at, "kind": "stall_sale", "sale_session": session,
+                   "balance_from_at": at, "stall_sale": {"slot": 2, "buyer": "Fixture", "listing": None}}
+        old = {**receipt, "id": str(uuid4()), "sale_session": "a" * 32}
+        plugin.buffer_event(scope, old)
+        plugin.buffer_event(scope, receipt)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            publisher.tick(self.config, 10)
+            thread.assert_not_called()
+            publisher.stall_sale_frame = plugin.last_confirmed_game_frame
+            publisher.tick(self.config, 11)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [receipt])
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["events"], [receipt])
+            self.assertEqual([event for _, event, _ in plugin.event_buffer], [old])
 
     def test_live_drop_waits_for_pickup_correlation_and_rechecks_login_before_send(self):
         plugin = self.plugin

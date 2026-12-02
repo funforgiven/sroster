@@ -778,7 +778,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     } else {
         false
     };
-    let stall_sales = crate::gold::stall::record(&tx, target, account, &report, &measurements, same_run)?;
+    let stall_sales = crate::gold::stall::record(&tx, (target, install, account), &report, &measurements, same_run)?;
     crate::gold::town::record(
         &tx, target, report.at, native_prior, &measurements, &report.measurements,
         crate::gold::town::Evidence { storage_confirmed, stall_sales },
@@ -884,7 +884,7 @@ pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
     body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, [(&'static str, &'static str); 1])> {
+) -> Result<(StatusCode, [(&'static str, &'static str); 2])> {
     let hash = installation_hash(&headers)?;
     let Json(report) = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
@@ -901,5 +901,8 @@ pub async fn ingest(
     {
         app.notify();
     }
-    Ok((StatusCode::NO_CONTENT, [(crate::console::native_log::CAPABILITY_HEADER, "1")]))
+    Ok((StatusCode::NO_CONTENT, [
+        (crate::console::native_log::CAPABILITY_HEADER, "1"),
+        ("x-sroster-live-stall-sales", "1"),
+    ]))
 }

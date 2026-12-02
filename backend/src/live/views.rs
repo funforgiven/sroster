@@ -15,7 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -34,6 +34,9 @@ pub(super) enum View {
         character: i64,
     },
     StallStock {
+        character: i64,
+    },
+    StallSales {
         character: i64,
     },
     ConsoleUniques {
@@ -114,6 +117,7 @@ impl View {
             Self::Character { character }
             | Self::Consignment { character }
             | Self::StallStock { character }
+            | Self::StallSales { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::Social { character }
@@ -140,6 +144,7 @@ impl View {
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::StallStock { character }, Change::StallStock(id))
+            | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
@@ -190,6 +195,7 @@ impl View {
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
+            Self::StallSales { character } => history::stall_sales_version(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::Containers {

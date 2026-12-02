@@ -1350,6 +1350,12 @@ The documented direct-stall create and update acknowledgments distinguish the ow
 
 Verify the v95 migration and exercise automatic ownership, modifying, open with stock, a sale, an exact reprice, empty, close, stale and unknown after a relog. Compare both authenticated item read paths and the anonymous Market with and without consent. Use a nondivisible stack price and two items with the same whole unit price but different fractions, then compare both sort directions with a populated reference. Check missing game data, older publishers, new account binding, private grants, revoked credentials, and the mobile table. Native Legion validation remains.
 
+#### Live Stall sales and wallet reconciliation — 2026-12-02
+
+phBot can send the seller’s typed native receipt before the next full report when its confirmed receiver advertises support. The open Sales view and existing alert rules receive the committed receipt. Schema v121 stores private wallet correlation with the event. Gold uses the first accepted receipt’s exact price once in the matching login’s wallet interval, whether the event arrived independently or with a full report. A missing anchor or price leaves the receipt visible in Sales. Older receivers continue receiving the existing full-report fallback. [Stall receipts API](docs/api.md#stall-sale-receipts)
+
+Written cases cover an open sales feed and its revoked reader, retries, settlement after separate delivery, an adjacent wallet interval, and migration of older receipts. In the final pass, compare a disposable Blade sale in phBot, SROverseer, Sales and a consenting alert destination while a wallet report is pending. Check the final amount against Gold with another wallet change in the same interval, a missing price, a duplicate, a disconnect and an older receiver. Recheck 24 h, 7 d and 30 d paging and the browser’s HTTP fallback.
+
 #### Live native direct-stall stock — 2026-12-02
 
 phBot sends the existing native stock projection when its observer changes the open state, listings, or their prices. The ordered upload uses the current confirmed report and exact game login. Schema v120 records the latest accepted native revision even when an incomplete observation removes the stock. An older full report carries the newer state forward without restoring a sold, closed or invalidated list. Private Stall, Items search and the consent-filtered Market refresh from the same committed listing. Existing legacy uploads keep their report timestamp ordering. [Stall API](docs/api.md#stalls-and-the-public-market)

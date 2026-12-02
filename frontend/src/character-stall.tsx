@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -92,27 +92,54 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   </div>;
 }
 
+const saleRanges = { "24h": 86_400, "7d": 604_800, "30d": 2_592_000 } as const;
+type SaleRange = keyof typeof saleRanges;
+
 function StallSales({ character }: { character: Character }) {
-  const [range, setRange] = useState("7d");
+  const [range, setRange] = useState<SaleRange>("7d");
   const locale = useLocale();
   const t = useCopy(stallCopy);
   const historyText = useCopy(historyCopy);
+  const cache = useQueryClient();
+  const id = character.id;
+  const headKey = ["stall-sales-head", id];
+  const live = useLiveView({ topic: "stall_sales", character: id }, headKey, true);
+  const version = useQuery<{ latest_id: number | null }>({
+    queryKey: headKey, enabled: false, meta: { characterAccess: true },
+  }).data;
   const history = useInfiniteQuery({
-    queryKey: ["stall-sales", character.id, range],
+    queryKey: ["stall-sales", id, range],
     meta: { characterAccess: true },
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => {
-      const search = new URLSearchParams({ character: String(character.id), range, kind: "stall_sale" });
+      const search = new URLSearchParams({ character: String(id), range, kind: "stall_sale" });
       if (pageParam) search.set("before", pageParam);
-      return api<{ events: HistoryEvent[]; next: string | null }>(`/api/history?${search}`, { signal });
+      return api<{ events: HistoryEvent[]; next: string | null; now?: number }>(`/api/history?${search}`, { signal });
     },
     getNextPageParam: (page) => page.next ?? undefined,
-    refetchInterval: 15000,
+    refetchInterval: ({ state }) => {
+      if (!live || state.error) return 15000;
+      const page = state.data?.pages.at(-1);
+      const oldest = page?.events.at(-1);
+      if (!oldest || page?.now == null) return false;
+      const expiresIn = (oldest.at + saleRanges[range] + 1 - page.now) * 1000 - (Date.now() - state.dataUpdatedAt);
+      return Math.max(250, Math.min(3_600_000, expiresIn));
+    },
+    refetchOnWindowFocus: !live,
   });
+  useEffect(() => {
+    if (!live || !version) return;
+    const selector = { queryKey: ["stall-sales", id, range], exact: true };
+    let current = true;
+    void cache.cancelQueries(selector).then(() => {
+      if (current) void cache.invalidateQueries(selector);
+    });
+    return () => { current = false; };
+  }, [cache, id, live, range, version]);
   const receipts = history.data?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel stack">
     <h2>{t("stallSales")}</h2>
-    <label>{historyText("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
+    <label>{historyText("period")} <select value={range} onChange={(event) => setRange(event.target.value as SaleRange)}>
       <option value="24h">{historyText("hours24")}</option>
       <option value="7d">{historyText("days7")}</option>
       <option value="30d">{historyText("days30")}</option>

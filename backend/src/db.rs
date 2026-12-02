@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 120;
+const SCHEMA_VERSION: i64 = 121;
 
 #[derive(Clone)]
 pub struct App {
@@ -134,6 +134,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_stalls') WHERE name='native'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_stalls ADD COLUMN native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('stall_sales') WHERE name='sale_session'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE stall_sales ADD COLUMN sale_installation INTEGER REFERENCES sroster_installation(id);
+            ALTER TABLE stall_sales ADD COLUMN sale_session TEXT;
+            ALTER TABLE stall_sales ADD COLUMN balance_from_at INTEGER CHECK(balance_from_at>0);")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('consignment_frames') WHERE name='revision'")?.exists([])? {
         tx.execute_batch("ALTER TABLE consignment_frames ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0);
@@ -448,6 +453,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_120_keeps_older_stall_receipts_without_inventing_wallet_anchors() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE stall_sales DROP COLUMN sale_installation;
+            ALTER TABLE stall_sales DROP COLUMN sale_session;
+            ALTER TABLE stall_sales DROP COLUMN balance_from_at;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(1,1,'sale',unixepoch(),'stall_sale');
+            INSERT INTO stall_sales VALUES(1,2,'Buyer',731,'Native blade',3,101);
+            PRAGMA user_version=120;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM stall_sales WHERE event=1 AND total_gold=101
+            AND sale_installation IS NULL AND sale_session IS NULL AND balance_from_at IS NULL").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_119_preserves_native_stock_and_publication_when_adding_revisions() {

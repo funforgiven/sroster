@@ -147,6 +147,7 @@ struct Event {
     message_session: Option<String>,
     sale_session: Option<String>,
     stall_sale: Option<StallSale>,
+    balance_from_at: Option<i64>,
     party_loot_session: Option<String>,
     party_loot: Option<PartyLoot>,
     acquisition_session: Option<String>,
@@ -197,6 +198,14 @@ pub(crate) struct StallSaleListing {
     pub(crate) total_gold: i64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StallSeller<'a> {
+    pub(crate) character: i64,
+    pub(crate) installation: i64,
+    pub(crate) account: i64,
+    pub(crate) session: &'a str,
+}
+
 impl StallSale {
     pub(crate) const COLUMNS: &str = "s.slot,s.buyer,s.model,s.name,s.quantity,s.total_gold";
 
@@ -231,11 +240,11 @@ impl StallSale {
         })
     }
 
-    pub(crate) fn record(self, db: &Connection, character: i64, account: i64, id: Uuid, at: i64) -> Result<bool> {
+    pub(crate) fn record(self, db: &Connection, seller: StallSeller<'_>, id: Uuid, at: i64, balance_from_at: Option<i64>) -> Result<bool> {
         let inserted = db.execute(
             "INSERT INTO character_events(character,account,event_key,at,kind)
              VALUES(?1,?2,?3,?4,'stall_sale') ON CONFLICT(character,event_key) DO NOTHING",
-            params![character, account, id.to_string(), at],
+            params![seller.character, seller.account, id.to_string(), at],
         )?;
         if inserted == 0 {
             return Ok(false);
@@ -243,9 +252,11 @@ impl StallSale {
         let event = db.last_insert_rowid();
         let listing = self.listing.as_ref();
         db.execute(
-            "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold,sale_installation,sale_session,balance_from_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![event, self.slot, self.buyer, listing.map(|i| i.model),
-                listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold)],
+                listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold),
+                seller.installation, seller.session, balance_from_at.filter(|anchor| (1..=at).contains(anchor))],
         )?;
         crate::alerts::event(db, event, "stall_sale")?;
         Ok(true)
@@ -378,6 +389,7 @@ pub async fn ingest(
                 })
                 || (e.kind == "stall_sale") != e.stall_sale.is_some()
                 || (e.kind == "stall_sale") != e.sale_session.is_some()
+                || (e.balance_from_at.is_some() && e.kind != "stall_sale")
                 || e.sale_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
                         || e.drop_item.is_some() || e.position.is_some()
@@ -464,7 +476,8 @@ pub async fn ingest(
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.stall_sale_observation')=1"
                 )?.exists(params![target, installation, account, session])? {
-                    let recorded = sale.record(&tx, target, account, e.id, e.at)?;
+                    let seller = StallSeller { character: target, installation, account, session };
+                    let recorded = sale.record(&tx, seller, e.id, e.at, e.balance_from_at)?;
                     history_changed |= recorded;
                     alerts_changed |= recorded;
                 }
@@ -648,6 +661,15 @@ pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i6
             ORDER BY e.id DESC LIMIT 1
         )) FROM sroster_character c WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)"
     ), params![viewer,character], |row| row.get(0))?;
+    Ok(json!({"latest_id":newest}))
+}
+
+pub(crate) fn stall_sales_version(db: &Connection, viewer: i64, character: i64) -> Result<Value> {
+    let newest: Option<i64> = db.query_row(&format!("SELECT (
+            SELECT max(e.id) FROM character_events e JOIN stall_sales s ON s.event=e.id
+            WHERE e.character=c.id AND e.account IS c.account_id
+        ) FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, character], |row| row.get(0))?;
     Ok(json!({"latest_id":newest}))
 }
 

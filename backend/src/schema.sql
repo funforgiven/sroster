@@ -283,6 +283,9 @@ CREATE TABLE IF NOT EXISTS stall_sales (
     name TEXT CHECK(length(name) BETWEEN 1 AND 120),
     quantity INTEGER CHECK(quantity BETWEEN 1 AND 65535),
     total_gold INTEGER CHECK(total_gold >= 0),
+    sale_installation INTEGER REFERENCES sroster_installation(id),
+    sale_session TEXT,
+    balance_from_at INTEGER CHECK(balance_from_at>0),
     CHECK((model IS NULL AND name IS NULL AND quantity IS NULL AND total_gold IS NULL)
        OR (model IS NOT NULL AND quantity IS NOT NULL AND total_gold IS NOT NULL))
 );
