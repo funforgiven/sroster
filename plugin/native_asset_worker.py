@@ -300,6 +300,45 @@ def extract(source, jobs):
     return result
 
 
+def fast_pk2_blowfish():
+    from array import array
+
+    from pk2api.security.blowfish import Blowfish
+
+    try:
+        from Crypto.Cipher import Blowfish as NativeBlowfish
+
+        # Verify the runtime can load the native cipher before replacing the
+        # pinned reader's factory. Old bundles can still use its Python cipher.
+        NativeBlowfish.new(b"pk2 probe", NativeBlowfish.MODE_ECB)
+    except (ImportError, OSError):
+        return Blowfish
+
+    class DirectoryBlowfish(Blowfish):
+        def _initialize_with_raw_key(self, key):
+            super()._initialize_with_raw_key(key)
+            self.native = NativeBlowfish.new(key, NativeBlowfish.MODE_ECB) if len(key) >= 4 else None
+
+        def decode(self, data, offset=0, length=None):
+            if length is None:
+                length = len(data) - offset
+            if length <= 0 or length % 8:
+                return None
+            if self.native is None:
+                return super().decode(data, offset, length)
+            # PK2 uses little-endian 32-bit halves in every Blowfish block.
+            # The native API uses network byte order, so reverse each half.
+            words = array("I")
+            words.frombytes(data[offset:offset + length])
+            words.byteswap()
+            decoded = array("I")
+            decoded.frombytes(self.native.decrypt(words.tobytes()))
+            decoded.byteswap()
+            return decoded.tobytes()
+
+    return DirectoryBlowfish
+
+
 def extract_world3d(source, jobs):
     """Extract requested 3D regions, meshes, skeletons, animations, textures or effects from PK2 archives."""
     from pk2api import Pk2Stream
@@ -337,23 +376,19 @@ def extract_world3d(source, jobs):
 
     result = []
     with ExitStack() as stack:
-        media = stack.enter_context(Pk2Stream(source["media"], DEFAULT_PK2_KEY, read_only=True))
-        native = (
-            stack.enter_context(Pk2Stream(source["data"], DEFAULT_PK2_KEY, read_only=True))
-            if source.get("data")
-            else None
-        )
-        map_pk2 = (
-            stack.enter_context(Pk2Stream(source["map"], DEFAULT_PK2_KEY, read_only=True))
-            if source.get("map")
-            else None
-        )
-        particles = (
-            stack.enter_context(Pk2Stream(source["particles"], DEFAULT_PK2_KEY, read_only=True))
-            if source.get("particles")
-            else None
-        )
+        media = source["media"]
+        native = source.get("data")
+        map_pk2 = source.get("map")
+        particles = source.get("particles")
         work_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sroster-3d-")))
+        archives = {}
+
+        def read_archive(path, reference, limit):
+            if path is None:
+                raise FileNotFoundError
+            if path not in archives:
+                archives[path] = stack.enter_context(Pk2Stream(path, DEFAULT_PK2_KEY, read_only=True))
+            return archive_bytes(archives[path], reference, limit)
 
         tile_catalog = None
         object_index = None
@@ -364,7 +399,7 @@ def extract_world3d(source, jobs):
                 tile_catalog = {}
                 if map_pk2 is not None:
                     try:
-                        tile_catalog = decode_tile2d_ifo(archive_bytes(map_pk2, PurePosixPath("tile2d.ifo"), 2 * 1024 * 1024))
+                        tile_catalog = decode_tile2d_ifo(read_archive(map_pk2, PurePosixPath("tile2d.ifo"), 2 * 1024 * 1024))
                     except (FileNotFoundError, ValueError):
                         pass
             return tile_catalog
@@ -378,7 +413,7 @@ def extract_world3d(source, jobs):
                         continue
                     try:
                         tmp = work_dir / "object.ifo"
-                        tmp.write_bytes(archive_bytes(arch, rel, 4 * 1024 * 1024))
+                        tmp.write_bytes(read_archive(arch, rel, 4 * 1024 * 1024))
                         object_index = read_index(tmp)
                         break
                     except (FileNotFoundError, ValueError):
@@ -389,13 +424,13 @@ def extract_world3d(source, jobs):
             return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("ascii")
 
         def read_scenery_asset(path, limit):
-            return archive_bytes(native, path, limit)
+            return read_archive(native, path, limit)
 
         def read_map_asset(path, limit):
-            return archive_bytes(map_pk2, path, limit)
+            return read_archive(map_pk2, path, limit)
 
         def read_media_asset(path, limit):
-            return archive_bytes(media, path, limit)
+            return read_archive(media, path, limit)
 
         media_catalog = MediaCatalog(read_media_asset)
 
@@ -411,10 +446,10 @@ def extract_world3d(source, jobs):
                     if reg >= 0x8000 and native is not None:
                         table_path = work_dir / "dungeoninfo.txt"
                         if not table_path.is_file():
-                            table_path.write_bytes(archive_bytes(native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
+                            table_path.write_bytes(read_archive(native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
                         resource = dungeon_paths(table_path).get(reg)
                         if resource is not None:
-                            raw_dof = archive_bytes(native, resource, MAX_DUNGEON_BYTES)
+                            raw_dof = read_archive(native, resource, MAX_DUNGEON_BYTES)
                             dungeon = decode_dungeon(raw_dof, reg)
                             encoded = encode_json(build_cave_region_bundle(dungeon, read_asset=read_scenery_asset, raw_dof=raw_dof))
                     elif 1 <= reg < 0x8000:
@@ -425,11 +460,11 @@ def extract_world3d(source, jobs):
                         lightmap_dds = None
                         if map_pk2 is not None:
                             try:
-                                map_m = decode_map_m(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
+                                map_m = decode_map_m(read_archive(map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
                             except (FileNotFoundError, ValueError):
                                 map_m = None
                             try:
-                                map_o2 = decode_map_o2(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.o2"), 2 * 1024 * 1024))
+                                map_o2 = decode_map_o2(read_archive(map_pk2, PurePosixPath(f"{sy}/{sx}.o2"), 2 * 1024 * 1024))
                             except (FileNotFoundError, ValueError):
                                 map_o2 = []
                             try:
@@ -440,7 +475,7 @@ def extract_world3d(source, jobs):
                         nav_heights = None
                         if map_m is None and native is not None:
                             try:
-                                sec = decode_section(reg, archive_bytes(native, PurePosixPath(f"navmesh/nv_{reg:04x}.nvm"), 2 * 1024 * 1024))
+                                sec = decode_section(reg, read_archive(native, PurePosixPath(f"navmesh/nv_{reg:04x}.nvm"), 2 * 1024 * 1024))
                                 nav_heights = list(sec.heights)
                             except (FileNotFoundError, ValueError):
                                 pass
@@ -475,14 +510,14 @@ def extract_world3d(source, jobs):
                             if arch is None:
                                 continue
                             try:
-                                raw = archive_bytes(arch, ref, MAX_ASSET_BYTES)
+                                raw = read_archive(arch, ref, MAX_ASSET_BYTES)
                                 break
                             except (FileNotFoundError, ValueError):
                                 continue
                         if raw is not None:
                             encoded = encode_json(decode_bms_render(raw))
                     elif ref.suffix == ".bmt":
-                        encoded = encode_json(decode_bmt(archive_bytes(native, ref, MAX_ASSET_BYTES)))
+                        encoded = encode_json(decode_bmt(read_archive(native, ref, MAX_ASSET_BYTES)))
                 elif kind == "catalog" and isinstance(key, str):
                     entry = resolve_catalog_key(media_catalog, key)
                     if entry is not None:
@@ -490,15 +525,15 @@ def extract_world3d(source, jobs):
                 elif kind == "skeleton" and isinstance(key, str) and native is not None:
                     ref = client_path(key)
                     if ref.suffix == ".bsk":
-                        encoded = encode_json(decode_bsk(archive_bytes(native, ref, 2 * 1024 * 1024)))
+                        encoded = encode_json(decode_bsk(read_archive(native, ref, 2 * 1024 * 1024)))
                 elif kind == "animation" and isinstance(key, str) and native is not None:
                     ref = client_path(key)
                     if ref.suffix == ".ban":
-                        encoded = encode_json(decode_ban(archive_bytes(native, ref, 2 * 1024 * 1024)))
+                        encoded = encode_json(decode_ban(read_archive(native, ref, 2 * 1024 * 1024)))
                 elif kind == "effect" and isinstance(key, str) and particles is not None:
                     ref = client_path(key)
                     if ref.suffix == ".efp":
-                        encoded = encode_json(decode_efp(archive_bytes(particles, ref, 2 * 1024 * 1024)))
+                        encoded = encode_json(decode_efp(read_archive(particles, ref, 2 * 1024 * 1024)))
                 elif kind == "texture" and isinstance(key, str):
                     if key.startswith("lightmap-") and map_pk2 is not None:
                         parts = key.split("-")
@@ -513,7 +548,7 @@ def extract_world3d(source, jobs):
                             if arch is None:
                                 continue
                             try:
-                                raw = archive_bytes(arch, ref, 4 * 1024 * 1024)
+                                raw = read_archive(arch, ref, 4 * 1024 * 1024)
                                 encoded = encode_ddj_to_png_base64(raw, max_edge=1024, max_bytes=1024 * 1024)
                                 break
                             except (FileNotFoundError, ValueError):
@@ -536,6 +571,9 @@ if __name__ == "__main__":
         arguments = json.loads(sys.stdin.buffer.read(128 * 1024))
         mode = arguments.get("mode", "2d")
         if mode == "world3d":
+            from pk2api import pk2_stream
+
+            pk2_stream.Blowfish = fast_pk2_blowfish()
             print(json.dumps(extract_world3d(arguments["source"], arguments["jobs"]), separators=(",", ":")))
         else:
             print(json.dumps(extract(arguments["source"], arguments["jobs"]), separators=(",", ":")))

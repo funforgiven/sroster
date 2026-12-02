@@ -1,3 +1,4 @@
 # pk2api's rich dependency is only needed by its CLI.
 pk2api==1.5.0
 Pillow==13.0.0
+pycryptodome==3.23.0

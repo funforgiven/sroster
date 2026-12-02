@@ -1,6 +1,7 @@
 """Tests for 3D scene telemetry, walk_to / use_teleport commands, and PK2 3D asset extraction."""
 
 import importlib.util
+import sys
 from pathlib import Path
 import tempfile
 from types import ModuleType
@@ -156,6 +157,55 @@ class World3dPluginTests(unittest.TestCase):
 
         bad_cmd = dict(cmd, parameters={"expected_region": 25038, "source_id": 0, "destination_id": 202, "label": "Invalid"})
         self.assertFalse(self.plugin.execute_use_teleport(self.cfg, self.me, bad_cmd))
+
+
+class World3dAssetWorkerTests(unittest.TestCase):
+    def test_native_cipher_preserves_the_pinned_reader_block_order(self):
+        try:
+            from Crypto.Cipher import Blowfish as _
+            from pk2api.security.blowfish import Blowfish
+        except (ImportError, OSError):
+            self.skipTest("asset-worker dependencies are not installed")
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location("native_asset_worker", root / "plugin" / "native_asset_worker.py")
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        reference = Blowfish()
+        accelerated = worker.fast_pk2_blowfish()()
+        reference.initialize(worker.DEFAULT_PK2_KEY)
+        accelerated.initialize(worker.DEFAULT_PK2_KEY)
+        self.assertNotEqual(type(accelerated), Blowfish)
+        for value in (bytes(8), bytes(range(256)) * 10, b"offset and padding"):
+            with self.subTest(length=len(value)):
+                encoded = reference.encode(value)
+                self.assertEqual(accelerated.decode(encoded), reference.decode(encoded))
+                prefixed = bytes(3) + encoded + bytes(5)
+                self.assertEqual(accelerated.decode(prefixed, 3, len(encoded)), reference.decode(encoded))
+        self.assertIsNone(accelerated.decode(b""))
+        self.assertIsNone(accelerated.decode(b"odd"))
+
+    def test_world3d_batches_open_only_needed_archives_and_share_the_open_handle(self):
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location("native_asset_worker", root / "plugin" / "native_asset_worker.py")
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        with tempfile.TemporaryDirectory() as directory:
+            source = {"build": "client", "catalogs": []}
+            for kind in ("media", "data", "map", "particles"):
+                path = Path(directory) / (kind + ".pk2")
+                path.touch()
+                source[kind] = str(path)
+            source["inputs"] = [list(worker.signature(Path(source[kind]))) for kind in ("media", "data", "map", "particles")]
+            pk2 = ModuleType("pk2api")
+            pk2.Pk2Stream = MagicMock()
+            assets = [{"id": str(i), "build": "client", "kind": "skeleton", "key": f"res/actor{i}.bsk"}
+                      for i in range(2)]
+            with (patch.dict(sys.modules, pk2api=pk2),
+                  patch.object(sys, "path", [str(root / "backend" / "tools"), *sys.path]),
+                  patch.object(worker, "archive_bytes", side_effect=FileNotFoundError)):
+                self.assertEqual(worker.extract_world3d(source, assets),
+                                 [{"id": "0", "data_base64": None}, {"id": "1", "data_base64": None}])
+            pk2.Pk2Stream.assert_called_once_with(source["data"], worker.DEFAULT_PK2_KEY, read_only=True)
 
 
 if __name__ == "__main__":
