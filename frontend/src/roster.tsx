@@ -2,12 +2,13 @@ import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, type Party } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
 import { useParty } from "./lib/party";
 import { useCopy, useLocale } from "./lib/locale";
 import { rosterCopy } from "./lib/roster-copy";
+import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 import { OrganizedRoster } from "./roster-organization";
 import type { MapWorkspace } from "./map";
@@ -30,6 +31,18 @@ export function PartyView({ csrf }: { csrf: string }) {
   const shell = useCopy(shellCopy);
   const [workspace, setWorkspace] = useState<MapWorkspace>({ drafts: {} });
   const roster = useParty({ refetchInterval: 15000 });
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const trainingKey = ["training-summary", scope];
+  const liveTraining = useLiveView({ topic: "training_summary" }, trainingKey, scope !== null);
+  const trainingSummary = useQuery({
+    queryKey: trainingKey,
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<NonNullable<Party["training"]>>("/api/party/training", { signal }),
+    enabled: scope !== null,
+    refetchInterval: liveTraining ? false : 5000,
+    refetchOnWindowFocus: !liveTraining,
+    retry: false,
+  });
   const liveReview = useLiveView({ topic: "admission_review_count" }, reviewKey, true);
   const review = useQuery({
     queryKey: reviewKey,
@@ -38,7 +51,8 @@ export function PartyView({ csrf }: { csrf: string }) {
   });
   if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
   if (roster.error) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
-  const { online, members, mean_rate, now, training } = roster.data;
+  const { online, members, mean_rate, now } = roster.data;
+  const training = trainingSummary.isError ? roster.data.training : trainingSummary.data ?? roster.data.training;
   const formatList = new Intl.ListFormat(locale, { type: "unit" });
   const areas = training?.areas.length ? t(training.areas.length === 1 ? "trainingArea" : "trainingAreas", {
     areas: formatList.format(training.areas),

@@ -412,6 +412,7 @@ fn router(state: db::App) -> Router {
             get(market::detail).put(market::publish),
         )
         .route("/api/party", get(roster::party))
+        .route("/api/party/training", get(roster::training))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))
         .route(

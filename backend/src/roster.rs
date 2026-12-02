@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{App, Result},
+    live_measurements::{Measurements, TrainingSighting},
     sharing::permissions::EFFECTIVE,
 };
 use axum::{
@@ -110,18 +111,26 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn training_summary(online: &[&Value]) -> Value {
+fn training_summary<'a>(online: impl IntoIterator<Item=&'a Value>, live: &'a HashMap<i64, TrainingSighting>) -> Value {
     let mut areas = Vec::new();
     let mut seen_areas = HashSet::new();
     let mut sightings = HashMap::new();
     for member in online {
+        let current = member["id"].as_i64().and_then(|id| live.get(&id));
         let named = |key: &str| member[key].as_str().filter(|name| !name.is_empty());
-        if let Some(area) = named("zone").or_else(|| named("camp"))
+        let reported_zone = named("zone");
+        let zone = match current.and_then(|reading| reading.region) {
+            Some(region) if member["region"].as_u64() != Some(u64::from(region)) =>
+                current.and_then(|reading| reading.zone.as_deref()),
+            _ => current.and_then(|reading| reading.zone.as_deref()).or(reported_zone),
+        };
+        if let Some(area) = zone.or_else(|| named("camp"))
             && seen_areas.insert(area)
         {
             areas.push(area);
         }
-        for name in member["mobs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let mobs = current.and_then(|reading| reading.monsters.as_ref()).unwrap_or(&member["mobs"]);
+        for name in mobs.as_array().into_iter().flatten().filter_map(Value::as_str) {
             let insertion_order = sightings.len();
             sightings.entry(name).or_insert((0, insertion_order)).0 += 1;
         }
@@ -132,7 +141,22 @@ fn training_summary(online: &[&Value]) -> Value {
     json!({"areas":areas,"nearby_monsters":nearby_monsters})
 }
 
-pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
+pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, now: i64) -> Result<Value> {
+    let mut query = db.prepare(&format!(
+        "SELECT json_object('id',c.id,'zone',c.latest->'zone','region',c.latest->'region',
+                            'camp',c.latest->'camp','mobs',c.latest->'mobs')
+         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2
+            AND {GAME_DISCONNECTED_AT} IS NULL ORDER BY c.server,c.name,c.id"
+    ))?;
+    let online = query.query_map(params![viewer, now - ONLINE_SECONDS], |row| {
+        let raw: String = row.get(0)?;
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error)))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(training_summary(&online, &measurements.training_sightings(db, viewer)?))
+}
+
+pub fn snapshot(db: &Connection, measurements: &Measurements, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
         "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},{GAME_DISCONNECTED_AT} AS game_disconnected_at
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
@@ -151,15 +175,19 @@ pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
         .filter(|v| !v.is_empty())
         .map(|v| v.iter().sum::<f64>() / v.len() as f64);
     Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean,
-        "training":training_summary(&online)}))
+        "training":training_summary(online, &measurements.training_sightings(db, owner)?)}))
 }
 
 pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    Ok(Json(
-        app.db(move |db| snapshot(db, player.id, Utc::now().timestamp()))
-            .await?,
-    ))
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| snapshot(&db.transaction()?, &measurements, player.id, Utc::now().timestamp()).map(Json)).await
+}
+
+pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| training_snapshot(&db.transaction()?, &measurements, viewer, Utc::now().timestamp()).map(Json)).await
 }
 
 pub async fn detail(

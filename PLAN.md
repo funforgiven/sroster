@@ -3488,6 +3488,12 @@ An opted-in Activity section uses the same presence rule as the private roster. 
 
 The written regressions compare the current guest stream and HTTP read, a separate basic link, ranked names, empty and unavailable observations, lease expiry, current and retired logins, and section withdrawal. In final verification, compare the same Blade observations in phBot, the private roster or Overview, and both guest links. Exercise a confirmed disconnect and relog and check HTTP fallback while the link stays open.
 
+#### Live roster training summary — 2026-12-02
+
+The roster’s training overview follows current native zones and nearby monster names between full reports. It keeps PartyStats’ ordering, ranking, and saved camp fallback. The receiver accepts a live sample from the viewer’s current reporter scope, and an unlabelled region change drops the earlier region’s label. Empty or unavailable current sightings remove that reporter’s monster names until another reading or fallback. The open header streams just the summary, with the same result on the HTTP API. [Roster API](docs/api.md#private-view-subscriptions) · [phBot native zone and monster data](https://plugins.phbot.org/phbot-api/game-data#get_zone_name)
+
+The written regression covers native changes before the next report, same-region and cross-region label fallback, rank ties, hidden and revoked reporters, expiry, and matching responses across the roster and summary APIs. In final verification, time the header against changes across the six PartyStats reporters. Compare the authorized subset for a friend, including roster sorting, the stored camp fallback, HTTP reconnect, and the fleet XP mean.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

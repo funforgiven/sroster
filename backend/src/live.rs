@@ -144,13 +144,14 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             }
             let prior_scope = last_scope.take();
             let viewer = player.id;
+            let measurements = app.live_measurements.clone();
             let Ok((data, scope, access_changed, chat_versions)) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
                     let scope = roster::access_scope(&tx, viewer)?;
                     let access_changed = prior_scope.as_ref() != Some(&scope);
                     let data = (visible || access_changed)
-                        .then(|| roster::snapshot(&tx, viewer, Utc::now().timestamp()))
+                        .then(|| roster::snapshot(&tx, &measurements, viewer, Utc::now().timestamp()))
                         .transpose()?;
                     Ok((data, scope, access_changed, chat::versions(&tx, viewer)?))
                 })

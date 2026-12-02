@@ -21,7 +21,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
-    "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
+    "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links",
 ];
 
@@ -35,6 +35,7 @@ pub(super) enum View {
     LayoutSettings { surface: Surface },
     GoldToday { character: Option<i64>, timezone: String },
     GoldPreferences {},
+    TrainingSummary {},
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -187,7 +188,7 @@ pub(crate) enum Change {
     GuildRoster(i64),
     Academy(i64),
     NearbyPlayers(i64),
-    NearbyMonsterNames(i64),
+    TrainingSighting(i64),
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
@@ -240,7 +241,7 @@ impl View {
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
-            | Self::GoldPreferences {} => true,
+            | Self::GoldPreferences {} | Self::TrainingSummary {} => true,
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
@@ -293,6 +294,7 @@ impl View {
 
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
+            (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
@@ -457,7 +459,8 @@ impl View {
         }
         matches!(
             self,
-            Self::Containers { .. }
+            Self::TrainingSummary {}
+                | Self::Containers { .. }
                 | Self::Consignment { .. }
                 | Self::StallStock { .. }
                 | Self::GuildStorage { .. }
@@ -497,6 +500,7 @@ impl View {
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
+            Self::TrainingSummary {} => roster::training_snapshot(db, live_data, viewer, chrono::Utc::now().timestamp()),
             Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Pets),
             Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::QuestCatalog { character } => crate::quest_catalog::marker(db, viewer, character),

@@ -77,7 +77,7 @@ async fn stream(mut socket: WebSocket, app: App) {
                     Ok(Change::PublicProfileLink(id, _)) if id == link => break false,
                     Ok(Change::Containers(id)) if shares_items && id == character => break false,
                     Ok(Change::Position(id)) if shares_location && id == character => break false,
-                    Ok(Change::NearbyMonsterNames(id)) if shares_activity && id == character => break false,
+                    Ok(Change::TrainingSighting(id)) if shares_activity && id == character => break false,
                     Ok(_) => (),
                     Err(RecvError::Lagged(_)) => break false,
                     Err(RecvError::Closed) => return,

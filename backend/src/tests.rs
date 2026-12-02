@@ -706,7 +706,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         204
     );
     let snapshot = app
-        .db(move |db| super::roster::snapshot(db, 2, at + 60))
+        .db(move |db| super::roster::snapshot(db, &Default::default(), 2, at + 60))
         .await
         .unwrap();
     let pilot = snapshot["members"]
@@ -722,7 +722,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
     assert_eq!(pilot["botting_seconds"], 60);
     assert_eq!(pilot["inventory"][0]["facts"], json!({"level":0,"max_stack":1000,"cash_item":false,"rare":false}));
     let stale = app
-        .db(move |db| super::roster::snapshot(db, 2, at + 170))
+        .db(move |db| super::roster::snapshot(db, &Default::default(), 2, at + 170))
         .await
         .unwrap();
     assert!(

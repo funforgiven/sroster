@@ -260,7 +260,7 @@ struct Changes {
     map_area: bool,
     map_height: Option<f64>,
     location: bool,
-    nearby_monster_names: bool,
+    training_sightings: bool,
     pets: bool,
     party_roster: bool,
     taxi: bool,
@@ -292,6 +292,12 @@ pub(crate) struct CurrentValues {
     pub(crate) values: Map<String, Value>,
     pub(crate) observed_at: Option<i64>,
     pub(crate) expires: Instant,
+}
+
+pub(crate) struct TrainingSighting {
+    pub(crate) region: Option<u16>,
+    pub(crate) zone: Option<String>,
+    pub(crate) monsters: Option<Value>,
 }
 
 pub(crate) enum TownShopsReading {
@@ -352,6 +358,14 @@ impl Measurements {
 
     pub(crate) fn current_monster_names(&self, db: &Connection, id: i64) -> Result<Option<(Value, Instant)>> {
         self.current(db, id, |sample| Some((sample.values.get("mobs")?.clone(), sample.received + MAX_AGE)))
+    }
+
+    pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
+        Ok(self.scoped(db, viewer, None, None, |id, sample| Some((id, TrainingSighting {
+            region: sample.point.map(|point| point.region),
+            zone: sample.values.get("zone").and_then(Value::as_str).map(str::to_owned),
+            monsters: sample.values.get("mobs").cloned(),
+        })))?.into_iter().collect())
     }
 
     pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
@@ -451,9 +465,13 @@ impl Measurements {
         let map_height = sample.point.and_then(Point::cave_height)
             .filter(|height| !area_changed && old_height != Some(*height));
         let horizontal = |point: Point| (point.region, point.x, point.y);
+        let zone_changed = sample.point.is_some()
+            && previous.and_then(|prior| prior.values.get("zone")) != sample.values.get("zone");
         let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
-            || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
-        let monster_names_changed = previous.and_then(|prior| prior.values.get("mobs")) != sample.values.get("mobs");
+            || zone_changed;
+        let training_sightings = zone_changed
+            || previous.and_then(|prior| prior.point).map(|point| point.region) != sample.point.map(|point| point.region)
+            || previous.and_then(|prior| prior.values.get("mobs")) != sample.values.get("mobs");
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let party_roster_changed = previous.and_then(|previous| previous.party_members.as_ref()) != sample.party_members.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
@@ -474,7 +492,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
-            nearby_monster_names: monster_names_changed,
+            training_sightings,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, town_shops: town_shops_changed,
             players: players_changed, overlay_panels,
@@ -756,8 +774,8 @@ pub async fn ingest(
     if changes.location {
         let _ = app.view_changes.send(crate::live::Change::Position(id));
     }
-    if changes.nearby_monster_names {
-        let _ = app.view_changes.send(crate::live::Change::NearbyMonsterNames(id));
+    if changes.training_sightings {
+        let _ = app.view_changes.send(crate::live::Change::TrainingSighting(id));
     }
     if changes.pets {
         let _ = app.view_changes.send(crate::live::Change::Pets(id));

@@ -1,7 +1,7 @@
 use super::snapshot;
-use crate::{router, tests::fixture};
+use crate::{auth, router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
@@ -32,7 +32,7 @@ async fn experience_rate_restarts_after_login_handoff_or_report_gap() {
                 "level": level, "xp": xp, "max_xp": 100, "game_account_id": 17, "game_session": login,
             })).unwrap();
             assert!(telemetry::save(db, publisher.into(), report, start + received)?);
-            let roster = snapshot(db, 1, start + received)?;
+            let roster = snapshot(db, &Default::default(), 1, start + received)?;
             Ok(roster["members"][0].clone())
         };
         assert!(sample(db, "test", &login, 0, 0, (20, 80))?["xp_rate"].is_null());
@@ -76,13 +76,31 @@ async fn next_roster(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) ->
     }).await.unwrap()
 }
 
+async fn next_training(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, seconds: u64) -> Value {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        while let Some(message) = socket.next().await {
+            let Message::Text(text) = message.unwrap() else { continue; };
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+            if frame["view"]["topic"] == "training_summary" {
+                return frame["data"].clone();
+            }
+        }
+        panic!("Training summary subscription closed");
+    }).await.unwrap()
+}
+
 #[tokio::test]
 async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_roster() {
     let (_tmp, app, viewer) = fixture().await;
     let now = chrono::Utc::now().timestamp();
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let login = "a".repeat(32);
+    let stored_login = login.clone();
     app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
         db.execute(r#"UPDATE sroster_character SET received_at=datetime(?1,'unixepoch'), reported_at=?1,
-            latest='{"level":114,"zone":"Cave","camp":"West camp","xp_rate":100,"mobs":["Shade","Bat","Wolf","Owl"]}' WHERE id=1"#, [now])?;
+            latest='{"level":114,"region":25000,"zone":"Cave","camp":"West camp","xp_rate":100,"mobs":["Shade","Bat","Wolf","Owl"]}' WHERE id=1"#, [now])?;
         db.execute(r#"INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
             (2,'Wizard','Legion',1,1,datetime(?1,'unixepoch'),?1,'{"level":114,"camp":"Ridge","xp_rate":200,"mobs":["Owl","Wolf","Shade"]}','[]'),
             (3,'Bard','Legion',1,1,datetime(?1-91,'unixepoch'),?1-91,'{"level":114,"zone":"Stale land","mobs":["Stale mob"]}','[]'),
@@ -90,24 +108,36 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
             (5,'Warrior','Legion',1,1,datetime(?1,'unixepoch'),?1,'{"level":114,"zone":"Hidden land","mobs":["Hidden mob"]}','[]')"#, [now])?;
         db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES ('read',2,2),('read',3,2),('read',4,2)", [])?;
         db.execute("INSERT INTO social_frames(character,installation,session,game_disconnected_at) VALUES (4,1,'disconnected',?1)", [now])?;
-        let at_boundary = snapshot(db, 2, now + 90)?;
+        db.execute("INSERT INTO social_frames(character,installation,session) VALUES (1,1,?1),(5,1,?1)", [stored_login])?;
+        let at_boundary = snapshot(db, &Default::default(), 2, now + 90)?;
         assert_eq!(at_boundary["online"], 2);
-        let after_boundary = snapshot(db, 2, now + 91)?;
+        let after_boundary = snapshot(db, &Default::default(), 2, now + 91)?;
         assert_eq!(after_boundary["online"], 0);
         assert!(after_boundary["mean_rate"].is_null());
         assert_eq!(after_boundary["training"], json!({"areas":[],"nearby_monsters":[]}));
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
-    let read = async || {
-        let response = api.clone().oneshot(Request::get("/api/party")
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
             .header("cookie", format!("sroster_session={viewer}"))
             .body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
     };
+    let publish = async |name: &str, sequence: i64, region: u16, mobs: Value, zone: Option<&str>| {
+        let mut data = json!({"server":"Legion","name":name,"at":now,"game_session":login,
+            "sequence":sequence,"teleport":0,"position":{"region":region,"x":3,"y":4,"z":0},"values":{"mobs":mobs}});
+        if let Some(zone) = zone {
+            data["values"]["zone"] = json!(zone);
+        }
+        let response = api.clone().oneshot(Request::post("/v1/telemetry/live")
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
     let expected = json!({"areas":["Cave","Ridge"],"nearby_monsters":["Shade","Wolf","Owl"]});
-    let first = read().await;
+    let first = read("/api/party").await;
     assert_eq!(first["training"], expected);
     assert_eq!(first["online"], 2);
     assert_eq!(first["mean_rate"].as_f64(), Some(150.0));
@@ -121,6 +151,23 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
     let (mut socket, _) = connect_async(request).await.unwrap();
     assert_eq!(next_roster(&mut socket).await["training"], expected);
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"training_summary"}]}"#.into())).await.unwrap();
+    let summary = "/api/party/training";
+    assert_eq!(next_training(&mut socket, 3).await, expected);
+    assert_eq!(read(summary).await, expected);
+
+    publish("Warrior", 1, 25000, json!(["Hidden current mob"]), Some("Hidden current zone")).await;
+    assert_eq!(read(summary).await, expected);
+    publish("Blade", 1, 25000, json!(["New mob","Wolf"]), None).await;
+    let current = next_training(&mut socket, 3).await;
+    assert_eq!(current, json!({"areas":["Cave","Ridge"],"nearby_monsters":["Wolf","New mob","Owl"]}));
+    assert_eq!(read(summary).await, current);
+    assert_eq!(read("/api/party").await["training"], current);
+    publish("Blade", 2, 25001, json!([]), None).await;
+    assert_eq!(next_training(&mut socket, 3).await, json!({"areas":["West camp","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
+    publish("Blade", 3, 25001, Value::Null, Some("Native valley")).await;
+    assert_eq!(next_training(&mut socket, 3).await, json!({"areas":["Native valley","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
+    assert_eq!(next_training(&mut socket, 9).await, expected);
 
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_remove(json_set(latest,'$.zone','Cave'),'$.xp_rate') WHERE id=2", [])?;
@@ -130,6 +177,7 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     let current = next_roster(&mut socket).await;
     assert_eq!(current["training"]["areas"], json!(["Cave"]));
     assert!(current["mean_rate"].is_null());
+    assert_eq!(next_training(&mut socket, 3).await, current["training"]);
 
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2 AND grantee_id=2", [])?;
@@ -138,7 +186,8 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     app.notify();
     let after = next_roster(&mut socket).await;
     assert_eq!(after["training"], json!({"areas":["Cave"],"nearby_monsters":["Shade","Bat","Wolf"]}));
-    assert_eq!(after["training"], read().await["training"]);
+    assert_eq!(after["training"], read("/api/party").await["training"]);
     assert_eq!(after["mean_rate"].as_f64(), Some(100.0));
+    assert_eq!(next_training(&mut socket, 3).await, after["training"]);
     server.abort();
 }
