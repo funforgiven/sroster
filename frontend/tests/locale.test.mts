@@ -534,7 +534,7 @@ test("roster, character navigation and appearance keep five translations and sta
   assert.equal(copyFor(rosterCopy, "tr")("onlineCount", { online: "3", total: "6" }),
     "6 karakterden 3 tanesi çevrimiçi");
   assert.equal(copyFor(characterCopy, "de")("lastReport", { time: "2.12.2026, 14:03:12" }),
-    "Letzter Bericht: 2.12.2026, 14:03:12");
+    "Aktualisiert 2.12.2026, 14:03:12");
 });
 
 test("navigation drafts retain their edits across locale, theme and unrelated navigation changes", () => {

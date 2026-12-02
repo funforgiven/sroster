@@ -41,16 +41,16 @@ type ArchivePage = { run: string; rows: Encounter[]; next_before: number | null 
 type MonsterTotal = { model: number; name: string | null; encounters: number; hits: number; damage: number };
 type MonsterPage = { run: string; rows: MonsterTotal[]; next_after: number | null };
 
-function EncounterTable({ rows, label = "encounters" }: {
+function EncounterTable({ rows, label }: {
   rows: Encounter[];
-  label?: "encounters" | "encounterHistory" | "lastFights" | "activeEncounters";
+  label?: string;
 }) {
   const t = useCopy(combatCopy);
   const locale = useLocale();
   const numbers = new Intl.NumberFormat(locale);
   const seconds = new Intl.NumberFormat(locale, { style: "unit", unit: "second", maximumFractionDigits: 2 });
   return <div className="data-card">
-    <div className="table-scroll" tabIndex={0} role="region" aria-label={t(label)}>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={label ?? t("encounters")}>
       <table>
         <thead><tr>{(["monster", "hits", "damage", "hitSpan", "state"] as const).map((label) => <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.id}>
@@ -138,7 +138,7 @@ function CompletedCombat({ character, scope, archive, selection, onPage }: {
       : !page ? <p role="status">{t("loading")}</p>
         : page.rows.length === 0 ? <p>{t(page.kind === "monsters" ? "noMonsterTotals" : "noCompletedEncounters")}</p>
           : page.kind === "monsters" ? <MonsterTable rows={page.rows} />
-            : <EncounterTable rows={page.rows} label="encounterHistory" />}
+            : <EncounterTable rows={page.rows} label={t("encounterHistory")} />}
     {(cursor !== undefined || page?.next != null) && <div className="actions">
       <Button variant="outline" type="button" disabled={cursor === undefined}
         onClick={() => onPage({ ...selection, pages: selection.pages.slice(0, -1) })}>{t(kind === "monsters" ? "previous" : "newer")}</Button>
@@ -221,11 +221,11 @@ export default function CombatStatistics({ character }: { character: Character }
       ? <CompletedCombat character={character.id} scope={scope} archive={archive} selection={history} onPage={setSelection} />
       : archive?.recent ? <>
         {active.length > 0 && <section className="stack">
-          <h2>{t("activeEncounters")}</h2><EncounterTable rows={active} label="activeEncounters" />
+          <h2>{t("activeEncounters")}</h2><EncounterTable rows={active} label={t("activeEncounters")} />
         </section>}
         <section className="stack">
           <h2>{t("lastFights")}</h2>
-          {archive.recent.length > 0 ? <EncounterTable rows={archive.recent} label="lastFights" /> : <p>{t("noCompletedEncounters")}</p>}
+          {archive.recent.length > 0 ? <EncounterTable rows={archive.recent} label={t("lastFights")} /> : <p>{t("noCompletedEncounters")}</p>}
         </section>
       </> : reading && (reading.encounters.length > 0 ? <EncounterTable rows={[...reading.encounters].reverse()} />
           : <p>{t(reading.hits ? "noEncounters" : "empty")}</p>)}
