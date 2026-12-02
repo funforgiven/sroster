@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
 import {
   currentDashboardPage,
   dashboardCharacterId,
@@ -10,7 +11,7 @@ import {
 } from "../src/lib/dashboard-navigation.ts";
 import { galleryOrigin } from "../src/lib/layout-gallery-origin.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
-import { watchRosterSocket } from "../src/lib/roster-connection.ts";
+import { watchRosterAccess, watchRosterSocket } from "../src/lib/roster-connection.ts";
 import { shellCopy } from "../src/lib/shell-copy.ts";
 
 test("desktop and phone offer the same navigation destinations", () => {
@@ -130,4 +131,52 @@ test("the dashboard distinguishes periodic refresh and live status in every lang
     assert.ok(t("refreshing").trim());
     assert.ok(t("refreshingDetail").trim());
   }
+});
+
+test("a fallback roster read clears cached character data even when the visible roster is unchanged", async () => {
+  const client = new QueryClient();
+  const key = ["party", "viewer"] as const;
+  const inventory = ["older-inventory", 41];
+  const noteDraft = ["note-draft", "viewer"];
+  client.setQueryDefaults(inventory, { meta: { characterAccess: true } });
+  client.setQueryData(inventory, { rows: ["fixture item"] });
+  client.setQueryData(noteDraft, "Unsaved text");
+  client.setQueryData(key, { access_revision: "before", members: [] });
+  let resets = 0;
+  const watch = watchRosterAccess(client, key, () => {
+    resets += 1;
+    void client.resetQueries({ predicate: (query) => query.meta?.characterAccess === true });
+  });
+
+  client.setQueryData(["party", "another-viewer"], { access_revision: "unrelated", members: [] });
+  client.setQueryData([...key, "another-projection"], { access_revision: "different-key", members: [] });
+  await client.fetchQuery({ queryKey: key, queryFn: async () => ({ access_revision: "before", members: [] }) });
+  assert.equal(resets, 0);
+
+  await client.fetchQuery({ queryKey: key, queryFn: async () => ({ access_revision: "after", members: [] }) });
+  assert.equal(resets, 1);
+  assert.equal(client.getQueryData(inventory), undefined);
+  assert.equal(client.getQueryData(noteDraft), "Unsaved text");
+  watch.stop();
+  client.setQueryData(key, { access_revision: "stopped" });
+  assert.equal(resets, 1);
+  client.clear();
+});
+
+test("a revision handled by the socket does not trigger a second fallback reset", () => {
+  const client = new QueryClient();
+  const key = ["party", "viewer"] as const;
+  let fallbackChanges = 0;
+  const watch = watchRosterAccess(client, key, () => { fallbackChanges += 1; });
+  client.setQueryData(key, { access_revision: "initial" });
+  assert.equal(watch.changed(undefined), false);
+  assert.equal(watch.changed("socket-update"), true);
+  client.setQueryData(key, { access_revision: "socket-update" });
+  assert.equal(watch.changed("socket-update", true), false);
+  assert.equal(watch.changed(undefined, true), true);
+  assert.equal(fallbackChanges, 0);
+  client.setQueryData(key, { access_revision: "initial" });
+  assert.equal(fallbackChanges, 1);
+  watch.stop();
+  client.clear();
 });

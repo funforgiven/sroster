@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Party } from "./api";
 import { partyKey } from "./party";
 import { LiveViews } from "./live-views";
-import { watchRosterSocket, type DashboardConnection } from "./roster-connection";
+import { watchRosterAccess, watchRosterSocket, type DashboardConnection } from "./roster-connection";
 
 type LiveEvent =
   | { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean;
@@ -31,6 +31,15 @@ export function useLiveRoster(scope: string | null) {
     let visibilitySupported = false;
     let viewsSupported = false;
     const key = partyKey(sessionScope);
+    const access = watchRosterAccess(client, key, () => {
+      resetCharacterAccess();
+      // An HTTP revision can arrive ahead of an older frame on this socket.
+      if (socket) refreshWhileReconnecting(false);
+    });
+    function resetCharacterAccess() {
+      views?.resetAccess();
+      void client.resetQueries({ predicate: (query) => query.meta?.characterAccess === true });
+    }
     function reportVisibility() {
       if (visibilitySupported && socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: "visibility", visible: document.visibilityState !== "hidden" }));
@@ -43,11 +52,11 @@ export function useLiveRoster(scope: string | null) {
       socket = undefined;
       previous?.close();
     }
-    function refreshWhileReconnecting() {
+    function refreshWhileReconnecting(recheckRoster = true) {
       disconnect();
       setStatus({ scope: sessionScope, state: "refreshing" });
       views?.disconnect();
-      void client.invalidateQueries({ queryKey: key, exact: true });
+      if (recheckRoster) void client.invalidateQueries({ queryKey: key, exact: true });
       void client.invalidateQueries({ queryKey: ["session"] });
       timer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, 15000);
@@ -100,14 +109,12 @@ export function useLiveRoster(scope: string | null) {
             }, event.view_topics);
           }
           void client.cancelQueries({ queryKey: key, exact: true });
+          const accessChanged = access.changed(event.data.access_revision, event.access_changed);
           client.setQueryData(key, event.data);
           setStatus((previous) => previous?.scope === sessionScope && previous.state === "live"
             ? previous : { scope: sessionScope, state: "live" });
-          if (event.access_changed) {
-            views?.resetAccess();
-            void client.resetQueries({
-              predicate: (query) => query.meta?.characterAccess === true,
-            });
+          if (accessChanged) {
+            resetCharacterAccess();
           } else {
             void client.invalidateQueries({
               queryKey: ["character"],
@@ -137,6 +144,7 @@ export function useLiveRoster(scope: string | null) {
     connect();
     return () => {
       stopped = true;
+      access.stop();
       document.removeEventListener("visibilitychange", reportVisibility);
       clearTimeout(timer);
       disconnect();

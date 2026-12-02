@@ -245,9 +245,9 @@ async fn open_socket_rechecks_grants_and_sessions() {
         );
         req
     };
-    let http_roster = async || {
+    let http_roster = async |session: &str| {
         let response = router(app.clone()).oneshot(Request::get("/api/party")
-            .header("cookie", format!("sroster_session={token}"))
+            .header("cookie", format!("sroster_session={session}"))
             .body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap()
@@ -266,7 +266,20 @@ async fn open_socket_rechecks_grants_and_sessions() {
     assert_eq!(first["access_changed"], true);
     assert_eq!(first["visibility_updates"], true);
     assert_eq!(first["view_subscriptions"], true);
-    assert_eq!(first["data"]["members"], http_roster().await["members"]);
+    let initial = http_roster(&token).await;
+    assert_eq!(first["data"]["members"], initial["members"]);
+    let initial_revision = initial["access_revision"].as_str().unwrap();
+    assert_eq!(initial_revision.len(), 43);
+    assert_eq!(first["data"]["access_revision"], initial_revision);
+    let other_session = auth::random();
+    let other_hash = auth::digest(&other_session);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600)", [other_hash])?;
+        Ok(())
+    }).await.unwrap();
+    let other = http_roster(&other_session).await;
+    assert_eq!(other["members"], initial["members"]);
+    assert_ne!(other["access_revision"], initial["access_revision"]);
     let visibility = |visible: bool| {
         Message::Text(serde_json::json!({"type":"visibility","visible":visible}).to_string().into())
     };
@@ -290,6 +303,7 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let latest: Value = serde_json::from_str(latest.to_text().unwrap()).unwrap();
     assert_eq!(latest["data"]["members"][0]["level"], 115);
     assert_eq!(latest["access_changed"], false);
+    assert_eq!(latest["data"]["access_revision"], initial_revision);
     app.db(|db| {
         db.execute(
             "UPDATE sroster_character SET received_at=datetime('now','-2 days') WHERE id=1",
@@ -308,10 +322,27 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let old: Value = serde_json::from_str(old.to_text().unwrap()).unwrap();
     assert!(old["data"]["members"].as_array().unwrap().is_empty());
     assert_eq!(old["access_changed"], false);
+    assert_eq!(old["data"]["access_revision"], initial_revision);
+    let aged_out = http_roster(&token).await;
+    assert_eq!(aged_out["members"], old["data"]["members"]);
+    assert_eq!(aged_out["access_revision"], initial_revision);
     socket.send(visibility(false)).await.unwrap();
     socket.send(Message::Ping(vec![2].into())).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await.unwrap().unwrap().unwrap().is_pong());
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let role_change = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await.unwrap().unwrap().unwrap();
+    let role_change: Value = serde_json::from_str(role_change.to_text().unwrap()).unwrap();
+    let played = http_roster(&token).await;
+    assert_eq!(played["members"], aged_out["members"]);
+    assert_ne!(played["access_revision"], initial_revision);
+    assert_eq!(role_change["access_changed"], true);
+    assert_eq!(role_change["data"]["access_revision"], played["access_revision"]);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())
@@ -327,13 +358,18 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let revoked: Value = serde_json::from_str(revoked.to_text().unwrap()).unwrap();
     assert_eq!(revoked["data"]["members"].as_array().unwrap().len(), 0);
     assert_eq!(revoked["access_changed"], true);
+    let after_revoke = http_roster(&token).await;
+    assert_eq!(after_revoke["members"], aged_out["members"]);
+    assert_ne!(after_revoke["access_revision"], played["access_revision"]);
+    assert_eq!(revoked["data"]["access_revision"], after_revoke["access_revision"]);
     let (mut reconnect, _) = connect_async(request("http://localhost:8000")).await.unwrap();
     let fresh = tokio::time::timeout(Duration::from_secs(2), reconnect.next())
         .await.unwrap().unwrap().unwrap();
     let fresh: Value = serde_json::from_str(fresh.to_text().unwrap()).unwrap();
     assert!(fresh["data"]["members"].as_array().unwrap().is_empty());
     assert_eq!(fresh["access_changed"], true);
-    assert_eq!(fresh["data"]["members"], http_roster().await["members"]);
+    assert_eq!(fresh["data"]["members"], after_revoke["members"]);
+    assert_eq!(fresh["data"]["access_revision"], after_revoke["access_revision"]);
     drop(reconnect);
     app.db(|db| {
         db.execute("DELETE FROM web_sessions", params![])?;

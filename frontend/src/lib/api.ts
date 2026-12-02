@@ -139,6 +139,7 @@ export interface Character {
 }
 export interface Party {
   now: number;
+  access_revision?: string;
   online: number;
   mean_rate: number | null;
   members: Character[];

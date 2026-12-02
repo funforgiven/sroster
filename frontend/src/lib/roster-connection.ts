@@ -1,4 +1,29 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { Party } from "./api";
+
 export type DashboardConnection = "connecting" | "live" | "refreshing";
+
+export function watchRosterAccess(
+  client: QueryClient, key: readonly ["party", string | null], reset: () => void,
+) {
+  let revision = client.getQueryData<Party>(key)?.access_revision;
+
+  function changed(next: string | undefined, hinted = false) {
+    if (typeof next !== "string" || !next) return hinted;
+    const differs = revision === undefined ? hinted : revision !== next;
+    revision = next;
+    return differs;
+  }
+
+  const stop = client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    const queryKey = event.query.queryKey;
+    if (queryKey.length !== key.length || queryKey[0] !== key[0] || queryKey[1] !== key[1]) return;
+    if (changed((event.query.state.data as Party | undefined)?.access_revision)) reset();
+  });
+
+  return { changed, stop };
+}
 
 export function watchRosterSocket(timeout: () => void, sendHeartbeat: () => void) {
   let stopped = false;

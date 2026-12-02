@@ -9,7 +9,9 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
+use ring::hmac;
 use rusqlite::{Connection, Row, params, types::Type};
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, collections::{HashMap, HashSet}};
@@ -105,14 +107,21 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     Ok(record)
 }
 
-// Kept on the server. Include older characters because their notes, inventory
-// and history remain accessible after they leave the 24-hour roster.
+// Keep the access list on the server and include older characters whose
+// history or inventory remains available after they leave the 24-hour roster.
 pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64>, String, String)>> {
     let mut query = db.prepare(&format!(
         "SELECT c.id,c.account_id,{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} ORDER BY c.id"
     ))?;
     let rows = query.query_map([viewer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn access_revision(db: &Connection, viewer: i64, session: &str) -> Result<String> {
+    let scope = access_scope(db, viewer)?;
+    let key = hmac::Key::new(hmac::HMAC_SHA256, session.as_bytes());
+    let message = format!("sroster:roster-access:v1:{}", json!(scope));
+    Ok(URL_SAFE_NO_PAD.encode(hmac::sign(&key, message.as_bytes())))
 }
 
 fn training_summary<'a>(online: impl IntoIterator<Item=&'a Value>, live: &'a HashMap<i64, TrainingSighting>) -> Value {
@@ -188,8 +197,17 @@ pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        snapshot(&tx, &measurements, player.id, Utc::now().timestamp()).map(Json)
+        let revision = access_revision(&tx, player.id, player.session_digest())?;
+        dashboard_snapshot(&tx, &measurements, player.id, &revision).map(Json)
     }).await
+}
+
+pub(crate) fn dashboard_snapshot(
+    db: &Connection, measurements: &Measurements, viewer: i64, revision: &str,
+) -> Result<Value> {
+    let mut data = snapshot(db, measurements, viewer, Utc::now().timestamp())?;
+    data["access_revision"] = json!(revision);
+    Ok(data)
 }
 
 pub async fn character_choices(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
