@@ -2042,8 +2042,16 @@ def party_member(native, me, zones, remote_region=None):
 
 def party_roster(native, observer, session=None):
     zones = {}
-    regions = party_locations.regions(session, native)
-    return social_rows(native, 32, lambda row: party_member(row, observer, zones, regions.get(id(row))))
+    members, leader = party_observation.match_members(session, native)
+
+    def project(row):
+        member_id, region = members.get(id(row), (None, None))
+        observed = party_member(row, observer, zones, region)
+        if leader is not None:
+            observed["leader"] = member_id == leader if member_id is not None else None
+        return observed
+
+    return social_rows(native, PARTY_MEMBER_LIMIT, project)
 
 
 def guild_member(native, zones):
@@ -4321,7 +4329,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     party = party_member_names(native_party)
     if social is not None:
         party_session = None
-        if publisher_config and party_locations.record is not None and native_pick_locale(me) == VSRO:
+        if publisher_config and party_observation.record is not None and native_pick_locale(me) == VSRO:
             party_session = event_scope(publisher_config, me["server"], me["name"], me.get("account_id")), game_epoch
         social.update(social_snapshot(me, native_party, native_players, player_source=player_source, party_session=party_session))
     data = {
@@ -7647,7 +7655,7 @@ class NativePacketReader:
 
 
 PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
-PARTY_REGION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
+PARTY_OBSERVATION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
 PARTY_MEMBER_NAME, PARTY_MEMBER_ID, PARTY_MEMBER_POSITION = 0x01, 0x10, 0x20
 PARTY_MEMBER_LIMIT = 32
 
@@ -7675,12 +7683,13 @@ def read_party_region(reader, expected_id=None):
     return flags, member_id, name, region
 
 
-def party_match_regions(reader):
-    header, _ = reader.unpack("BI")  # Party flags and ID.
-    if header not in (0x02, 0x03, 0xFF):
+def read_party_snapshot(reader):
+    header, party_id = reader.unpack("BI")
+    if header not in (0x02, 0x03, 0xFF) or not party_id:
         raise ValueError("Unsupported native party snapshot.")
+    leader = None
     if header & 0x01:
-        reader.take(5)  # Leader ID and settings.
+        leader, _ = reader.unpack("IB")
     count, = reader.unpack("B")
     if count > PARTY_MEMBER_LIMIT:
         raise ValueError("Too many native party members.")
@@ -7690,51 +7699,78 @@ def party_match_regions(reader):
         if name is None or member_id in rows:
             raise ValueError("Invalid native party membership.")
         rows[member_id] = name, region
-    return rows
+    return party_id, leader if leader in rows else None, rows
 
 
-class PartyRegions:
+PartyPacketRoster = namedtuple("PartyPacketRoster", "session party_id leader members")
+
+
+class PartyObservation:
     def __init__(self):
-        self.reset()
+        self.record = None
+        self.revision_epoch = 0
+        self.formation_epoch = 0
 
     def reset(self):
         self.record = None
+        self.revision_epoch += 1
 
-    def regions(self, session, roster):
+    def formed(self):
+        self.formation_epoch += 1
+        self.reset()
+
+    def match_members(self, session, roster):
         record = self.record
-        if session is None or record is None or record[0] != session or not isinstance(roster, dict):
-            return {}
-        regions = {}
+        if session is None or record is None or record.session != session or not isinstance(roster, dict):
+            return {}, None
+        members = {}
+        leader = None
         for member_id, row in roster.items():
-            observed = record[1].get(member_id)
+            observed = record.members.get(member_id)
             if observed is not None and isinstance(row, dict) and social_label(row.get("name")) == observed[0]:
-                regions[id(row)] = observed[1]
-        return regions
+                members[id(row)] = member_id, observed[1]
+                if member_id == record.leader:
+                    leader = member_id
+        return members, leader if len(members) == len(roster) else None
 
     def capture(self, session, reporter, opcode, data):
         if not isinstance(data, (bytes, bytearray)) or len(data) > 16_384:
             return
-        if opcode == PARTY_CREATED or (opcode == PARTY_UPDATED and data[:1] == b"\x01"):
+        if opcode == PARTY_CREATED:
+            self.formed()
+            return
+        if opcode == PARTY_UPDATED and data[:1] == b"\x01":
             self.reset()
             return
         record = self.record
-        rows = record[1].copy() if record is not None and record[0] == session else {}
+        if record is None or record.session != session:
+            record = PartyPacketRoster(session, None, None, {})
+        party_id, leader, rows = record.party_id, record.leader, record.members.copy()
         reader = NativePacketReader(data, 0)
         try:
             if opcode == PARTY_MATCHED:
-                rows = party_match_regions(reader)
+                party_id, leader, rows = read_party_snapshot(reader)
+                if (not (data[0] & 0x01) and party_id == record.party_id and record.leader in rows
+                        and record.leader in record.members
+                        and rows[record.leader][0] == record.members[record.leader][0]):
+                    leader = record.leader
             else:
                 kind, = reader.unpack("B")
                 if kind == 2:  # Joined member snapshot.
                     _, member_id, name, region = read_party_region(reader)
                     if name is None or (len(rows) >= PARTY_MEMBER_LIMIT and member_id not in rows):
                         raise ValueError("Invalid native party join.")
+                    if member_id == leader and member_id in rows and rows[member_id][0] != name:
+                        leader = None
                     rows[member_id] = name, region
                 elif kind == 3:
                     member_id, _ = reader.unpack("IB")
                     removed = rows.pop(member_id, None)
                     if removed is not None and removed[0] == reporter:
-                        rows.clear()
+                        self.reset()
+                        return
+                    if member_id == leader:
+                        leader = None
                 elif kind == 6 and len(data) >= 6 and data[5] & (PARTY_MEMBER_NAME | PARTY_MEMBER_POSITION):
                     expected_id, = reader.unpack("I")
                     flags, member_id, name, region = read_party_region(reader, expected_id)
@@ -7747,6 +7783,10 @@ class PartyRegions:
                         rows[member_id] = name, region if flags & PARTY_MEMBER_POSITION else (
                             prior_region if name == prior_name else None
                         )
+                elif kind == 9:
+                    leader, = reader.unpack("I")
+                    if not leader:
+                        raise ValueError("Invalid native party leader.")
                 else:
                     return
             if reader.offset != len(data):
@@ -7754,10 +7794,12 @@ class PartyRegions:
         except (ValueError, struct.error, LookupError):
             self.reset()
         else:
-            self.record = session, rows
+            if opcode == PARTY_MATCHED and party_id != record.party_id:
+                self.formed()
+            self.record = PartyPacketRoster(session, party_id, leader, rows)
 
 
-party_locations = PartyRegions()
+party_observation = PartyObservation()
 
 
 class PlayerSpawnReader(NativePacketReader):
@@ -8603,8 +8645,8 @@ def handle_joymax(opcode, data):
     frame = active_game_frame
     if opcode in (ENTITY_STATE, ENTITY_DESPAWN) and frame is not None:
         pet_deaths.packet(frame, opcode, data)
-    if opcode in PARTY_REGION_OPCODES:
-        observe_party_regions(opcode, data, frame)
+    if opcode in PARTY_OBSERVATION_OPCODES:
+        observe_party_membership(opcode, data, frame)
     elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
@@ -8792,7 +8834,8 @@ def observe_consignment_purchase(data, frame):
         record_item_acquisition(session, "item_purchase", item["model"], item["name"])
 
 
-def observe_party_regions(opcode, data, frame):
+def observe_party_membership(opcode, data, frame):
+    global next_report
     if frame is None:
         native = native_economy_session()
         if native is None:
@@ -8805,7 +8848,10 @@ def observe_party_regions(opcode, data, frame):
             return
         session = frame[0], game_epoch
     if native_pick_locale(me) == VSRO:
-        party_locations.capture(session, me["name"], opcode, data)
+        revision_epoch = party_observation.revision_epoch
+        party_observation.capture(session, me["name"], opcode, data)
+        if party_observation.revision_epoch != revision_epoch:
+            next_report = min(next_report, time.monotonic() + 1)
 
 
 def premium_packet_session(frame):
@@ -8994,7 +9040,7 @@ def disconnected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
-    party_locations.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -9023,7 +9069,7 @@ def connected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
-    party_locations.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -9045,7 +9091,7 @@ def joined_game():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
-    party_locations.reset()
+    party_observation.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -11325,25 +11371,31 @@ BAG_START = 13
 VSRO = 22
 JOB_ACTIONS = ("job_suit_on", "job_suit_off")
 TRANSITION_ACTIONS = ("leave_party", *JOB_ACTIONS)
-NativeTransition = namedtuple("NativeTransition", "config target command deadline session revision move")
+NativeTransition = namedtuple("NativeTransition", "config target command deadline session revision move party_formation")
 SuitMove = namedtuple("SuitMove", "source destination model code")
 
 
 def party_revision(me, session):
     global party_membership
+    epoch = party_observation.revision_epoch
     roster = optional_read("get_party")
+    if epoch != party_observation.revision_epoch:
+        return None
     if not isinstance(roster, dict) or not roster or len(roster) > 32:
         party_membership = None
         return "" if roster == {} else None
-    peers = {key for key, member in roster.items() if social_int(key, 1, 2**32 - 1) is not None
-             and isinstance(member, dict) and social_label(member.get("name")) not in (None, me["name"])}
+    peers = {
+        (key, name) for key, member in roster.items()
+        if social_int(key, 1, 2**32 - 1) is not None and isinstance(member, dict)
+        and (name := social_label(member.get("name"))) not in (None, me["name"])
+    }
     if not peers:
         party_membership = None
         return None
-    previous_scope, previous_peers, revision = party_membership or (None, set(), "")
-    if previous_scope != session or peers.isdisjoint(previous_peers):
+    previous_scope, previous_epoch, previous_peers, revision = party_membership or (None, None, set(), "")
+    if previous_scope != session or previous_epoch != epoch or peers.isdisjoint(previous_peers):
         revision = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
-    party_membership = (session, peers, revision)
+    party_membership = (session, epoch, peers, revision)
     return revision
 
 
@@ -11622,7 +11674,9 @@ def start_native_transition(config, target, me, cmd):
     expected = fields.get(action + "_revision")
     if expected is None or cmd.get("parameters") != {"expected_revision": expected}:
         return False
+    party_formation = None
     if action == "leave_party":
+        party_formation = party_observation.formation_epoch
         if party_revision(me, session) != expected:
             return False
         kind, opcode, packet, move = "party", PARTY_LEAVE, b"", None
@@ -11631,7 +11685,9 @@ def start_native_transition(config, target, me, cmd):
             return False
         kind, opcode = "suit", INVENTORY_MOVE
         packet = bytes((0, move.source, move.destination, 0, 0))
-    native_transitions[kind] = NativeTransition(config, target, cmd["id"], cmd["expires"], session, expected, move)
+    native_transitions[kind] = NativeTransition(
+        config, target, cmd["id"], cmd["expires"], session, expected, move, party_formation,
+    )
     next_report = time.monotonic() + 1
     try:
         sent = phBot.inject_joymax(opcode, packet, False)
@@ -11667,7 +11723,7 @@ def check_native_transitions():
         except (OSError, ValueError):
             continue
         if kind == "party":
-            if party and party != waiting.revision:
+            if waiting.party_formation != party_observation.formation_epoch or (party and party != waiting.revision):
                 del native_transitions[kind]
                 continue
             confirmed = party == ""

@@ -453,9 +453,19 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
         self.assertEqual(scout()["zone"], "Native road")
         self.assertEqual(scout()["remote_region"], 25001)
+        self.assertIs(scout()["leader"], False)
         self.assertIsNone(scout()["position"])
         self.assertNotIn("distance", scout())
         self.assertNotIn("remote_region", scout((scope, plugin.game_epoch + 1)))
+        self.assertIsNone(scout((scope, plugin.game_epoch + 1))["leader"])
+        native[71]["leader"] = True  # The qualified packet supplies the current role even if a legacy flag disagrees.
+        plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BI", 9, 75))
+        self.assertIs(scout()["leader"], True)
+        self.assertIs(next(row for row in plugin.party_roster(native, me, (scope, plugin.game_epoch))
+                           if row["name"] == "Blade")["leader"], False)
+        member_list = struct.pack("<BIB", 0x02, 300, 2) + member(71, "Blade", 25000) + member(75, "Scout", 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, member_list)
+        self.assertIs(scout()["leader"], True)
         native[75] = dict(native[75], player_id=25, x=6526, y=1098)
         self.assertNotIn("remote_region", scout())
         self.assertEqual(scout()["distance"], 10.0)
@@ -473,13 +483,18 @@ class PublisherTests(unittest.TestCase):
             draft = thread.call_args.kwargs["args"][1]
             self.assertEqual(draft["party_members"][1]["remote_region"], 32769)
             self.assertEqual(draft["party_members"][1]["zone"], "Native cave")
+            self.assertIs(draft["party_members"][1]["leader"], True)
             self.assertEqual(draft["party"], [])
 
         native[75]["name"] = "Another member"
-        self.assertTrue(all("remote_region" not in row for row in plugin.party_roster(native, me, (scope, plugin.game_epoch))))
+        changed_roster = plugin.party_roster(native, me, (scope, plugin.game_epoch))
+        self.assertTrue(all("remote_region" not in row for row in changed_roster))
+        renamed = next(row for row in changed_roster if row["name"] == "Another member")
+        self.assertIsNone(renamed["leader"])
         native[75]["name"] = "Scout"
         plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BIB", 3, 75, 4))
         self.assertNotIn("remote_region", scout())
+        self.assertIsNone(scout()["leader"])
         plugin.handle_joymax(plugin.PARTY_UPDATED, update(32769))
         self.assertEqual(scout()["remote_region"], 32769)
         plugin.handle_joymax(plugin.PARTY_UPDATED, update(0))
@@ -496,7 +511,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("remote_region", scout())
         plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
         plugin.joined_game()
-        self.assertIsNone(plugin.party_locations.record)
+        self.assertIsNone(plugin.party_observation.record)
 
     def test_cave_layers_keep_the_observers_sampled_height_until_recaptured(self):
         plugin = self.plugin
@@ -5443,6 +5458,37 @@ class PublisherTests(unittest.TestCase):
             inject.assert_not_called()
             self.assertFalse(worker.call_args.kwargs["args"][-1])
             worker.reset_mock()
+
+            def observe_party(group):
+                names = [(member_id, row["name"].encode("ascii")) for member_id, row in party.items()]
+                body = struct.pack("<BIIBB", 0xFF, group, 1, 3, len(names))
+                for member_id, name in names:
+                    body += struct.pack("<BIH", 0x11, member_id, len(name)) + name + struct.pack("<I", 1907)
+                self.plugin.party_observation.capture(session, me["name"], self.plugin.PARTY_MATCHED, body)
+
+            observe_party(400)
+            reviewed = options()["leave_party_revision"]
+            observe_party(400)
+            self.assertEqual(options()["leave_party_revision"], reviewed)
+            observe_party(401)
+            replacement = options()["leave_party_revision"]
+            self.assertNotEqual(replacement, reviewed)
+            send(reviewed)
+            inject.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            worker.reset_mock()
+
+            send(replacement)
+            inject.assert_called_once_with(0x7061, b"", False)
+            self.plugin.party_observation.capture(session, me["name"], self.plugin.PARTY_CREATED, b"")
+            self.plugin.get_party.return_value = {}
+            self.plugin.check_native_transitions()
+            self.assertNotIn("party", self.plugin.native_transitions)
+            worker.assert_not_called()
+            inject.reset_mock()
+
+            self.plugin.get_party.return_value = party
+            replacement = options()["leave_party_revision"]
             waiting = send(replacement)
             inject.assert_called_once_with(0x7061, b"", False)
             self.assertNotIn("leave_party_revision", options())

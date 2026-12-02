@@ -257,7 +257,7 @@ async fn party_roster_stream_and_http_share_live_members_and_the_scoped_saved_fa
     let live = |time, login: &str, sequence, party: Value| json!({"server":"Legion","name":"Blade","at":time,
         "game_session":login,"sequence":sequence,"teleport":0,"observed_at":time+1,
         "values":{"hp":500},"party_members":party});
-    let member = json!({"name":"Scout","hp":0,"mp":9,"nearby":false,"remote_region":32769,"zone":"Native cave"});
+    let member = json!({"name":"Scout","hp":0,"mp":9,"nearby":false,"remote_region":32769,"zone":"Native cave","leader":false});
     let full = "/api/characters/1/social";
     let party = "/api/characters/1/social?party_only=true";
     let upload = "/v1/telemetry/live";
@@ -289,7 +289,7 @@ async fn party_roster_stream_and_http_share_live_members_and_the_scoped_saved_fa
     }).await.unwrap();
     assert_eq!(next().await["observations"], fallback["observations"]);
 
-    assert_eq!(send(upload, live(at, &first, 1, json!([member]))).await, 204);
+    assert_eq!(send(upload, live(at, &first, 1, json!([member,{"name":"Blade","leader":true}]))).await, 204);
     let current = next().await;
     assert_eq!(current["party_live"], true);
     assert_eq!(current["at"], at + 1);
@@ -298,21 +298,29 @@ async fn party_roster_stream_and_http_share_live_members_and_the_scoped_saved_fa
     assert_eq!(read(party).await.1["observations"], current["observations"]);
     assert_eq!(read(full).await.1["observations"]["party"][0]["hp"], 8);
 
-    assert_eq!(send(upload, live(at, &first, 2, json!([]))).await, 204);
+    let mut leader = member.clone();
+    leader["leader"] = json!(true);
+    assert_eq!(send(upload, live(at, &first, 2, json!([leader,{"name":"Blade","leader":false}]))).await, 204);
+    let changed = next().await;
+    assert_eq!(changed["observations"]["party"][0]["leader"], true);
+    assert_eq!(changed["observations"]["party"][1]["leader"], false);
+    assert_eq!(read(party).await.1["observations"], changed["observations"]);
+
+    assert_eq!(send(upload, live(at, &first, 3, json!([]))).await, 204);
     let cleared = next().await;
     assert_eq!(cleared["observations"]["party"], json!([]));
     assert_eq!(send(upload, live(at, &first, 1, json!([member]))).await, 204);
     assert_eq!(read(party).await.1["observations"], cleared["observations"]);
-    assert_eq!(send(upload, live(at, &first, 3, Value::Null)).await, 204);
+    assert_eq!(send(upload, live(at, &first, 4, Value::Null)).await, 204);
     assert_eq!(next().await["observations"], fallback["observations"]);
 
-    assert_eq!(send(upload, live(at, &first, 4, json!([member]))).await, 204);
+    assert_eq!(send(upload, live(at, &first, 5, json!([member]))).await, 204);
     assert_eq!(next().await["party_live"], true);
     app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
     let expired = next().await;
     assert!(expired.get("party_live").is_none());
     assert_eq!(expired["observations"], fallback["observations"]);
-    assert_eq!(send(upload, live(at, &first, 5, json!([member]))).await, 204);
+    assert_eq!(send(upload, live(at, &first, 6, json!([member]))).await, 204);
     assert_eq!(next().await["party_live"], true);
 
     assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":[
