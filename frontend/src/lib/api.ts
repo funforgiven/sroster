@@ -91,6 +91,7 @@ export interface Character {
   reported_at?: number;
   previous_snapshot_at?: number;
   position_motion?: string;
+  region?: number;
   online: boolean;
   publisher_fresh?: boolean;
   game_disconnected_at?: number | null;
