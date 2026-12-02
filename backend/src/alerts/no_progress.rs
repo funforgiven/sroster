@@ -1,6 +1,6 @@
 use crate::{db::Result, telemetry::Previous};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub(crate) struct Observation<'a> {
@@ -91,7 +91,35 @@ pub(crate) fn report(db: &Connection, sample: Observation<'_>) -> Result<()> {
     Ok(())
 }
 
-fn clear(db: &Connection, character: i64) -> Result<()> {
+pub(crate) fn can_end_live(
+    db: &Connection,
+    character: i64,
+    session: &str,
+    values: &Map<String, Value>,
+) -> Result<bool> {
+    let stopped = values.get("botting").and_then(Value::as_bool) == Some(false)
+        || values.get("tracing").and_then(Value::as_bool) == Some(true)
+        || values.get("dead").and_then(Value::as_bool) == Some(true);
+    let level = values.get("level").and_then(Value::as_i64);
+    let xp = values.get("xp").and_then(Value::as_f64);
+    let sp = values.get("sp").and_then(Value::as_f64);
+    let gold = values.get("gold").and_then(Value::as_i64);
+    let kills = values.get("kill_count").and_then(Value::as_i64);
+    if !stopped && level.is_none() && xp.is_none() && sp.is_none() && gold.is_none() && kills.is_none() {
+        return Ok(false);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM alert_no_progress_episodes e
+         JOIN sroster_character c ON c.id=e.character
+         WHERE e.character=?1 AND e.session=?2 AND (
+            ?3 OR ?4 != c.latest->>'level' OR ?5 != c.latest->>'xp'
+               OR ?6 > c.latest->>'sp' OR ?7 > c.latest->>'gold' OR ?8 != c.latest->>'kill_count'))",
+        params![character, session, stopped, level, xp, sp, gold, kills],
+        |r| r.get(0),
+    )?)
+}
+
+pub(crate) fn clear(db: &Connection, character: i64) -> Result<()> {
     db.execute("DELETE FROM alert_no_progress_episodes WHERE character=?1", [character])?;
     Ok(())
 }

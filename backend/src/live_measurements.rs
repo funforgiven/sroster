@@ -1,6 +1,6 @@
 use crate::{
     activity::{PetFrame, QuestFrame},
-    alerts::presence,
+    alerts::{no_progress, presence},
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
@@ -592,15 +592,16 @@ pub async fn ingest(
                 && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
         });
         let publisher_now = upload.target.at + (received_at - binding.received_at).max(0);
-        let reminder_at = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs());
-        let botting_observation = reminder_at.zip(values.get("botting").and_then(Value::as_bool));
-        let reading = reminder_at.and_then(|at| LiveReading::from_sample(at, &values));
+        let fresh_at = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs());
+        let botting_observation = fresh_at.zip(values.get("botting").and_then(Value::as_bool));
+        let reading = fresh_at.and_then(|at| LiveReading::from_sample(at, &values));
         let pending = match &reading {
             Some(reading) => reading.has_pending(&tx, id)?,
             None => false,
         };
-        if pending || botting_observation.is_some_and(|(_, running)| !running) {
-            // Reserve the write before accepting an observation that can deliver a receipt.
+        let end_stall = fresh_at.is_some() && no_progress::can_end_live(&tx, id, &upload.game_session, &values)?;
+        if pending || end_stall || botting_observation.is_some_and(|(_, running)| !running) {
+            // Reserve the write before accepting an observation that can change durable alerts.
             tx.commit()?;
             tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if report_observation(&tx, &upload, &hash)? != binding {
@@ -632,7 +633,7 @@ pub async fn ingest(
             let fresh = received.elapsed() < MAX_AGE;
             let mut previous_botting = match previous {
                 Some(previous) => previous.botting_observation
-                    .filter(|(prior, _)| reminder_at.is_some_and(|at| *prior <= at))
+                    .filter(|(prior, _)| fresh_at.is_some_and(|at| *prior <= at))
                     .map(|(_, botting)| botting),
                 None => binding.botting,
             };
@@ -655,6 +656,11 @@ pub async fn ingest(
                 Some(reading) => reading.deliver(&tx, id, received_at, previous_botting)?,
                 None => false,
             };
+            if end_stall && fresh && fresh_at.is_some_and(|at| {
+                previous.and_then(|sample| sample.observed_at).is_none_or(|prior| prior <= at)
+            }) {
+                no_progress::clear(&tx, id)?;
+            }
             tx.commit()?;
             Ok(DeliveryChanges { reminders, observed_stop })
         })?;
