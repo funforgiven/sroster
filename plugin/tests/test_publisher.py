@@ -268,6 +268,11 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         self.assertTrue(plugin.selected(config, me))
         self.assertTrue(plugin.command_enabled(config, me))
+        native_calls = {name: MagicMock() for name in plugin.NATIVE_ACTIONS.values()}
+        with patch.multiple(plugin.phBot, create=True, **native_calls):
+            for action in plugin.NATIVE_ACTIONS:
+                with self.subTest(action=action):
+                    self.assertTrue(plugin.action_enabled(config, me, action))
         plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
         config = plugin.read_config()
         self.assertEqual(config["endpoint"], self.config["endpoint"])
@@ -1859,7 +1864,9 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.action_enabled(self.config, bard, "sort_inventory"))
             self.assertFalse(self.plugin.action_enabled(read_only, blade, "sort_inventory"))
             self.assertFalse(self.plugin.action_enabled(listed, blade, "sort_inventory"))
-            self.assertFalse(self.plugin.action_enabled(self.config, blade, "walk_to"))
+            self.assertTrue(self.plugin.action_enabled(self.config, blade, "walk_to"))
+            self.assertFalse(self.plugin.action_enabled(read_only, blade, "walk_to"))
+            self.assertFalse(self.plugin.action_enabled(listed, blade, "walk_to"))
         self.assertFalse(self.plugin.party_loot_enabled(self.config, blade, self.plugin.VSRO))
         self.assertIsNone(self.plugin.chat_entry(self.config, blade))
 

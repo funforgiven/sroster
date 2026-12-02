@@ -255,6 +255,8 @@ The owner's authenticated `GET /api/party` returns the recent roster and server 
 
 Copy [Sroster.py](plugin/Sroster.py) to phBot’s `Plugins` directory. In **Installations**, create a credential for that PC and save only the credential in the owner-readable `Config/Sroster.token` file. Reload the plugin list, enable Sroster, and log into a character. The plugin connects to `https://sroster.fahrican.com/v1/report` automatically. Check the character under **Installations → New characters** or the roster and confirm that the PC is **Live**.
 
+A credential-only installation enables every supported gameplay command when phBot provides the required native API. This includes **Walk to point** and **Use teleport** in the character's **Map → 3D** view. Sroster checks the dashboard user's access and the character's current state before issuing a command.
+
 For local development or a staged rollout, use `Config/Sroster.json` with the development endpoint, a separate credential, and the development receiver’s CA certificate. Relative paths resolve from `Config`.
 
 ```json

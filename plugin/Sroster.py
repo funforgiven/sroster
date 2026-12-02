@@ -12765,15 +12765,11 @@ NATIVE_ACTIONS = {
     "use_teleport": "use_teleport",
 }
 
-VIEWER_ACTIONS = {"walk_to", "use_teleport"}
 
 def action_entry(config, me, action):
     if not command_enabled(config, me) or not callable(getattr(phBot, NATIVE_ACTIONS[action], None)):
         return None
     if "command_characters" not in config:
-        # Viewer actions retain their current release requirements.
-        if action in VIEWER_ACTIONS:
-            return None
         return {"reverse_party": True} if action == "reverse_return" else {}
     characters = config["command_characters"]
     if not isinstance(characters, list):
