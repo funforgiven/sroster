@@ -1,12 +1,12 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api, ApiError, type Character } from "./lib/api";
-import { LiveMeasurementsContext, matchingLiveFrame, type PartyMember } from "./lib/live-measurements";
+import { api, type Character } from "./lib/api";
+import type { PartyMember } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "./lib/social-copy";
@@ -43,6 +43,7 @@ type SocialObservationTime = {
   now: number;
   fresh: boolean;
 };
+type PartyFrame = SocialObservationTime & { party_live?: true; observations: { party: PartyMember[] | null } | null };
 type TaxiFrame = SocialObservationTime & { taxi_live?: true; observations: { taxi: TaxiPassenger[] | null } | null };
 type GuildFrame = SocialObservationTime & {
   guild_name?: string | null;
@@ -83,7 +84,7 @@ export function useSocial(id: string, enabled = true) {
 }
 
 const socialFilters = {
-  taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only", nearby_players: "players_only",
+  party_roster: "party_only", taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only", nearby_players: "players_only",
 } as const;
 
 function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
@@ -257,27 +258,23 @@ function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
 }
 
 export function PartyRoster({ character, compact = false, reportedCount, memberActions }: {
-  character: Pick<Character, "id" | "online" | "reported_at">;
+  character: Pick<Character, "id" | "online">;
   compact?: boolean;
   reportedCount?: number;
   memberActions?: (name: string) => ReactNode;
 }) {
   const id = String(character.id);
-  const result = useSocial(id);
+  const result = useFocusedSocial<PartyFrame>(id, "party_roster");
   const t = useCopy(socialCopy);
   const locale = useLocale();
   const frame = result.data;
-  const frames = useContext(LiveMeasurementsContext);
-  const liveFrame = matchingLiveFrame(character, frames.get(character.id));
-  const denied = result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
-  const liveRows = denied ? undefined : liveFrame?.party_members;
-  const rows = liveRows ?? frame?.observations?.party;
-  const showingLive = liveRows !== undefined;
+  const rows = frame?.observations?.party;
+  const showingLive = !result.error && frame?.party_live === true;
   return <section className="panel">
     <h2>{t("party")}</h2>
     {showingLive ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
     {!result.error && rows == null && reportedCount != null && <p>{t("partySize", { count: socialNumber(reportedCount, locale) })}</p>}
-    {(showingLive || (!result.error && frame?.at != null)) && (
+    {!result.error && frame?.at != null && (
       rows == null ? <p>{t("partyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
@@ -291,7 +288,7 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
         { label: "mp", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
         { label: "partyRole", value: (row) => row.leader == null ? "—" : t(row.leader ? "leader" : "member") },
         { label: "location", value: (row) => partyLocation(row, t, locale) },
-        ...((showingLive || frame?.fresh) && memberActions ? [{
+        ...(character.online && frame?.fresh && memberActions ? [{
           label: "actions" as const, value: (row: PartyMember) => memberActions(row.name),
         }] : []),
       ]} />

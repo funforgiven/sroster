@@ -257,6 +257,7 @@ struct Changes {
     map_height: Option<f64>,
     location: bool,
     pets: bool,
+    party_roster: bool,
     taxi: bool,
     guild: bool,
     academy: bool,
@@ -350,6 +351,11 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.pets.clone()?)))
     }
 
+    pub(crate) fn current_party_members(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, Vec<PartyMember>)>> {
+        self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.received_at,
+            sample.party_members.clone()?)))
+    }
+
     pub(crate) fn current_taxi(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, TaxiFrame)>> {
         self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.received_at, sample.taxi.clone()?)))
     }
@@ -408,6 +414,7 @@ impl Measurements {
         let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
             || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
+        let party_roster_changed = previous.and_then(|previous| previous.party_members.as_ref()) != sample.party_members.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
         let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values)
             || previous.and_then(|sample| sample.observed_at).is_some() != sample.observed_at.is_some();
@@ -416,7 +423,7 @@ impl Measurements {
                 || previous.point != sample.point
                 || previous.map_observer != sample.map_observer
                 || previous.party != sample.party
-                || previous.party_members != sample.party_members
+                || party_roster_changed
                 || previous.nearby != sample.nearby
                 || previous.nearby_objects != sample.nearby_objects
                 || previous.values != sample.values
@@ -425,7 +432,8 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed, pets: pets_changed, taxi: taxi_changed,
+        Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
+            pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels,
             reminders: deliveries.reminders, observed_stop: deliveries.observed_stop })
     }
@@ -682,6 +690,9 @@ pub async fn ingest(
     }
     if changes.pets {
         let _ = app.view_changes.send(crate::live::Change::Pets(id));
+    }
+    if changes.party_roster {
+        let _ = app.view_changes.send(crate::live::Change::PartyRoster(id));
     }
     if changes.taxi {
         let _ = app.view_changes.send(crate::live::Change::Taxi(id));

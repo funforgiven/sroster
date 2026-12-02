@@ -29,7 +29,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "training_area_map"; selection: { profile: string; area: string } }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
-  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" | "recent_events" }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }

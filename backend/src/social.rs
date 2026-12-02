@@ -9,7 +9,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     live_measurements::Measurements,
-    roster::VISIBLE,
+    roster::{ONLINE_SECONDS, VISIBLE},
     telemetry::{ReportTarget, installation_hash, label},
 };
 
@@ -478,7 +478,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
-            AND session=?4 AND (NOT ?5 OR guild IS NOT NULL)
+            AND session=?4 AND game_disconnected_at IS NULL AND (NOT ?5 OR guild IS NOT NULL)
             AND (?6 IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=?1 AND c.latest->>'game_locale'=?6))")?;
         if !scope.exists(params![character,installation,account,frame.game_session,frame.observations.has_guild_ranks(),
             party_region_locale(&frame.observations.party)])? {
@@ -501,6 +501,8 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
 #[derive(Deserialize)]
 pub struct Selection {
     #[serde(default)]
+    party_only: bool,
+    #[serde(default)]
     taxi_only: bool,
     #[serde(default)]
     guild_only: bool,
@@ -513,6 +515,7 @@ pub struct Selection {
 #[derive(Clone, Copy)]
 enum SocialView<'a> {
     Full,
+    Party(&'a Measurements),
     Taxi(&'a Measurements),
     Guild(&'a Measurements),
     Academy(&'a Measurements),
@@ -526,20 +529,27 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let view = match (selection.taxi_only, selection.guild_only, selection.academy_only, selection.players_only) {
-            (true, false, false, false) => SocialView::Taxi(&measurements),
-            (false, true, false, false) => SocialView::Guild(&measurements),
-            (false, false, true, false) => SocialView::Academy(&measurements),
-            (false, false, false, true) => SocialView::Players(&measurements),
-            (false, false, false, false) => SocialView::Full,
-            _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection.")),
-        };
+        let mut views = [
+            (selection.party_only, SocialView::Party(&measurements)),
+            (selection.taxi_only, SocialView::Taxi(&measurements)),
+            (selection.guild_only, SocialView::Guild(&measurements)),
+            (selection.academy_only, SocialView::Academy(&measurements)),
+            (selection.players_only, SocialView::Players(&measurements)),
+        ].into_iter().filter_map(|(selected, view)| selected.then_some(view));
+        let view = views.next().unwrap_or(SocialView::Full);
+        if views.next().is_some() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection."));
+        }
         read_snapshot(&tx, viewer, id, view).map(Json)
     }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     read_snapshot(db, viewer, id, SocialView::Full)
+}
+
+pub(crate) fn party_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
+    read_snapshot(db, viewer, id, SocialView::Party(measurements))
 }
 
 pub(crate) fn taxi_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
@@ -560,6 +570,7 @@ pub(crate) fn players_snapshot(db: &Connection, measurements: &Measurements, vie
 
 fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) -> Result<Value> {
     let columns = match view {
+        SocialView::Party(_) => "json_extract(f.observations,'$.party')",
         SocialView::Taxi(_) => "json_extract(f.observations,'$.taxi')",
         SocialView::Guild(_) => "CASE WHEN f.observations IS NOT NULL THEN json_object(
             'guild',json_extract(f.observations,'$.guild'),'guild_union',json_extract(f.observations,'$.guild_union'),
@@ -570,22 +581,35 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
         SocialView::Players(_) => "json_extract(f.observations,'$.players')",
         SocialView::Full => "f.observations",
     };
-    let (at, fresh, raw, active, received_at, now, guild):
+    let (at, fresh, raw, session_available, received_at, now, guild):
         (Option<i64>, bool, Option<String>, bool, Option<i64>, i64, Option<String>) = db.query_row(
-        &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),{columns},
-            EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
+        &format!("SELECT f.at,coalesce(f.received>=unixepoch()-{ONLINE_SECONDS}
+            AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},0),{columns},
+            f.game_disconnected_at IS NULL
+                AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
             f.received,unixepoch(),f.guild
          FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
             AND f.installation=c.installation_id AND f.account IS c.account_id
          WHERE c.id=?2 AND {VISIBLE}"),
         params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
     )?;
+    let fresh = fresh && session_available;
+    if let SocialView::Party(measurements) = view {
+        if let Some((observed_at, received_at, rows)) = measurements.current_party_members(db, id)? {
+            return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
+                "party_live":true,"observations":{"party":rows}}));
+        }
+        let rows = raw.map(|value| serde_json::from_str::<Vec<PartyMember>>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+        let observations = at.map(|_| json!({"party":rows}));
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
+    }
     if let SocialView::Taxi(measurements) = view {
         if let Some((observed_at, received_at, sample)) = measurements.current_taxi(db, id)? {
             return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
                 "taxi_live":true,"observations":{"taxi":sample.rows}}));
         }
-        let rows = raw.filter(|_| active).map(|value| serde_json::from_str::<Vec<TaxiPassenger>>(&value)).transpose()
+        let rows = raw.filter(|_| session_available).map(|value| serde_json::from_str::<Vec<TaxiPassenger>>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
         let observations = at.map(|_| json!({"taxi":rows}));
         return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
@@ -601,7 +625,7 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
         let observations = raw.map(|value| serde_json::from_str::<GuildObservations>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?
             .map(|observations| project_guild_frame(observations, guild.as_deref()));
-        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,
             "guild_name":guild,"observations":observations}));
     }
     if let SocialView::Academy(measurements) = view {
@@ -612,23 +636,23 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
         let observations = raw.map(|value| serde_json::from_str::<AcademyFrame>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?
             .map(AcademyFrame::project);
-        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,"observations":observations}));
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
     }
     if let SocialView::Players(measurements) = view {
         if let Some((observed_at, received_at, sample)) = measurements.current_players(db, id)? {
             return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
                 "players_live":true,"observations":sample}));
         }
-        let players = raw.filter(|_| active).map(|value| serde_json::from_str::<Players>(&value)).transpose()
+        let players = raw.filter(|_| session_available).map(|value| serde_json::from_str::<Players>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
         let observations = at.map(|_| PlayersFrame { players });
-        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,"observations":observations}));
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
     }
     let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
     if let Some(frame) = observations.as_mut() {
         frame.derive_roles(guild.as_deref());
-        if !active {
+        if !session_available {
             frame.players = None;
             frame.taxi = None;
         }
