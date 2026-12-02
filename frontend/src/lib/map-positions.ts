@@ -38,9 +38,13 @@ export function distinctMapActors<T extends { name: string }>(markers: readonly 
 }
 
 function canAnimate(from: MapPosition | undefined, to: MapPosition): from is MapPosition {
-  return !!from && (!from.motion || !to.motion || from.motion === to.motion)
+  return !!from && matchingMapMotion(from.motion, to.motion)
     && itineraryArea(from.region) === itineraryArea(to.region)
     && Math.hypot(to.x - from.x, to.y - from.y) <= 32;
+}
+
+export function matchingMapMotion(observation: string | undefined, current: string | undefined) {
+  return !observation || !current || observation === current;
 }
 
 export function interpolatePosition(from: MapPosition | undefined, to: MapPosition, progress: number): MapPosition {

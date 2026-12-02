@@ -7,6 +7,138 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn same_region_teleport_withdraws_stored_nearby_and_group_observations() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    use uuid::Uuid;
+
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let group = Uuid::new_v4();
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Scout','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at - 1])?;
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({"revision":1,"order":[],"groups":[
+            {"id":group,"name":"Party","members":[1,2],"collapsed":false}
+        ]}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |path: &str, body: Option<Value>, publisher: bool| {
+        let request = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        let request = if publisher { request.header("authorization", format!("Bearer {credential}")) }
+            else { request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf") };
+        let response = api.clone().oneshot(request.header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 32_768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    let login = "a".repeat(32);
+    let target = |name: &str, anchor: i64| json!({"server":"Legion","name":name,"at":anchor});
+    let full = |name: &str, anchor: i64, epoch: u32| json!({"version":1,"server":"Legion","name":name,"at":anchor,
+        "game_session":login,"game_account_id":17,"level":114,"location_epoch":epoch,"radar_sampling":true,
+        "region":25000,"x":6525,"y":1095,"z":0});
+    let movement = |sequence: u64, epoch: u32, x: f64| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":login,"sequence":sequence,"teleport":epoch,
+        "position":{"region":25000,"x":x,"y":1095,"z":0},"values":{}});
+    let layers = |name: &str| json!({"npcs":[{"name":name,"region":25000,"x":6525,"y":1095}]});
+    let map = |name: &str, anchor: i64, npc: &str| {
+        let mut frame = target(name, anchor);
+        frame["layers"] = layers(npc);
+        frame
+    };
+    let nearby = "/api/characters/1/nearby";
+    let radar = format!("/api/characters/1/map/radar/{group}");
+    let request = "/api/characters/1/map/radar/request";
+    let next = "/v1/map/radar/next";
+    let result = "/v1/map/radar/result";
+
+    for (name, npc) in [("Blade", "Before teleport"), ("Scout", "Other reporter")] {
+        assert_eq!(call("/v1/report", Some(full(name, at, 0)), true).await.0, 204);
+        assert_eq!(call("/v1/map", Some(map(name, at, npc)), true).await.0, 204);
+    }
+    assert_eq!(call(nearby, None, false).await.1["layers"]["npcs"][0]["name"], "Before teleport");
+    assert_eq!(call("/v1/telemetry/live", Some(movement(1, 0, 6526.0)), true).await.0, 204);
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 2);
+    let mut old = map("Blade", at, "Old radar");
+    old["claim"] = call(next, Some(target("Blade", at)), true).await.1["claim"].clone();
+    old["location_epoch"] = json!(0);
+    assert_eq!(call(result, Some(old), true).await.0, 204);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"nearby","character":1},{"topic":"radar","character":1,"group":group}
+    ]}).to_string().into())).await.unwrap();
+
+    for (phase, expected_count) in [("initial", 2), ("after teleport", 1)] {
+        if phase == "after teleport" {
+            assert_eq!(call("/v1/telemetry/live", Some(movement(2, 1, 6530.0)), true).await.0, 204);
+        }
+        let focused = call(nearby, None, false).await.1;
+        let combined = call(&radar, None, false).await.1;
+        assert_eq!(combined["reporters"].as_array().unwrap().len(), expected_count, "{phase}");
+        if phase == "initial" {
+            assert_eq!(focused["layers"]["npcs"][0]["name"], "Old radar");
+            assert_eq!(focused["position_motion"], position_motion(&login, 0));
+        } else {
+            assert_eq!(focused, json!({"at":null,"layers":null}));
+            assert_eq!(combined["reporters"][0]["name"], "Scout");
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (mut saw_nearby, mut saw_radar) = (false, false);
+            while !saw_nearby || !saw_radar {
+                let message = socket.next().await.unwrap().unwrap();
+                let Ok(text) = message.to_text() else { continue };
+                let message: Value = serde_json::from_str(text).unwrap();
+                match message["view"]["topic"].as_str() {
+                    Some("nearby") => saw_nearby |= message["data"] == focused,
+                    Some("radar") => saw_radar |= message["data"] == combined,
+                    _ => (),
+                }
+            }
+        }).await.unwrap();
+    }
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(call(nearby, None, false).await.1, json!({"at":null,"layers":null}));
+    assert_eq!(call(&radar, None, false).await.1["reporters"].as_array().unwrap().len(), 1);
+
+    // Move the previous claim back to exercise the next request without waiting.
+    app.db(|db| {
+        db.execute("UPDATE map_radar_demands SET claimed_at=unixepoch()-11 WHERE character=1", [])?;
+        db.execute("UPDATE map_radar_frames SET claim=unixepoch()-11 WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(call(request, Some(json!({})), false).await.1["requested"], 1);
+    let mut fresh = map("Blade", at, "New radar");
+    fresh["claim"] = call(next, Some(target("Blade", at)), true).await.1["claim"].clone();
+    fresh["location_epoch"] = json!(1);
+    assert_eq!(call(result, Some(fresh), true).await.0, 204);
+    let focused = call(nearby, None, false).await.1;
+    assert_eq!(focused["layers"]["npcs"][0]["name"], "New radar");
+    assert_eq!(focused["position_motion"], position_motion(&login, 1));
+    assert!(focused.get("location_epoch").is_none());
+    let combined = call(&radar, None, false).await.1;
+    assert_eq!(combined["reporters"][0]["position_motion"], focused["position_motion"]);
+    assert_eq!(call("/v1/report", Some(full("Blade", at + 1, 1)), true).await.0, 204);
+    assert_eq!(call("/v1/map", Some(map("Blade", at + 1, "New regular")), true).await.0, 204);
+    assert_eq!(call(nearby, None, false).await.1["layers"]["npcs"][0]["name"], "New regular");
+    server.abort();
+}
+
+#[tokio::test]
 async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_report() {
     let (_temp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

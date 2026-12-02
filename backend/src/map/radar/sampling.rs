@@ -47,7 +47,7 @@ fn targets(db: &Connection, scope: &super::Scope, actor: i64) -> Result<Vec<i64>
          ORDER BY c.reported_at DESC,c.id LIMIT ?6",
     ))?;
     let rows = query.query_map(params![actor,scope.server,area.region,json!(area.regions()).to_string(),scope.members,
-        super::MAX_REPORTERS as i64,scope.live_positions,calibrated,low,high,overlaps], |row| row.get(0))?
+        super::MAX_REPORTERS as i64,scope.live_contexts,calibrated,low,high,overlaps], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -121,6 +121,7 @@ pub struct Sample {
     claim: i64,
     layers: Layers,
     observer: Option<Point>,
+    location_epoch: Option<u32>,
 }
 
 pub async fn result(
@@ -147,14 +148,15 @@ pub async fn result(
             && authorized(&tx, &state, character, actor, focus, group.as_deref(), sample.observer)?
         {
             let updated = tx.execute(
-                "INSERT INTO map_radar_frames(character,installation,account,report_at,claim,at,layers,observer_region,observer_z)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                "INSERT INTO map_radar_frames(character,installation,account,report_at,claim,at,layers,observer_region,observer_z,location_epoch)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                  ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
                    report_at=excluded.report_at,claim=excluded.claim,
-                   at=excluded.at,layers=excluded.layers,observer_region=excluded.observer_region,observer_z=excluded.observer_z
+                   at=excluded.at,layers=excluded.layers,observer_region=excluded.observer_region,
+                   observer_z=excluded.observer_z,location_epoch=excluded.location_epoch
                  WHERE excluded.claim>map_radar_frames.claim",
                 params![character,installation,account,sample.target.at,sample.claim,now,json!(sample.layers).to_string(),
-                    sample.observer.map(|point| point.region),sample.observer.map(|point| point.z)],
+                    sample.observer.map(|point| point.region),sample.observer.map(|point| point.z),sample.location_epoch],
             )?;
             tx.commit()?;
             return Ok((character, updated));

@@ -11748,13 +11748,16 @@ class RadarPublisher:
             proposed_config, proposed_target, proposed_session, claim = job
             if (config, target, session) != (proposed_config, proposed_target, proposed_session) or read_config() != config:
                 return
+            epoch = gold_location_epoch
             position = native_position()
             if position is not None:
                 me = dict(me, region=position[0], x=position[1], y=position[2], z=position[3])
             players, _ = nearby_player_source(config, me)
             layers = nearby_snapshot(me, optional_read("get_party"), players,
                                      optional_read("get_monsters"), optional_read("get_npcs"))
-            body = dict(target, claim=claim, layers=layers)
+            if epoch != gold_location_epoch:
+                return
+            body = dict(target, claim=claim, layers=layers, location_epoch=epoch)
             if position is not None:
                 body["observer"] = dict(zip(("region", "x", "y", "z"), position))
             self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)

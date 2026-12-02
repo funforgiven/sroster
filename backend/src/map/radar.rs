@@ -23,7 +23,7 @@ struct Scope {
     server: String,
     area: Option<MapArea>,
     members: String,
-    live_positions: String,
+    live_contexts: String,
     floor: Option<StandingFloor>,
 }
 
@@ -55,8 +55,8 @@ fn scope(db: &Connection, app: &App, viewer: i64, focus: i64, group: Option<&str
         )?,
         None => json!([focus]).to_string(),
     };
-    let positions = app.live_measurements.current_positions(db, viewer, &server)?;
-    let (area, height) = positions.get(&focus).map_or_else(
+    let contexts = app.live_measurements.map_contexts(db, viewer, &server)?;
+    let (area, height) = contexts.get(&focus).and_then(|context| context.point).map_or_else(
         || (region.map(|region| MapArea::new(region, x, y)), z),
         |point| (Some(point.area()), Some(point.z)),
     );
@@ -64,16 +64,16 @@ fn scope(db: &Connection, app: &App, viewer: i64, focus: i64, group: Option<&str
         area.as_ref().filter(|area| area.region >= 0x8000).zip(app.terrain.as_deref())
             .and_then(|(area, terrain)| terrain.standing_floor(&server, area.region, height))
     } else { None };
-    Ok(Scope { server, area, members, live_positions: json!(positions).to_string(), floor })
+    Ok(Scope { server, area, members, live_contexts: json!(contexts).to_string(), floor })
 }
 
 fn reporter_area_filter() -> String {
-    area_filter("coalesce(l.value->>'region',c.latest->>'region')",
-        "coalesce(l.value->>'x',c.latest->>'x')", "coalesce(l.value->>'y',c.latest->>'y')")
+    area_filter("coalesce(l.value->>'$.point.region',c.latest->>'region')",
+        "coalesce(l.value->>'$.point.x',c.latest->>'x')", "coalesce(l.value->>'$.point.y',c.latest->>'y')")
 }
 
 fn reporter_floor_filter() -> String {
-    floor_filter("coalesce(l.value->>'region',c.latest->>'region')", "coalesce(l.value->>'z',c.latest->>'z')")
+    floor_filter("coalesce(l.value->>'$.point.region',c.latest->>'region')", "coalesce(l.value->>'$.point.z',c.latest->>'z')")
 }
 
 // Calibrated caves use a half-open band minus any overlap with another floor.
@@ -88,6 +88,8 @@ struct Reporter {
     name: String,
     at: i64,
     layers: Layers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position_motion: Option<String>,
 }
 
 pub async fn group(
@@ -113,14 +115,22 @@ pub(crate) fn group_snapshot(tx: &Connection, app: &App, viewer: i64, focus: i64
             let current_floor = reporter_floor_filter();
             let report_floor = floor_filter("c.latest->>'region'", "c.latest->>'z'");
             let sample_floor = floor_filter("r.observer_region", "r.observer_z");
+            let report_epoch = "c.latest->>'location_epoch'";
+            let current_epoch = format!("coalesce(l.value->>'teleport',{report_epoch})");
+            let sample_epoch = format!("coalesce(r.location_epoch,{report_epoch})");
             let mut query = tx.prepare(&format!(
-                "SELECT c.id,c.name,coalesce(r.at,f.at),coalesce(r.layers,f.layers) FROM sroster_character c
+                "SELECT c.id,c.name,coalesce(r.at,f.at),coalesce(r.layers,f.layers),
+                    CASE WHEN r.location_epoch IS NOT NULL THEN coalesce(l.value->>'motion',c.latest->>'position_motion')
+                         ELSE c.latest->>'position_motion' END
+                 FROM sroster_character c
+                 LEFT JOIN json_each(?7) l ON CAST(l.key AS INTEGER)=c.id
                  LEFT JOIN map_frames f ON f.character=c.id AND f.at=c.reported_at AND {report_floor}
+                   AND ({report_epoch} IS NULL OR {report_epoch}={current_epoch})
                  LEFT JOIN map_radar_frames r ON r.character=c.id AND r.report_at=c.reported_at
                    AND r.installation=c.installation_id AND r.account IS c.account_id
                    AND r.at>=unixepoch()-20 AND c.latest->>'radar_sampling'=1 AND {sample_floor}
+                   AND ({sample_epoch} IS NULL OR {current_epoch} IS NULL OR {sample_epoch}={current_epoch})
                  JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
-                 LEFT JOIN json_each(?7) l ON CAST(l.key AS INTEGER)=c.id
                  WHERE {VISIBLE} AND c.server=?2 AND {position} AND {current_floor}
                    AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
                    AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
@@ -129,7 +139,7 @@ pub(crate) fn group_snapshot(tx: &Connection, app: &App, viewer: i64, focus: i64
                  ORDER BY coalesce(r.at,f.at) DESC,c.id LIMIT ?6",
             ))?;
             let mut rows = query.query(params![viewer,scope.server,area.region,json!(area.regions()).to_string(),scope.members,
-                (MAX_REPORTERS+1) as i64,scope.live_positions,calibrated,low,high,overlaps])?;
+                (MAX_REPORTERS+1) as i64,scope.live_contexts,calibrated,low,high,overlaps])?;
             while let Some(row) = rows.next()? {
                 if reporters.len() == MAX_REPORTERS {
                     truncated = true;
@@ -139,7 +149,7 @@ pub(crate) fn group_snapshot(tx: &Connection, app: &App, viewer: i64, focus: i64
                 let mut layers = decode_layers(&raw)?;
                 layers.retain_in_area(area, scope.floor.as_ref());
                 reporters.push(Reporter { id: row.get(0)?, name: row.get(1)?, at: row.get(2)?,
-                    layers });
+                    layers, position_motion: row.get(4)? });
             }
         }
         let height_range = scope.floor.and_then(|floor| floor.reusable_heights);

@@ -309,6 +309,7 @@ struct Changes {
     measurements: bool,
     character_level: bool,
     map_area: bool,
+    map_motion: bool,
     map_height: Option<f64>,
     location: bool,
     training_sightings: bool,
@@ -363,6 +364,30 @@ pub(crate) struct TrainingSighting {
 struct ReportLocation {
     region: Option<u16>,
     epoch: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct MapContext {
+    pub(crate) point: Option<Point>,
+    pub(crate) teleport: u64,
+    pub(crate) motion: String,
+}
+
+impl MapContext {
+    fn observed(sample: &Sample) -> Self {
+        Self {
+            point: sample.point.filter(|_| sample.received.elapsed() < MAX_AGE),
+            teleport: sample.teleport,
+            motion: position_motion(&sample.reporter.session, sample.teleport),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ScopeKind {
+    LiveFrames,
+    ExactLive,
+    MapContext,
 }
 
 impl ReportLocation {
@@ -429,6 +454,10 @@ impl Measurements {
         self.current(db, id, |sample| sample.point)
     }
 
+    pub(crate) fn map_context(&self, db: &Connection, id: i64) -> Result<Option<MapContext>> {
+        self.bound_sample(db, id, |sample| Some(MapContext::observed(sample)))
+    }
+
     pub(crate) fn current_position_after(&self, db: &Connection, id: i64, sequence: u64) -> Result<Option<Point>> {
         self.current(db, id, |sample| (sample.sequence > sequence).then_some(sample.point).flatten())
     }
@@ -457,7 +486,7 @@ impl Measurements {
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
-        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _, report| {
+        Ok(self.scoped(db, viewer, None, None, ScopeKind::ExactLive, |id, sample, _, report| {
             Some((id, TrainingSighting::observed(sample, report)))
         })?.into_iter().collect())
     }
@@ -616,7 +645,8 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Ok(Changes { measurements: changed, character_level, map_area: area_changed, map_height, location: location_changed,
+        Ok(Changes { measurements: changed, character_level, map_area: area_changed, map_motion: !same_teleport,
+            map_height, location: location_changed,
             training_sightings,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, town_shops: town_shops_changed,
@@ -625,7 +655,7 @@ impl Measurements {
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
-        bridge_refresh: bool, select: impl Fn(i64, &Sample, i64, ReportLocation) -> Option<T>) -> Result<Vec<T>> {
+        kind: ScopeKind, select: impl Fn(i64, &Sample, i64, ReportLocation) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at,
                 c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch'
@@ -648,16 +678,21 @@ impl Measurements {
         latest.retain(|_, sample| sample.retain_sequence());
         Ok(rows.into_iter().filter_map(|(id, reporter, at, location, previous)| {
             let sample = latest.get(&id)?;
-            let bridging = bridge_refresh && previous == Some(sample.at)
-                && sample.point.is_some() && location.allows(sample)
-                && sample.current(&reporter, sample.at);
-            if !sample.current(&reporter, at) && !bridging { return None; }
-            select(id, sample, at, location)
+            let allowed = match kind {
+                ScopeKind::LiveFrames => sample.current(&reporter, at)
+                    || (previous == Some(sample.at) && sample.point.is_some() && location.allows(sample)
+                        && sample.current(&reporter, sample.at)),
+                ScopeKind::ExactLive => sample.current(&reporter, at),
+                // The coordinates expire quickly. Keep a known motion change
+                // so expiry cannot revive pre-teleport map observations.
+                ScopeKind::MapContext => sample.reporter == reporter && sample.at == at,
+            };
+            if allowed { select(id, sample, at, location) } else { None }
         }).collect())
     }
 
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at, _| {
+        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, ScopeKind::LiveFrames, |id, sample, reported_at, _| {
             // Hold the map layer across one new snapshot. Only the exact anchor
             // supplies measurements and revisioned gameplay choices.
             let current = sample.at == reported_at;
@@ -685,8 +720,10 @@ impl Measurements {
         })
     }
 
-    pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
-        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _, _| sample.point.map(|point| (id, point)))?
+    pub(crate) fn map_contexts(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, MapContext>> {
+        Ok(self.scoped(db, viewer, Some(server), None, ScopeKind::MapContext, |id, sample, _, _| {
+            Some((id, MapContext::observed(sample)))
+        })?
             .into_iter().collect())
     }
 }
@@ -1001,6 +1038,9 @@ pub async fn ingest(
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
     } else if let Some(height) = changes.map_height {
         let _ = app.view_changes.send(crate::live::Change::MapHeight(id, height));
+    }
+    if changes.map_motion {
+        let _ = app.view_changes.send(crate::live::Change::Radar(id));
     }
     if changes.location {
         let _ = app.view_changes.send(crate::live::Change::Position(id));

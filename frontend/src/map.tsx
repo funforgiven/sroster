@@ -27,7 +27,7 @@ import { formatStatistics } from "./lib/statistics-format";
 import { matchingLiveMapFrame, useLiveMeasurements, type LiveFrame } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
-import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
+import { distinctMapActors, matchingMapMotion, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import { useRosterOrganization, type Organization } from "./lib/roster-organization";
 import { characterSections } from "./lib/roster-grouping";
 import { rosterTableCopy } from "./lib/roster-table-copy";
@@ -52,6 +52,7 @@ type RouteView = "outdoors" | number;
 type Frame = {
   at: number | null;
   layers: Layers | null;
+  position_motion?: string;
   cave?: CaveMapScope;
 };
 type GroupRadar = {
@@ -59,7 +60,7 @@ type GroupRadar = {
   region: number | null;
   floor_calibrated?: boolean;
   height_range?: [number, number] | null;
-  reporters: { id: number; name: string; at: number; layers: Layers }[];
+  reporters: { id: number; name: string; at: number; layers: Layers; position_motion?: string }[];
   truncated: boolean;
 };
 type RadarSelection = {
@@ -522,16 +523,16 @@ function Scene({
       { length: Math.ceil((end - start) / tick) + 1 },
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
-  const plotLayers = focus.online && !frame.isError && mapFloor !== undefined ? frame.data?.layers : null;
+  const plotLayers = focus.online && !frame.isError && mapFloor !== undefined
+    && matchingMapMotion(frame.data?.position_motion, latestFocus?.motion) ? frame.data?.layers : null;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
   function capturedOnFloor(observer?: { region: number; z: number }) {
     return mapFloor === null || observer?.region === focus.region && onMapFloor(mapFloor, observer.z);
   }
   const partyFrame = positions.frame(focus.id);
   function canPlotLiveLayers(frame: LiveFrame | undefined) {
-    const motion = frame?.position?.motion;
     return !layerAccessLost && capturedOnFloor(frame?.map_observer)
-      && (!latestFocus?.motion || !motion || latestFocus.motion === motion);
+      && matchingMapMotion(frame?.position?.motion, latestFocus?.motion);
   }
   const liveParty = canPlotLiveLayers(partyFrame) ? partyFrame?.party : undefined;
   const liveLayerAccess = canPlotLiveLayers(actorFrame);
@@ -544,6 +545,7 @@ function Scene({
     ? groupRadar.data : null;
   const radarReporters = radarSnapshot?.reporters.filter((row) =>
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
+    && matchingMapMotion(row.position_motion, positions.targets.get(row.id)?.motion)
   ) ?? [];
   const plottedReporters = radarReporters.filter(({ id }) => !hidden.includes(id));
   const rosterNames = suppressedActorNames(members, showCharacters ? visible : [], hidden);

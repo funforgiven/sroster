@@ -188,10 +188,12 @@ pub(crate) fn nearby_snapshot(db: &Connection, app: &App, viewer: i64, id: i64) 
     let active = format!("{GAME_DISCONNECTED_AT} IS NULL
         AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
         AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)");
-    let (server, region, height, regular, sampled, sample_region, sample_height):
-        (String, Option<u16>, Option<f64>, Observation, Observation, Option<u16>, Option<f64>) =
+    let (server, region, height, regular, sampled, sample_region, sample_height, report_epoch, report_motion, sampled_epoch):
+        (String, Option<u16>, Option<f64>, Observation, Observation, Option<u16>, Option<f64>,
+            Option<u32>, Option<String>, Option<u32>) =
         db.query_row(&format!(
-                    "SELECT c.server,c.latest->>'region',c.latest->>'z',f.at,f.layers,r.at,r.layers,r.observer_region,r.observer_z
+                    "SELECT c.server,c.latest->>'region',c.latest->>'z',f.at,f.layers,r.at,r.layers,r.observer_region,r.observer_z,
+                            c.latest->>'location_epoch',c.latest->>'position_motion',r.location_epoch
                        FROM sroster_character c LEFT JOIN map_frames f
                       ON f.character=c.id AND f.at=c.reported_at AND {active}
                       LEFT JOIN map_radar_frames r ON r.character=c.id AND r.report_at=c.reported_at
@@ -202,22 +204,32 @@ pub(crate) fn nearby_snapshot(db: &Connection, app: &App, viewer: i64, id: i64) 
                 ),
                 params![viewer, id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,
-                    (row.get(3)?, row.get(4)?), (row.get(5)?, row.get(6)?), row.get(7)?, row.get(8)?)),
+                    (row.get(3)?, row.get(4)?), (row.get(5)?, row.get(6)?), row.get(7)?, row.get(8)?,
+                    row.get(9)?, row.get(10)?, row.get(11)?)),
         )?;
-    let current = app.live_measurements.current_position(db, id)?;
-    let (current_region, current_height) = current.map_or((region, height), |point| (Some(point.region), Some(point.z)));
+    let current = app.live_measurements.map_context(db, id)?;
+    let (current_region, current_height) = current.as_ref().and_then(|context| context.point)
+        .map_or((region, height), |point| (Some(point.region), Some(point.z)));
+    let current_epoch = current.as_ref().map(|context| context.teleport).or(report_epoch.map(u64::from));
     let cave = current_region.filter(|region| *region >= 0x8000);
     let floor = cave.zip(app.terrain.as_deref())
         .and_then(|(region, terrain)| terrain.standing_floor(&server, region, current_height));
     let matches = |source_region, source_height: Option<f64>| floor.as_ref().is_none_or(|floor| {
         source_region == current_region && source_height.is_some_and(|height| floor.contains(height))
     });
-    let (at, raw) = if sampled.0.is_some() && matches(sample_region, sample_height) {
-        sampled
-    } else if matches(region, height) {
-        regular
+    let matches_epoch = |epoch: Option<u32>| epoch.zip(current_epoch)
+        .is_none_or(|(frame, current)| u64::from(frame) == current);
+    let ((at, raw), motion) = if sampled.0.is_some() && matches(sample_region, sample_height)
+        && matches_epoch(sampled_epoch.or(report_epoch))
+    {
+        let motion = sampled_epoch.and_then(|epoch| current.as_ref()
+            .filter(|context| context.teleport == u64::from(epoch)).map(|context| context.motion.as_str()))
+            .or(report_motion.as_deref());
+        (sampled, motion)
+    } else if matches(region, height) && matches_epoch(report_epoch) {
+        (regular, report_motion.as_deref())
     } else {
-        (None, None)
+        ((None, None), None)
     };
     let mut layers = raw.as_deref().map(decode_layers).transpose()?;
     if let Some((region, floor)) = cave.zip(floor.as_ref())
@@ -226,6 +238,9 @@ pub(crate) fn nearby_snapshot(db: &Connection, app: &App, viewer: i64, id: i64) 
         layers.retain_in_area(&coordinates::MapArea::new(region, None, None), Some(floor));
     }
     let mut response = json!({"at":at,"layers":layers});
+    if let (Some(_), Some(motion)) = (at, motion) {
+        response["position_motion"] = json!(motion);
+    }
     if let Some(region) = cave {
         response["cave"] = json!({"server":server,"region":region,"floor":floor});
     }

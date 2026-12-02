@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   savedAreaGeometryKey, walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
-import { distinctMapActors, interpolatePosition, mapPositionForReport, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
+import { distinctMapActors, interpolatePosition, mapPositionForReport, matchingMapMotion, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, matchingLiveMapFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("saved area layers distinguish revisions and compare legacy geometry by its native fields", () => {
@@ -253,6 +253,25 @@ test("a same-region teleport snaps to the new position in either delivery order"
   assert.equal(mapPositionForReport(next, firstUpdate), newPosition);
   assert.equal(mapPositionForReport(next, { ...staleBridge, position: newPosition }), newPosition);
   assert.equal(mapPositionForReport(next, { ...firstUpdate, reported_at: 11 }), newPosition);
+});
+
+test("a cached map observation follows its own reporter across a teleport", () => {
+  const blade = { id: 7, server: "Legion", online: true, reported_at: 10,
+    region: 25000, x: 6527, y: 1086, z: 0, position_motion: "blade-before" };
+  const scout = { ...blade, id: 8, position_motion: "scout" };
+  const old = { id: 7, position_motion: "blade-before" };
+  const currentScout = { id: 8, position_motion: "scout" };
+  const reporters = [old, currentScout];
+  const live: LiveFrame = { id: 7, reported_at: 10, values: {},
+    position: { region: 25000, x: 6530, y: 1086, z: 0, motion: "blade-after" } };
+  const full = { ...blade, reported_at: 11, previous_snapshot_at: 10, position_motion: "blade-after" };
+  const visible = (bladeMotion: string) => reporters.filter((row) =>
+    matchingMapMotion(row.position_motion, row.id === blade.id ? bladeMotion : mapPositionForReport(scout).motion));
+  assert.deepEqual(visible(mapPositionForReport(blade).motion), reporters);
+  assert.deepEqual(visible(mapPositionForReport(blade, live).motion), [currentScout]);
+  assert.deepEqual(visible(mapPositionForReport(full).motion), [currentScout]);
+  assert.equal(matchingMapMotion("blade-after", mapPositionForReport(full, live).motion), true);
+  assert.equal(matchingMapMotion(undefined, "blade-after"), true);
 });
 
 test("only a matching live buff reading overrides the last accepted report", () => {

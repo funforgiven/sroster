@@ -10716,11 +10716,13 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(request.get_header("Authorization"), "Bearer " + self.token)
             read.assert_not_called()
             radar.worker = None
-            radar.tick(config, 201)
+            with patch.object(plugin, "gold_location_epoch", 5):
+                radar.tick(config, 201)
             send = thread.call_args.kwargs
             self.assertEqual(send["target"], radar.send)
             self.assertEqual(send["args"][1]["claim"], at)
             self.assertEqual(send["args"][1]["observer"], position)
+            self.assertEqual(send["args"][1]["location_epoch"], 5)
             self.assertEqual(send["args"][1]["layers"]["npcs"], [])
             self.assertEqual(send["args"][1]["layers"]["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
             read.assert_called_once()
