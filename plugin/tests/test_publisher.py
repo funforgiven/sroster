@@ -486,6 +486,7 @@ class PublisherTests(unittest.TestCase):
             draft = thread.call_args.kwargs["args"][1]
             self.assertEqual(draft["party_members"][1]["remote_region"], 32769)
             self.assertEqual(draft["party_members"][1]["zone"], "Native cave")
+            self.assertEqual((draft["party_members"][1]["hp"], draft["party_members"][1]["mp"]), (10, 9))
             self.assertIs(draft["party_members"][1]["leader"], True)
             self.assertEqual(draft["party"], [])
 
@@ -515,6 +516,67 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
         plugin.joined_game()
         self.assertIsNone(plugin.party_observation.record)
+
+    def test_party_packet_vitals_and_partial_snapshots_require_current_member_identity(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, 50)
+        session = (scope, plugin.game_epoch)
+        native = {71: {"name": "Blade", "player_id": 11},
+                  75: {"name": "Scout", "player_id": 0}}
+        plugin.get_party.return_value = native
+
+        def member(member_id, name, vitals, region):
+            label = name.encode("ascii")
+            return (struct.pack("<BIH", 0x35, member_id, len(label)) + label
+                    + struct.pack("<IBH", 1907, vitals, region) + bytes(10))
+
+        def options(party, leader):
+            plugin.handle_joymax(plugin.PARTY_MATCHED, struct.pack("<BIIB", 1, party, leader, 7))
+
+        def vitals(member_id, amounts):
+            plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BIBB", 6, member_id, 4, amounts))
+
+        def observed(name="Scout", login=session):
+            return next(row for row in plugin.party_roster(native, me, login) if row["name"] == name)
+
+        # The options block can precede a separately masked member list.
+        options(300, 71)
+        self.assertIsNone(observed()["leader"])
+        members = member(71, "Blade", 0x89, 25000) + member(75, "Scout", 0x36, 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, struct.pack("<BIB", 2, 300, 2) + members)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (6, 3))
+        self.assertIs(observed()["leader"], False)
+
+        formation = plugin.party_observation.formation_epoch
+        options(300, 75)
+        self.assertEqual(plugin.party_observation.formation_epoch, formation)
+        self.assertIs(observed()["leader"], True)
+        self.assertEqual(observed()["remote_region"], 25001)
+        vitals(75, 0xA0)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (0, 10))
+        self.assertEqual(observed()["remote_region"], 25001)
+        native[75]["hp_percent"] = 7
+        self.assertEqual((observed()["hp"], observed()["mp"]), (7, 10))
+        del native[75]["hp_percent"]
+        vitals(75, 0xF4)
+        self.assertEqual((observed()["hp"], observed()["mp"]), (4, None))
+
+        native[75]["name"] = "New member"
+        vitals(75, 0xA5)
+        self.assertIsNone(observed("New member")["hp"])
+        self.assertIsNone(observed("New member")["leader"])
+        native[75]["name"] = "Scout"
+        self.assertIsNone(observed()["hp"])
+        vitals(75, 0xA4)
+        self.assertIsNone(observed(login=(scope, plugin.game_epoch + 1))["hp"])
+        options(301, 75)
+        self.assertGreater(plugin.party_observation.formation_epoch, formation)
+        self.assertIsNone(observed()["hp"])
+        self.assertNotIn("remote_region", observed())
+        self.assertIsNone(observed()["leader"])
 
     def test_cave_layers_keep_the_observers_sampled_height_until_recaptured(self):
         plugin = self.plugin

@@ -2057,8 +2057,13 @@ def party_roster(native, observer, session=None):
     members, leader = party_observation.match_members(session, native)
 
     def project(row):
-        member_id, region = members.get(id(row), (None, None))
-        observed = party_member(row, observer, zones, region)
+        member_id, packet = members.get(id(row), (None, None))
+        observed = party_member(row, observer, zones, packet.region if packet is not None else None)
+        if packet is not None:
+            if observed["hp"] is None:
+                observed["hp"] = packet.hp
+            if observed["mp"] is None:
+                observed["mp"] = packet.mp
         if leader is not None:
             observed["leader"] = member_id == leader if member_id is not None else None
         return observed
@@ -7724,11 +7729,13 @@ class NativePacketReader:
 
 PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
 PARTY_OBSERVATION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
-PARTY_MEMBER_NAME, PARTY_MEMBER_ID, PARTY_MEMBER_POSITION = 0x01, 0x10, 0x20
+PARTY_OPTIONS, PARTY_MEMBER_LIST = 0x01, 0x02
+PARTY_MEMBER_NAME, PARTY_MEMBER_VITALS, PARTY_MEMBER_ID, PARTY_MEMBER_POSITION = 0x01, 0x04, 0x10, 0x20
 PARTY_MEMBER_LIMIT = 32
+PartyPacketMember = namedtuple("PartyPacketMember", "name region hp mp")
 
 
-def read_party_region(reader, expected_id=None):
+def read_party_member(reader, expected_id=None):
     flags, = reader.unpack("B")
     member_id = reader.unpack("I")[0] if flags & PARTY_MEMBER_ID else expected_id
     if not member_id or (expected_id is not None and member_id != expected_id):
@@ -7739,7 +7746,11 @@ def read_party_region(reader, expected_id=None):
         if name is None:
             raise ValueError("Invalid native party member name.")
         reader.take(4)  # Character model.
-    reader.take(bool(flags & 0x02) + bool(flags & 0x04))  # Level and packed HP/MP.
+    reader.take(bool(flags & 0x02))  # Level.
+    hp, mp = None, None
+    if flags & PARTY_MEMBER_VITALS:
+        vitals, = reader.unpack("B")
+        hp, mp = social_int(vitals & 0x0F, 0, 10), social_int(vitals >> 4, 0, 10)
     region = None
     if flags & PARTY_MEMBER_POSITION:
         region, = reader.unpack("H")
@@ -7748,26 +7759,28 @@ def read_party_region(reader, expected_id=None):
     if flags & 0x40:
         reader.text()  # Guild.
     reader.take(bool(flags & 0x80) + 8 * bool(flags & 0x08))  # Job state and two masteries.
-    return flags, member_id, name, region
+    return flags, member_id, PartyPacketMember(name, region, hp, mp)
 
 
 def read_party_snapshot(reader):
     header, party_id = reader.unpack("BI")
-    if header not in (0x02, 0x03, 0xFF) or not party_id:
+    if header not in (PARTY_OPTIONS, PARTY_MEMBER_LIST, PARTY_OPTIONS | PARTY_MEMBER_LIST, 0xFF) or not party_id:
         raise ValueError("Unsupported native party snapshot.")
     leader = None
-    if header & 0x01:
+    if header & PARTY_OPTIONS:
         leader, _ = reader.unpack("IB")
+    if not (header & PARTY_MEMBER_LIST):
+        return header, party_id, leader, None
     count, = reader.unpack("B")
     if count > PARTY_MEMBER_LIMIT:
         raise ValueError("Too many native party members.")
     rows = {}
     for _ in range(count):
-        _, member_id, name, region = read_party_region(reader)
-        if name is None or member_id in rows:
+        _, member_id, member = read_party_member(reader)
+        if member.name is None or member_id in rows:
             raise ValueError("Invalid native party membership.")
-        rows[member_id] = name, region
-    return party_id, leader if leader in rows else None, rows
+        rows[member_id] = member
+    return header, party_id, leader, rows
 
 
 PartyPacketRoster = namedtuple("PartyPacketRoster", "session party_id leader members")
@@ -7795,8 +7808,8 @@ class PartyObservation:
         leader = None
         for member_id, row in roster.items():
             observed = record.members.get(member_id)
-            if observed is not None and isinstance(row, dict) and social_label(row.get("name")) == observed[0]:
-                members[id(row)] = member_id, observed[1]
+            if observed is not None and isinstance(row, dict) and social_label(row.get("name")) == observed.name:
+                members[id(row)] = member_id, observed
                 if member_id == record.leader:
                     leader = member_id
         return members, leader if len(members) == len(roster) else None
@@ -7817,39 +7830,61 @@ class PartyObservation:
         reader = NativePacketReader(data, 0)
         try:
             if opcode == PARTY_MATCHED:
-                party_id, leader, rows = read_party_snapshot(reader)
-                if (not (data[0] & 0x01) and party_id == record.party_id and record.leader in rows
-                        and record.leader in record.members
-                        and rows[record.leader][0] == record.members[record.leader][0]):
-                    leader = record.leader
+                header, party_id, packet_leader, packet_rows = read_party_snapshot(reader)
+                same_party = party_id == record.party_id
+                if packet_rows is not None:
+                    rows = packet_rows
+                elif not same_party:
+                    rows = {}
+                if header & PARTY_OPTIONS:
+                    leader = packet_leader if packet_leader and (packet_rows is None or packet_leader in rows) else None
+                else:
+                    prior = record.members.get(leader)
+                    current = rows.get(leader)
+                    if not same_party or current is None or (prior is not None and prior.name != current.name):
+                        leader = None
             else:
                 kind, = reader.unpack("B")
                 if kind == 2:  # Joined member snapshot.
-                    _, member_id, name, region = read_party_region(reader)
-                    if name is None or (len(rows) >= PARTY_MEMBER_LIMIT and member_id not in rows):
+                    _, member_id, member = read_party_member(reader)
+                    if member.name is None or (len(rows) >= PARTY_MEMBER_LIMIT and member_id not in rows):
                         raise ValueError("Invalid native party join.")
-                    if member_id == leader and member_id in rows and rows[member_id][0] != name:
+                    if member_id == leader and member_id in rows and rows[member_id].name != member.name:
                         leader = None
-                    rows[member_id] = name, region
+                    rows[member_id] = member
                 elif kind == 3:
                     member_id, _ = reader.unpack("IB")
                     removed = rows.pop(member_id, None)
-                    if removed is not None and removed[0] == reporter:
+                    if removed is not None and removed.name == reporter:
                         self.reset()
                         return
                     if member_id == leader:
                         leader = None
-                elif kind == 6 and len(data) >= 6 and data[5] & (PARTY_MEMBER_NAME | PARTY_MEMBER_POSITION):
+                elif kind == 6 and len(data) >= 6 and data[5] & (PARTY_MEMBER_NAME | PARTY_MEMBER_POSITION | PARTY_MEMBER_VITALS):
                     expected_id, = reader.unpack("I")
-                    flags, member_id, name, region = read_party_region(reader, expected_id)
-                    prior_name, prior_region = rows.get(member_id, (None, None))
+                    flags, member_id, current = read_party_member(reader, expected_id)
+                    prior = rows.get(member_id)
+                    name = current.name
                     if name is None:
                         party = optional_read("get_party")
                         member = party.get(member_id) if isinstance(party, dict) else None
-                        name = social_label(member.get("name")) if isinstance(member, dict) else prior_name
+                        name = prior.name if prior is not None else None
+                        if isinstance(member, dict):
+                            name = social_label(member.get("name"))
+                        if prior is not None and name != prior.name:
+                            del rows[member_id]
+                            if member_id == leader:
+                                leader = None
+                            name = None
                     if name is not None and (member_id in rows or len(rows) < PARTY_MEMBER_LIMIT):
-                        rows[member_id] = name, region if flags & PARTY_MEMBER_POSITION else (
-                            prior_region if name == prior_name else None
+                        if prior is None or prior.name != name:
+                            if prior is not None and member_id == leader:
+                                leader = None
+                            prior = PartyPacketMember(name, None, None, None)
+                        rows[member_id] = PartyPacketMember(
+                            name, current.region if flags & PARTY_MEMBER_POSITION else prior.region,
+                            current.hp if flags & PARTY_MEMBER_VITALS else prior.hp,
+                            current.mp if flags & PARTY_MEMBER_VITALS else prior.mp,
                         )
                 elif kind == 9:
                     leader, = reader.unpack("I")
