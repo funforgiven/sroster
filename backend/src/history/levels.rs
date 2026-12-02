@@ -1,7 +1,7 @@
 use super::{Journal, RecordedEvent};
 use crate::{db::Result, roster::ONLINE_SECONDS, telemetry::Previous};
-use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 const CHARACTER: (&str, &str) = ("level_up", "level_down");
@@ -12,13 +12,20 @@ fn transition(
     (up, down): (&str, &str),
     from: i64,
     to: i64,
-    source_id: Option<Uuid>,
+    event_key: Option<&str>,
 ) -> Result<Option<RecordedEvent>> {
     if from == to {
         return Ok(None);
     }
     let kind = if to > from { up } else { down };
-    let key = source_id.map_or_else(|| format!("report:{}:{kind}", journal.at), |id| id.to_string());
+    let default_key;
+    let key = match event_key {
+        Some(key) => key,
+        None => {
+            default_key = format!("report:{}:{kind}", journal.at);
+            &default_key
+        }
+    };
     // Duration needs consecutive, observed entries into adjacent levels in this progression.
     let started: Option<i64> = if to == from + 1 {
         journal.db.query_row(
@@ -34,7 +41,7 @@ fn transition(
     } else {
         None
     };
-    let recorded = journal.add(&key, kind, Some(to), Some(from))?;
+    let recorded = journal.add(key, kind, Some(to), Some(from))?;
     if let Some((event, start)) = recorded.as_ref().zip(started.filter(|at| *at < journal.at)) {
         journal.db.execute("INSERT INTO character_level_times(event,elapsed) VALUES(?1,?2)",
             params![event.id, journal.at - start])?;
@@ -65,16 +72,7 @@ pub(super) fn report(journal: &Journal<'_>, old: Option<&Previous>, values: &Val
         }
     }
 
-    // Job progression comes from full reports and keeps its own timeline and resets.
-    let job_changed = previous.is_some_and(|prior| prior.job_type.as_deref() != values["job_type"].as_str());
-    let job_level = values["job_level"].as_i64();
-    let lost_job = previous.is_some_and(|prior| prior.job_level.is_some()) && job_level.is_none();
-    if job_changed || lost_job {
-        journal.add(&format!("report:{}:job_reset", journal.at), "job_reset", None, None)?;
-    }
-    if let Some((from, to)) = previous.filter(|_| !job_changed).and_then(|prior| prior.job_level).zip(job_level) {
-        transition(journal, JOB, from, to, None)?;
-    }
+    report_job(journal, previous, values)?;
     Ok(())
 }
 
@@ -108,7 +106,8 @@ pub(super) fn callback(journal: &Journal<'_>, event: Callback<'_>) -> Result<Opt
     if from.checked_add(1) != Some(event.level) {
         return Ok(None);
     }
-    let recorded = transition(journal, CHARACTER, from, event.level, Some(event.id))?;
+    let key = event.id.to_string();
+    let recorded = transition(journal, CHARACTER, from, event.level, Some(&key))?;
     if let Some(event) = &recorded {
         journal.db.execute(
             "INSERT INTO pending_character_levels(character,event) VALUES(?1,?2)
@@ -117,4 +116,113 @@ pub(super) fn callback(journal: &Journal<'_>, event: Callback<'_>) -> Result<Opt
         )?;
     }
     Ok(recorded)
+}
+
+#[derive(PartialEq)]
+pub(crate) struct JobReading {
+    job: Option<String>,
+    level: Option<i64>,
+}
+
+impl JobReading {
+    fn new(job: Option<&str>, level: Option<i64>) -> Self {
+        if job.is_some_and(|job| job.eq_ignore_ascii_case("none")) {
+            return Self { job: None, level: None };
+        }
+        Self { job: job.map(str::to_owned), level }
+    }
+
+    pub(crate) fn from_live(values: &Map<String, Value>) -> Option<Self> {
+        let job = values.get("job_type")?.as_str();
+        let level = values.get("job_level")?.as_i64();
+        Some(Self::new(job, level.filter(|_| job.is_some())))
+    }
+
+    fn record(&self, journal: &Journal<'_>, next: &Self, key: Option<&str>) -> Result<bool> {
+        if self.job != next.job || (self.level.is_some() && next.level.is_none()) {
+            let report_key = format!("report:{}:job_reset", journal.at);
+            return Ok(journal.add(key.unwrap_or(&report_key), "job_reset", None, None)?.is_some());
+        }
+        if let Some((from, to)) = self.level.zip(next.level) {
+            return Ok(transition(journal, JOB, from, to, key)?.is_some());
+        }
+        Ok(false)
+    }
+}
+
+struct PendingJob {
+    installation: i64,
+    account: Option<i64>,
+    session: String,
+    report_at: i64,
+    at: i64,
+    sequence: i64,
+    reading: JobReading,
+}
+
+impl PendingJob {
+    fn get(db: &Connection, character: i64) -> Result<Option<Self>> {
+        Ok(db.query_row("SELECT installation,account,session,report_at,at,sequence,job_type,level
+            FROM pending_job_progress WHERE character=?1", [character], |row| Ok(Self {
+            installation: row.get(0)?, account: row.get(1)?, session: row.get(2)?, report_at: row.get(3)?,
+            at: row.get(4)?, sequence: row.get(5)?, reading: JobReading { job: row.get(6)?, level: row.get(7)? },
+        })).optional()?)
+    }
+}
+
+fn report_job(journal: &Journal<'_>, previous: Option<&Previous>, values: &Value) -> Result<()> {
+    let pending = PendingJob::get(journal.db, journal.target)?;
+    if pending.as_ref().is_some_and(|pending| pending.account == journal.account && journal.at <= pending.at) {
+        return Ok(());
+    }
+    if pending.is_some() {
+        journal.db.execute("DELETE FROM pending_job_progress WHERE character=?1", [journal.target])?;
+    }
+    let before = pending.filter(|pending| pending.account == journal.account).map(|pending| pending.reading)
+        .or_else(|| previous.map(|previous| JobReading::new(previous.job_type.as_deref(), previous.job_level)));
+    if let Some(before) = before {
+        let next = JobReading::new(values["job_type"].as_str(), values["job_level"].as_i64());
+        before.record(journal, &next, None)?;
+    }
+    Ok(())
+}
+
+pub(crate) struct LiveJob<'a> {
+    pub character: i64,
+    pub installation: i64,
+    pub account: Option<i64>,
+    pub session: &'a str,
+    pub report_at: i64,
+    pub observed_at: i64,
+    pub sequence: i64,
+    pub reading: JobReading,
+}
+
+impl LiveJob<'_> {
+    pub(crate) fn record(self, db: &Connection) -> Result<bool> {
+        let before = if let Some(pending) = PendingJob::get(db, self.character)? {
+            if pending.installation != self.installation || pending.account != self.account || pending.session != self.session
+                || self.report_at < pending.report_at || self.observed_at < pending.at
+                || (self.report_at == pending.report_at && self.sequence <= pending.sequence)
+            {
+                return Ok(false);
+            }
+            pending.reading
+        } else {
+            db.query_row("SELECT latest->>'job_type',latest->>'job_level' FROM sroster_character WHERE id=?1",
+                [self.character], |row| Ok(JobReading::new(row.get::<_, Option<String>>(0)?.as_deref(), row.get(1)?)))?
+        };
+        if before == self.reading {
+            return Ok(false);
+        }
+        let journal = Journal { db, target: self.character, account: self.account, at: self.observed_at };
+        let key = format!("live:job:{}:{}", self.report_at, self.sequence);
+        let changed = before.record(&journal, &self.reading, Some(&key))?;
+        db.execute("INSERT INTO pending_job_progress(character,installation,account,session,report_at,at,sequence,job_type,level)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(character) DO UPDATE SET
+            report_at=excluded.report_at,at=excluded.at,sequence=excluded.sequence,job_type=excluded.job_type,level=excluded.level",
+            params![self.character,self.installation,self.account,self.session,self.report_at,self.observed_at,self.sequence,
+                self.reading.job,self.reading.level])?;
+        Ok(changed)
+    }
 }

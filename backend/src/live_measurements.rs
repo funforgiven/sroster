@@ -3,6 +3,7 @@ use crate::{
     alerts::{no_progress, presence},
     auth,
     db::{ApiError, App, Result},
+    history::levels::{JobReading, LiveJob},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     reminders::LiveReading,
     roster::{ONLINE_SECONDS, VISIBLE},
@@ -266,12 +267,14 @@ struct Changes {
     overlay_panels: bool,
     reminders: bool,
     observed_stop: bool,
+    job_history: bool,
 }
 
 #[derive(Default)]
 struct DeliveryChanges {
     reminders: bool,
     observed_stop: bool,
+    job_history: bool,
 }
 
 pub(crate) struct BottingSample {
@@ -435,7 +438,7 @@ impl Measurements {
         Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels,
-            reminders: deliveries.reminders, observed_stop: deliveries.observed_stop })
+            reminders: deliveries.reminders, observed_stop: deliveries.observed_stop, job_history: deliveries.job_history })
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -537,25 +540,27 @@ struct ReportObservation {
     guild: Option<String>,
     received_at: i64,
     botting: Option<bool>,
+    tracks_job: bool,
 }
 
 fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
     let (character, installation, account) = upload.target.resolve(db, hash)?;
     let observation = db.query_row(
         "SELECT f.guild,unixepoch(c.received_at),
-                CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END
+                CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END,
+                coalesce(lower(c.latest->>'job_type')!='none',0)
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
          AND f.game_disconnected_at IS NULL
          AND (?5 IS NULL OR c.latest->>'game_locale'=?5)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
-        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?)),
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?, row.get::<_, bool>(3)?)),
     ).optional()?;
-    let Some((guild, received_at, botting)) = observation else {
+    let Some((guild, received_at, botting, tracks_job)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
-    Ok(ReportObservation { character, installation, account, guild, received_at, botting })
+    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job })
 }
 
 pub async fn ingest(
@@ -604,6 +609,11 @@ pub async fn ingest(
         });
         let publisher_now = upload.target.at + (received_at - binding.received_at).max(0);
         let fresh_at = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs());
+        let job = if binding.tracks_job && let Some(at) = fresh_at
+            && let Ok(sequence) = i64::try_from(upload.sequence) && sequence > 0
+        {
+            JobReading::from_live(&values).map(|reading| (at, sequence, reading))
+        } else { None };
         let botting_observation = fresh_at.zip(values.get("botting").and_then(Value::as_bool));
         let reading = fresh_at.and_then(|at| LiveReading::from_sample(at, &values));
         let pending = match &reading {
@@ -611,8 +621,8 @@ pub async fn ingest(
             None => false,
         };
         let end_stall = fresh_at.is_some() && no_progress::can_end_live(&tx, id, &upload.game_session, &values)?;
-        if pending || end_stall || botting_observation.is_some_and(|(_, running)| !running) {
-            // Reserve the write before accepting an observation that can change durable alerts.
+        if pending || end_stall || job.is_some() || botting_observation.is_some_and(|(_, running)| !running) {
+            // Reserve the write before accepting an observation that can change durable records.
             tx.commit()?;
             tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if report_observation(&tx, &upload, &hash)? != binding {
@@ -672,8 +682,14 @@ pub async fn ingest(
             }) {
                 no_progress::clear(&tx, id)?;
             }
+            let job_history = if let Some((observed_at, sequence, reading)) = job.filter(|_| fresh)
+                && previous.and_then(|sample| sample.observed_at).is_none_or(|prior| prior <= observed_at)
+            {
+                LiveJob { character: id, installation: binding.installation, account: binding.account,
+                    session: &sample.reporter.session, report_at: sample.at, observed_at, sequence, reading }.record(&tx)?
+            } else { false };
             tx.commit()?;
-            Ok(DeliveryChanges { reminders, observed_stop })
+            Ok(DeliveryChanges { reminders, observed_stop, job_history })
         })?;
         Ok((id, changes))
     }).await?;
@@ -715,8 +731,10 @@ pub async fn ingest(
     if changes.reminders {
         let _ = app.view_changes.send(crate::live::Change::ReminderInbox(None));
     }
-    if changes.observed_stop {
+    if changes.job_history || changes.observed_stop {
         let _ = app.view_changes.send(crate::live::Change::HistoryEvents(id));
+    }
+    if changes.observed_stop {
         let _ = app.view_changes.send(crate::live::Change::AlertInbox(None));
     }
     Ok(StatusCode::NO_CONTENT)

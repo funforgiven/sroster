@@ -1,4 +1,4 @@
-mod levels;
+pub(crate) mod levels;
 pub mod marks;
 pub mod ping;
 pub(crate) mod recent;

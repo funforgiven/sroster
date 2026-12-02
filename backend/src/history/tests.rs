@@ -2,6 +2,100 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn live_job_levels_and_full_reports_share_one_durable_history() {
+    use crate::{auth, live::Change, router, tests::fixture};
+    use axum::{Router, body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let base = chrono::Utc::now().timestamp() - 15;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [base - 1])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |api: &Router, path: &str, payload: Option<Value>| {
+        let request = match payload {
+            Some(payload) => Request::post(path).header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json").body(Body::from(payload.to_string())),
+            None => Request::get(path).header("cookie", format!("sroster_session={friend}")).body(Body::empty()),
+        }.unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let reported = |time: i64, session: &str, account, job: &str, level| json!({"version":1,"server":"Legion","name":"Blade",
+        "at":base+time,"level":114,"game_account_id":account,"game_session":session,"job_type":job,"job_level":level});
+    let live = |anchor: i64, time: i64, session: &str, sequence, job: &str, level| json!({"server":"Legion","name":"Blade",
+        "at":base+anchor,"observed_at":base+time,"sequence":sequence,"teleport":0,"game_session":session,
+        "values":{"job_type":job,"job_level":level}});
+    let report = "/v1/report";
+    let upload = "/v1/telemetry/live";
+    let job_history = "/api/history?character=1&kind=job_level_up&range=24h";
+    assert_eq!(call(&api, report, Some(reported(0, &first, 17, "Hunter", 2))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(0, 0, &first, 1, "Hunter", 99))).await.0, 204);
+    assert_eq!(call(&api, job_history, None).await.1["events"], json!([]));
+    let mut changes = app.view_changes.subscribe();
+    let gain = live(0, 2, &first, 2, "Hunter", 3);
+    assert_eq!(call(&api, upload, Some(gain.clone())).await.0, 204);
+    assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(|change| matches!(change, Change::HistoryEvents(1))));
+    let (status, result) = call(&api, job_history, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(result["events"][0]["amount"], 3);
+    assert_eq!(result["events"][0]["at"], base + 2);
+    assert_eq!(call(&api, upload, Some(gain)).await.0, 204);
+    assert!(changes.try_recv().is_err());
+    assert_eq!(call(&api, report, Some(reported(1, &first, 17, "Hunter", 2))).await.0, 204);
+
+    // Reopen the same database with a fresh telemetry cache.
+    let restarted = App::new(temp.path().join("test.db"), app.origin.to_string()).await.unwrap();
+    let api = router(restarted.clone());
+    assert_eq!(call(&api, upload, Some(live(1, 3, &first, 2, "Hunter", 4))).await.0, 204);
+    assert_eq!(call(&api, report, Some(reported(3, &first, 17, "Hunter", 3))).await.0, 204);
+    assert_eq!(call(&api, report, Some(reported(4, &first, 17, "Hunter", 4))).await.0, 204);
+    let read = call(&api, job_history, None).await.1;
+    assert_eq!(read["events"].as_array().unwrap().len(), 2);
+    assert_eq!(read["events"][0]["elapsed_seconds"], 1);
+
+    assert_eq!(call(&api, upload, Some(live(4, 5, &first, 1, "Trader", 9))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(4, 6, &first, 2, "Trader", 10))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(4, 7, &first, 3, "Trader", 8))).await.0, 204);
+    let mut incomplete = live(4, 7, &first, 4, "Trader", 30);
+    incomplete["values"].as_object_mut().unwrap().remove("job_type");
+    assert_eq!(call(&api, upload, Some(incomplete)).await.0, 204);
+    assert_eq!(call(&api, report, Some(reported(8, &second, 17, "Trader", 8))).await.0, 204);
+    assert_eq!(call(&api, upload, Some(live(8, 9, &first, 1, "Trader", 9))).await.0, 409);
+    assert_eq!(call(&api, upload, Some(live(8, 9, &second, 1, "Trader", 9))).await.0, 204);
+    assert_eq!(call(&api, report, Some(reported(10, &first, 29, "Trader", 40))).await.0, 204);
+
+    restarted.db(move |db| {
+        let levels = db.prepare("SELECT e.at,e.kind,e.amount,e.previous,t.elapsed FROM character_events e
+            LEFT JOIN character_level_times t ON t.event=e.id
+            WHERE e.kind IN ('job_level_up','job_level_down','job_reset') ORDER BY e.at,e.id")?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)? - base, row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?, row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(levels, [
+            (2, "job_level_up".to_owned(), Some(3), Some(2), None),
+            (3, "job_level_up".to_owned(), Some(4), Some(3), Some(1)),
+            (5, "job_reset".to_owned(), None, None, None),
+            (6, "job_level_up".to_owned(), Some(10), Some(9), None),
+            (7, "job_level_down".to_owned(), Some(8), Some(10), None),
+            (9, "job_level_up".to_owned(), Some(9), Some(8), None),
+        ]);
+        assert!(!db.prepare("SELECT 1 FROM pending_job_progress")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn native_level_callbacks_and_full_reports_share_one_character_timeline() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{body::Body, http::{Request, StatusCode}};

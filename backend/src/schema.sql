@@ -575,6 +575,18 @@ CREATE TABLE IF NOT EXISTS pending_character_levels (
     event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS pending_job_progress (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    report_at INTEGER NOT NULL,
+    at INTEGER NOT NULL CHECK(at>report_at),
+    sequence INTEGER NOT NULL CHECK(sequence>0),
+    job_type TEXT,
+    level INTEGER CHECK(level BETWEEN 1 AND 255)
+);
+
 CREATE TABLE IF NOT EXISTS progress_intervals (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),
