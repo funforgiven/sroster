@@ -3,7 +3,7 @@ use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::{auth, db::App, roster::{ONLINE_SECONDS, VISIBLE}};
+use crate::{auth, db::App, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE}};
 
 pub(super) const ACTIONS: &[&str] = &[
     "add_alchemy_plus", "start_alchemy", "stop_alchemy", "clear_alchemy_queue",
@@ -108,6 +108,7 @@ pub(crate) fn summary_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<
         ) SELECT a.label,a.slot,a.attempts,a.best,a.amount,a.model,a.id,
             CASE WHEN a.model IS NOT NULL AND a.account IS c.account_id AND bag.observed_at>a.at
                     AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND i.revoked_at IS NULL
+                    AND {GAME_DISCONNECTED_AT} IS NULL
                 THEN (SELECT json_extract(item.value,'$.plus') FROM json_each(bag.items) item
                     WHERE item.type='object' AND json_extract(item.value,'$.slot')=a.slot AND json_extract(item.value,'$.model')=a.model
                       AND json_type(item.value,'$.plus')='integer' AND json_extract(item.value,'$.plus') BETWEEN 0 AND 255)

@@ -582,6 +582,12 @@ Schema v122 lets the existing live inventory upload carry the pickup pet, job po
 
 Written regressions cover the v121 migration, native empty and partial sources, a missing bag, replay and expiry, report and login handoff, private card consistency and friend and public link boundaries. In the final pass, compare a populated pickup pet, a job pouch and a summoned transport with matching phBot and SROverseer views. Time a safe pickup or transfer while Inventory and Items are open, compare Trade → Cargo on the same state, and check resummoning, reconnect, an older receiver and HTTP fallback.
 
+#### Live inventory after a native disconnect — 2026-12-02
+
+Schema v132 applies the native disconnect boundary to the shared inventory projection. The active login’s fast bag, worn gear, pickup pet, Job pouch, transport and Job goods expire when the matching disconnect commits. Private Inventory, Items, item cards and public inventory and worn sections read their saved fallback. Stall Inventory marks the result stale, and Alchemy’s Now value requires an active game login. The six-second lease still applies during play. [Inventory API](docs/api.md#live-carried-and-equipped-items) · [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory)
+
+Written cases cover the v131 upgrade, open guest feed and HTTP fallback, Job goods, Stall Inventory, Alchemy, a delayed fast frame and a same-login full report followed by a new login. In final verification, hold a full report while a disposable reporter updates its bag and cargo. Compare Inventory, Items and a restricted public profile with the same phBot and SROverseer observations before and after disconnect. Rejoin and check fresh data, retained container values and saved access settings.
+
 #### Live summoned pet status — 2026-12-02
 
 Pet and the Overview pet card use the same phBot read as the live pickup and transport cargo. The private measurement carries native type, name, model, availability, HP and mount state. The Pet topic sends the same compact projection as HTTP. A known death, a successful read with no summoned pets and a failed native read stay distinct. The stream keeps unchanged renewals quiet and the accepted full report supplies the fallback after expiry. [Activity API](docs/api.md#live-summoned-pets) · [phBot pet reader](https://plugins.phbot.org/phbot-api/pets#get_pets)

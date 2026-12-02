@@ -5,7 +5,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::{ONLINE_SECONDS, VISIBLE}, telemetry::label};
+use crate::{auth, db::{ApiError, App, Result}, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE}, telemetry::label};
 
 use super::{Rule, decode, price};
 
@@ -89,7 +89,8 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
     let (latest, bag, at, report_at, live, fresh, rules_at, raw_rules): (Option<String>, Option<String>, i64, i64, bool, bool, Option<i64>, Option<String>) = db.query_row(
         &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
             CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN bag.items END,
-            bag.at,bag.report_at,bag.live,unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},f.at,f.rules
+            bag.at,bag.report_at,bag.live,
+            unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL,f.at,f.rules
           FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
           JOIN current_carried_inventory bag ON bag.character=c.id
           LEFT JOIN stall_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL

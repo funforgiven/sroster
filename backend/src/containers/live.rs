@@ -67,6 +67,7 @@ pub async fn ingest(
         let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare(&format!("SELECT 1 FROM social_frames s JOIN sroster_character c ON c.id=s.character
             WHERE s.character=?1 AND s.installation=?2 AND s.account IS ?3 AND s.session=?4
+                AND s.game_disconnected_at IS NULL
                 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}"))?
             .exists(params![character, installation, account, upload.game_session])?
         {

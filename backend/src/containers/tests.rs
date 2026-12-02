@@ -8,6 +8,107 @@ use tower::ServiceExt;
 use crate::{auth, router, tests::fixture};
 
 #[tokio::test]
+async fn disconnect_ends_live_inventory_and_restores_saved_views_until_a_new_login() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
+
+    let (_tmp, app, reader) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let token = auth::random();
+    let token_digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 8;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
+            VALUES(1,?1,'Guest','[\"inventory\",\"worn\"]',CURRENT_TIMESTAMP)", [token_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let req = if path == "/api/public/profile" {
+            Request::get(path).header(header::AUTHORIZATION, format!("Bearer {token}"))
+        } else {
+            Request::get(path).header(header::COOKIE, format!("sroster_session={reader}"))
+        };
+        let reply = api.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 16000).await.unwrap()).unwrap()
+    };
+    let old = "a".repeat(32);
+    let new = "b".repeat(32);
+    let report = |anchor, login: &str| json!({"server":"Legion","name":"Blade","version":1,"level":114,
+        "at":anchor,"game_account_id":17,"game_session":login,"job_goods":{"pouch_units":4}});
+    let bag = |name: &str, plus| json!({"size":16,"items":[{"slot":13,"name":name,"model":21,"quantity":1,"plus":plus}]});
+    let gear = |name: &str| json!({"size":13,"items":[{"slot":6,"name":name,"model":73,"quantity":1}]});
+    let pet = |name: &str| json!({"size":4,"items":[{"slot":1,"name":name,"quantity":1}]});
+    let frame = |anchor: i64, login: &str, sequence, name: &str| json!({"server":"Legion","name":"Blade","at":anchor,
+        "game_session":login,"sequence":sequence,"observed_at":anchor+1,"carried":bag(name,7),"equipment":gear("Current sword"),
+        "containers":{"pickup_pet":pet("Current pet potion"),"job_pouch":{"size":2,"items":[]}},"job_goods":{"pouch_units":0}});
+    let events = |anchor, entry: Value| json!({"server":"Legion","name":"Blade","at":anchor,"events":[entry]});
+    assert_eq!(send("/v1/report", report(at, &old)).await, 204);
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,"containers":{
+        "carried":bag("Saved blade",2),"equipment":gear("Saved sword"),"pickup_pet":pet("Saved pet potion")
+    }})).await, 204);
+    assert_eq!(send("/v1/events", events(at, json!({"id":uuid::Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt",
+        "amount":6,"alchemy_session":old,"alchemy_attempt":{"slot":13,"success":true,"model":21}}))).await, 204);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/public/profile/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    let (mut stream, _) = connect_async(request).await.unwrap();
+    stream.send(Message::Text(json!({"token":token}).to_string().into())).await.unwrap();
+    let public_frame = async |stream: &mut WebSocketStream<MaybeTlsStream<TcpStream>>| {
+        let message = tokio::time::timeout(Duration::from_secs(2), stream.next()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()["data"].clone()
+    };
+    let initial = public_frame(&mut stream).await;
+    assert_eq!(initial["sections"]["inventory"][0]["name"], "Saved blade");
+    let path = "/v1/telemetry/inventory";
+    assert_eq!(send(path, frame(at, &old, 1, "Current blade")).await, 204);
+    let current = public_frame(&mut stream).await;
+    assert_eq!(current["sections"]["inventory"][0]["name"], "Current blade");
+    assert_eq!(current["sections"]["worn"][0]["name"], "Current sword");
+    assert_eq!(read("/api/party").await["members"][0]["job_goods"]["pouch_units"], 0);
+    let alchemy = "/api/characters/1/alchemy";
+    assert_eq!(read(alchemy).await["items"][0]["current_plus"], 7);
+
+    assert_eq!(send("/v1/events", events(at, json!({"id":uuid::Uuid::new_v4(),"at":at+2,
+        "kind":"game_disconnect","disconnect_session":old}))).await, 204);
+    let fallback = public_frame(&mut stream).await;
+    assert_eq!(fallback, read("/api/public/profile").await);
+    assert_eq!(fallback["sections"], initial["sections"]);
+    let containers = read("/api/characters/1/containers").await;
+    assert!(containers["containers"]["carried"].get("live").is_none());
+    assert_eq!(containers["containers"]["pickup_pet"]["contents"]["items"][0]["name"], "Saved pet potion");
+    assert_eq!(read("/api/items?source=carried").await["items"][0]["item"]["name"], "Saved blade");
+    assert_eq!(read("/api/characters/1/cards/carried/13").await["item"]["name"], "Saved blade");
+    assert_eq!(read("/api/party").await["members"][0]["job_goods"]["pouch_units"], 4);
+    let stall = read("/api/characters/1/stall-inventory").await;
+    assert_eq!(stall["fresh"], false);
+    assert_eq!(stall["rows"][0]["item"]["name"], "Saved blade");
+    assert_eq!(read(alchemy).await["items"][0]["current_plus"], Value::Null);
+
+    assert_eq!(send(path, frame(at, &old, 2, "Delayed blade")).await, 409);
+    assert_eq!(send("/v1/report", report(at + 1, &old)).await, 204);
+    assert_eq!(send(path, frame(at + 1, &old, 3, "Delayed blade")).await, 409);
+    assert_eq!(send("/v1/report", report(at + 3, &new)).await, 204);
+    assert_eq!(send(path, frame(at + 3, &new, 1, "Rejoined blade")).await, 204);
+    assert_eq!(read("/api/public/profile").await["sections"]["inventory"][0]["name"], "Rejoined blade");
+    server.abort();
+}
+
+#[tokio::test]
 async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_scope() {
     let (_temp, app, reader) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 131;
+const SCHEMA_VERSION: i64 = 132;
 
 #[derive(Clone)]
 pub struct App {
@@ -294,7 +294,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
             CHECK(job_units IS NULL OR job_units='null' OR
                 (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991))")?;
     }
-    if version < 123 {
+    if version < 132 {
         tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
             DROP VIEW IF EXISTS inventory_display_containers;
             DROP VIEW IF EXISTS current_live_inventory;")?;
@@ -305,7 +305,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
           AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
         JOIN social_frames s ON s.character=f.character AND s.installation=f.installation
-          AND s.account IS f.account AND s.session=f.game_session
+          AND s.account IS f.account AND s.session=f.game_session AND s.game_disconnected_at IS NULL
         WHERE f.at>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
         CREATE VIEW IF NOT EXISTS inventory_display_containers AS
         SELECT character,kind,installation,account,at,changed_at,contents,1 AS live FROM current_live_inventory
@@ -489,6 +489,34 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_132_rebuilds_the_inventory_views_and_preserves_saved_and_live_rows() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,game_disconnected_at)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',unixepoch());
+            INSERT INTO inventory_containers(character,kind,installation,at,contents)
+            VALUES(1,'carried',1,(SELECT reported_at FROM sroster_character WHERE id=1),
+                '{"size":16,"items":[{"slot":13,"name":"Saved blade"}]}');
+            INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+            VALUES(1,'carried',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                (SELECT reported_at FROM sroster_character WHERE id=1),1,unixepoch(),unixepoch(),'{"size":16,"items":[]}');
+            CREATE VIEW current_live_inventory AS SELECT * FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            PRAGMA user_version=131;"#).unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM live_inventory_frames WHERE character=1").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM current_live_inventory WHERE character=1").unwrap().exists([]).unwrap());
+        let (live, name) = db.query_row("SELECT live,json_extract(items,'$[0].name') FROM current_carried_inventory WHERE character=1",
+            [], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?))).unwrap();
+        assert!(!live);
+        assert_eq!(name, "Saved blade");
+    }
 
     #[test]
     fn version_131_reconciles_only_stalls_whose_current_login_disconnected() {
