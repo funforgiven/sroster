@@ -32,6 +32,7 @@ import { RequestErrorText } from "./request-error-text";
 
 const journals = {
   Events: {
+    label: "events",
     kind: "all",
     range: "7d",
     filter: "whatHappened",
@@ -40,6 +41,7 @@ const journals = {
     empty: "noEvents",
   },
   Levels: {
+    label: "levels",
     kind: "levels",
     range: "30d",
     filter: "progression",
@@ -48,6 +50,7 @@ const journals = {
     empty: "noLevels",
   },
   Drops: {
+    label: "drops",
     kind: "drops",
     range: "7d",
     filter: "dropSource",
@@ -299,7 +302,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     meta: { characterAccess: true },
     queryKey: historyKey,
     queryFn: async ({ signal }) => {
-      const page = await api<JournalPage>("/api/history?" + query, { signal });
+      const page = await api<JournalPage>("/api/history?" + query, { signal, cacheScope: scope });
       return { ...page, receivedAt: Date.now() };
     },
     enabled: active && scope !== null && readAllowed,
@@ -458,7 +461,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
         ) : !readAllowed || history.isPending ? (
           <p className="data-card-empty" role="status" lang={locale}>{t("loadingHistory")}</p>
         ) : history.data.events.length ? (
-          <div className="table-scroll" lang={locale}>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label={t(journal.label)}>
             <table>
               <thead>
                 <tr>

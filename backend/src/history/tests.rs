@@ -2,6 +2,83 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn history_search_keeps_the_native_locale_of_each_accepted_receipt() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, viewer) = fixture().await;
+    let api = router(app.clone());
+    let publisher = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&publisher);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at-1])?;
+        db.execute("INSERT INTO character_events(character,event_key,at,kind,label,amount)
+            VALUES(1,'legacy',?1,'drop','IŞIK',900)", [at-1])?;
+        Ok(())
+    }).await.unwrap();
+    let post = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let report = async |at, game_locale: Option<i64>| {
+        assert_eq!(post("/v1/report", json!({
+            "version":1,"server":"Legion","name":"Blade","level":114,"at":at,"game_locale":game_locale
+        })).await, 204);
+    };
+    let events = async |at, rows: Vec<Value>| {
+        assert_eq!(post("/v1/events", json!({"server":"Legion","name":"Blade","at":at,"events":rows})).await, 204);
+    };
+    let read = async |filters: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?range=7d&{filters}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+    let name = "IŞIK I\u{0307}NCİ";
+    let drop = |at, model, tid2| json!({
+        "id":uuid::Uuid::new_v4(),"at":at,"kind":"drop","amount":model,"label":name,
+        "drop_item":{"source":"equipment","tid1":1,"tid2":tid2}
+    });
+    report(at, Some(56)).await;
+    let mut native = (100..=150).map(|model| drop(at, model, 6)).collect::<Vec<_>>();
+    native.push(drop(at, 151, 4));
+    let retry = native[0].clone();
+    events(at, native).await;
+    report(at + 1, None).await;
+    events(at + 1, vec![retry, drop(at + 1, 901, 6)]).await;
+
+    let q = "%C4%B1%C5%9F%C4%B1k%20inci";
+    let filtered = format!("kind=drops&item_type=weapons&item={q}");
+    let first = read(&filtered).await;
+    assert_eq!(first["events"].as_array().unwrap().len(), 50);
+    assert_eq!(first["events"][0]["label"], name);
+    assert_eq!(first["events"][0]["amount"], 150);
+    assert!(first["events"][0].get("game_locale").is_none());
+    let before = first["next"].as_str().unwrap();
+    let older = read(&format!("{filtered}&before={before}")).await;
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["amount"], 100);
+    assert!(older["next"].is_null());
+    let generic = read(&format!("kind=drop&q={q}")).await;
+    assert_eq!(generic["events"][0]["amount"], 151);
+    let standard = read("kind=drops&item=i%C5%9Fik").await;
+    assert_eq!(standard["events"].as_array().unwrap().len(), 2);
+    assert_eq!(standard["events"][0]["amount"], 901);
+    assert_eq!(standard["events"][1]["amount"], 900);
+    assert_eq!(read("kind=drops&item=100").await["events"][0]["label"], name);
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read(&filtered).await["events"], json!([]));
+}
+
+#[tokio::test]
 async fn finite_history_pages_refresh_when_a_row_or_the_next_cursor_expires() {
     use crate::{router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

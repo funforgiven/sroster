@@ -8,6 +8,7 @@ use crate::{
     db::{ApiError, App, Result},
     items::DROP_EVENT_KIND,
     live::Change,
+    native_labels::{self, Search, TRSRO_LOCALE},
     roster::VISIBLE,
     telemetry::{Previous, installation_hash, label},
 };
@@ -215,8 +216,9 @@ impl StallSale {
 
     pub(crate) fn record(self, db: &Connection, seller: StallSeller<'_>, id: Uuid, at: i64, balance_from_at: Option<i64>) -> Result<bool> {
         let inserted = db.execute(
-            "INSERT INTO character_events(character,account,event_key,at,kind)
-             VALUES(?1,?2,?3,?4,'stall_sale') ON CONFLICT(character,event_key) DO NOTHING",
+            "INSERT INTO character_events(character,account,event_key,at,kind,game_locale)
+             VALUES(?1,?2,?3,?4,'stall_sale',(SELECT latest->>'game_locale' FROM sroster_character WHERE id=?1))
+             ON CONFLICT(character,event_key) DO NOTHING",
             params![seller.character, seller.account, id.to_string(), at],
         )?;
         if inserted == 0 {
@@ -457,6 +459,10 @@ pub async fn ingest(
         };
         // A phBot may retry events buffered while its character was awaiting review.
         let admitted_at = admitted_at(&tx, target)?;
+        let game_locale: Option<i64> = tx.query_row(
+            "SELECT latest->>'game_locale' FROM sroster_character WHERE id=?1",
+            [target], |row| row.get(0),
+        )?;
         let mut alchemy_changed = false;
         let mut uniques_changed = false;
         let mut overlay_changed = false;
@@ -549,8 +555,8 @@ pub async fn ingest(
                 continue;
             }
             let inserted = tx.execute(
-                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING",
+                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner,game_locale)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
                     target,
                     account,
@@ -559,7 +565,8 @@ pub async fn ingest(
                     e.kind,
                     e.label,
                     e.amount,
-                    private_owner
+                    private_owner,
+                    game_locale
                 ],
             )?;
             if inserted == 1 {
@@ -759,7 +766,7 @@ pub async fn list(
     {
         return Err(bad_filter());
     }
-    let item = f.item.as_deref().unwrap_or("").trim().to_lowercase();
+    let item = f.item.as_deref().unwrap_or("").trim().to_owned();
     if item.chars().count() > 120
         || f.item_type
             .as_ref()
@@ -769,7 +776,7 @@ pub async fn list(
     {
         return Err(bad_filter());
     }
-    let q = f.q.as_deref().unwrap_or("").trim().to_lowercase();
+    let q = f.q.as_deref().unwrap_or("").trim().to_owned();
     if q.chars().count() > 120 {
         return Err(bad_filter());
     }
@@ -784,8 +791,10 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
+    let default_search = (Search::new(&q, None), Search::new(&item, None));
+    let turkish_search = (Search::new(&q, Some(TRSRO_LOCALE)), Search::new(&item, Some(TRSRO_LOCALE)));
     let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        p.recipient,p.quantity,p.plus,p.category,a.stone,{}
+        p.recipient,p.quantity,p.plus,p.category,a.stone,{},e.game_locale AS native_locale
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
@@ -820,14 +829,24 @@ pub async fn list(
             let recipient: Option<String> = row.get(16)?;
             let stone = row.get::<_, Option<String>>(20)?.map(|raw| serde_json::from_str::<AlchemyStone>(&raw))
                 .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Alchemy material unavailable."))?;
-            let search=format!("{} {} {} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
-                recipient.as_deref().unwrap_or(""),
-                stall_sale.as_ref().map_or("", |sale| sale.buyer.as_str()),
-                stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or(""),
-                stone.as_ref().and_then(|material| material.name.as_deref()).unwrap_or("")).to_lowercase();
-            if !q.is_empty()&&!search.contains(&q){continue;}
+            let (events_search, items_search) =
+                if native_labels::search_locale(row.get("native_locale")?).is_some() {
+                    &turkish_search
+                } else {
+                    &default_search
+                };
+            if !q.is_empty() {
+                let search = format!("{} {} {} {} {} {} {}", name, category, description.as_deref().unwrap_or(""),
+                    recipient.as_deref().unwrap_or(""),
+                    stall_sale.as_ref().map_or("", |sale| sale.buyer.as_str()),
+                    stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or(""),
+                    stone.as_ref().and_then(|material| material.name.as_deref()).unwrap_or(""));
+                if !events_search.matches(Some(&search), Some(&category)) {
+                    continue;
+                }
+            }
             let amount:Option<i64>=row.get(4)?;
-            if !item.is_empty() && !description.as_deref().unwrap_or("").to_lowercase().contains(&item)
+            if !items_search.matches(description.as_deref(), None)
                 && !amount.is_some_and(|n| n.to_string()==item) {continue;}
             let source:Option<String>=row.get(10)?;
             let item_type:Option<String>=row.get(11)?;
