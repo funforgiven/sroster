@@ -27,6 +27,12 @@ class SnapshotTest(unittest.TestCase):
                         VALUES(1,1,'stall',unixepoch(),'no_progress',10);
                     INSERT INTO alert_no_progress_notices VALUES(1,1,1);
                     INSERT INTO gameplay_alerts(recipient,event,kind,at) VALUES(1,1,'no_progress',unixepoch());
+                    INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(17,'test',17,1);
+                    INSERT INTO consignment_frames(character,installation,account,session,observed_at,report_at,items)
+                        VALUES(1,1,17,'native-login',unixepoch(),unixepoch(),'[]');
+                    INSERT INTO character_events(id,character,account,event_key,at,kind,amount)
+                        VALUES(2,1,17,'sale',unixepoch(),'consignment_sale',731);
+                    INSERT INTO consignment_sales VALUES(2,731,3,'18446744073709551615');
                     INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
                         VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
@@ -76,6 +82,7 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(live.execute("SELECT count(*) FROM telegram_alert_settings").fetchone(), (1,))
                 self.assertEqual(live.execute("SELECT status FROM gameplay_commands WHERE id='6'").fetchone(), ("dispatched",))
             with closing(sqlite3.connect(backup)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM consignment_frames").fetchone(), (1,))
                 self.assertEqual(db.execute("SELECT id,status FROM gameplay_commands WHERE id IN ('5','6') ORDER BY id").fetchall(),
                                  [("5", "dispatched"), ("6", "cancelled")])
             snapshot(backup, restored, restore=True)
@@ -95,6 +102,9 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT message,relay_state,relay_tag FROM feedback ORDER BY id").fetchall(),
                                      [("Feedback to keep.", "cancelled", None), ("Feedback already claimed.", "unconfirmed", None)])
             with closing(sqlite3.connect(restored)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM consignment_frames").fetchone(), (0,))
+                self.assertEqual(db.execute("SELECT listed_price FROM consignment_sales").fetchone(),
+                                 ("18446744073709551615",))
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_no_progress_episodes").fetchone(), (0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_no_progress_notices").fetchone(), (0,))

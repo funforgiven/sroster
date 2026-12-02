@@ -1501,6 +1501,13 @@ CREATE TABLE IF NOT EXISTS consignment_frames (
     has_list INTEGER NOT NULL DEFAULT 1 CHECK(has_list IN (0,1))
 );
 
+CREATE TABLE IF NOT EXISTS consignment_sales (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    model INTEGER NOT NULL CHECK(model BETWEEN 1 AND 4294967295),
+    quantity INTEGER CHECK(quantity BETWEEN 1 AND 4294967295),
+    listed_price TEXT CHECK(length(listed_price) BETWEEN 1 AND 20 AND listed_price NOT GLOB '*[^0-9]*')
+);
+
 -- Retain the last confirmed guild storage even when phBot cannot currently read it.
 CREATE TABLE IF NOT EXISTS guild_store_observations (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,

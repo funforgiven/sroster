@@ -23,6 +23,7 @@ use std::collections::HashSet;
 
 use crate::{
     auth,
+    consignment::Sale as ConsignmentSale,
     db::{ApiError, App, Result},
     history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale, item_acquisition},
     items::DROP_EVENT_KIND,
@@ -50,6 +51,7 @@ const KINDS: &[&str] = &[
     "unique",
     "alchemy",
     "stall_sale",
+    "consignment_sale",
     "entitlement_ending",
     "rare_drop",
     "drop",
@@ -292,7 +294,7 @@ fn repeated_death_source(db: &Connection, event: i64) -> Result<Option<i64>> {
 const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
-        AND (e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)
+        AND (e.kind NOT IN ('login_queue','stall_sale','consignment_sale','entitlement_ending','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
           AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))
@@ -386,9 +388,10 @@ pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
         SELECT a.id,a.kind,g.at,g.is_read,c.id,c.name,c.server,e.label,e.amount,p.region,p.x,p.y,p.zone,
             CASE WHEN g.members>1 THEN (SELECT json_group_array(json_object('character',member.character,'name',member.name,'server',member.server))
                 FROM (SELECT character,name,server FROM allowed WHERE batch=g.batch ORDER BY server,name,character) member) END,
-            {} {SOURCES} JOIN entries g ON g.id=a.id
+            {},{} {SOURCES} JOIN entries g ON g.id=a.id
             LEFT JOIN map_event_positions p ON p.event=e.id LEFT JOIN stall_sales s ON s.event=e.id AND a.kind='stall_sale'
-            ORDER BY g.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS))?;
+            LEFT JOIN consignment_sales cs ON cs.event=e.id AND a.kind='consignment_sale'
+            ORDER BY g.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS, ConsignmentSale::COLUMNS))?;
     let rows = query.query_map([viewer], |r| {
         let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
             (Some(region), Some(x), Some(y)) => {
@@ -404,10 +407,16 @@ pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
             .map_err(|error| rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(error))))
             .transpose()?;
         let stall_sale = StallSale::from_row(r, 14)?;
-        Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
+        let label: Option<String> = r.get(7)?;
+        let consignment_sale = ConsignmentSale::from_row(r, label.clone())?;
+        let mut receipt = json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
             "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
-            "characters":characters,"label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
-            "stall_sale":stall_sale.as_ref().map(StallSale::view)}))
+            "characters":characters,"label":label,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
+            "stall_sale":stall_sale.as_ref().map(StallSale::view)});
+        if let Some(sale) = consignment_sale {
+            receipt["consignment_sale"] = json!(sale);
+        }
+        Ok(receipt)
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"unread":unread,"alerts":rows}))
 }

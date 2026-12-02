@@ -7,7 +7,7 @@ import { Bell } from "lucide-react";
 import { api, ApiError, post } from "./lib/api";
 import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, alertUnreadBadge, disconnectAlertContent,
   type AlertCharacter, type AlertPosition } from "./lib/alert-copy";
-import { describeStallSale, type StallSale } from "./lib/history-events";
+import { describeConsignmentSale, describeStallSale, type ConsignmentSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
@@ -41,11 +41,12 @@ type Alert = {
   amount: number | null;
   position?: AlertPosition | null;
   stall_sale?: StallSale | null;
+  consignment_sale?: ConsignmentSale | null;
 };
 const triggerGroups = [
   ["stopped", ["offline", "game_disconnect", "back_in_game", "login_queue", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
   ["people", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
-  ["progress", ["level_up", "unique", "alchemy", "stall_sale", "entitlement_ending"]],
+  ["progress", ["level_up", "unique", "alchemy", "stall_sale", "consignment_sale", "entitlement_ending"]],
   ["drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
 ] as const;
 const settingsKey = ["alert-settings"],
@@ -58,7 +59,7 @@ function useAlerts() {
   return useQuery({
     meta: { characterAccess: true },
     queryKey,
-    queryFn: ({ signal }) => api<{ unread: number; alerts: Alert[] }>("/api/alerts", { signal }),
+    queryFn: ({ signal }) => api<{ unread: number; alerts: Alert[] }>("/api/alerts", { signal, cacheScope: scope }),
     enabled: scope !== null && !live,
     refetchInterval: scope !== null && !live ? 5000 : false,
   });
@@ -87,6 +88,15 @@ function AlertSummary({ alert, titleId, linked = false }: { alert: Alert; titleI
     {grouped && <p>{grouped.parts.map((part) => linked && part.character !== null
       ? <Link key={part.character} to="/characters/$id" params={{ id: String(part.character) }}>{part.text}</Link>
       : part.text)}</p>}
+  </>;
+}
+
+function AlertDetails({ alert }: { alert: Alert }) {
+  const locale = useLocale();
+  if (alert.consignment_sale) return <p>{describeConsignmentSale(alert.consignment_sale, locale)}</p>;
+  return <>
+    {alert.label && <p>{alert.label}</p>}
+    {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}
   </>;
 }
 
@@ -129,8 +139,7 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
                   <div><AlertSummary alert={alert} titleId={`${titlePrefix}-${alert.id}`} /></div>
                   {!alert.read && <small className="badge" data-tone="primary" data-dot>{t("unread")}</small>}
                 </div>
-                {alert.label && <p>{alert.label}</p>}
-                {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}
+                <AlertDetails alert={alert} />
                 <small>
                   {alert.character && !alert.characters && `${alert.name} · ${alert.server} · `}
                   <time dateTime={new Date(alert.at * 1000).toISOString()}>{alertAge(alert.at, now, locale)}</time>
@@ -285,6 +294,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                       <p className="muted">{t("messageHelp")}</p>
                     )}
                     {title === "progress" && prefs.kinds.includes("entitlement_ending") && <p className="muted">{t("entitlementHelp")}</p>}
+                    {title === "progress" && prefs.kinds.includes("consignment_sale") && <p className="muted">{t("consignmentHelp")}</p>}
                     {title === "stopped" && prefs.kinds.includes("login_queue") && <p className="muted">{t("queueHelp")}</p>}
                     {title === "stopped" && prefs.kinds.includes("no_progress") && (
                       <div className="actions" style={{ marginTop: "0.5rem" }}>
@@ -379,8 +389,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                           · {a.server}
                         </p>
                       )}
-                      {a.label && <p>{a.label}</p>}
-                      {a.stall_sale && <p>{describeStallSale(a.stall_sale, locale)}</p>}
+                      <AlertDetails alert={a} />
                       {a.position && <p>{alertLocation(a.position, locale)}</p>}
                       <time dateTime={new Date(a.at * 1000).toISOString()}>
                         {new Date(a.at * 1000).toLocaleString(locale)}

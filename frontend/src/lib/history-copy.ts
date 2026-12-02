@@ -130,6 +130,7 @@ export const eventKindCopy = {
   alchemy: ["Alchemy", "Simya", "Alchemie", "Alquimia", "Alquimia"],
   alchemy_attempt: ["Alchemy attempts", "Simya denemeleri", "Alchemieversuche", "Intentos de alquimia", "Tentativas de alquimia"],
   stall_sale: ["Stall sales", "Tezgâh satışları", "Standverkäufe", "Ventas del puesto", "Vendas da banca"],
+  consignment_sale: ["Consignment sale", "Konsinye satışı", "Kommissionsverkauf", "Venta en consignación", "Venda em consignação"],
   party_loot: historyCopy.partyDistribution,
   item_trade: ["Items received in trades", "Takasta alınan eşyalar", "Durch Handel erhaltene Gegenstände", "Objetos recibidos en intercambios", "Itens recebidos em trocas"],
   item_pickup: ["Items picked up", "Toplanan eşyalar", "Aufgehobene Gegenstände", "Objetos recogidos", "Itens coletados"],
@@ -177,6 +178,10 @@ export const eventDetailCopy = {
   succeeded: ["Succeeded", "Başarılı", "Erfolgreich", "Correcto", "Bem-sucedida"],
   failed: ["Failed", "Başarısız", "Fehlgeschlagen", "Fallido", "Falhou"],
   gold: ["{number} gold", "{number} altın", "{number} Gold", "{number} de oro", "{number} de ouro"],
+  consignmentListedFor: [
+    "Listed for {gold} gold", "{gold} altına listelendi", "Eingestellt für {gold} Gold",
+    "Publicado por {gold} de oro", "Anunciado por {gold} de ouro",
+  ],
   goldDeposited: ["{number} gold deposited", "{number} altın yatırıldı", "{number} Gold eingezahlt", "Se depositaron {number} de oro", "{number} de ouro depositados"],
   goldReceivedInExchange: ["Received {number} gold in an exchange", "Takasta {number} altın alındı", "{number} Gold beim Handel erhalten", "Se recibió {number} de oro en un intercambio", "Recebeu {number} de ouro em uma troca"],
   goldSentInExchange: ["Sent {number} gold in an exchange", "Takasta {number} altın gönderildi", "{number} Gold beim Handel abgegeben", "Se envió {number} de oro en un intercambio", "Enviou {number} de ouro em uma troca"],

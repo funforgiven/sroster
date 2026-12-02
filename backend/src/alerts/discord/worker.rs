@@ -40,7 +40,7 @@ pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value 
             let summary = super::super::delivery::disconnect_message(members, locale, markdown_name, limit);
             format!("{summary}{link}")
         }
-        Content::Event { character, name, server, kind, amount, stall_sale } => {
+        Content::Event { character, name, server, kind, amount, stall_sale, consignment_sale } => {
             let measured = match (kind.as_str(), amount) {
                 ("no_progress", Some(minutes)) => locale.text([
                     " for at least {count} min", " · En az {count} dk.", " seit mindestens {count} Min.",
@@ -71,6 +71,9 @@ pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value 
                     format!("{item} × {quantity} · {amount} {gold}")
                 });
                 format!("{title}\n{detail} · {buyer_label} {buyer}\n<{origin}/alerts>")
+            } else if let Some(sale) = consignment_sale {
+                let detail = super::super::delivery::describe_consignment_sale(sale, locale, markdown_name);
+                format!("{title}\n{detail}\n<{origin}/alerts>")
             } else if kind == ITEM_WATCH {
                 format!("{title}\n<{origin}/alerts>")
             } else {
@@ -170,6 +173,7 @@ mod tests {
             name: "Seller".into(),
             server: "Fixture server".into(),
             kind: "stall_sale".into(),
+            consignment_sale: None,
             amount: None,
             stall_sale: Some(StallSale {
                 slot: 2,

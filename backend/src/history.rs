@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase','exchange_gold') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','consignment_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase','exchange_gold') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -340,6 +340,7 @@ const SERVER_EVENTS: &[&str] = &[
     "entitlement_ending",
     "bot_start",
     "bot_stop",
+    crate::consignment::SALE_KIND,
 ];
 
 pub(crate) fn admitted_at(db: &Connection, target: i64) -> Result<Option<i64>> {
@@ -797,10 +798,11 @@ pub async fn list(
     let default_search = (Search::new(&q, None), Search::new(&item, None));
     let turkish_search = (Search::new(&q, Some(TRSRO_LOCALE)), Search::new(&item, Some(TRSRO_LOCALE)));
     let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        p.recipient,p.quantity,p.plus,p.category,a.stone,{},e.game_locale AS native_locale
+        p.recipient,p.quantity,p.plus,p.category,a.stone,{},{},e.game_locale AS native_locale
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
+        LEFT JOIN consignment_sales cs ON cs.event=e.id
         LEFT JOIN party_loot_receipts p ON p.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
@@ -815,7 +817,7 @@ pub async fn list(
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
             AND NOT EXISTS(SELECT 1 FROM history_mark_existing mx WHERE mx.mark=?7 AND mx.event=e.id)))
-        ORDER BY e.at DESC,e.id DESC", StallSale::COLUMNS);
+        ORDER BY e.at DESC,e.id DESC", StallSale::COLUMNS, crate::consignment::Sale::COLUMNS);
     let data=app.db(move|db|{
         let tx=db.transaction()?;
         let mark=f.mark.map(|id|id.to_string());
@@ -898,10 +900,15 @@ pub async fn list(
                 Some(json!({"recipient":recipient,"quantity":row.get::<_,Option<u16>>(17)?,
                     "plus":row.get::<_,Option<u8>>(18)?,"category":row.get::<_,Option<String>>(19)?}))
             } else { None };
-            events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
+            let consignment_sale = crate::consignment::Sale::from_row(row, description.clone())?;
+            let mut entry = json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
                 "party_loot":party_loot,
                 "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
-                "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
+                "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?});
+            if let Some(sale) = consignment_sale {
+                entry["consignment_sale"] = json!(sale);
+            }
+            events.push(entry);
         }
         let expires_at = if mark.is_none() {
             oldest_counted.or(oldest_match).zip(period).map(|(at, seconds)| window_expiry(at, seconds))

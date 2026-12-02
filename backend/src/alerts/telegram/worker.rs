@@ -49,19 +49,26 @@ fn message(content: &Content, origin: &str, locale: Locale) -> String {
             name,
             server,
             kind,
+            consignment_sale,
             ..
         } => {
-            let path = if matches!(kind.as_str(), ITEM_WATCH | "stall_sale") {
+            let path = if matches!(kind.as_str(), ITEM_WATCH | "stall_sale" | "consignment_sale") {
                 "/alerts".to_owned()
             } else {
                 format!("/characters/{character}")
             };
-            format!(
-                "{} · {} · {}\n{origin}{path}",
+            let title = format!(
+                "{} · {} · {}",
                 label(kind, locale),
                 plain_name(name),
                 plain_name(server)
-            )
+            );
+            if let Some(sale) = consignment_sale {
+                let detail = super::super::delivery::describe_consignment_sale(sale, locale, plain_name);
+                format!("{title}\n{detail}\n{origin}{path}")
+            } else {
+                format!("{title}\n{origin}{path}")
+            }
         }
     }
 }

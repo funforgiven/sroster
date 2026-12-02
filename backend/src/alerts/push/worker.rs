@@ -32,7 +32,7 @@ fn payload(content: &Content, locale: Locale) -> Value {
         Content::Event { character, kind, .. } => json!({
             "title":locale.text(["Sroster alert","Sroster uyarısı","Sroster-Warnung","Alerta de Sroster","Alerta do Sroster"]),
             "body":label(kind, locale),
-            "path":if matches!(kind.as_str(), "stall_sale" | ITEM_WATCH) {
+            "path":if matches!(kind.as_str(), "stall_sale" | "consignment_sale" | ITEM_WATCH) {
                 "/alerts".to_owned()
             } else { format!("/characters/{character}") },
         }),
@@ -130,6 +130,7 @@ mod tests {
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {
         let notification = payload(&Content::Event {
             character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,stall_sale:None,
+            consignment_sale:None,
         }, Locale::Tr);
         assert_eq!(notification["body"],"Öldü");
         assert_eq!(notification["lang"],"tr");

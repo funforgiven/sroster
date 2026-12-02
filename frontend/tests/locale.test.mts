@@ -985,6 +985,23 @@ test("the journal exposes the audited categories in order and preserves exact ev
   }
 });
 
+test("consignment sale details keep exact native labels and full-range prices", () => {
+  const name = "İşaretli eşya";
+  const amount = "18446744073709551615";
+  const entry = { kind: "consignment_sale", consignment_sale: {
+    model: 731, name, quantity: 3000, listed_price: amount,
+  } } as HistoryEvent;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const text = describe(entry, locale);
+    assert.ok(text.startsWith(`${name} × ${(3000).toLocaleString(locale)}`));
+    assert.ok(text.includes(BigInt(amount).toLocaleString(locale)));
+    const unavailable = { ...entry, consignment_sale: { model: 731, name: null, quantity: null, listed_price: null } };
+    assert.equal(describe(unavailable, locale), copyFor(eventDetailCopy, locale)("model", { number: "731" }));
+  }
+  const zero = { ...entry, consignment_sale: { model: 731, name, quantity: null, listed_price: "0" } };
+  assert.equal(describe(zero, "en"), `${name} · Listed for 0 gold`);
+});
+
 test("Alert labels cover the API rule IDs, quiet-hour exceptions and standalone receipts", () => {
   const alerts = readFileSync(new URL("../../backend/src/alerts.rs", import.meta.url), "utf8");
   const quiet = readFileSync(new URL("../../backend/src/alerts/quiet.rs", import.meta.url), "utf8");

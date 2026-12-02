@@ -21,6 +21,13 @@ export type StallSale = {
   listing: { model: number; name: string | null; quantity: number; total_gold: string } | null;
 };
 
+export type ConsignmentSale = {
+  model: number;
+  name: string | null;
+  quantity: number | null;
+  listed_price: string | null;
+};
+
 type PartyLoot = {
   recipient: string;
   quantity: number | null;
@@ -42,6 +49,16 @@ export function describeStallSale({ buyer, slot, listing }: StallSale, locale: L
   return `${buyer} · ${item} × ${listing.quantity.toLocaleString(locale)} · ${t("gold", {
     number: BigInt(listing.total_gold).toLocaleString(locale),
   })}`;
+}
+
+export function describeConsignmentSale({ model, name, quantity, listed_price }: ConsignmentSale, locale: Locale) {
+  const t = copyFor(eventDetailCopy, locale);
+  const item = name ?? t("model", { number: String(model) });
+  const units = quantity == null ? "" : ` × ${quantity.toLocaleString(locale)}`;
+  const price = listed_price == null ? "" : ` · ${t("consignmentListedFor", {
+    gold: BigInt(listed_price).toLocaleString(locale),
+  })}`;
+  return item + units + price;
 }
 
 export type HistoryEvent = {
@@ -67,6 +84,7 @@ export type HistoryEvent = {
     stone?: { kind: "magic" | "attribute"; model: number; name: string | null };
   } | null;
   stall_sale?: StallSale | null;
+  consignment_sale?: ConsignmentSale | null;
   party_loot?: PartyLoot | null;
 };
 export function levelDuration(seconds: number | null, locale: Locale = "en"): string | null {
@@ -81,6 +99,7 @@ export function levelDuration(seconds: number | null, locale: Locale = "en"): st
 export function describe(e: HistoryEvent, locale: Locale = "en"): string {
   const t = copyFor(eventDetailCopy, locale);
   if (e.stall_sale) return describeStallSale(e.stall_sale, locale);
+  if (e.consignment_sale) return describeConsignmentSale(e.consignment_sale, locale);
   if (e.party_loot) {
     const item = e.label ?? (e.amount == null ? null : t("model", { number: String(e.amount) }));
     const receipt = describePartyLoot(e.party_loot, locale);

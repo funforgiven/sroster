@@ -60,7 +60,7 @@ def snapshot(source, destination, restore):
                         db.execute("DELETE FROM native_route_requests")
                     if "item_picture_links" in tables:
                         db.execute("DELETE FROM item_picture_links")
-                    for table in ("alert_presence", "alert_no_progress_episodes", "chat_publishers"):
+                    for table in ("alert_presence", "alert_no_progress_episodes", "chat_publishers", "consignment_frames"):
                         if table in tables:
                             db.execute("DELETE FROM " + table)
                     if "installation_rotations" in tables:

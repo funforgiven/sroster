@@ -12,10 +12,13 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{Connection, TransactionBehavior, params};
-use serde::Deserialize;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+
+const LISTED: u8 = 0;
+const SOLD: u8 = 1;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,8 +43,8 @@ struct Listing {
 impl Listing {
     fn view(&self, detail: Option<&ListingDetail>) -> Value {
         let state = match self.state {
-            0 => "listed",
-            1 => "sold",
+            LISTED => "listed",
+            SOLD => "sold",
             2 => "expired",
             255 => "removed",
             _ => "unknown",
@@ -128,9 +131,98 @@ struct Scope<'a> {
     report_at: i64,
 }
 
-fn save(db: &Connection, scope: Scope<'_>, revision: u32, frame: Option<Frame>, details: Option<&Value>) -> Result<bool> {
+pub(crate) const SALE_KIND: &str = "consignment_sale";
+
+#[derive(Serialize)]
+pub(crate) struct Sale {
+    pub model: u32,
+    pub name: Option<String>,
+    pub quantity: Option<u32>,
+    pub listed_price: Option<String>,
+}
+
+impl Sale {
+    pub(crate) const COLUMNS: &str = "cs.model AS consignment_model,cs.quantity AS consignment_quantity,
+        cs.listed_price AS consignment_price";
+
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>, name: Option<String>) -> rusqlite::Result<Option<Self>> {
+        let Some(model) = row.get("consignment_model")? else { return Ok(None) };
+        Ok(Some(Self {
+            model, name,
+            quantity: row.get("consignment_quantity")?,
+            listed_price: row.get("consignment_price")?,
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct StoredListing {
+    id: u32,
+    model: u32,
+    native_state: u8,
+    expires_at: Option<u32>,
+    name: Option<String>,
+    quantity: Option<u32>,
+    price: Option<String>,
+}
+
+#[derive(Default)]
+struct Saved {
+    stock: bool,
+    sales: bool,
+    alerts: bool,
+}
+
+fn previous_list(db: &Connection, scope: &Scope<'_>, frame: &Frame) -> Result<Vec<StoredListing>> {
+    if frame.observed_at < chrono::Utc::now().timestamp() - crate::roster::ONLINE_SECONDS
+        || !frame.items.iter().any(|row| row.state == SOLD)
+    {
+        return Ok(Vec::new());
+    }
+    let previous: Option<String> = db.query_row(
+        "SELECT items FROM consignment_frames WHERE character=?1 AND installation=?2 AND account=?3
+            AND session=?4 AND has_list=1 AND observed_at<=?5",
+        params![scope.character, scope.installation, scope.account, scope.session, frame.observed_at],
+        |row| row.get(0),
+    ).optional()?;
+    // Only recognized previous rows qualify for an alert. A new valid frame
+    // can replace an older saved format even when it cannot be compared.
+    Ok(previous.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default())
+}
+
+fn record_sales(
+    db: &Connection, scope: &Scope<'_>, frame: &Frame, previous: &[StoredListing], saved: &mut Saved,
+) -> Result<()> {
+    for item in frame.items.iter().filter(|row| row.state == SOLD) {
+        let Some(listed) = previous.iter().find(|row| row.native_state == LISTED && row.id == item.id
+            && row.model == item.model && row.expires_at == item.expires_at) else { continue };
+        let key = format!("{SALE_KIND}:{}:{}:{}:{}", scope.account, item.id, item.model, item.expires_at.unwrap_or(0));
+        let name = item.name.as_ref().or(listed.name.as_ref());
+        let event: Option<i64> = db.query_row(
+            "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,game_locale)
+             SELECT id,?2,?3,?4,?5,?6,?7,json_extract(latest,'$.game_locale')
+             FROM sroster_character WHERE id=?1 ON CONFLICT(character,event_key) DO NOTHING RETURNING id",
+            params![scope.character, scope.account, key, frame.observed_at, SALE_KIND, name, item.model],
+            |row| row.get(0),
+        ).optional()?;
+        if let Some(event) = event {
+            let quantity = item.quantity.filter(|value| *value != 0).or(listed.quantity.filter(|value| *value != 0));
+            let price = item.price.as_ref().or(listed.price.as_ref());
+            db.execute(
+                "INSERT INTO consignment_sales(event,model,quantity,listed_price) VALUES(?1,?2,?3,?4)",
+                params![event, item.model, quantity, price],
+            )?;
+            saved.sales = true;
+            saved.alerts |= crate::alerts::event(db, event, SALE_KIND)?;
+        }
+    }
+    Ok(())
+}
+
+fn save(db: &Connection, scope: Scope<'_>, revision: u32, mut frame: Option<Frame>, details: Option<&Value>) -> Result<Saved> {
     let has_list = frame.is_some();
-    let (at, items) = if let Some(mut frame) = frame {
+    let previous = frame.as_ref().map(|frame| previous_list(db, &scope, frame)).transpose()?.unwrap_or_default();
+    let (at, items) = if let Some(frame) = frame.as_mut() {
         let details = listing_details(details);
         frame.items.sort_by_key(|item| item.id);
         (frame.observed_at, frame.items.iter().map(|item| item.view(details.get(&item.id).and_then(Option::as_ref)))
@@ -150,7 +242,11 @@ fn save(db: &Connection, scope: Scope<'_>, revision: u32, frame: Option<Frame>, 
         params![scope.character, scope.installation, scope.account, scope.session, at, scope.report_at,
             json!(items).to_string(), revision, has_list],
     )?;
-    Ok(updated != 0)
+    let mut saved = Saved { stock: updated != 0, ..Saved::default() };
+    if saved.stock && !previous.is_empty() && let Some(frame) = frame {
+        record_sales(db, &scope, &frame, &previous, &mut saved)?;
+    }
+    Ok(saved)
 }
 
 pub(crate) fn record(
@@ -217,7 +313,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
         }
         Some(frame)
     };
-    let changed = app.db(move |db| {
+    let (character, saved) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
         let mismatch = || ApiError(StatusCode::CONFLICT, "Consignment observation requires the active enabled game session.");
@@ -230,12 +326,18 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
             return Err(mismatch());
         }
         let scope = Scope { character, installation, account, session: &upload.game_session, report_at: upload.target.at };
-        let changed = save(&tx, scope, upload.revision, frame, upload.details.as_ref())?;
+        let saved = save(&tx, scope, upload.revision, frame, upload.details.as_ref())?;
         tx.commit()?;
-        Ok(changed.then_some(character))
+        Ok((character, saved))
     }).await?;
-    if let Some(character) = changed {
+    if saved.stock {
         let _ = app.view_changes.send(Change::Consignment(character));
+    }
+    if saved.sales {
+        let _ = app.view_changes.send(Change::HistoryEvents(character));
+    }
+    if saved.alerts {
+        let _ = app.view_changes.send(Change::AlertInbox(None));
     }
     Ok(StatusCode::NO_CONTENT)
 }

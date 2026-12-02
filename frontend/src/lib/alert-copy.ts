@@ -25,6 +25,7 @@ export const alertKindCopy = {
   unique: ["Unique spawned", "Benzersiz canavar ortaya çıktı", "Einzigartiges Monster erschienen", "Apareció un monstruo único", "Um monstro único apareceu"],
   alchemy: ["Alchemy finished", "Simya tamamlandı", "Alchemie abgeschlossen", "Alquimia completada", "Alquimia concluída"],
   stall_sale: ["Stall sale", "Tezgâh satışı", "Standverkauf", "Venta del puesto", "Venda da banca"],
+  consignment_sale: eventKindCopy.consignment_sale,
   entitlement_ending: eventKindCopy.entitlement_ending,
   rare_drop: ["Rare equipment drop", "Nadir ekipman düştü", "Seltene Ausrüstung erbeutet", "Se obtuvo equipo raro", "Equipamento raro obtido"],
   drop: ["Standard equipment drop", "Normal ekipman düştü", "Normale Ausrüstung erbeutet", "Se obtuvo equipo normal", "Equipamento comum obtido"],
@@ -37,6 +38,13 @@ export const alertKindCopy = {
 } satisfies Record<string, Translation>;
 
 export const alertCopy = {
+  consignmentHelp: [
+    "A confirmed consignment sale includes the item and listed price when available.",
+    "Doğrulanan konsinye satışı, mevcutsa eşya adını ve liste fiyatını içerir.",
+    "Ein bestätigter Kommissionsverkauf enthält, sofern verfügbar, den Gegenstand und den Angebotspreis.",
+    "Una venta en consignación confirmada incluye el objeto y el precio publicado cuando están disponibles.",
+    "Uma venda em consignação confirmada inclui o item e o preço anunciado quando disponíveis.",
+  ],
   disconnectGroup: ["Several characters disconnected", "Birden fazla karakterin bağlantısı kesildi", "Mehrere Charaktere wurden getrennt", "Varios personajes se desconectaron", "Vários personagens foram desconectados"],
   disconnectGroupOnServer: ["Characters disconnected from {server}", "Karakterlerin {server} sunucusuyla bağlantısı kesildi", "Charaktere wurden von {server} getrennt", "Varios personajes se desconectaron de {server}", "Personagens foram desconectados de {server}"],
   disconnectMemberOnServer: ["{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})"],

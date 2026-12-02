@@ -1,5 +1,5 @@
 use super::{ITEM_WATCH, Preferences, matches_watch_words, preferences, quiet};
-use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
+use crate::{consignment::Sale as ConsignmentSale, db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
@@ -56,6 +56,7 @@ pub(super) enum Content {
         kind: String,
         amount: Option<i64>,
         stall_sale: Option<StallSale>,
+        consignment_sale: Option<ConsignmentSale>,
     },
 }
 
@@ -189,9 +190,10 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             if kind != ITEM_WATCH && !rules.kinds.iter().any(|selected| selected == kind) {
                 return Ok(None);
             }
-            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{},e.game_locale AS watch_locale FROM character_events e
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{},{},e.game_locale AS watch_locale FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
                 LEFT JOIN stall_sales s ON s.event=e.id AND ?4='stall_sale'
+                LEFT JOIN consignment_sales cs ON cs.event=e.id AND ?4='consignment_sale'
                 WHERE e.id=?2 AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
                 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=?1 AND m.kind=?4 AND m.character=c.id)
@@ -207,14 +209,18 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
                     AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))",
-                StallSale::COLUMNS);
+                StallSale::COLUMNS, ConsignmentSale::COLUMNS);
             let matched = db.query_row(
                 &sql, params![source.player,source.event,rules.shared,kind],
-                |r| Ok((Content::Event {
-                    character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
-                    amount: if matches!(kind, "level_up" | "no_progress" | "entitlement_ending") { r.get(3)? } else { None },
-                    stall_sale: StallSale::from_row(r, 5)?,
-                }, r.get::<_, Option<String>>(4)?, r.get::<_, Option<i64>>("watch_locale")?)),
+                |r| {
+                    let label: Option<String> = r.get(4)?;
+                    Ok((Content::Event {
+                        character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
+                        amount: if matches!(kind, "level_up" | "no_progress" | "entitlement_ending") { r.get(3)? } else { None },
+                        stall_sale: StallSale::from_row(r, 5)?,
+                        consignment_sale: ConsignmentSale::from_row(r, label.clone())?,
+                    }, label, r.get::<_, Option<i64>>("watch_locale")?))
+                },
             ).optional()?;
             Ok(matched.filter(|(_, label, locale)| kind != ITEM_WATCH || follows_watch_list(&rules, label.as_deref(), *locale))
                 .map(|(content, _, _)| content))
@@ -264,6 +270,27 @@ pub(super) fn disconnect_message(members: &[DisconnectedCharacter], locale: Loca
     text
 }
 
+pub(super) fn describe_consignment_sale(
+    sale: &ConsignmentSale, locale: Locale, display: impl Fn(&str) -> String,
+) -> String {
+    let mut detail = sale.name.as_deref().map(display).unwrap_or_else(|| {
+        let model = locale.text(["Model", "Model", "Modell", "Modelo", "Modelo"]);
+        format!("{model} {}", sale.model)
+    });
+    if let Some(quantity) = sale.quantity {
+        detail.push_str(&format!(" × {}", locale.grouped_integer(quantity.into())));
+    }
+    if let Some(price) = sale.listed_price.as_deref().and_then(|price| price.parse::<u64>().ok()) {
+        let template = locale.text([
+            "Listed for {gold} gold", "{gold} altına listelendi", "Eingestellt für {gold} Gold",
+            "Publicado por {gold} de oro", "Anunciado por {gold} de ouro",
+        ]);
+        detail.push_str(" · ");
+        detail.push_str(&template.replace("{gold}", &locale.grouped_unsigned(price.into())));
+    }
+    detail
+}
+
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
     locale.text(match kind {
         "game_disconnect" => ["Disconnected from the game", "Oyun bağlantısı kesildi", "Verbindung zum Spiel getrennt", "Desconectado del juego", "Desconectado do jogo"],
@@ -285,6 +312,7 @@ pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
         "unique" => ["Unique spawned", "Eşsiz canavar belirdi", "Ein Unique ist erschienen", "Apareció un único", "Um único apareceu"],
         "alchemy" => ["Alchemy finished", "Simya tamamlandı", "Alchemie abgeschlossen", "Alquimia finalizada", "Alquimia concluída"],
         "stall_sale" => ["Stall sale", "Tezgâh satışı", "Verkauf am Stand", "Venta en el puesto", "Venda na barraca"],
+        "consignment_sale" => ["Consignment sale", "Konsinye satışı", "Kommissionsverkauf", "Venta en consignación", "Venda em consignação"],
         "entitlement_ending" => ["Premium or VIP ending", "Premium veya VIP bitiyor", "Premium oder VIP läuft ab", "Premium o VIP a punto de vencer", "Premium ou VIP perto de vencer"],
         "rare_drop" => ["Rare equipment drop", "Nadir ekipman düştü", "Seltene Ausrüstung erbeutet", "Cayó equipo raro", "Equipamento raro derrubado"],
         "drop" => ["Equipment drop", "Ekipman düştü", "Ausrüstung erbeutet", "Cayó equipo", "Equipamento derrubado"],
@@ -330,6 +358,22 @@ mod tests {
                 assert_ne!(label(kind, locale), fallback, "{kind} ({})", locale.tag());
             }
         }
+    }
+
+    #[test]
+    fn consignment_sale_details_keep_the_native_label_and_unsigned_price() {
+        let name = "İşaretli eşya";
+        let sale = ConsignmentSale {
+            model: 731, name: Some(name.to_owned()), quantity: Some(3),
+            listed_price: Some(u64::MAX.to_string()),
+        };
+        for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
+            let text = describe_consignment_sale(&sale, locale, str::to_owned);
+            assert!(text.starts_with(&format!("{name} × 3")));
+            assert!(text.contains(&locale.grouped_unsigned(u64::MAX.into())));
+        }
+        let unknown = ConsignmentSale { name: None, quantity: None, listed_price: None, ..sale };
+        assert_eq!(describe_consignment_sale(&unknown, Locale::En, str::to_owned), "Model 731");
     }
 
     #[tokio::test]

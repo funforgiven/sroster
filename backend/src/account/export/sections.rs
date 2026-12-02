@@ -5,6 +5,7 @@ pub(super) const SCOPE: &str = "WITH owned AS (
 ), accounts AS (SELECT id FROM sroster_gameaccount WHERE owner_id=?1),
 events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
            WHERE e.kind!='no_progress' AND (e.account IS NULL OR e.account IN accounts)
+             AND (e.kind!='consignment_sale' OR e.account IS c.account_id)
              AND (e.private_owner IS NULL OR (e.private_owner=?1 AND e.account IS c.account_id)))";
 
 pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
@@ -121,6 +122,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("alchemy_attempts", "SELECT event,slot,success,model,stone FROM alchemy_attempts WHERE event IN events ORDER BY event", &["stone"]),
     ("stall_sales", "SELECT event,slot,buyer,model,name,quantity,CAST(total_gold AS TEXT) AS total_gold
         FROM stall_sales WHERE event IN events ORDER BY event", &[]),
+    ("consignment_sales", "SELECT event,model,quantity,listed_price
+        FROM consignment_sales WHERE event IN events ORDER BY event", &[]),
     ("party_loot", "SELECT p.event,p.recipient,p.quantity,p.plus,p.category FROM party_loot_receipts p
         JOIN character_events e ON e.id=p.event JOIN owned c ON c.id=e.character AND e.account IS c.account_id
         WHERE p.event IN events ORDER BY p.event", &[]),
