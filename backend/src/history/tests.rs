@@ -2,6 +2,94 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn drop_rarity_agrees_across_the_journal_map_counters_and_alert_rules() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+            VALUES(1,1,1,0,'[\"drop\",\"rare_drop\"]')", [])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=json_object('region',12,'overview_since',?1-10) WHERE id=1", [at])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |path: &str, session: &str| {
+        let reply = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK, "{path}");
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+    let event = |kind: &str, name: &str, model: u32, rare: Option<bool>| {
+        let mut row = json!({"id":uuid::Uuid::new_v4(),"kind":kind,"at":at,"label":name,"amount":model,
+            "position":{"region":12,"x":25,"y":13}});
+        if let Some(rare) = rare {
+            row["drop_item"] = json!({"source":"equipment","tid1":1,"tid2":6,"facts":{"rare":rare}});
+        }
+        row
+    };
+    let rows = [
+        event("drop", "Catalog rare", 41, Some(true)),
+        event("rare_drop", "Rare callback", 42, Some(false)),
+        event("drop", "Standard model", 43, Some(false)),
+        event("drop", "Legacy observation", 44, None),
+    ];
+    let body = json!({"name":"Blade","server":"Legion","at":at,"events":rows}).to_string();
+    for _ in 0..2 {
+        let response = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json").body(Body::from(body.clone())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    let rare = read("/api/history?kind=rare_drop&item_type=weapons", &friend).await;
+    let rare = rare["events"].as_array().unwrap();
+    assert_eq!(rare.len(), 2);
+    assert!(rare.iter().all(|row| row["kind"] == "rare_drop"));
+    assert_eq!(rare[0]["label"], "Rare callback");
+    assert_eq!(rare[1]["label"], "Catalog rare");
+    let event_id = rare[1]["id"].as_i64().unwrap();
+    let standard = read("/api/history?kind=drop", &friend).await;
+    assert_eq!(standard["events"].as_array().unwrap().iter().map(|row| row["label"].as_str().unwrap())
+        .collect::<Vec<_>>(), ["Legacy observation", "Standard model"]);
+    let map = read("/api/characters/1/map/events?deaths=false&rares=true&equipment=false", &friend).await;
+    assert_eq!(map["markers"].as_array().unwrap().len(), 2);
+    assert_eq!(map["markers"][1]["kind"], "rare_drop");
+    let console = read("/api/console?source=events&character=1", &friend).await;
+    let correction = console["events"].as_array().unwrap().iter().find(|row| row["label"] == "Catalog rare").unwrap();
+    assert_eq!(correction["kind"], "rare_drop");
+    let card = read(&format!("/api/characters/1/cards/drop/{event_id}"), &friend).await;
+    assert_eq!(card["item"]["rare"], true);
+    let overview = read("/api/characters/1/overview-metrics", &friend).await;
+    assert_eq!(overview["values"]["loot_count"], 4);
+    assert_eq!(overview["values"]["rare_drops"], 2);
+    let date = chrono::DateTime::from_timestamp(at, 0).unwrap().date_naive();
+    let today = read(&format!("/api/history/summary?date={date}&timezone=UTC"), &friend).await;
+    assert_eq!(today["totals"]["rare_drops"], 2);
+    let history = read("/api/characters/1/statistics?range=6h", &friend).await;
+    let sum = |field: &str| history["buckets"].as_array().unwrap().iter()
+        .filter_map(|bucket| bucket[field].as_i64()).sum::<i64>();
+    assert_eq!((sum("drops"), sum("rare_drops")), (4, 2));
+    let inbox = read("/api/alerts", &owner).await;
+    assert_eq!(inbox["alerts"].as_array().unwrap().iter().map(|row| (row["kind"].as_str().unwrap(), row["label"].as_str().unwrap()))
+        .collect::<Vec<_>>(), [("drop", "Legacy observation"), ("drop", "Standard model"),
+            ("rare_drop", "Rare callback"), ("rare_drop", "Catalog rare")]);
+    app.db(move |db| {
+        let kind: String = db.query_row("SELECT kind FROM character_events WHERE id=?1", [event_id], |row| row.get(0))?;
+        assert_eq!(kind, "drop");
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn party_loot_has_one_retry_safe_receipt_and_uses_the_witness_grant() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

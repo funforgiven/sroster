@@ -2,6 +2,7 @@ use super::marks;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     roster::VISIBLE,
 };
 use axum::{
@@ -175,10 +176,12 @@ fn read_series(
         bucket.ping_max_ms = row.get(2)?;
         bucket.ping_samples = row.get(3)?;
     }
-    let mut counts=tx.prepare("SELECT (at-?2)/?4 AS bucket,sum(kind IN ('drop','rare_drop')),sum(kind='rare_drop'),sum(kind='death')
-            FROM character_events e WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND (?5 OR account IS ?6)
-            AND kind IN ('drop','rare_drop','death') AND (?7 IS NULL OR NOT EXISTS
-                (SELECT 1 FROM history_mark_existing x WHERE x.mark=?7 AND x.event=e.id)) GROUP BY bucket")?;
+    let mut counts=tx.prepare(&format!("SELECT (e.at-?2)/?4 AS bucket,sum(e.kind IN ('drop','rare_drop')),
+            sum({DROP_EVENT_KIND}='rare_drop'),sum(e.kind='death')
+            FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
+            WHERE e.character=?1 AND e.at BETWEEN ?2 AND ?3 AND (?5 OR e.account IS ?6)
+            AND e.kind IN ('drop','rare_drop','death') AND (?7 IS NULL OR NOT EXISTS
+                (SELECT 1 FROM history_mark_existing x WHERE x.mark=?7 AND x.event=e.id)) GROUP BY bucket"))?;
     let mut rows = counts.query(params![
         character,
         start,

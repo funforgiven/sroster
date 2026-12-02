@@ -8,6 +8,7 @@ mod tests;
 use crate::{
     auth, containers,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     locale::Locale,
     roster::VISIBLE,
 };
@@ -97,15 +98,15 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
             params![id,index],|r|r.get(0),
         )?,
         "drop" => db.query_row(
-            "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
+            &format!("SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
                     'blue_options',json_extract(d.facts,'$.blue_options'),
                     'blue_attributes',json(coalesce(json_extract(d.facts,'$.blue_attributes'),'[]')),
-                    'stat_rolls',json(coalesce(json_extract(d.facts,'$.stat_rolls'),'{}')),
-                    'stat_values',json(coalesce(json_extract(d.facts,'$.stat_values'),'{}')),
+                    'stat_rolls',json(coalesce(json_extract(d.facts,'$.stat_rolls'),'{{}}')),
+                    'stat_values',json(coalesce(json_extract(d.facts,'$.stat_values'),'{{}}')),
                     'name_known',json(CASE WHEN e.label IS NULL THEN 'false' ELSE 'null' END),
-                    'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
+                    'rare',json(CASE {DROP_EVENT_KIND} WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
-             WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)",
+             WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)"),
             params![id,index,viewer==owner,account],|r|r.get(0),
         )?,
         "stall" => db.query_row(

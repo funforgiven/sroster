@@ -2,6 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     item_cards::art,
+    items::DROP_EVENT_KIND,
     live::Change,
 };
 use axum::{
@@ -358,10 +359,10 @@ fn data(
         if with_drops {
             let include_unclassified = settings.drop_filter.includes(false, false);
             let include_blue = settings.drop_filter.includes(false, true);
-            let mut q = db.prepare(
+            let mut q = db.prepare(&format!(
                 "SELECT id,at,rare,label,blue_options,amount,blue_attributes,stat_rolls,stat_values,seal_grade FROM (
                     SELECT e.id,e.at,e.label,e.amount,
-                        e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare,
+                        {DROP_EVENT_KIND}='rare_drop' AS rare,
                         json_extract(d.facts,'$.blue_options') AS blue_options,
                         json_extract(d.facts,'$.blue_attributes') AS blue_attributes,
                         json_extract(d.facts,'$.stat_rolls') AS stat_rolls,
@@ -371,8 +372,8 @@ fn data(
                     FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
                     WHERE e.character=?1 AND e.account IS ?2 AND e.at>=?3
                       AND e.id>?4 AND e.kind IN ('drop','rare_drop')
-                ) WHERE ?5 OR rare OR (?6 AND blue_options>0) ORDER BY at DESC,id DESC LIMIT 8",
-            )?;
+                ) WHERE ?5 OR rare OR (?6 AND blue_options>0) ORDER BY at DESC,id DESC LIMIT 8"
+            ))?;
             for row in q.query_map(params![id, account, since, after_event, include_unclassified, include_blue], |r| {
                 let at: i64 = r.get(1)?;
                 let item: Option<String> = r.get(3)?;

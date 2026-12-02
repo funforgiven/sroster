@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     roster::{ONLINE_SECONDS, VISIBLE},
     telemetry::Previous,
 };
@@ -176,7 +177,7 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
             }
             _ => (at, None),
         };
-        let values = tx.query_row("WITH intervals AS (
+        let values = tx.query_row(&format!("WITH intervals AS (
             SELECT at,since,xp_gain,sp_change,kills,job_xp_gain,job_levels_gain,gold_change,
                    CASE WHEN levels_gain BETWEEN -255 AND 255 THEN levels_gain END AS levels_gain
             FROM progress_intervals
@@ -190,8 +191,9 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
             SELECT max(?3,?5-330,coalesce(max(at) FILTER(WHERE job_xp_gain IS NULL),?3)) AS raw_at,
                    max(?3,?5-330,coalesce(max(at) FILTER(WHERE job_levels_gain IS NULL),?3)) AS levels_at FROM intervals
         ), counts AS (
-            SELECT count(*) AS drops,count(*) FILTER(WHERE kind='rare_drop') AS rare FROM character_events
-            WHERE character=?1 AND account IS ?2 AND at BETWEEN ?3 AND ?5 AND kind IN ('drop','rare_drop')
+            SELECT count(*) AS drops,count(*) FILTER(WHERE {DROP_EVENT_KIND}='rare_drop') AS rare
+            FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
+            WHERE e.character=?1 AND e.account IS ?2 AND e.at BETWEEN ?3 AND ?5 AND e.kind IN ('drop','rare_drop')
         )
         SELECT sum(max(xp_gain,0)) AS xp, sum(max(sp_change,0)) AS sp, sum(kills) AS kills,
                sum(job_xp_gain) AS job_xp, 100.0*sum(max(levels_gain,0)) AS xp_percent,
@@ -201,7 +203,7 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
                sum(job_levels_gain) FILTER(WHERE since>=boundary.levels_at) AS job_levels_recent,
                sum(intervals.at-since) FILTER(WHERE since>=boundary.levels_at AND job_levels_gain IS NOT NULL) AS job_levels_seconds,
                (SELECT drops FROM counts) AS drops, (SELECT rare FROM counts) AS rare
-        FROM intervals CROSS JOIN boundary WHERE since>=?3", params![character,account,start,at,end,projected], |row| {
+        FROM intervals CROSS JOIN boundary WHERE since>=?3"), params![character,account,start,at,end,projected], |row| {
             let hourly = |sample: &str, duration: &str| -> rusqlite::Result<Option<f64>> {
                 let value = row.get::<_, Option<f64>>(sample)?;
                 let seconds = row.get::<_, Option<i64>>(duration)?;
@@ -281,9 +283,10 @@ fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64) -> Res
             WHERE p.at>=?2 AND p.at<?3 GROUP BY p.character
         ), events AS (
             SELECT e.character, count(*) AS events, count(*) FILTER(WHERE kind='death') AS deaths,
-                   count(*) FILTER(WHERE kind='rare_drop') AS rare,
+                   count(*) FILTER(WHERE {DROP_EVENT_KIND}='rare_drop') AS rare,
                    sum(amount-previous) FILTER(WHERE kind='gold') AS gold
             FROM visible c JOIN character_events e ON e.character=c.id AND (c.owned OR e.account IS c.account_id)
+            LEFT JOIN drop_items d ON d.event=e.id
             WHERE e.at>=?2 AND e.at<?3 AND e.kind!='no_progress' GROUP BY e.character
         )
         SELECT c.id,c.name,c.server,coalesce(s.samples,0) AS samples,s.first_at,s.last_at,

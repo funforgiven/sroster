@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::coordinates::{MapArea, area_filter};
-use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE};
+use crate::{auth, db::{ApiError, App, Result}, items::DROP_EVENT_KIND, roster::VISIBLE};
 
 const WINDOW_HOURS: &[u8] = &[1, 6, 12, 24];
 const MAX_MARKERS: usize = 256;
@@ -78,11 +78,12 @@ pub async fn list(
         let regions = region.map(|region| MapArea::new(region,x,y).regions()).unwrap_or_default();
         let position = area_filter("p.region", "p.x", "p.y");
         let mut statement = tx.prepare(&format!(
-            "SELECT e.id,c.id,c.name,e.kind,e.label,e.at,p.x,p.y,p.region,p.zone
+            "SELECT e.id,c.id,c.name,{DROP_EVENT_KIND},e.label,e.at,p.x,p.y,p.region,p.zone
              FROM character_events e JOIN sroster_character c ON c.id=e.character AND c.account_id IS e.account
              JOIN map_event_positions p ON p.event=e.id AND p.installation=c.installation_id
+             LEFT JOIN drop_items d ON d.event=e.id
              WHERE {VISIBLE} AND c.server=?2 AND {position} AND e.at BETWEEN ?5 AND ?6
-               AND ((?7 AND e.kind='death') OR (?8 AND e.kind='rare_drop') OR (?9 AND e.kind='drop'))
+               AND (CASE {DROP_EVENT_KIND} WHEN 'death' THEN ?7 WHEN 'rare_drop' THEN ?8 WHEN 'drop' THEN ?9 ELSE 0 END)
              ORDER BY e.at DESC,e.id DESC LIMIT ?10"))?;
         let mut markers = statement.query_map(params![viewer,server,region,json!(regions).to_string(),now-i64::from(filter.hours)*3600,now,
             filter.deaths,filter.rares,filter.equipment,(MAX_MARKERS+1) as i64], |row| Ok(json!({

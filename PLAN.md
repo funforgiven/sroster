@@ -816,6 +816,12 @@ A read-only query of the Legion phBot Data snapshot found 18,068 models with a n
 
 During the final pass, map the verified Data filename on the Blade and compare one rare item, one standard item and a new drop against phBot. Check an unmapped server, a catalog replacement, an ID/code mismatch, older reports, both picture themes and the stale item fingerprint. Compare the owner and friend views with anonymous inventory and an owner-issued picture. Record a separate source for individual seal grades and native artwork before extending the item display.
 
+#### Native drop rarity across alerts and history — 2026-12-02
+
+History, Console, map pins, item details, OBS and drop counters now use the same rarity rule. A rare phBot callback qualifies, as does an equipment callback with an exact native model and game-code match whose catalog marks it rare. Storage keeps the callback and model facts separately. New alert receipts use the same rare or standard rule. Older receipts retain their original rule. [Drop API](docs/api.md#equipment-drop-journal) · [phBot event callbacks](https://plugins.phbot.org/phbot-api/events)
+
+Written regressions cover the rare callback, a catalog-confirmed rare equipment drop, conflicting model rarity, a same-name code mismatch, a standard model and a legacy event with no metadata. During final verification, compare the journal, map, Console, card, alert rules and rare counters with phBot and the reference on the same report window. Check a legacy publisher, replayed uploads, account scoping and OBS filters.
+
 #### Native seal grade labels — 2026-12-02
 
 The installed Legion client and phBot catalog both report version 787. The client’s `Media.pk2` pairs the three first-degree Blade variants (models 4050–4052) with native rarity 2 and classes 1–3. Its English interface text supplies Seal of Star, Seal of Moon, Seal of Sun and Seal of Nova. The signed-in reference shows the worn Dragon Blade as Legend. The retained observation for the Blade’s weapon slot identifies that Dragon Blade as model 4085, and the matching native record has rarity 2 and class 36. The code-qualified Degree 12–15 mapping accepts A, B and C only when the raw class agrees with the item’s code. An exact grade stays absent for ambiguous Degree 11 and set variants. [Reference Inventory](https://sroverseer.com/c/Legion/Rooftrollen/inventory) · [Sources and API](docs/api.md#native-equipment-seal-labels)

@@ -8084,6 +8084,26 @@ class PublisherTests(unittest.TestCase):
         plugin.observe_game_frame(self.config, third)
         self.assertEqual(third["session_events"], dict(zero, started_at=third["at"]))
 
+    def test_session_rare_count_uses_the_callback_or_exact_native_model(self):
+        plugin = self.plugin
+        native = {
+            731: {"name": "Same name", "code": "MODEL_731", "tid1": 1, "tid2": 6},
+            732: {"name": "Same name", "code": "OTHER_732", "tid1": 1, "tid2": 6},
+        }
+        catalog = plugin.ItemCatalog({(731, "MODEL_731"): True, (732, "MODEL_732"): True}, {}, {})
+        with patch.object(plugin, "item_model", side_effect=native.get), \
+             patch.object(plugin, "read_item_catalog", return_value=catalog):
+            plugin.handle_event(6, "731")
+            plugin.handle_event(6, "732")
+            plugin.handle_event(5, "732")
+        self.assertEqual(plugin.session_events["drops"], 3)
+        self.assertEqual(plugin.session_events["rare_drops"], 2)
+        first, second, third = [event for _, event, _ in plugin.event_buffer]
+        self.assertEqual(first["kind"], "drop")
+        self.assertTrue(first["drop_item"]["facts"]["rare"])
+        self.assertNotIn("facts", second["drop_item"])
+        self.assertEqual(third["kind"], "rare_drop")
+
     def test_map_events_snapshot_the_reporter_at_the_callback(self):
         me = self.plugin.get_character_data.return_value
         names = {32775: "Native cave", 25000: "\n"}

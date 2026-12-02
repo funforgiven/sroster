@@ -4,6 +4,7 @@ pub mod statistics;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     roster::VISIBLE,
     telemetry::{Previous, installation_hash, label},
 };
@@ -679,7 +680,7 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
+    let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
         p.recipient,p.quantity,p.plus,p.category,a.stone,{}
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
@@ -688,7 +689,7 @@ pub async fn list(
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
-        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
+        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR {DROP_EVENT_KIND}=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='messages' AND e.kind IN ('private_message','gm_message'))

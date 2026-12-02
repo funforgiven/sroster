@@ -8018,7 +8018,7 @@ def handle_event(t, data):
                 counts["deaths"] += 1
             else:
                 counts["drops"] += 1
-                if kind == "rare_drop":
+                if kind == "rare_drop" or drop.get("facts", {}).get("rare") is True:
                     counts["rare_drops"] += 1
         frame = active_game_frame
         if (kind in ("drop", "rare_drop") and drop.get("tid1") == 1 and frame is not None

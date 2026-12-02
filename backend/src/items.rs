@@ -15,6 +15,11 @@ use rusqlite::params;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
+// For queries joining character_events e to drop_items d. The native
+// callback remains stored on the event, with model rarity in its facts.
+pub(crate) const DROP_EVENT_KIND: &str = "CASE WHEN e.kind='drop' AND d.source='equipment'
+    AND json_type(d.facts,'$.rare')='true' THEN 'rare_drop' ELSE e.kind END";
+
 #[derive(Deserialize)]
 pub struct Search {
     #[serde(default)]

@@ -21,6 +21,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale, item_acquisition},
+    items::DROP_EVENT_KIND,
     roster::VISIBLE,
 };
 
@@ -191,15 +192,15 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
     if !acquired && !KINDS.contains(&kind) {
         return Ok(());
     }
-    if !acquired {
-        deliver(db, event, kind, None)?;
-    }
     if acquired || matches!(kind, "drop" | "rare_drop") {
-        let (category, name): (Option<String>, Option<String>) = db.query_row(
-            "SELECT d.category,e.label FROM character_events e
-             LEFT JOIN drop_items d ON d.event=e.id AND d.source='equipment' WHERE e.id=?1",
-            [event], |row| Ok((row.get(0)?, row.get(1)?)),
+        let (drop_kind, category, name): (String, Option<String>, Option<String>) = db.query_row(
+            &format!("SELECT {DROP_EVENT_KIND},d.category,e.label FROM character_events e
+             LEFT JOIN drop_items d ON d.event=e.id AND d.source='equipment' WHERE e.id=?1"),
+            [event], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
+        if !acquired {
+            deliver(db, event, &drop_kind, None)?;
+        }
         let rule = match category.as_deref() {
             Some("weapons") => Some("drop_weapons"),
             Some("armor") => Some("drop_armor"),
@@ -213,6 +214,8 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
         if let Some(label) = name.as_deref().map(normalized_term).filter(|label| !label.is_empty()) {
             deliver(db, event, ITEM_WATCH, Some(&label))?;
         }
+    } else {
+        deliver(db, event, kind, None)?;
     }
     if kind == "death" {
         let repeated:bool=db.query_row("SELECT (SELECT count(*) FROM character_events d WHERE d.character=e.character

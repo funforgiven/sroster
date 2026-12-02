@@ -2,6 +2,7 @@ use crate::{
     auth,
     commands::{RECEIPT_STATUS, SHARED_PICK_RECEIPT},
     db::{ApiError, App, Result},
+    items::DROP_EVENT_KIND,
     roster::VISIBLE,
 };
 use axum::{
@@ -142,10 +143,11 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
         SELECT c.id,c.name,c.server,c.account_id,c.installation_id,c.owner_id,c.owner_id=?1 AS owned FROM sroster_character c
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
-        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
+        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,{DROP_EVENT_KIND} AS kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
                NULL AS category,NULL AS x,NULL AS y,NULL AS sp,NULL AS version,NULL AS python_version,NULL AS arrival_observed
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
+        LEFT JOIN drop_items d ON d.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending','party_loot')
         UNION ALL
