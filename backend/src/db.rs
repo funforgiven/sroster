@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 146;
+const SCHEMA_VERSION: i64 = 147;
 
 #[derive(Clone)]
 pub struct App {
@@ -567,10 +567,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_147_creates_pending_receipts_alongside_existing_storage_windows() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_pending_personal_transfers;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO gold_storage_windows(character,account,installation,session,from_at,at,opening,balance,bank_change,same_guild)
+                VALUES(1,1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',10,30,100,50,50,1);
+            PRAGMA user_version=146;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_,i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert!(db.prepare("SELECT 1 FROM gold_storage_windows WHERE character=1 AND at=30 AND bank_change=50")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM gold_pending_personal_transfers").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
     fn version_146_preserves_receipts_while_starting_storage_window_capture() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
-        db.execute_batch("DROP TABLE gold_storage_windows;
+        db.execute_batch("DROP TABLE gold_pending_personal_transfers; DROP TABLE gold_storage_windows;
             INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);

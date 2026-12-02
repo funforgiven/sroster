@@ -1323,6 +1323,16 @@ CREATE TABLE IF NOT EXISTS gold_storage_windows (
 );
 CREATE INDEX IF NOT EXISTS gold_storage_windows_by_time ON gold_storage_windows(at);
 
+CREATE TABLE IF NOT EXISTS gold_pending_personal_transfers (
+    character INTEGER NOT NULL,
+    window_at INTEGER NOT NULL,
+    event_key TEXT NOT NULL,
+    signed_gold INTEGER NOT NULL CHECK(signed_gold BETWEEN -9007199254740991 AND 9007199254740991 AND signed_gold!=0),
+    PRIMARY KEY(character,event_key),
+    FOREIGN KEY(character,window_at) REFERENCES gold_storage_windows(character,at) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS gold_pending_personal_transfers_by_window ON gold_pending_personal_transfers(character,window_at);
+
 CREATE TABLE IF NOT EXISTS gold_wallet_observations (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,

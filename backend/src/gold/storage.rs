@@ -30,11 +30,10 @@ struct Transfer {
 }
 
 impl Transfer {
-    fn adjustment(&self) -> i128 {
-        let amount = i128::from(self.amount);
+    fn signed_gold(&self) -> i64 {
         match self.movement {
-            StorageKind::StorageDeposit | StorageKind::GuildStorageDeposit => amount,
-            StorageKind::StorageWithdrawal | StorageKind::GuildStorageWithdrawal => -amount,
+            StorageKind::StorageDeposit | StorageKind::GuildStorageDeposit => self.amount,
+            StorageKind::StorageWithdrawal | StorageKind::GuildStorageWithdrawal => -self.amount,
         }
     }
 }
@@ -80,6 +79,24 @@ impl Source<'_> {
                 bank_change:row.get(4)?, same_guild:row.get(5)? })).optional()?)
     }
 
+    fn pending_personal(
+        &self, db: &Connection, window: &Window, transfers: &[(String, Transfer)],
+    ) -> Result<Vec<(String, i64)>> {
+        // Without a bank delta this accepted interval cannot validate a personal transfer.
+        if window.bank_change.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut insert = db.prepare("INSERT INTO gold_pending_personal_transfers(character,window_at,event_key,signed_gold)
+            VALUES(?1,?2,?3,?4) ON CONFLICT(character,event_key) DO NOTHING")?;
+        for (key, transfer) in transfers.iter().filter(|(_, transfer)| transfer.movement.personal()) {
+            insert.execute(params![self.character,window.at,key,transfer.signed_gold()])?;
+        }
+        let mut rows = db.prepare("SELECT event_key,signed_gold FROM gold_pending_personal_transfers
+            WHERE character=?1 AND window_at=?2 ORDER BY rowid")?;
+        Ok(rows.query_map(params![self.character,window.at], |row| Ok((row.get(0)?,row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     fn reconcile(&self, db: &Connection, window: &Window, transfers: Vec<(String, Transfer)>, late: bool) -> Result<ExactStorage> {
         let mut query = db.prepare(&format!("SELECT event_key,kind,{STORAGE_ADJUSTMENT} FROM character_events
             WHERE character=?1 AND account=?2 AND at=?3 AND wallet_since=?4
@@ -91,15 +108,21 @@ impl Source<'_> {
             .map(|(_,_,amount)| i128::from(*amount)).sum();
         let old_personal: i128 = previous.iter().filter(|(_,kind,_)| kind.starts_with("storage_"))
             .map(|(_,_,amount)| i128::from(*amount)).sum();
-        let has_personal = transfers.iter().any(|(_, transfer)| transfer.movement.personal());
+        let pending = self.pending_personal(db, window, &transfers)?;
+        let has_personal = !pending.is_empty() || transfers.iter().any(|(_, transfer)| transfer.movement.personal());
         let has_guild = transfers.iter().any(|(_, transfer)| !transfer.movement.personal());
-        let new_personal: i128 = transfers.iter().filter(|(_, transfer)| transfer.movement.personal())
-            .map(|(_,transfer)| transfer.adjustment()).sum();
+        let new_personal: i128 = pending.iter().map(|(_,change)| i128::from(*change)).sum();
         let bank = window.bank_change.map(i128::from);
-        let personal = has_personal && bank == Some(exact_personal + new_personal);
+        let personal = !pending.is_empty() && bank == Some(exact_personal + new_personal);
         let guild = has_guild && window.same_guild;
-        let complete = (personal || !has_personal && bank.is_none_or(|change| change == old_personal))
-            && (!has_guild || guild);
+        // A previously verified personal net still accounts for the bank change
+        // while a late subset is waiting for its companion acknowledgements.
+        let verified_personal = previous.iter().any(|(_,kind,_)| kind.starts_with("storage_"));
+        let personal_net_known = personal || match bank {
+            None => !has_personal,
+            Some(change) => change == old_personal && (!has_personal || late && verified_personal),
+        };
+        let complete = personal_net_known && (!has_guild || guild);
 
         let mut adjustment = 0;
         for (key, kind, amount) in previous.iter().filter(|(key,kind,_)| key.starts_with("report:")
@@ -112,11 +135,19 @@ impl Source<'_> {
         }
         let mut insert = db.prepare("INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
             VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING")?;
-        for (key, transfer) in transfers.into_iter().filter(|(_, transfer)| {
-            if transfer.movement.personal() { personal } else { guild }
-        }) {
+        if personal {
+            for (key, change) in pending {
+                let movement = if change < 0 { StorageKind::StorageWithdrawal } else { StorageKind::StorageDeposit };
+                if insert.execute(params![self.character,self.account,key,window.at,movement.event(),change.abs(),window.from])? != 0 {
+                    adjustment += i128::from(change);
+                }
+            }
+            db.execute("DELETE FROM gold_pending_personal_transfers WHERE character=?1 AND window_at=?2",
+                params![self.character,window.at])?;
+        }
+        for (key, transfer) in transfers.into_iter().filter(|(_, transfer)| guild && !transfer.movement.personal()) {
             if insert.execute(params![self.character,self.account,key,window.at,transfer.movement.event(),transfer.amount,window.from])? != 0 {
-                adjustment += transfer.adjustment();
+                adjustment += i128::from(transfer.signed_gold());
             }
         }
         if late {
@@ -143,7 +174,8 @@ pub(crate) fn record(
     let mut unmatched_current = false;
     let mut seen = HashSet::new();
     let mut matched = BTreeMap::new();
-    let mut recorded = db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2")?;
+    let mut recorded = db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2
+        UNION ALL SELECT 1 FROM gold_pending_personal_transfers WHERE character=?1 AND event_key=?2 LIMIT 1")?;
     for raw in receipts {
         let Ok(transfer) = Transfer::deserialize(raw) else { return Ok(ExactStorage::UNCONFIRMED); };
         if transfer.session != session || transfer.at < at - 86400 || !seen.insert(transfer.id) {

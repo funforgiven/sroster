@@ -665,9 +665,14 @@ async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval
         assert!(publish(10, 830, 600, &session, json!({"storage_deposit":{"from_at":start-10,"amount":100}}))?);
         assert_eq!(estimate(10)?, -70);
 
-        // The deposit was inferred from the log. Its exact replacement and
-        // the guild deposit were buffered before the first report closed.
-        let evidence = json!({"storage_transfer_events":[receipt(-10,-10,"storage_deposit",100),
+        // The bank already corroborates the log's net personal deposit. A
+        // partial late batch preserves that established merchant estimate.
+        let first_exact = receipt(-10,-10,"storage_deposit",60);
+        assert!(publish(25, 830, 600, &session, json!({"storage_transfer_events":[first_exact.clone()]}))?);
+        assert_eq!(estimate(10)?, -70);
+
+        // The complete exact set replaces the legacy net and corrects the guild side.
+        let evidence = json!({"storage_transfer_events":[first_exact,receipt(-10,-10,"storage_deposit",40),
             receipt(-10,10,"guild_storage_deposit",70)]});
         assert!(publish(30, 845, 600, &session, evidence.clone())?);
         assert_eq!(estimate(10)?, 0);
@@ -684,9 +689,10 @@ async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval
             WHERE character=1 AND kind IN ('storage_deposit','guild_storage_deposit') ORDER BY id")?
             .query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,
                 row.get::<_,i64>(3)?,row.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        assert_eq!(rows.len(), 2);
-        assert_eq!((&*rows[0].0, rows[0].1), ("storage_deposit", 100));
-        assert_eq!((&*rows[1].0, rows[1].1), ("guild_storage_deposit", 70));
+        assert_eq!(rows.len(), 3);
+        assert_eq!((&*rows[0].0, rows[0].1), ("storage_deposit", 60));
+        assert_eq!((&*rows[1].0, rows[1].1), ("storage_deposit", 40));
+        assert_eq!((&*rows[2].0, rows[2].1), ("guild_storage_deposit", 70));
         assert!(rows.iter().all(|(_,_,at,from,key)| (*at,*from) == (start+10,start-10) && key.starts_with("storage:")));
         let selected = summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected)?;
         assert_eq!(selected["summary"]["today"], 20);
@@ -696,6 +702,74 @@ async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval
         prune(db, later)?;
         assert!(!db.prepare("SELECT 1 FROM gold_storage_windows")?.exists([])?);
         assert!(db.prepare("SELECT 1 FROM character_events WHERE kind='guild_storage_deposit'")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_storage_receipts_reconcile_across_separate_report_uploads() {
+    let (_tmp, app, _) = fixture().await;
+    let now: DateTime<Utc> = "2026-12-02T12:00:00Z".parse().unwrap();
+    let start = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7).unwrap().bounds[7];
+    let report = move |offset: i64, gold: i64, bank: i64, transfers: Value| {
+        let mut value = json!({"version":1,"server":"Legion","name":"Blade","at":start+offset,"level":114,
+            "game_session":"a".repeat(32),"game_account_id":17,"game_locale":22,"gold":gold,"bank_gold":bank,
+            "guild":"Native guild","gold_merchant":"c".repeat(32)});
+        if !transfers.is_null() {
+            value["storage_transfer_events"] = transfers;
+        }
+        serde_json::from_value::<crate::telemetry::Report>(value).unwrap()
+    };
+    let transfer = move |from: i64, movement: &str, amount: i64| json!({
+        "id":Uuid::new_v4(),"at":start+from+1,"from_at":start+from,"session":"a".repeat(32),
+        "movement":movement,"amount":amount
+    });
+    let first = transfer(-10, "storage_deposit", 100);
+    let early = first.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start - 11])?;
+        assert!(crate::telemetry::save(db, "test".into(), report(-10,1000,500,Value::Null), start-10)?);
+        let initial = json!([early,transfer(-10,"guild_storage_deposit",30)]);
+        assert!(crate::telemetry::save(db, "test".into(), report(10,890,580,initial), start+10)?);
+        let staged: i64 = db.query_row("SELECT signed_gold FROM gold_pending_personal_transfers WHERE character=1 AND window_at=?1",
+            [start+10], |row| row.get(0))?;
+        assert_eq!(staged, 100);
+        assert!(!db.prepare("SELECT 1 FROM character_events WHERE character=1 AND kind='storage_deposit'")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM character_events WHERE character=1 AND kind='guild_storage_deposit' AND amount=30")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM gold_town_estimates WHERE character=1 AND at=?1")?.exists([start+10])?);
+        Ok(())
+    }).await.unwrap();
+
+    // A new database connection still sees the pending receipt. A conflicting
+    // replay cannot change its value, store kind or wallet interval.
+    app.db(move |db| {
+        let mut conflicting = first;
+        conflicting["amount"] = json!(800);
+        conflicting["movement"] = json!("guild_storage_deposit");
+        conflicting["at"] = json!(start+11);
+        conflicting["from_at"] = json!(start+10);
+        let later = json!([conflicting,transfer(-10,"storage_deposit",20),transfer(-10,"storage_withdrawal",40)]);
+        assert!(crate::telemetry::save(db, "test".into(), report(30,905,580,later.clone()), start+30)?);
+        assert!(!db.prepare("SELECT 1 FROM gold_pending_personal_transfers WHERE character=1")?.exists([])?);
+        assert!(crate::telemetry::save(db, "test".into(), report(40,905,580,later), start+40)?);
+        let received = db.prepare("SELECT kind,amount,at FROM character_events WHERE character=1
+            AND kind IN ('storage_deposit','storage_withdrawal','guild_storage_deposit') ORDER BY kind,amount")?
+            .query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(received, [("guild_storage_deposit".to_owned(),30,start+10),
+            ("storage_deposit".to_owned(),20,start+10),("storage_deposit".to_owned(),100,start+10),
+            ("storage_withdrawal".to_owned(),40,start+10)]);
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let selected = summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected)?;
+        assert_eq!(selected["summary"]["today"], 15);
+        assert_eq!(selected["days"][6]["components"]["town_sales"], 15);
+        assert_eq!(selected["days"][6]["components"]["other"], 0);
+
+        let unconfirmed = json!([transfer(40,"storage_deposit",2)]);
+        assert!(crate::telemetry::save(db, "test".into(), report(60,900,585,unconfirmed), start+60)?);
+        assert!(db.prepare("SELECT 1 FROM gold_pending_personal_transfers WHERE window_at=?1")?.exists([start+60])?);
+        prune(db, start+60+86400+crate::telemetry::REPORT_CLOCK_SKEW+1)?;
+        assert!(!db.prepare("SELECT 1 FROM gold_pending_personal_transfers")?.exists([])?);
         Ok(())
     }).await.unwrap();
 }
