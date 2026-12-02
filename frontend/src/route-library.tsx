@@ -3,6 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2, X } from "lucide-react";
 import { api, post } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
 import { routeCopy } from "./lib/route-copy";
@@ -14,11 +15,15 @@ type Library = { server: string; scripts: Entry[] };
 export type FareSource = { calculation: string } | { library: number };
 
 export function useRouteLibrary(character: number, enabled = true) {
+  const queryKey = ["route-library", character];
+  const live = useLiveView({ topic: "route_library", character }, queryKey, enabled);
   return useQuery({
-    queryKey: ["route-library", character],
+    queryKey,
     meta: { characterAccess: true },
-    queryFn: () => api<Library>(`/api/characters/${character}/routes`),
+    queryFn: ({ signal }) => api<Library>(`/api/characters/${character}/routes`, { signal }),
     enabled,
+    refetchInterval: live ? false : 15000,
+    refetchOnWindowFocus: !live,
   });
 }
 
@@ -146,6 +151,7 @@ export function LoadRouteDialog({
   });
   const pending = remove.isPending || busy;
   const error = remove.error || library.error;
+  const data = library.error ? undefined : library.data;
 
   return (
     <Dialog.Root
@@ -167,12 +173,12 @@ export function LoadRouteDialog({
               <X aria-hidden="true" />
             </Dialog.Close>
           </div>
-          {library.data && <p className="muted">{t("serverScripts", { server: library.data.server })}</p>}
+          {data && <p className="muted">{t("serverScripts", { server: data.server })}</p>}
           {library.isPending && <p role="status">{t("loadingScripts")}</p>}
-          {library.data && !library.data.scripts.length && <p className="muted">{t("noScripts")}</p>}
-          {!!library.data?.scripts.length && (
+          {data && !data.scripts.length && <p className="muted">{t("noScripts")}</p>}
+          {!!data?.scripts.length && (
             <ul className="divided-list route-library-list">
-              {library.data.scripts.map((entry) => (
+              {data.scripts.map((entry) => (
                 <li key={entry.id} className="row">
                   <div className="route-library-entry">
                     <strong>{entry.name}</strong>

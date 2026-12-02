@@ -47,7 +47,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     : typeof character.training_script_revision === "string" ? character.training_script_revision : null;
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
-  const entry = library.error ? undefined : library.data?.scripts.find((script) => String(script.id) === selected);
+  const libraryScripts = library.error ? [] : library.data?.scripts ?? [];
+  const entry = libraryScripts.find((script) => String(script.id) === selected);
   const localChoices = saved ? sample?.local_scripts ?? [] : [];
   const savedAreaChoices = saved ? sample?.saved_area_scripts?.filter((choice) => choice.label !== camp) ?? [] : [];
   const local = localChoices.find((choice) => `local:${choice.id}` === selected);
@@ -57,8 +58,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     queryKey: ["training-script-source", character.id, entry?.id, character.training_named_gates === true],
     meta: { characterAccess: true },
     enabled: eligible && !!entry,
-    queryFn: () => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
-      `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`,
+    queryFn: ({ signal }) => api<{ training_compatible: boolean; training_requires_publisher_update?: boolean }>(
+      `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`, { signal },
     ),
   });
 
@@ -70,6 +71,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   }, [client, id, save.status]);
 
   const clear = saved && area?.has_script === true && selected === "clear";
+  const currentSelection = clear || nativeChoice || entry ? selected : "";
   const libraryScript = entry && !route.error && route.data?.training_compatible === true ? entry : undefined;
   const scriptId = clear || nativeChoice ? null : libraryScript?.id;
   const source: Source | undefined = clear ? { kind: "remove" }
@@ -105,9 +107,9 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     </label>}
     {eligible && <>
       {saved && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
-      {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0 || localChoices.length > 0
+      {(area?.has_script === true || libraryScripts.length > 0 || localChoices.length > 0
         || savedAreaChoices.length > 0) && <label>{t("walkScript")}{" "}
-        <select autoFocus={!!target} value={selected} disabled={save.blocked} onChange={(event) => {
+        <select autoFocus={!!target} value={currentSelection} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
@@ -119,8 +121,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
           {savedAreaChoices.length > 0 && <optgroup label={t("areaGroup")}>
             {savedAreaChoices.map((option) => <option key={option.id} value={`area:${option.id}`}>{option.label}</option>)}
           </optgroup>}
-          {!!library.data?.scripts.length && <optgroup label={t("libraryGroup")}>
-            {library.data.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          {libraryScripts.length > 0 && <optgroup label={t("libraryGroup")}>
+            {libraryScripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </optgroup>}
         </select>
       </label>}

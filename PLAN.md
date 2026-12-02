@@ -3396,6 +3396,12 @@ The existing Last drops and Last deaths cards now use one private event snapshot
 
 Written cases cover the five-row limit, same-second ordering, owner-only and prior-account rows, character versus transport deaths, a late native drop, exact cutoff, matching HTTP and socket reads, replay and grant revocation. In final verification, compare both cards with History and the matching signed-in reference while one event arrives between full reports. Check an Overview layout with either card hidden, a quiet row expiry and reconnect through the HTTP fallback.
 
+#### Live route library and script selection — 2026-12-02
+
+The route planner’s Load dialog and Training script assignment now subscribe to the same personal, server-scoped list returned by HTTP. A committed save or delete updates open pickers across sessions. Removing a selected script from the library disables an open assignment review and preserves the review’s original source and destination for context. Grant loss clears the private list. The planner keeps its loaded draft as editable text. [Route library API](docs/api.md#saved-route-library)
+
+The written API regression compares both transports and covers two same-server characters, an unrelated server, a read-only friend’s personal library, an idempotent save, a delete and grant revocation. During final verification, open both pickers, delete a script during assignment review, and verify the planner can still edit text it previously loaded. Disconnect and reconnect the reader and check that the picker recovers the current library through both HTTP and the socket.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

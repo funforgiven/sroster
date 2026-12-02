@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card",
+    "layout_settings", "item_card", "route_library",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -42,6 +42,7 @@ pub(super) enum View {
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
     NoteCharacters {},
+    RouteLibrary { character: i64 },
     Character {
         character: i64,
     },
@@ -215,6 +216,7 @@ pub(crate) enum Change {
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
+    RouteLibrary(i64),
 }
 
 fn outside_height_range(range: &Value, height: f64) -> bool {
@@ -262,6 +264,7 @@ impl View {
             | Self::ProfileSettings { character, .. }
             | Self::SavedItemRules { character, .. }
             | Self::PickRuleCatalog { character }
+            | Self::RouteLibrary { character }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -280,6 +283,7 @@ impl View {
             }
             (Self::NoteList { .. }, Change::Notes(author, _)) => author == viewer,
             (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
+            (Self::RouteLibrary { .. }, Change::RouteLibrary(author)) => author == viewer,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
@@ -452,6 +456,7 @@ impl View {
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
             Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
+            Self::RouteLibrary { character } => map::scripts::snapshot(db, viewer, character),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),

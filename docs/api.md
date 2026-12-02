@@ -46,6 +46,7 @@ The `training` summary is part of the same HTTP and WebSocket roster snapshot. I
 | `nearby` | | `/api/characters/{id}/nearby` |
 | `map_events` | `filter: {hours,deaths,rares,equipment}` | `/api/characters/{id}/map/events` with the same query parameters |
 | `training_area_map` | `selection: {profile,area}` with the exact saved names | `/api/characters/{id}/training/area-map?profile=...&area=...` |
+| `route_library` | | `/api/characters/{id}/routes` |
 | `profile_settings` | `panel` chooses one [saved settings endpoint](#live-saved-profile-settings) | `/api/characters/{id}/{panel}` |
 | `saved_item_rules` | `catalog` is `town_buy`, `trade_items` or `stall_rules` | [Change marker for the corresponding item-rule endpoint](#live-saved-item-rule-updates) |
 | `pick_rule_catalog` | | [Change marker for Pick Filter and EZ Filter](#live-pick-filter-updates) |
@@ -728,11 +729,17 @@ For **Train here**, send `training: {radius}` with an integer from 0 to 1,000, o
 
 The map supports placing, removing, reordering and dragging points. Dragging a segment inserts a stop. Reverse exchanges the endpoints and reverses the stop order. Undo restores the previous draft. Editing waypoints invalidates the previous generated preview and preserves its text. Drafting, compiling and viewing use the character's current read scope and remain available in a locked dashboard.
 
+### Saved route library
+
 `GET /api/characters/{id}/routes` returns `server` and the signed-in player’s `scripts` for that server. Each entry contains `id`, `name` and Unix `created_at`. Characters on the same server open the same personal library. Everyone with read access to the selected character can maintain their own library. The server derives the server name from that character and rechecks the viewer’s grant on each request.
+
+An open Load dialog or eligible training-script picker subscribes to `{"topic":"route_library","character":id}` on the private dashboard socket. Its snapshot is the same list as the GET. A committed save or delete reevaluates the author’s subscriptions and sends a frame when the selected server’s list changes. Losing character access sends `data: null`. Reconnection sends a fresh snapshot, and the pickers poll the GET during fallback. Training reviews recheck the live choice and disable confirmation if the selected source disappears. Script text and fare details use the separately authorized detail read.
 
 `POST /api/characters/{id}/routes` takes `{name,script,fare_source?}`. It validates the preview, saves the exact submitted text and returns the entry. Retrying the same case-sensitive name and text returns the original entry and keeps its original fare snapshot. A different script under that name returns 409. Each library holds up to 100 scripts with names of up to 80 characters. `GET /api/characters/{id}/routes/{script_id}` returns `{entry,script,training_compatible,preview}`. `DELETE` on that path removes that entry and returns 204. All writes require an unlocked session and CSRF. Deleting and saving the same name again creates a fresh ID. Saved script text is private to its author.
 
 Supply `fare_source: {calculation: uuid}` from a ready calculation on the selected character or `fare_source: {library: script_id}` from the caller’s own library on the same server. The receiver copies only its stored estimate for the exact script text. It verifies the calculation’s requester, character, current account and installation, and expiry, or the library entry’s author and server. A missing, mismatched or expired source saves the script with its fare unavailable. The account export includes each saved route’s optional `fare_quote` with an `at` timestamp and ordered `fares`. The snapshot is usable after the native calculation expires.
+
+### Map preferences
 
 `GET /api/map/preferences` returns the current player's supported `layers`, their `hidden` subset, and the World map's `events` settings. The basic layers initially show. Use `PUT /api/map/preferences/{layer}` with CSRF and `{"visible":false}` or `{"visible":true}` to change one basic layer. The response gives the updated preferences. Independent layer edits can run concurrently and duplicate requests are idempotent. Layer IDs are `characters`, `names`, `training_radius`, `party`, `players`, `monsters`, `npcs` and `drops`. The world map, character map and embedded live panel share these presentation settings. They draw sightings within the focus character’s map area and avoid duplicating roster pins. Server-side character access determines which sightings can be read.
 
