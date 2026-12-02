@@ -1574,6 +1574,24 @@ BEGIN
     DELETE FROM combat_encounters WHERE character=NEW.id;
 END;
 
+CREATE TABLE IF NOT EXISTS combat_monster_totals (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    run TEXT NOT NULL,
+    model INTEGER NOT NULL CHECK(model BETWEEN 1 AND 4294967295),
+    name TEXT,
+    name_sequence INTEGER NOT NULL,
+    encounters INTEGER NOT NULL CHECK(encounters >= 1),
+    hits INTEGER NOT NULL CHECK(hits BETWEEN encounters AND 9007199254740991),
+    damage INTEGER NOT NULL CHECK(damage BETWEEN hits AND 9007199254740991),
+    PRIMARY KEY(character,run,model)
+);
+CREATE TRIGGER IF NOT EXISTS reset_combat_monster_totals AFTER UPDATE OF latest,owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+    OR json_extract(OLD.latest,'$.combat_run') IS NOT json_extract(NEW.latest,'$.combat_run')
+BEGIN
+    DELETE FROM combat_monster_totals WHERE character=NEW.id;
+END;
+
 CREATE TABLE IF NOT EXISTS viewer3d_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL DEFAULT 1,

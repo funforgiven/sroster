@@ -17,6 +17,7 @@ pub(crate) const PAYLOAD_LIMIT: usize = 65_536;
 const ENCOUNTER_LIMIT: usize = 64;
 const ARCHIVE_BATCH: usize = 16;
 const ARCHIVE_PAGE: usize = 40;
+const RECENT_FIGHTS: i64 = 5;
 const MAX_VALUE: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -130,10 +131,52 @@ impl ArchiveUpload {
             )?.exists(params![id, self.run, sequence, encounter, value])? {
                 return Err(ApiError(StatusCode::CONFLICT, "Invalid live measurements."));
             }
-            changed |= inserted > 0;
+            if inserted > 0 {
+                store_monster_total(db, id, &self.run, sequence, &row.encounter)?;
+                changed = true;
+            }
         }
         Ok(changed)
     }
+}
+
+fn store_monster_total(db: &Connection, id: i64, run: &str, sequence: i64, row: &Encounter) -> Result<()> {
+    let name_sequence = if row.name.is_some() { sequence } else { 0 };
+    let changed = db.execute(
+        "INSERT INTO combat_monster_totals(character,run,model,name,name_sequence,encounters,hits,damage)
+         VALUES (?1,?2,?3,?4,?5,1,?6,?7)
+         ON CONFLICT(character,run,model) DO UPDATE SET
+             name=CASE WHEN excluded.name_sequence>combat_monster_totals.name_sequence THEN excluded.name ELSE combat_monster_totals.name END,
+             name_sequence=max(combat_monster_totals.name_sequence,excluded.name_sequence),
+             encounters=combat_monster_totals.encounters+1,
+             hits=combat_monster_totals.hits+excluded.hits,
+             damage=combat_monster_totals.damage+excluded.damage
+         WHERE combat_monster_totals.hits+excluded.hits<=?8 AND combat_monster_totals.damage+excluded.damage<=?8",
+        params![id, run, i64::from(row.model), row.name, name_sequence, row.hits as i64, row.damage as i64, MAX_VALUE as i64],
+    )?;
+    if changed == 0 {
+        return Err(ApiError(StatusCode::CONFLICT, "Invalid live measurements."));
+    }
+    Ok(())
+}
+
+pub(crate) fn backfill_monster_totals(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "WITH encounters AS (
+            SELECT e.character,e.run,e.sequence,e.observation->>'model' AS model,e.observation->>'name' AS name,
+                   e.observation->>'hits' AS hits,e.observation->>'damage' AS damage
+            FROM combat_encounters e JOIN sroster_character c ON c.id=e.character AND c.latest->>'combat_run'=e.run
+         ), totals AS (
+            SELECT character,run,model,count(*) AS encounters,sum(hits) AS hits,sum(damage) AS damage,
+                   coalesce(max(CASE WHEN name IS NOT NULL THEN sequence END),0) AS name_sequence
+            FROM encounters GROUP BY character,run,model
+         )
+         INSERT INTO combat_monster_totals(character,run,model,name,name_sequence,encounters,hits,damage)
+         SELECT t.character,t.run,t.model,e.name,t.name_sequence,t.encounters,t.hits,t.damage
+         FROM totals t LEFT JOIN encounters e ON e.character=t.character AND e.run=t.run AND e.sequence=t.name_sequence
+         WHERE true ON CONFLICT(character,run,model) DO NOTHING;"
+    )?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -264,11 +307,10 @@ pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Resu
         (json!(sample.map(|sample| &sample.reading)), sample.and_then(|sample| sample.source.run.clone()))
     };
     let archive = run.map(|run| -> Result<Value> {
-        let head: Option<i64> = db.query_row(
-            "SELECT max(sequence) FROM combat_encounters WHERE character=?1 AND run=?2",
-            params![id, run], |row| row.get(0),
-        )?;
-        Ok(json!({"run":run,"head":head}))
+        let rows = archived_rows(db, id, &run, MAX_VALUE as i64 + 1, RECENT_FIGHTS)?;
+        let head = rows.first().map(|row| row.0);
+        let recent = rows.iter().map(|row| &row.1).collect::<Vec<_>>();
+        Ok(json!({"run":run,"head":head,"recent":recent}))
     }).transpose()?;
     Ok(json!({"enabled":visible.enabled,"reported_at":visible.at,"reading":reading,"archive":archive}))
 }
@@ -285,6 +327,31 @@ pub(crate) struct ArchiveQuery {
     before: Option<i64>,
 }
 
+fn require_current_run(db: &Connection, app: &App, viewer: i64, id: i64, run: &str) -> Result<()> {
+    let visible = visible(db, viewer, id)?;
+    let samples = app.combat.latest.lock().unwrap();
+    if current(&samples, id, &visible).and_then(|sample| sample.source.run.as_deref()) != Some(run) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
+    }
+    Ok(())
+}
+
+fn archived_rows(db: &Connection, id: i64, run: &str, before: i64, limit: i64) -> Result<Vec<(i64, Encounter)>> {
+    let mut sql = db.prepare(
+        "SELECT sequence,observation FROM combat_encounters WHERE character=?1 AND run=?2
+         AND sequence<?3 ORDER BY sequence DESC LIMIT ?4",
+    )?;
+    let rows = sql.query_map(params![id, run, before, limit], |row| Ok((
+        row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+    )))?;
+    rows.map(|result| {
+        let (sequence, data) = result?;
+        let encounter = serde_json::from_str(&data)
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid live measurements."))?;
+        Ok((sequence, encounter))
+    }).collect()
+}
+
 pub(crate) async fn archive(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>,
     Query(query): Query<ArchiveQuery>,
 ) -> Result<Json<Value>> {
@@ -296,26 +363,50 @@ pub(crate) async fn archive(State(app): State<App>, headers: HeaderMap, Path(id)
     let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let visible = visible(&tx, viewer, id)?;
-        {
-            let samples = state.combat.latest.lock().unwrap();
-            if current(&samples, id, &visible).and_then(|sample| sample.source.run.as_deref()) != Some(query.run.as_str()) {
-                return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
-            }
-        }
-        let mut sql = tx.prepare(
-            "SELECT sequence,observation FROM combat_encounters WHERE character=?1 AND run=?2
-             AND sequence<?3 ORDER BY sequence DESC LIMIT ?4",
-        )?;
-        let entries = sql.query_map(params![id, query.run, query.before.unwrap_or(limit + 1), ARCHIVE_PAGE as i64 + 1], |row| Ok((
-            row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
-        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        require_current_run(&tx, &state, viewer, id, &query.run)?;
+        let entries = archived_rows(&tx, id, &query.run, query.before.unwrap_or(limit + 1), ARCHIVE_PAGE as i64 + 1)?;
         let next_before = (entries.len() > ARCHIVE_PAGE).then(|| entries[ARCHIVE_PAGE - 1].0);
-        let rows = entries.iter().take(ARCHIVE_PAGE).map(|(_, observation)| {
-            serde_json::from_str::<Encounter>(observation)
-                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid live measurements."))
-        }).collect::<Result<Vec<_>>>()?;
+        let rows = entries.into_iter().take(ARCHIVE_PAGE).map(|(_, row)| row).collect::<Vec<_>>();
         Ok(Json(json!({"run":query.run,"rows":rows,"next_before":next_before})))
+    }).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MonsterQuery {
+    run: String,
+    after: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct MonsterTotal {
+    model: u32,
+    name: Option<String>,
+    encounters: i64,
+    hits: i64,
+    damage: i64,
+}
+
+pub(crate) async fn monsters(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>,
+    Query(query): Query<MonsterQuery>,
+) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    if !valid_session(&query.run) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
+    }
+    let state = app.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        require_current_run(&tx, &state, viewer, id, &query.run)?;
+        let mut sql = tx.prepare(
+            "SELECT model,name,encounters,hits,damage FROM combat_monster_totals WHERE character=?1 AND run=?2
+             AND model>?3 ORDER BY model LIMIT ?4",
+        )?;
+        let mut rows = sql.query_map(params![id, query.run, i64::from(query.after.unwrap_or_default()), ARCHIVE_PAGE as i64 + 1], |row| Ok(MonsterTotal {
+            model: row.get(0)?, name: row.get(1)?, encounters: row.get(2)?, hits: row.get(3)?, damage: row.get(4)?,
+        }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_after = (rows.len() > ARCHIVE_PAGE).then(|| rows[ARCHIVE_PAGE - 1].model);
+        rows.truncate(ARCHIVE_PAGE);
+        Ok(Json(json!({"run":query.run,"rows":rows,"next_after":next_after})))
     }).await
 }
 
@@ -459,10 +550,14 @@ mod tests {
         let report = |time, session: &str, run: &str| json!({"version":1,"server":"Legion","name":"Blade",
             "at":time,"game_account_id":17,"game_session":session,"game_locale":22,"level":114,
             "combat_live":true,"combat_run":run});
-        let row = |sequence: u64, id: u64| json!({"sequence":sequence,"encounter":{
-            "id":id,"model":1933,"name":"Native monster","hits":1,"damage":5,
-            "first_hit_ms":sequence,"last_hit_ms":sequence,"end_ms":sequence+10,"outcome":"despawned"
-        }});
+        let row = |sequence: u64, id: u64| {
+            let model = match sequence { 1..=41 => 1000 + sequence, 44 => 2001, _ => 2000 };
+            let name = match sequence { 43 | 44 => Some("Current native"), 45 => None, _ => Some("Earlier native") };
+            json!({"sequence":sequence,"encounter":{
+                "id":id,"model":model,"name":name,"hits":1,"damage":5,
+                "first_hit_ms":sequence,"last_hit_ms":sequence,"end_ms":sequence+10,"outcome":"despawned"
+            }})
+        };
         let sample = |time, session: &str, sequence, archive: Option<Value>| {
             let mut data = json!({"server":"Legion","name":"Blade","at":time,"game_session":session,
                 "observed_at":chrono::Utc::now().timestamp(),"sequence":sequence,"reading":{
@@ -473,6 +568,7 @@ mod tests {
         };
         let upload = "/v1/telemetry/combat";
         let timeline = format!("/api/characters/1/combat/encounters?run={run}");
+        let monsters = format!("/api/characters/1/combat/monsters?run={run}");
         let live = "/api/characters/1/combat";
 
         assert_eq!(post("/v1/report", report(at, &session, &run)).await, 204);
@@ -486,7 +582,18 @@ mod tests {
         }
         let conflict = json!({"run":run,"rows":[row(46, 46), row(47, 1)]});
         assert_eq!(post(upload, sample(at, &session, 5, Some(conflict))).await, 409);
-        assert_eq!(read(live).await.1["archive"]["head"], 45);
+        let snapshot = read(live).await.1;
+        assert_eq!(snapshot["archive"]["head"], 45);
+        let recent_ids = snapshot["archive"]["recent"].as_array().unwrap().iter()
+            .map(|row| row["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(recent_ids, [1, 2, 3, 4, 5]);
+        let first_monsters = read(&monsters).await.1;
+        assert_eq!(first_monsters["rows"].as_array().unwrap().len(), 40);
+        assert_eq!(first_monsters["next_after"], 1040);
+        assert_eq!(read(&format!("{monsters}&after=1041")).await.1["rows"], json!([
+            {"model":2000,"name":"Current native","encounters":3,"hits":3,"damage":15},
+            {"model":2001,"name":"Current native","encounters":1,"hits":1,"damage":5}
+        ]));
         let (status, page) = read(&timeline).await;
         assert_eq!(status, 200);
         assert_eq!(page["rows"].as_array().unwrap().len(), 40);
@@ -504,15 +611,19 @@ mod tests {
         assert_eq!(post("/v1/report", report(at + 1, &relog, &run)).await, 204);
         assert_eq!(post(upload, sample(at + 1, &relog, 6, None)).await, 204);
         assert_eq!(read(&timeline).await.1, page);
+        assert_eq!(read(&monsters).await.1, first_monsters);
         let new_run = "3".repeat(32);
         assert_eq!(post("/v1/report", report(at + 2, &relog, &new_run)).await, 204);
         assert_eq!(post(upload, sample(at + 2, &relog, 7, None)).await, 204);
         assert_eq!(read(&timeline).await.0, 404);
+        assert_eq!(read(&monsters).await.0, 404);
         let new_timeline = format!("/api/characters/1/combat/encounters?run={new_run}");
         assert_eq!(read(&new_timeline).await.1["rows"], json!([]));
         app.db(|db| {
             let count: i64 = db.query_row("SELECT count(*) FROM combat_encounters", [], |row| row.get(0))?;
             assert_eq!(count, 0);
+            let totals: i64 = db.query_row("SELECT count(*) FROM combat_monster_totals", [], |row| row.get(0))?;
+            assert_eq!(totals, 0);
             db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
             Ok(())
         }).await.unwrap();

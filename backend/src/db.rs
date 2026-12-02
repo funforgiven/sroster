@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 142;
+const SCHEMA_VERSION: i64 = 143;
 
 #[derive(Clone)]
 pub struct App {
@@ -125,6 +125,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
             ALTER TABLE command_accounts ADD COLUMN game_session TEXT;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if version < 143 {
+        crate::combat::backfill_monster_totals(&tx)?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='standalone'")?.exists([])? {
         tx.execute_batch("ALTER TABLE training_frames ADD COLUMN standalone TEXT
             CHECK(standalone IS NULL OR json_type(standalone)='object');")?;
@@ -547,6 +550,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_143_groups_existing_encounters_by_native_model_and_keeps_latest_known_name() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"DROP TRIGGER reset_combat_monster_totals;
+            DROP TABLE combat_monster_totals;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{"combat_run":"capture"}','[]');
+            INSERT INTO combat_encounters VALUES
+                (1,'capture',5,5,'{"model":1933,"name":"Current name","hits":2,"damage":20}'),
+                (1,'capture',2,8,'{"model":1933,"name":"Old name","hits":3,"damage":100}'),
+                (1,'capture',6,9,'{"model":1933,"name":null,"hits":1,"damage":8}'),
+                (1,'capture',3,7,'{"model":1934,"name":"Current name","hits":8,"damage":200}');
+            PRAGMA user_version=142;"#).unwrap();
+        initialize(&mut db).unwrap();
+        let mut list = db.prepare("SELECT model,name,encounters,hits,damage FROM combat_monster_totals ORDER BY model").unwrap();
+        let totals = list.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?, row.get::<_, i64>(3)?, row.get::<_, i64>(4)?)))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(totals, [(1933, "Current name".to_owned(), 3, 6, 128), (1934, "Current name".to_owned(), 1, 8, 200)]);
+    }
 
     #[test]
     fn version_142_adds_the_combat_archive_and_cascades_character_deletion() {
