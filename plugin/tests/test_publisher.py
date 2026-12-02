@@ -712,6 +712,53 @@ class PublisherTests(unittest.TestCase):
             capture.observe(moved, me, 86)
             self.assertEqual(capture.finish(moved, me, 87)["death_recap_potions"], {"covered": False, "uses": []})
 
+    def test_death_recap_uses_fresh_native_spawns_before_phbot_lists_the_attacker(self):
+        plugin = self.plugin
+        capture = plugin.death_recap
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42, hp_max=100, dead=False)
+        plugin.get_character_data.return_value = me
+        plugin.get_monsters.return_value = {}
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        context = (scope, plugin.game_epoch, plugin.gold_location_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        plugin.game_loading = False
+        capture.observe(context, me, 10)
+
+        model = 9002
+        uid = 203
+        code = "MOB_FIELD_FIXTURE"
+        name = "Yeni Gelen Kurt"
+        spawn = (struct.pack("<IIHfffH", model, uid, 25000, 100, 0, 180, 0)
+                 + struct.pack("<BBBHIfffB", 0, 1, 0, 0, 1, 40, 60, 100, 0)
+                 + b"\x00\x08\x00")
+        layouts = ({}, {model: (code, (2, 1, 1))}, set())
+        with patch.object(plugin, "read_spawn_layouts", return_value=layouts), \
+             patch.object(plugin.phBot, "get_monster", return_value={"servername": code, "name": name}, create=True):
+            plugin.handle_joymax(plugin.ENTITY_SPAWN, spawn[:-1])
+            self.assertIsNone(capture.attacker(uid))
+            plugin.handle_joymax(plugin.ENTITY_SPAWN, spawn)
+            self.assertEqual(capture.attacker(uid), {"kind": "monster", "name": name, "model": model, "native_rank": None})
+
+            plugin.get_monsters.return_value = {uid: {"model": 9003, "name": "Ambiguous name", "type": 8}}
+            self.assertIsNone(capture.attacker(uid))
+            plugin.get_monsters.return_value = {uid: {"model": model, "name": name, "type": 17}}
+            self.assertEqual(capture.attacker(uid)["native_rank"], 17)
+            plugin.get_monsters.return_value = {}
+
+            hit = (struct.pack("<BHIIIIB", 1, 0x3002, 714, uid, 7, 42, 1)
+                   + b"\x01\x01" + struct.pack("<IBII", 42, 0x80, 100 << 8, 0))
+            with patch.object(plugin.time, "monotonic", return_value=12):
+                plugin.handle_joymax(plugin.COMBAT_CAST_START, hit)
+            plugin.handle_joymax(plugin.ENTITY_DESPAWN, struct.pack("<I", uid))
+            self.assertIsNone(capture.attacker(uid))
+            recap = capture.finish(context, dict(me, hp=0, dead=True), 13)["death_recap"]["context"]
+            self.assertEqual(recap["hits"][0]["attacker"]["name"], name)
+
+            nearby = plugin.nearby_spawns
+            nearby.remember(44, plugin.SpawnPlayer("Scout", None, [], None, 1, True), plugin.UNKNOWN_SPAWN_MOTION)
+            self.assertEqual(nearby.recap_actor(context, 44)["kind"], "player")
+            self.assertIsNone(nearby.recap_actor((scope, context[1] + 1, context[2]), 44))
+
     def test_native_combat_evidence_only_counts_own_correlated_hits_in_the_opt_in_window(self):
         plugin = self.plugin
         evidence = plugin.combat_evidence

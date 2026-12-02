@@ -8034,6 +8034,7 @@ SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
 SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
 SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state guildless")
+SpawnMonster = namedtuple("SpawnMonster", "model name")
 SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
@@ -8202,17 +8203,21 @@ class DeathRecapCapture:
         if self.context is not None:
             self.bind(None, None)
 
-    @staticmethod
-    def attacker(uid):
+    def attacker(self, uid):
+        spawn = nearby_spawns.recap_actor(self.context, uid)
         for source, kind in (("get_monsters", "monster"), ("get_players", "player")):
             actors = optional_read(source)
             row = actors.get(uid) if isinstance(actors, dict) else None
             if not isinstance(row, dict):
                 continue
             model = social_int(row.get("model"), 1, 2**32 - 1)
+            if spawn is not None and (spawn["kind"] != kind or
+                    (model is not None and spawn["model"] is not None and model != spawn["model"])):
+                return None
             rank = social_int(row.get("type"), 0, 255) if kind == "monster" else None
-            return {"kind": kind, "name": social_label(row.get("name")), "model": model, "native_rank": rank}
-        return None
+            return {"kind": kind, "name": social_label(row.get("name")) or (spawn and spawn["name"]),
+                    "model": model or (spawn and spawn["model"]), "native_rank": rank}
+        return spawn
 
     def capture(self, context, opcode, data, now):
         if context != self.context or self.dead or not isinstance(data, (bytes, bytearray)):
@@ -9205,10 +9210,12 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
             if layout is None:
                 return None
             if layout[0] == 2:
-                if not group:
+                monster = layout[1] == 1
+                if not group and not monster:
                     return None
                 uid, motion = read_npc_spawn(reader, now, observer.buff_uses_creator, layout)
-                return reader.offset, uid, None, motion
+                actor = SpawnMonster(model, social_label(native.get("name"))) if monster else None
+                return reader.offset, uid, actor, motion
         reader.take(4)  # Scale, title, cape and automatic EXP investment.
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)
@@ -9253,6 +9260,7 @@ class NearbySpawns:
     def clear_observations(self):
         self.spawn_layouts = None
         self.players = {}
+        self.monsters = {}
         self.player_motion = {}
         self.vehicle_motion = {}
         self.riders = {}
@@ -9335,6 +9343,7 @@ class NearbySpawns:
             self.riders.pop(mount)
 
     def forget(self, uid):
+        self.monsters.pop(uid, None)
         player = self.players.pop(uid, None)
         if player is not None:
             self.unlink(uid, player.mount)
@@ -9348,11 +9357,29 @@ class NearbySpawns:
             self.vehicle_motion.pop(next(iter(self.vehicle_motion)))
         self.vehicle_motion[uid] = motion
 
-    def remember(self, uid, player, motion):
-        if player is None:
+    def recap_actor(self, context, uid):
+        scope, login, _ = context
+        if self.reporter != (*scope[:3], login):
+            return None
+        if (monster := self.monsters.get(uid)) is not None:
+            return {"kind": "monster", "model": monster.model, "name": monster.name, "native_rank": None}
+        if (player := self.players.get(uid)) is not None:
+            return {"kind": "player", "model": None, "name": player.name, "native_rank": None}
+        return None
+
+    def remember(self, uid, actor, motion):
+        if isinstance(actor, SpawnMonster):
+            self.forget(uid)
+            if len(self.monsters) >= MAX_SPAWN_ACTORS:
+                self.monsters.pop(next(iter(self.monsters)))
+            self.monsters[uid] = actor
+            return
+        if actor is None:
+            self.monsters.pop(uid, None)
             if uid not in self.players:
                 self.remember_vehicle(uid, motion)
             return
+        player = actor
         self.forget(uid)
         if len(self.players) >= MAX_SPAWN_ACTORS:
             self.forget(next(iter(self.players)))
@@ -9551,16 +9578,18 @@ class NearbySpawns:
                 # Keep supported leading records. An unknown actor's width
                 # cannot be used to find the next record.
                 break
-            offset, uid, player, motion = result
+            offset, uid, actor, motion = result
             if uid in actors:
                 return
-            actors[uid] = (player, motion)
+            actors[uid] = (actor, motion)
         else:
             if offset != len(data):
                 return
-        for uid, (player, motion) in actors.items():
-            if motion is not None:
-                self.remember(uid, player, motion)
+        for uid, (actor, motion) in actors.items():
+            if actor is not None or motion is not None:
+                self.remember(uid, actor, motion)
+            else:
+                self.monsters.pop(uid, None)
 
 
 nearby_spawns = NearbySpawns()
