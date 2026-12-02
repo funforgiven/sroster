@@ -65,9 +65,9 @@ async fn native_disconnect_alerts_group_only_visible_members_at_read_time() {
         assert_eq!(reply.status(), StatusCode::OK);
         serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 16_384).await.unwrap()).unwrap()
     };
-    let mark = async |id: i64| {
+    let mark = async |viewer: &str, id: i64| {
         api.clone().oneshot(Request::post(format!("/api/alerts/{id}/read"))
-            .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+            .header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
             .body(Body::empty()).unwrap()).await.unwrap().status()
     };
     let first = json!({"character":1,"name":"Blade","server":"Legion"});
@@ -92,10 +92,8 @@ async fn native_disconnect_alerts_group_only_visible_members_at_read_time() {
     assert_eq!(owned["alerts"][0]["characters"], json!([first, second, third]));
     assert_eq!(read("/api/history?kind=connection", &owner).await["events"].as_array().unwrap().len(), 3);
 
-    assert_eq!(mark(owned["alerts"][0]["id"].as_i64().unwrap()).await, StatusCode::NOT_FOUND);
-    assert_eq!(mark(receipt).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("/api/alerts", &friend).await["unread"], 0);
-    assert_eq!(read("/api/alerts", &owner).await["unread"], 1);
+    let owner_receipt = owned["alerts"][0]["id"].as_i64().unwrap();
+    assert_eq!(mark(&friend, owner_receipt).await, StatusCode::NOT_FOUND);
 
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=1", [])?;
@@ -104,11 +102,27 @@ async fn native_disconnect_alerts_group_only_visible_members_at_read_time() {
     let reduced = read("/api/alerts", &friend).await;
     assert_eq!(reduced["alerts"][0]["character"], 2);
     assert!(reduced["alerts"][0]["characters"].is_null());
-    assert_eq!(reduced["unread"], 0);
-    assert_eq!(mark(receipt).await, StatusCode::NO_CONTENT);
+    assert_eq!(reduced["unread"], 1);
+    let remaining = reduced["alerts"][0]["id"].as_i64().unwrap();
+    assert_ne!(receipt, remaining);
+    assert_eq!(mark(&friend, receipt).await, StatusCode::NOT_FOUND);
+    assert_eq!(read("/api/alerts", &friend).await, reduced);
+    assert_eq!(mark(&friend, remaining).await, StatusCode::NO_CONTENT);
+    assert_eq!(mark(&friend, remaining).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("/api/alerts", &friend).await["unread"], 0);
+
+    app.db(|db| {
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',1,2)", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/alerts", &friend).await["unread"], 1);
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 1);
+    assert_eq!(mark(&owner, owner_receipt).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 0);
+    assert_eq!(read("/api/alerts", &friend).await["unread"], 1);
 
     disconnect(4, "Gatherer", "Legion", 8).await;
-    assert_eq!(read("/api/alerts", &owner).await["unread"], 2);
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 1);
 }
 
 #[tokio::test]

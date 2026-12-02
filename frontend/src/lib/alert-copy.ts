@@ -49,6 +49,7 @@ export const alertCopy = {
   markAll: ["Mark all as read", "Tümünü okundu olarak işaretle", "Alle als gelesen markieren", "Marcar todas como leídas", "Marcar todas como lidas"],
   unread: ["Unread", "Okunmamış", "Ungelesen", "Sin leer", "Não lido"],
   unreadCount: ["{count} unread", "{count} okunmamış", "{count} ungelesen", "{count} sin leer", "{count} não lidas"],
+  unreadOverflow: ["{count}+", "{count}+", "{count}+", "{count}+", "{count}+"],
   allAlerts: ["All alerts", "Tüm uyarılar", "Alle Warnungen", "Todas las alertas", "Todos os alertas"],
   recent: ["Recent alerts", "Son uyarılar", "Letzte Warnungen", "Alertas recientes", "Alertas recentes"],
   loading: ["Loading alerts…", "Uyarılar yükleniyor…", "Warnungen werden geladen…", "Cargando alertas…", "Carregando alertas…"],
@@ -114,6 +115,13 @@ export const alertGroupCopy = {
 
 export type AlertPosition = { region: number; x: number; y: number; zone?: string };
 export type AlertCharacter = { character: number; name: string; server: string };
+
+export function alertUnreadBadge(count: number | undefined, locale: Locale) {
+  if (!count) return null;
+  const maximum = 99;
+  return count <= maximum ? count.toLocaleString(locale)
+    : copyFor(alertCopy, locale)("unreadOverflow", { count: maximum.toLocaleString(locale) });
+}
 
 export function disconnectAlertContent(characters: AlertCharacter[] | null | undefined, locale: Locale) {
   if (!characters || characters.length < 2) return null;

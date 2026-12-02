@@ -370,14 +370,13 @@ pub async fn read(
 ) -> Result<StatusCode> {
     let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
+        let scope = visible();
         let changed = db.execute(
             &format!(
-                "UPDATE gameplay_alerts SET read_at=coalesce(read_at,unixepoch()) WHERE id IN (
-            SELECT a.id {SOURCES} WHERE {} AND (a.id=?2 OR d.batch=(
-                SELECT selected.batch FROM gameplay_alerts requested JOIN alert_disconnect_events selected ON selected.event=requested.event
-                WHERE requested.id=?2 AND requested.recipient=?1 AND requested.kind='game_disconnect'
-            )))",
-                visible()
+                "WITH requested AS (SELECT d.batch {SOURCES} WHERE a.id=?2 AND {scope})
+                UPDATE gameplay_alerts SET read_at=coalesce(read_at,unixepoch()) WHERE id IN (
+                    SELECT a.id {SOURCES} WHERE {scope} AND (a.id=?2 OR d.batch=(SELECT batch FROM requested))
+                )"
             ),
             params![viewer, id],
         )?;

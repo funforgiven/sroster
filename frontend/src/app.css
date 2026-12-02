@@ -1037,14 +1037,26 @@ body:has(.stream-page) {
 .alert-watch-list input, .alert-watch-list li span { min-width: 0; overflow-wrap: anywhere; }
 .alert-bell-position { z-index: var(--z-popover, 30); }
 .alert-bell-popup {
-  width: min(22rem, calc(100vw - 2rem));
+  width: min(22rem, calc(100vw - 2rem), var(--available-width, 100vw));
+  max-height: var(--available-height, calc(100dvh - 1rem));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .65rem;
   padding: .9rem;
   border: 1px solid var(--line);
   border-radius: .75rem;
   background: var(--panel);
   box-shadow: 0 12px 30px var(--bell-shadow);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.alert-bell-popup [data-slot="button"] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+  height: auto;
+  padding-block: .375rem;
+  white-space: normal;
 }
 .alert-bell-rows { max-height: min(20rem, 55vh); overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .alert-bell-rows li { padding: .5rem .25rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

@@ -8,7 +8,7 @@ import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
 import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle,
-  disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
+  alertUnreadBadge, disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
@@ -56,6 +56,7 @@ import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster
 import { scheduleClock, scheduleCopy, scheduleOccurrence, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { stallCategoryCopy, stallCopy } from "../src/lib/stall-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
+import { shellCopy } from "../src/lib/shell-copy.ts";
 import { guildDonationCopy, guildInviteCopy, guildReceiptKey, partyListCopy,
   partyMemberActionCopy } from "../src/lib/social-action-copy.ts";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "../src/lib/social-copy.ts";
@@ -870,6 +871,20 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
   assert.equal(alertAge(1200, 1100, "de"), "jetzt");
+});
+
+test("The alert bell caps the visible badge and exposes the full count in every language", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    assert.equal(alertUnreadBadge(undefined, locale), null);
+    assert.equal(alertUnreadBadge(0, locale), null);
+    assert.equal(alertUnreadBadge(99, locale), (99).toLocaleString(locale));
+    assert.equal(alertUnreadBadge(1234, locale), `${(99).toLocaleString(locale)}+`);
+    const count = (1234).toLocaleString(locale);
+    const name = copyFor(shellCopy, locale)("unreadNotifications", { count });
+    assert.ok(name.includes(count));
+    assert.ok(!name.includes("{count}"));
+    assert.equal(requestErrorText("Alert unavailable.", locale).text, copyFor(requestErrorCopy, locale)("Alert unavailable."));
+  }
 });
 
 test("grouped disconnects retain the exact visible characters in all five languages", () => {
