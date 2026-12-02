@@ -423,6 +423,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/characters/{id}/overview-metrics", get(progress::overview))
+        .route("/api/characters/{id}/recent-events", get(history::recent::get))
         .route(
             "/api/characters/{id}/statistics",
             get(history::statistics::series),

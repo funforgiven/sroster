@@ -99,22 +99,26 @@ const panelIcons = {
   pet: { icon: PawPrint, tone: "gold" },
 } satisfies Record<CharacterPanel, IconProps>;
 
-function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
+type RecentEvents = { drops: HistoryEvent[]; deaths: HistoryEvent[] };
+
+function RecentCharacterEvents({ id, kind }: { id: number; kind: keyof RecentEvents }) {
   const locale = useLocale();
   const t = useCopy(characterCopy);
   const drops = kind === "drops";
-  const params = new URLSearchParams({ character: String(id), kind, range: "24h" });
+  const queryKey = ["overview-events", id];
+  const streaming = useLiveView({ topic: "recent_events", character: id }, queryKey, true);
   const result = useQuery({
-    queryKey: ["overview-events", id, kind], meta: { characterAccess: true },
-    queryFn: () => api<{ events: HistoryEvent[] }>("/api/history?" + params),
-    refetchInterval: 15000,
+    queryKey, meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<RecentEvents>(`/api/characters/${id}/recent-events`, { signal }),
+    refetchInterval: streaming ? false : 15000,
+    refetchOnWindowFocus: !streaming,
   });
-  const events = result.data?.events;
+  const events = result.data?.[kind];
   return <section className="panel">
     <h2 className="card-label">{t(drops ? "recentDrops" : "recentDeaths")}</h2>
     {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !events ? <p role="status">{t("recentLoading")}</p>
-      : events.length ? <ul className="divided-list">{events.slice(0, 5).map((event) => {
+      : events.length ? <ul className="divided-list">{events.map((event) => {
         const at = new Date(event.at * 1000);
         return <li key={event.id}>
           <time dateTime={at.toISOString()}>{at.toLocaleString(locale)}</time>
@@ -255,7 +259,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />
         </Suspense>,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
-        deaths: <RecentCharacterEvents id={character.id} kind="death" />,
+        deaths: <RecentCharacterEvents id={character.id} kind="deaths" />,
         controls: <section className="panel">
           <h2 className="card-label">{t("controls")}</h2>
           {typeof character.job_suit_worn === "boolean" && <p>

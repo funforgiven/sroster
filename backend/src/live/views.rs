@@ -19,7 +19,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today",
     "grants_given", "grants_received",
-    "training_area_map",
+    "training_area_map", "recent_events",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -78,6 +78,9 @@ pub(super) enum View {
     },
     HistoryHead {
         character: Option<i64>,
+    },
+    RecentEvents {
+        character: i64,
     },
     GoldHistory {
         filter: gold::Filter,
@@ -200,6 +203,7 @@ impl View {
             | Self::Consignment { character }
             | Self::StallStock { character }
             | Self::StallSales { character }
+            | Self::RecentEvents { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::Social { character }
@@ -241,6 +245,7 @@ impl View {
             | (Self::StallStock { character }, Change::StallStock(id))
             | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
             | (Self::StallSales { character }, Change::HistoryEvents(id))
+            | (Self::RecentEvents { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::StatisticsToday { character, .. }, Change::Overview(id) | Change::HistoryEvents(id))
             | (Self::Social { character }, Change::Social(id))
@@ -274,6 +279,10 @@ impl View {
     }
 
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::RecentEvents { .. }) {
+            return previous.and_then(|data| data["expires_at"].as_i64())
+                .is_some_and(|at| at <= chrono::Utc::now().timestamp());
+        }
         if matches!(self, Self::TrainingAreaMap { .. }) {
             return previous.is_some_and(|data| data["live_fast"] == true);
         }
@@ -358,6 +367,7 @@ impl View {
             Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
+            Self::RecentEvents { character } => history::recent::snapshot(db, viewer, character, chrono::Utc::now().timestamp()),
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
             Self::StatisticsToday { character, ref timezone } => {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)

@@ -43,6 +43,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
+| `recent_events` | `character` | `/api/characters/{id}/recent-events` |
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `admissions` | | `/api/admissions` for the signed-in owner |
@@ -540,6 +541,8 @@ The death reminder uses the `death` event from phBot’s character death callbac
 `GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. Pass the returned `next` value as `before` to read the next page. The response also includes `now`, the server’s Unix time used to calculate the period start. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
 
 The `history_head` view sends `latest_id`, the highest visible insertion ID, or null when no events qualify for the selected character scope. A newly inserted late event can change the marker while the journal keeps time order. The marker follows character, account and event privacy. The active first page of Events, Drops and Levels refreshes its filtered HTTP read when the marker changes and uses ten-second polling while the subscription is unavailable. An ordinary time window also refreshes as rows age out. Cursor pages skip automatic event and time refreshes, with permission changes still applied to an open view.
+
+`GET /api/characters/{id}/recent-events` returns `{drops,deaths,expires_at}` for the two Overview cards. Each list contains up to five journal entries from the last 24 hours, newest observation first, with event ID as the tiebreaker. Drops includes party-distributed loot and uses the same native rarity classification as the journal. Deaths shows character deaths. The rows contain the event and character fields used by the cards, including the party loot receipt when present. `expires_at` is the Unix second of the next row expiry, or null when both lists are empty. The `recent_events` socket view delivers the same snapshot on committed events and age-out. It sends null if access ends. The browser shares one subscription for both cards and polls this GET while the stream is unavailable. The journal’s event privacy and current-account scope apply to both paths.
 
 History → Events and Statistics → Events use the following `kind` values for their primary choices. Individual event kinds remain available in the same menu. Filters apply with periods, marks, character selection, search and pagination.
 
