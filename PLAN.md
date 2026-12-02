@@ -3608,31 +3608,31 @@ The 2D route area selector gives each cave leg its own view with its original or
 
 Written regressions cover two legs sharing one region ID, a landing at a different height, overlapping floor bands, preview-only and executable results, a legacy stored preview and saved-script reload. During final verification, switch legs in the World, roster and character maps and compare the terrain, departure diamond and landing coordinates with the corresponding native route. Check the training destination circle, the reporter’s live view, missing or expired terrain, and revoked access. Replay the recorded route separately on the approved disposable Blade setup.
 
-#### Cave portal landing navigation — 2026-12-11
+#### Cave portal landing navigation — 2026-12-02
 
 The shared 2D planner draws a ring at the checked walk-on arrival and a diamond at the entry. Fare details show the native destination and landing coordinates. **View arrival on map** selects the cave leg whose first waypoint matches the checked coordinates, height, region and script line. It moves focus to the area selector. The selected leg uses the landing height for terrain and still shows the coordinate grid when terrain is unavailable or the receipt expires. [Regional waypoints API](docs/api.md#regional-waypoint-calculations)
 
 The written regression distinguishes landings with repeated XY, different heights, different regions, and different script lines. In the final browser pass, compare a replayable and a preview-only crossing in the World, roster and character maps. Verify the distinct marks, keyboard and touch navigation, exact terrain request, a return to the reporter’s floor, localized labels, and a saved route after reload. Include an outdoor landing, an ordinary named gate and a receipt without checked arrival data.
 
-#### Live auto-trade command eligibility — 2026-12-11
+#### Live auto-trade command eligibility — 2026-12-02
 
 Trade → Loop and the command API use the current phBot `trading` and `dead` readings when the live sample is still eligible. The API checks at queue, claim and dispatch authorization. The active profile, loop revision and enabled controls come from the full report. The publisher checks the current phBot state before calling the action. The Start review clears when the live death state changes. [Gameplay commands API](docs/api.md#gameplay-commands) · [phBot botting API](https://plugins.phbot.org/phbot-api/botting)
 
 The written API regression holds one full report while trading starts and stops, then checks the read-only grant, queued Start cancellation, post-claim Stop cancellation, live death, successful dispatch, idempotent replay, expiry and report rollover. In the final pass, use a disposable loop on the Blade. Compare the browser and native state during the gap, try a saved profile or run-order change during review, and observe actual Start and Stop readback in phBot. Compare an older publisher and a disconnected reporter.
 
-#### Schedule draft previews — 2026-12-11
+#### Schedule draft previews — 2026-12-02
 
 Add and Edit show the effective scope, the next run in the selected time zone, and how many targeted characters could receive the action now. A paused draft has no next run. The API previews without creating a schedule or commands, using the same recurrence validation and dispatch query as the scheduler. It supplies the UTC offset at the occurrence so the browser can display the scheduler’s local time.
 
 The written API regression covers missing CSRF, duplicate weekdays, a disabled travel capability, an offline character, a read-only friend, a bot-control friend, revocation, and the owned-only fleet. It also compares the unsaved result with an actual saved occurrence and the scheduler’s eligible count on the same state. During final verification, change the selection, days, clock, time zone and enabled state while requests are in flight. Compare both daylight-saving transitions, two browser sessions with different languages, the expiry of a reporter, grant loss with the form open, and a preview unavailable during a valid save. [Schedule API](docs/api.md#recurring-gameplay-schedules)
 
-#### Native item degree and equipment requirements — 2026-12-11
+#### Native item degree and equipment requirements — 2026-12-02
 
 A read-only inspection of the Legion `Media.pk2` and phBot Data snapshot confirmed version 787 in both. All 12,525 matched enabled equipment rows agreed on model, code, the native type tuple and the catalog’s first requirement level. The Blade’s Dragon Blade (model 4085) has Country 0 at column 14, Rarity 2 at 15, character level 111, unrestricted gender and class 36. The first-degree seal rows use the same distinct Country and Rarity columns. European gear includes native mastery IDs, such as 513 and 518. The companion now reads degrees and the recognized requirements and looks up their exact mastery labels. The seal importer now reads column 15. The supported C-grade Legend mapping remains an explicit exception because the found Legend interface strings describe job titles. [Equipment facts API](docs/api.md#native-item-degree-and-equipment-requirements) · [Native column reference](https://github.com/ferdoran/openroad/blob/main/client/src/assets/textdata/itemdata.rs#L13-L37)
 
 Written cases cover unknown mastery IDs, unrestricted gender, class and duplicate catalog mismatches, generic rarity under the body limit, exact mastery labels, localized PNGs and changing a requirement under an open item fingerprint. During final verification, regenerate the companion beside a disposable matched catalog and compare the Blade’s degree-12 blade and a European armor piece with the in-game tooltips. Check independent race and gender fields, character level and multiple mastery rows, a legacy seal and a Legend, HTTP and WebSocket item reads, both PNG themes and public projection exclusions. Keep the existing report and picture fallback available for older publishers and companions.
 
-#### Private Consignment item details — 2026-12-11
+#### Private Consignment item details — 2026-12-02
 
 The private own list now resolves model facts through the matching phBot catalog and opens scoped item cards and pictures by native listing ID. A single outstanding registration request can carry up to eight distinct native bag slots. An exact acknowledgment associates each listed model and quote with its source slot even when the reply changes row order. The publisher attaches verified enhancement and rolls for a quantity-one item before clearing the registered bag slot. A later own-list frame retains that evidence for the same listing, model, quantity and expiry. A confirmed disconnect marks the last list stale and blocks late uploads for the departed login. [Consignment API](docs/api.md#private-consignment) · [Native registration layout](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/AGENT_CONSIGNMENT_REGISTER)
 
