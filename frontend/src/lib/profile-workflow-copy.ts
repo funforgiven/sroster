@@ -94,6 +94,30 @@ export const profileBackupCopy = {
   feedback: ["Profile restore", "Profil geri yükleme", "Profilwiederherstellung", "Restauración de perfil", "Restauração de perfil"],
 } satisfies Record<string, Translation>;
 
+export const profileSwitchCopy = {
+  profile: characterCopy.profile,
+  current: ["{profile} (active)", "{profile} (etkin)", "{profile} (aktiv)", "{profile} (activo)", "{profile} (ativo)"],
+  choicesUnavailable: [
+    "Profile choices are unavailable from this reporter.", "Bu yayıncıdan profil seçenekleri alınamıyor.",
+    "Von diesem Publisher sind keine Profiloptionen verfügbar.", "Las opciones de perfil no están disponibles desde este publicador.",
+    "As opções de perfil deste publicador estão indisponíveis.",
+  ],
+  offline: [
+    "Connect the character to change its profile.", "Profili değiştirmek için karakteri oyuna bağlayın.",
+    "Verbinde den Charakter, um sein Profil zu wechseln.", "Conecta el personaje para cambiar su perfil.",
+    "Conecte o personagem para alterar o perfil.",
+  ],
+  review: ["Review profile change", "Profil değişikliğini incele", "Profilwechsel prüfen", "Revisar cambio de perfil", "Revisar alteração de perfil"],
+  prompt: [
+    "Switch {name} on {server} from {from} to {to}?", "{server} sunucusundaki {name}, {from} profilinden {to} profiline geçirilsin mi?",
+    "Das Profil von {name} auf {server} von {from} zu {to} wechseln?", "¿Cambiar el perfil de {name} en {server} de {from} a {to}?",
+    "Mudar o perfil de {name} em {server} de {from} para {to}?",
+  ],
+  confirm: ["Confirm profile change", "Profil değişikliğini onayla", "Profilwechsel bestätigen", "Confirmar cambio de perfil", "Confirmar alteração de perfil"],
+  cancelReview,
+  feedback: ["Profile change", "Profil değişikliği", "Profilwechsel", "Cambio de perfil", "Alteração de perfil"],
+} satisfies Record<string, Translation>;
+
 export function formatProfileBackupDate(day: string, locale: Locale) {
   const date = new Date(`${day}T00:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(date.getTime())

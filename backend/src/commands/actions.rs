@@ -469,6 +469,54 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn single_profile_switch_requires_the_reviewed_profile_and_current_native_choice() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute_batch(r#"
+                UPDATE sroster_character SET latest='{"bot_controls":true,"profile":"Camp","available_profiles":["","Camp","Town"]}' WHERE id=1;
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let queue = async |from: &str, to: &str| {
+            service.clone().oneshot(Request::post("/api/characters/1/commands")
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(json!({"action":"set_profile","request_id":uuid::Uuid::new_v4(),
+                    "parameters":{"expected_profile":from,"profile":to}}).to_string())).unwrap())
+                .await.unwrap().status()
+        };
+        assert_eq!(queue("Camp", "").await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue("Town", "").await, 409);
+        assert_eq!(queue("Camp", "town").await, 409);
+        assert_eq!(queue("Camp", "Camp").await, 400);
+        assert_eq!(queue("Camp", "Town").await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.available_profiles[2]') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue("Camp", "").await, 202);
+        let claimed = service.oneshot(Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+        assert_eq!(claimed.status(), 200);
+        let body: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["command"]["parameters"], json!({"expected_profile":"Camp","profile":""}));
+        app.db(|db| {
+            assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE target=1 AND status='cancelled'")?.exists([])?);
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn trade_start_is_bound_to_the_reviewed_loop_and_stop_is_independent() {
         let (_tmp, app, viewer) = fixture().await;
         let credential = format!("sroster_{}", auth::random());

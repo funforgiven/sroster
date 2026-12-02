@@ -187,7 +187,7 @@ export function Gameplay({
   canOperate?: boolean;
   canUseItems?: boolean;
   character: Character;
-  variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
+  variant: "compact" | "overview" | "training" | "players" | "party" | "trade";
   ownerActions?: { unlocked: boolean };
 }) {
   const t = useCopy(gameplayCopy);
@@ -198,10 +198,7 @@ export function Gameplay({
   const players = variant === "players";
   const party = variant === "party";
   const trade = variant === "trade";
-  const profile = variant === "profile";
-  const recentOnly = compact || overview || party || trade || profile;
-  const profileChoices = Array.isArray(character.available_profiles)
-    && character.available_profiles.some((name) => typeof name === "string" && name !== character.profile);
+  const recentOnly = compact || overview || party || trade;
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<"return_to_town" | "disconnect" | null>(null);
@@ -269,10 +266,10 @@ export function Gameplay({
   return (
     <section
       className={compact ? "map-bot-controls" : overview || party || trade ? "stack" : "panel"}
-      aria-label={t(profile ? "activeProfile" : trade ? "autoTrade" : players ? "tracking" : "controls")}
+      aria-label={t(trade ? "autoTrade" : players ? "tracking" : "controls")}
     >
       {!recentOnly && <h2>{t(players ? "players" : "controls")}</h2>}
-      {!players && !party && !trade && !profile && (canOperate || ownerActions) && (
+      {!players && !party && !trade && (canOperate || ownerActions) && (
         <div className={overview ? "overview-controls-grid" : "actions"}>
           {canOperate && actions.map((action) => (
             <Button
@@ -341,15 +338,6 @@ export function Gameplay({
             }}
           />
         ))}
-      {profile && <>
-        <h2>{t("activeProfile")}</h2>
-        <p>{typeof character.profile === "string" ? profileLabel(character.profile, locale) : t("profileUnavailable")}</p>
-        {canWrite && (profileChoices ? (
-          <NativeSelectionCommand action="set_profile" members={[character]}
-            disabled={!csrf || submit.isPending || !character.online}
-            send={([change]) => { if (change) select("set_profile", change.parameters); }} />
-        ) : <p>{t("noProfiles")}</p>)}
-      </>}
       {overview && canUseItems && <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}

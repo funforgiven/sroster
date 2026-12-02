@@ -23,6 +23,7 @@ import { display, CharacterInventory } from "./measurements";
 import { Gameplay } from "./gameplay";
 import { CharacterProfileTabs, SavedProfileSettings } from "./profile-settings";
 import { ProfileBackups } from "./profile-backups";
+import { ProfileSwitch } from "./profile-switch";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
@@ -314,7 +315,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       </div>;
       case "auto-configure": return <div className="stack">
         <div className="columns">
-          <Gameplay key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} variant="profile" />
+          <ProfileSwitch key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} />
           <ProfileBackups key={`backups:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />
         </div>
         <SavedProfileSettings key={`options:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} panel="auto_configure" section="Options" />
