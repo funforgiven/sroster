@@ -3999,7 +3999,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     npcs = optional_read("get_npcs") if nearby is not None else None
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
-        nearby.update(nearby_snapshot(me, native_party, native_players, monsters, npcs))
+        observer = dict(me, region=position[0], x=position[1], y=position[2], z=position[3]) if position is not None else me
+        nearby.update(nearby_snapshot(observer, native_party, native_players, monsters, npcs))
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
@@ -9396,6 +9397,8 @@ class RadarPublisher:
             layers = nearby_snapshot(me, optional_read("get_party"), players,
                                      optional_read("get_monsters"), optional_read("get_npcs"))
             body = dict(target, claim=claim, layers=layers)
+            if position is not None:
+                body["observer"] = dict(zip(("region", "x", "y", "z"), position))
             self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)
         self.worker.start()
 

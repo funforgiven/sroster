@@ -461,7 +461,9 @@ CREATE TABLE IF NOT EXISTS map_radar_frames (
     report_at INTEGER NOT NULL,
     claim INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    layers TEXT NOT NULL CHECK(json_valid(layers))
+    layers TEXT NOT NULL CHECK(json_valid(layers)),
+    observer_region INTEGER CHECK(observer_region BETWEEN 1 AND 65535),
+    observer_z REAL CHECK(observer_z BETWEEN -1000000 AND 1000000)
 );
 
 CREATE TABLE IF NOT EXISTS monster_area_sightings (

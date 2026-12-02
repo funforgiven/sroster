@@ -8124,6 +8124,7 @@ class PublisherTests(unittest.TestCase):
             send = thread.call_args.kwargs
             self.assertEqual(send["target"], radar.send)
             self.assertEqual(send["args"][1]["claim"], at)
+            self.assertEqual(send["args"][1]["observer"], position)
             self.assertEqual(send["args"][1]["layers"]["npcs"], [])
             self.assertEqual(send["args"][1]["layers"]["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
             read.assert_called_once()

@@ -9,6 +9,138 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn stacked_cave_radar_checks_current_and_sampled_floors() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn radar_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"]["topic"] == "radar" {
+                    return frame["data"].clone();
+                }
+            }
+            panic!("radar subscription closed");
+        }).await.unwrap()
+    }
+
+    let (temp, mut app, viewer) = fixture().await;
+    let group = Uuid::new_v4();
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp();
+    let session = "a".repeat(32);
+    let manifest = json!({"version":1,"tiles":[
+        {"server":"Legion","id":"lower","region":32769,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":-7.17,"max":10}},
+        {"server":"Legion","id":"upper","region":32769,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":8,"max":20}}
+    ]});
+    std::fs::write(temp.path().join("manifest.json"), manifest.to_string()).unwrap();
+    app.terrain = Some(std::sync::Arc::new(crate::map::terrain::Terrain::load(temp.path()).unwrap()));
+    app.db(move |db| {
+        let position = |height: Option<f64>| json!({
+            "region":32769,"x":10,"y":20,"z":height,"radar_sampling":true
+        }).to_string();
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1", params![at,position(Some(-10.0))])?;
+        for (id, name, height) in [(2, "Lower", Some(-10.0)), (3, "Upper", Some(12.0)),
+                                   (4, "Overlap", Some(9.0)), (5, "Unknown", None)] {
+            db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(?1,?2,'Legion',1,1,CURRENT_TIMESTAMP,?3,?4,'[]')", params![id,name,at,position(height)])?;
+            db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',?1,2)", [id])?;
+            let markers = [("Below", Some(-10.0)), ("Above", Some(12.0)), ("Ambiguous", Some(9.0)), ("Unmeasured", None)]
+                .map(|(name, z)| json!({"name":name,"region":32769,"x":10,"y":20,"z":z}));
+            db.execute("INSERT INTO map_frames VALUES(?1,?2,?3)", params![id,at,json!({"monsters":markers}).to_string()])?;
+        }
+        for id in [1, 2, 3] {
+            crate::social::bind_report(db, id, 1, None, None, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))?;
+        }
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({"revision":1,"order":[],"groups":[
+            {"id":group,"name":"Party","members":[2,3,4,5],"collapsed":false}
+        ]}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |path: &str, body: Option<Value>, publisher: bool| {
+        let request = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        let request = if publisher { request.header("authorization", format!("Bearer {token}")) }
+            else { request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf") };
+        let response = api.clone().oneshot(request.header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let data = to_bytes(response.into_body(), 16_384).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&data).unwrap_or(Value::Null))
+    };
+    let read = format!("/api/characters/1/map/radar/{group}");
+    let request = "/api/characters/1/map/radar/request";
+    let read_group = call(&read, None, false).await.1;
+    assert_eq!(read_group["height_range"], json!([-7.17 - 3.0, 8.0]));
+    assert_eq!(read_group["reporters"].as_array().unwrap().len(), 1);
+    assert_eq!(read_group["reporters"][0]["name"], "Lower");
+    let monsters = read_group["reporters"][0]["layers"]["monsters"].as_array().unwrap();
+    assert_eq!(monsters.iter().map(|marker| marker["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Below", "Unmeasured"]);
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 1);
+
+    let target = |name: &str| json!({"server":"Legion","name":name,"at":at});
+    let (_, claim) = call("/v1/map/radar/next", Some(target("Lower")), true).await;
+    let mut sample = target("Lower");
+    sample["claim"] = claim["claim"].clone();
+    assert!(sample["claim"].is_i64());
+    sample["layers"] = json!({"monsters":[]});
+    sample["observer"] = json!({"region":32769,"x":10,"y":20,"z":12});
+    assert_eq!(call("/v1/map/radar/result", Some(sample.clone()), true).await.0, 409);
+    sample["observer"]["z"] = json!(-10.0);
+    assert_eq!(call("/v1/map/radar/result", Some(sample), true).await.0, 204);
+    let sampled = call(&read, None, false).await.1;
+    assert_eq!(sampled["reporters"][0]["layers"]["monsters"], json!([]));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        {"topic":"radar","character":1,"group":group}
+    ]}).to_string().into())).await.unwrap();
+    assert_eq!(radar_view(&mut socket).await, sampled);
+
+    let position = |name: &str, sequence, z| json!({"server":"Legion","name":name,"at":at,
+        "game_session":session,"sequence":sequence,"teleport":1,"position":{"region":32769,"x":10,"y":20,"z":z}});
+    let live = "/v1/telemetry/live";
+    assert_eq!(call(live, Some(position("Blade", 1, 12)), true).await.0, 204);
+    assert_eq!(call(live, Some(position("Lower", 1, 12)), true).await.0, 204);
+    let moved = call(&read, None, false).await.1;
+    assert_eq!(moved["height_range"], json!([10.0, 20.0]));
+    assert_eq!(moved["reporters"].as_array().unwrap().len(), 1);
+    assert_eq!(moved["reporters"][0]["name"], "Upper");
+    assert_eq!(radar_view(&mut socket).await, moved);
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 2);
+
+    let (_, claim) = call("/v1/map/radar/next", Some(target("Upper")), true).await;
+    let mut sample = target("Upper");
+    sample["claim"] = claim["claim"].clone();
+    assert!(sample["claim"].is_i64());
+    sample["layers"] = json!({"monsters":[]});
+    assert_eq!(call(live, Some(position("Upper", 1, 9)), true).await.0, 204);
+    assert_eq!(call("/v1/map/radar/result", Some(sample), true).await.0, 409);
+    assert_eq!(call(&read, None, false).await.1["reporters"], json!([]));
+    assert_eq!(call(live, Some(position("Blade", 2, 9)), true).await.0, 204);
+    let ambiguous = call(&read, None, false).await.1;
+    assert_eq!(ambiguous["floor_calibrated"], true);
+    assert!(ambiguous["height_range"].is_null());
+    assert_eq!(call(request, Some(json!({"group":group})), false).await.1["requested"], 0);
+    server.abort();
+}
+
+#[tokio::test]
 async fn radar_scope_follows_live_region_transitions_for_group_reads_claims_and_results() {
     let (_temp, app, viewer) = fixture().await;
     let group = Uuid::new_v4();

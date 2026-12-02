@@ -51,6 +51,8 @@ type Frame = {
 type GroupRadar = {
   server: string;
   region: number | null;
+  floor_calibrated?: boolean;
+  height_range?: [number, number] | null;
   reporters: { id: number; name: string; at: number; layers: Layers }[];
   truncated: boolean;
 };
@@ -518,6 +520,7 @@ function Scene({
     ? actorFrame.nearby_objects : undefined;
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
+    && (groupRadar.data.floor_calibrated !== true || heightInRange(focus.z, groupRadar.data.height_range))
     ? groupRadar.data : null;
   const radarReporters = radarSnapshot?.reporters.filter((row) =>
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)

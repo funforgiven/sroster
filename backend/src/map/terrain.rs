@@ -92,6 +92,13 @@ pub(crate) struct StandingFloor {
     pub(crate) reusable_heights: Option<[f64; 2]>,
 }
 
+impl StandingFloor {
+    pub(crate) fn contains(&self, height: f64) -> bool {
+        self.bounds.is_some_and(|[low, high]| (low..high).contains(&height))
+            && !self.overlaps.iter().any(|[low, high]| (*low..*high).contains(&height))
+    }
+}
+
 impl CaveFloor<'_> {
     pub(crate) fn bounds(&self) -> Option<[f64; 2]> {
         self.selected.map(|altitude| [altitude.min, altitude.max])
