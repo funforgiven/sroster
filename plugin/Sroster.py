@@ -3933,49 +3933,49 @@ def active_buff_names(skills):
                    and (name := social_label(row.get("name"))) is not None}) if isinstance(skills, dict) else []
 
 
-def vigor_and_return_counts(slots, capacity):
-    if not BAG_START <= capacity <= 256 or len(slots) < capacity:
-        return None, None
-    counts = {"vigor": 0, "scrolls": 0}
-    for item in slots[BAG_START:capacity]:
-        if empty_inventory_slot(item):
-            continue
-        if not isinstance(item, dict):
-            return None, None
+def carried_supplies(slots, capacity, locale=None):
+    durability = None
+    if len(slots) >= 8:
+        durability = min(
+            (value for item in slots[:8] if isinstance(item, dict)
+             and type(value := item.get("durability")) in (int, float)
+             and 0 <= value <= 2**53 - 1),
+            default=None,
+        )
+    reports_extra_supplies = locale == VSRO
+    supplies = {"free_slots": None, "durability": durability, "potions": None}
+    if reports_extra_supplies:
+        supplies["scrolls"] = None
+    if social_int(capacity, BAG_START, 256) is None or len(slots) < capacity:
+        return supplies
+    occupied = [item for item in slots[BAG_START:capacity] if not empty_inventory_slot(item)]
+    if any(not isinstance(item, dict) for item in occupied):
+        return supplies
+    supplies["free_slots"] = capacity - BAG_START - len(occupied)
+    counts = {"hp": 0, "mp": 0}
+    if reports_extra_supplies:
+        counts.update(vigor=0, scrolls=0)
+    for item in occupied:
         code = item.get("servername")
         if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
             code = item_model(model).get("code")
         if not valid_label(code, 128):
-            return None, None
-        if code.startswith("ITEM_ETC_ALL_POTION_"):
+            return supplies
+        potion = re.match(r"^ITEM_(?:ETC_(HP|MP)_POTION|(?:MALL|EVENT)_(HP|MP)_SUPERSET)_", code)
+        if potion is not None:
+            key = (potion[1] or potion[2]).lower()
+        elif reports_extra_supplies and code.startswith("ITEM_ETC_ALL_POTION_"):
             key = "vigor"
-        elif code == "ITEM_ETC_SCROLL_RETURN_01":
+        elif reports_extra_supplies and code == "ITEM_ETC_SCROLL_RETURN_01":
             key = "scrolls"
         else:
             continue
         units = social_int(item.get("quantity"), 1, 2**32 - 1)
         previous = counts[key]
         counts[key] = previous + units if previous is not None and units is not None else None
-    return counts["vigor"], counts["scrolls"]
-
-
-def carried_supplies(slots, capacity, locale=None):
-    occupied = sum(1 for item in slots[BAG_START:capacity] if isinstance(item, dict) and item.get("servername"))
-    durability = min((item["durability"] for item in slots[:8] if isinstance(item, dict)
-                      and isinstance(item.get("durability"), (int, float))), default=None)
-    potions = {
-        stat.lower(): sum(
-            social_int(item.get("quantity"), 0, 2**53 - 1) or 0 for item in slots[BAG_START:]
-            if isinstance(item, dict) and isinstance(item.get("servername"), str)
-            and re.match(rf"^ITEM_(ETC_{stat}_POTION|(?:MALL|EVENT)_{stat}_SUPERSET)_", item["servername"])
-        )
-        for stat in ("HP", "MP")
-    }
-    supplies = {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
-    if locale == VSRO:
-        vigor, supplies["scrolls"] = vigor_and_return_counts(slots, capacity)
-        if vigor is not None:
-            potions["vigor"] = vigor
+    if reports_extra_supplies:
+        supplies["scrolls"] = counts.pop("scrolls")
+    supplies["potions"] = {key: count for key, count in counts.items() if count is not None}
     return supplies
 
 
@@ -4084,8 +4084,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
             mobs[name] = mobs.get(name, 0) + 1
     data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
     if slots:
-        capacity = bag.get("size") or len(slots)
-        data["inventory"] = carried_items(slots, capacity, catalog)
+        capacity = bag.get("size", len(slots))
+        listed_capacity = social_int(capacity, BAG_START, 256) or len(slots)
+        data["inventory"] = carried_items(slots, listed_capacity, catalog)
         data.update(carried_supplies(slots, capacity, locale))
     native_storage = optional_read("get_storage")
     storage = character_inventory.snapshot_personal_storage(me, native_storage, catalog)
@@ -9982,11 +9983,10 @@ class LiveMeasurementPublisher:
         if isinstance(skills, dict):
             details["buffs"] = active_buff_names(skills)[:32]
         slots = bag.get("items") if isinstance(bag, dict) else None
-        if isinstance(slots, list) and slots:
-            capacity = social_int(bag.get("size"), BAG_START, 256) or len(slots)
-            details.update(carried_supplies(slots, capacity, locale))
-        elif locale == VSRO:
-            details.update(potions=None, scrolls=None)
+        if isinstance(slots, list):
+            details.update(carried_supplies(slots, bag.get("size", len(slots)), locale))
+        else:
+            details.update(carried_supplies([], 0, locale))
         return details
 
     def tick(self, config, now):

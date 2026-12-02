@@ -207,16 +207,30 @@ class PublisherTests(unittest.TestCase):
             for reading in (full, live):
                 self.assertEqual(reading["potions"], expected_potions)
                 self.assertEqual(reading["scrolls"], 5)
-            self.assertEqual(plugin.carried_supplies([None] * 23, 23, plugin.VSRO)["scrolls"], 0)
-            self.assertEqual(plugin.carried_supplies([None] * 23, 23, plugin.VSRO)["potions"]["vigor"], 0)
+                self.assertEqual(reading["free_slots"], 2)
+                self.assertEqual(reading["durability"], 98)
+            empty = plugin.carried_supplies([None] * 22 + [{}], 23, plugin.VSRO)
+            self.assertEqual(empty, {"free_slots": 10, "durability": None,
+                                     "potions": {"hp": 0, "mp": 0, "vigor": 0}, "scrolls": 0})
             self.assertNotIn("scrolls", plugin.carried_supplies(slots, 23, 56))
             self.assertNotIn("vigor", plugin.carried_supplies(slots, 23, 56)["potions"])
-            self.assertEqual(publisher.read_details(me["name"], None, None, plugin.VSRO)["scrolls"], None)
-            self.assertEqual(plugin.vigor_and_return_counts(slots[:15], 23), (None, None))
+            missing = publisher.read_details(me["name"], None, None, plugin.VSRO)
+            for field in ("free_slots", "durability", "potions", "scrolls"):
+                self.assertIsNone(missing[field])
+            short_bag = {"items": slots[:15], "size": 23}
+            truncated = publisher.read_details(me["name"], short_bag, None, plugin.VSRO)
+            self.assertIsNone(truncated["free_slots"])
+            self.assertIsNone(truncated["potions"])
+            self.assertIsNone(truncated["scrolls"])
+            self.assertEqual(truncated["durability"], 98)
+            slots[6]["durability"] = 0
+            slots[13]["quantity"] = "invalid"
             slots[14]["quantity"] = "invalid"
-            self.assertEqual(plugin.vigor_and_return_counts(slots, 23), (None, 5))
+            partial = plugin.carried_supplies(slots, 23, plugin.VSRO)
+            self.assertEqual(partial, {"free_slots": 2, "durability": 0, "potions": {"mp": 0}, "scrolls": 5})
             slots[21] = {"name": "Unidentified occupied slot"}
-            self.assertEqual(plugin.vigor_and_return_counts(slots, 23), (None, None))
+            unknown_item = plugin.carried_supplies(slots, 23, plugin.VSRO)
+            self.assertEqual(unknown_item, {"free_slots": 1, "durability": 0, "potions": None, "scrolls": None})
 
     def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
         plugin = self.plugin

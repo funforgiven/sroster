@@ -90,6 +90,8 @@ export interface Character {
   xp_rate?: number;
   gold_per_loop?: number | null;
   native_sp?: { per_minute?: number; per_hour?: number; gained?: number } | null;
+  free_slots?: number | null;
+  durability?: number | null;
   potions?: Record<string, number> | null;
   scrolls?: number | null;
   inventory?: Item[];

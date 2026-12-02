@@ -3414,6 +3414,12 @@ The Active list keeps phBot’s native quest code when the API supplies no displ
 
 Written cases cover a missing catalog entry alongside a known active quest, an unnamed quest with a valid code, and conflicts in either identifier. In final verification, use a fixture with a lagging native catalog. Compare both Active rows, All, View, and the valid row’s saved automation. Check that the unknown row cannot use another quest’s description or write its rule.
 
+#### Legacy supply readouts and incomplete bags — 2026-12-02
+
+Overview’s Supplies card now shows PartyStats’ lowest durability from the same eight native equipment slots. Full and fast publisher readings count free slots and potions within the reported bag capacity. Truncated reads clear bag totals, and an unresolved item code makes stock counts unknown while preserving the occupied slot. Each invalid stack quantity affects only its own supply count. [Supply API](docs/api.md#carried-supplies) · [phBot inventory API](https://plugins.phbot.org/phbot-api/inventory) · [PartyStats source](../infra/deployments/homelab/cluster/apps/legion-party/PartyStats.py)
+
+Written regressions cover the full and fast projections, empty and truncated bags, positive and zero durability, missing code recovery, measured zero and explicit clearing. In the final pass, compare the same Blade inventory sample in PartyStats, Sroster and phBot. Check the open view as supplies change before the next full report, after the fast frame expires, and through HTTP fallback.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

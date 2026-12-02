@@ -157,12 +157,14 @@ fn live_percentage_requires_a_complete_bounded_experience_pair() {
 
 #[test]
 fn supplies_preserve_measured_zero_and_reject_invalid_counts() {
-    let input = json!({"potions":{"hp":19,"mp":0,"vigor":0},"scrolls":0});
+    let input = json!({"potions":{"hp":19,"mp":0,"vigor":0},"scrolls":0,"free_slots":0,"durability":0});
     let fields = input.as_object().unwrap();
     let normal = crate::telemetry::clean(1, fields);
     for reading in [normal, values(fields.clone())] {
         assert_eq!(reading["potions"], input["potions"]);
         assert_eq!(reading["scrolls"], 0);
+        assert_eq!(reading["free_slots"], 0);
+        assert_eq!(reading["durability"], 0);
     }
     for bad in [json!(-1), json!(1.5), json!("4"), json!(9_007_199_254_740_992_u64)] {
         let input = json!({"potions":{"hp":19,"vigor":bad},"scrolls":bad});
@@ -170,7 +172,7 @@ fn supplies_preserve_measured_zero_and_reject_invalid_counts() {
         assert_eq!(live["potions"], json!({"hp":19}));
         assert!(!live.contains_key("scrolls"));
     }
-    let absent = json!({"potions":null,"scrolls":null});
+    let absent = json!({"potions":null,"scrolls":null,"free_slots":null,"durability":null});
     assert_eq!(values(absent.as_object().unwrap().clone()), *absent.as_object().unwrap());
 }
 

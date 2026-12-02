@@ -155,6 +155,7 @@ function Supplies({ character }: { character: Character }) {
     ["vigorPotions", character.potions?.vigor],
     ["returnScrolls", character.scrolls],
     ["freeSlots", character.free_slots],
+    ["lowestDurability", character.durability],
     ["gold", character.gold],
     ["storageGold", character.bank_gold],
   ] as const;

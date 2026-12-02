@@ -543,7 +543,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
             .filter(|(key, _)| details.contains(&key.as_str())));
     }
     // Older publishers omit fields. A current native read can explicitly clear these.
-    for field in ["exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls"] {
+    for field in ["exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls", "free_slots", "durability"] {
         if input.get(field).is_some_and(Value::is_null) {
             values.insert(field.into(), Value::Null);
         }
