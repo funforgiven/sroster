@@ -5,13 +5,14 @@ const Statistics = lazy(() => import("./statistics"));
 const DailySummary = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.DailySummary })),
 );
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api } from "./lib/api";
 import { useParty } from "./lib/party";
 import type { Mark } from "./history-mark";
 import type { ItemCategory } from "./lib/item-categories";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { eventDetailCopy, eventFilterCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
 import { ItemCard } from "./item-card";
@@ -66,6 +67,8 @@ const views = [
 const itemCategoryIds = Object.keys(historyItemCopy) as ItemCategory[];
 const eventFilters = Object.keys(eventFilterCopy) as (keyof typeof eventFilterCopy)[];
 const individualEvents = eventKinds.filter((kind) => !Object.hasOwn(eventFilterCopy, kind));
+const rangeSeconds: Record<string, number> = { "24h": 86400, "7d": 604800, "30d": 2592000 };
+type JournalPage = { events: HistoryEvent[]; next: string | null; now?: number };
 
 function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const locale = useLocale();
@@ -275,25 +278,40 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   if (mark) params.set("mark", mark);
   if (character) params.set("character", character);
   if (cursor) params.set("before", cursor);
+  const scope = session.data?.cache_scope ?? null;
+  const query = params.toString();
+  const headKey = ["history-head", scope, character];
+  const headOpen = active && scope !== null && !cursor;
+  const live = useLiveView({ topic: "history_head", character: character ? Number(character) : null }, headKey, headOpen);
+  const version = useQuery<{ latest_id: number | null }>({
+    queryKey: headKey, enabled: false, meta: { characterAccess: true },
+  }).data;
   const history = useQuery({
     meta: { characterAccess: true },
-    queryKey: [
-      "history",
-      range,
-      mark ?? "",
-      kind,
-      character,
-      category,
-      q,
-      cursor ?? "",
-    ],
-    queryFn: () =>
-      api<{ events: HistoryEvent[]; next: string | null }>(
-        "/api/history?" + params,
-      ),
-    enabled: active,
-    refetchInterval: active && !cursor ? 10000 : false,
+    queryKey: ["history", scope, query],
+    queryFn: ({ signal }) => api<JournalPage>("/api/history?" + query, { signal }),
+    enabled: active && scope !== null,
+    refetchInterval: ({ state }) => {
+      if (!headOpen) return false;
+      if (!live || state.error) return 10000;
+      const oldest = state.data?.events.at(-1);
+      const now = state.data?.now;
+      const seconds = rangeSeconds[range];
+      if (mark || !oldest || now == null || seconds === undefined) return false;
+      const expiresIn = (oldest.at + seconds + 1 - now) * 1000 - (Date.now() - state.dataUpdatedAt);
+      return Math.max(250, Math.min(3_600_000, expiresIn));
+    },
+    refetchOnWindowFocus: headOpen && !live,
   });
+  useEffect(() => {
+    if (!live || !version) return;
+    const activePage = { queryKey: ["history", scope, query], exact: true };
+    let current = true;
+    void cache.cancelQueries(activePage).then(() => {
+      if (current) void cache.invalidateQueries(activePage);
+    });
+    return () => { current = false; };
+  }, [cache, live, query, scope, version]);
   const party = useParty({ enabled: active && characterId === undefined });
   function search(e: FormEvent) {
     e.preventDefault();

@@ -15,6 +15,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
+    "history_head",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -26,6 +27,9 @@ pub(super) enum View {
         character: i64,
     },
     ConsoleUniques {
+        character: Option<i64>,
+    },
+    HistoryHead {
         character: Option<i64>,
     },
     Containers {
@@ -74,6 +78,7 @@ pub(crate) enum Change {
     Map(i64),
     MapFocus(i64),
     NewMapEvent,
+    HistoryEvents(i64),
     Radar(i64),
     Commands(i64),
     ChatOutgoing(i64),
@@ -89,7 +94,7 @@ impl View {
     pub(super) fn valid(self) -> bool {
         match self {
             Self::AlertInbox {} | Self::ReminderInbox {} => true,
-            Self::ConsoleUniques { character } => character.is_none_or(|id| id > 0),
+            Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Containers { character, .. }
@@ -119,6 +124,9 @@ impl View {
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
+            (Self::HistoryHead { character }, Change::HistoryEvents(id) | Change::Commands(id)) => {
+                character.is_none_or(|target| target == id)
+            }
             // Any member of an open group can supply a radar frame.
             (Self::Radar { .. }, Change::Map(_) | Change::Radar(_)) => true,
             _ => false,
@@ -149,6 +157,7 @@ impl View {
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
+            Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::Containers {
                 character,
                 carried_and_worn,

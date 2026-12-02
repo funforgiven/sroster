@@ -255,6 +255,7 @@ CREATE TABLE IF NOT EXISTS character_events (
 );
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS events_by_character_id ON character_events(character,id DESC);
 
 CREATE TABLE IF NOT EXISTS premium_periods (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,

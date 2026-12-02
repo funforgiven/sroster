@@ -121,3 +121,29 @@ test("map event subscriptions isolate the period and each category", () => {
   assert.deepEqual(old, [{ markers: [{ kind: "death" }] }]);
   assert.deepEqual(rare, [{ markers: [{ kind: "rare_drop" }] }]);
 });
+
+test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
+  const views = new LiveViews();
+  const all = { topic: "history_head", character: null } as const;
+  const reporter = { ...all, character: 42 } as const;
+  const requests: unknown[] = [];
+  const fleet: unknown[] = [];
+  const selected: unknown[] = [];
+  views.add(all, (data, ready) => fleet.push([data, ready]));
+  const close = views.add(reporter, (data, ready) => selected.push([data, ready]));
+  views.connect((requested) => requests.push(requested));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((requested) => requests.push(requested), ["history_head"]);
+  views.receive(all, { latest_id: 9 });
+  views.receive(reporter, { latest_id: 7 });
+  assert.deepEqual(fleet, [[{ latest_id: 9 }, true]]);
+  assert.deepEqual(selected, [[{ latest_id: 7 }, true]]);
+  views.disconnect();
+  assert.deepEqual(fleet.at(-1), [undefined, false]);
+  views.connect((requested) => requests.push(requested), ["history_head"]);
+  assert.deepEqual(requests.at(-1), [all, reporter]);
+  views.receive(all, { latest_id: 10 });
+  assert.deepEqual(fleet.at(-1), [{ latest_id: 10 }, true]);
+  close();
+  assert.deepEqual(requests.at(-1), [all]);
+});

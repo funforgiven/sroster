@@ -4,7 +4,7 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 export type AlchemyRange = "24h" | "7d" | "30d";
 
 type View = { topic: "alert_inbox" | "reminder_inbox" }
-  | { topic: "console_uniques"; character: number | null }
+  | { topic: "console_uniques" | "history_head"; character: number | null }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }

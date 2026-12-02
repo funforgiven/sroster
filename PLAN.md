@@ -642,6 +642,12 @@ World Map event pins now use the same scoped fast position as the selected repor
 
 Written regressions cover a new pin, a replayed event, an exact floor transition between reports, filter isolation and revocation of another reporter on an open map. In the final pass, time a qualifying live pin and compare its native point with the reference. Exercise outdoor boundaries, cave floors, all four windows, an expired fast sample, reconnect fallback, pause and resuming the layer.
 
+#### Live History journal — 2026-12-02
+
+The active first page of Events, Drops and Levels refreshes when its authenticated scope receives a new journal event. The WebSocket change marker follows current character access, game account and event privacy. Late events advance the marker by insertion ID and remain sorted by observation time in the journal. The HTTP read applies the selected range, mark, filters and cursor. Earlier cursor pages stay stable, and an ordinary time window uses the response clock to refresh as visible rows age out. The first page falls back to polling during a disconnect. [History API](docs/api.md#character-history)
+
+Written regressions cover two simultaneous scopes, ordered rendering after a late upload, replay, a hidden reporter, revocation and subscription recovery. In the final pass, check a current marked or filtered journal in the browser, move to an earlier page while a matching game event arrives, return to the newest page, and compare window expiry and reconnect with the HTTP path.
+
 #### Requested radar between full reports — 2026-12-02
 
 The publisher's HTTP decoder now accepts the radar claim response and samples the native map layers for that claim. The observer uses `get_position()` for missing actor regions when available. The API uses current scoped positions for both the focus and candidate reporters in group reads, demand, claims and result acceptance. This lets the group follow a live cave or outdoor transition between regular reports. A reporter that leaves after claiming loses eligibility for that result. [Radar contract and native sources](docs/api.md#private-2d-map)

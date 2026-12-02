@@ -2,6 +2,109 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn journal_head_detects_late_events_and_excludes_inaccessible_reporters() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn version(socket: &mut Socket, view: &Value) -> Option<i64> {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(&frame["view"], view);
+                        return frame["data"]["latest_id"].as_i64();
+                    }
+                }
+            }
+            panic!("journal subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Private','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let first = socket.next().await.unwrap().unwrap();
+    let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("history_head")));
+    let all = json!({"topic":"history_head","character":null});
+    let blade = json!({"topic":"history_head","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[all,blade]}).to_string().into())).await.unwrap();
+    assert_eq!(version(&mut socket, &all).await, None);
+    assert_eq!(version(&mut socket, &blade).await, None);
+
+    let event = |character: &str, observed_at, label: &str| json!({"name":character,"server":"Legion","at":at,
+        "events":[{"id":Uuid::new_v4(),"kind":"unique","at":observed_at,"label":label}]});
+    let publish = async |body: Value| {
+        let reply = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 204);
+    };
+    publish(event("Blade", at, "First received")).await;
+    let first_id = version(&mut socket, &all).await.unwrap();
+    assert_eq!(version(&mut socket, &blade).await, Some(first_id));
+    let late = event("Blade", at - 10, "Earlier sighting");
+    publish(late.clone()).await;
+    let late_id = version(&mut socket, &all).await.unwrap();
+    assert!(late_id > first_id);
+    assert_eq!(version(&mut socket, &blade).await, Some(late_id));
+    publish(late).await;
+    publish(event("Private", at, "Other reporter")).await;
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+
+    let reply = api.clone().oneshot(Request::get("/api/history?range=all")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let journal: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(journal["events"].as_array().unwrap().len(), 2);
+    assert_eq!(journal["events"][0]["id"], first_id);
+    assert_eq!(journal["events"][1]["id"], late_id);
+    assert!(journal["now"].as_i64().is_some_and(|now| now >= at));
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(version(&mut socket, &all).await, None);
+    assert_eq!(version(&mut socket, &blade).await, None);
+    server.abort();
+}
+
+#[tokio::test]
 async fn drop_rarity_agrees_across_the_journal_map_counters_and_alert_rules() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};

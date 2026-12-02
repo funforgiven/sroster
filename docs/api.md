@@ -19,7 +19,7 @@ A roster frame with `visibility_updates: true` advertises that the server accept
 
 ### Private view subscriptions
 
-When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Character views take a positive character ID. The fleet-wide Console Unique feed takes a null ID. The two inbox views take only the topic and use the signed-in viewer. The server sends `{"type":"view","view":{...},"data":...}` with the corresponding GET projection on subscription and whenever that visible result changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
+When a roster message includes `view_subscriptions: true`, send `{"type":"subscribe","views":[...]}` to replace the current list of up to 12 private views. Send an empty list to unsubscribe from every view. Character views take a positive character ID. Use a null character ID for the fleet-wide Console Unique feed and History change marker. The two inbox views take only the topic and use the signed-in viewer. The server sends `{"type":"view","view":{...},"data":...}` with the visible projection or change marker on subscription and whenever that value changes. A `null` data field means the character or resource is no longer accessible. Clients clear the cached projection then. An access change on a roster frame clears character-scoped data and is followed by rechecked snapshots for that connection’s subscribed views. After a disconnect, re-subscribe and use HTTP reads until the new snapshots arrive. `{"type":"heartbeat"}` receives the same message back and can detect a silent network interruption.
 
 When the roster includes `view_topics`, subscribe only to the listed topics. A server that omits this list supports the seven original topics from `containers` through `chat_outgoing`. New views use their HTTP fallback on that server.
 
@@ -35,6 +35,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
+| `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
 | `alert_inbox` | | `/api/alerts` |
 | `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
@@ -473,7 +474,9 @@ The death reminder uses the `death` event from phBot’s character death callbac
 
 ## Character history
 
-`GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. Pass the returned `next` value as `before` to read the next page. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
+`GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. Pass the returned `next` value as `before` to read the next page. The response also includes `now`, the server’s Unix time used to calculate the period start. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
+
+The `history_head` view sends `latest_id`, the highest visible insertion ID, or null when no events qualify for the selected character scope. A newly inserted late event can change the marker while the journal keeps time order. The marker follows character, account and event privacy. The active first page of Events, Drops and Levels refreshes its filtered HTTP read when the marker changes and uses ten-second polling while the subscription is unavailable. An ordinary time window also refreshes as rows age out. Cursor pages skip automatic event and time refreshes, with permission changes still applied to an open view.
 
 History → Events and Statistics → Events use the following `kind` values for their primary choices. Individual event kinds remain available in the same menu. Filters apply with periods, marks, character selection, search and pagination.
 

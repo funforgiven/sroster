@@ -451,6 +451,7 @@ pub async fn ingest(
         let mut uniques_changed = false;
         let mut overlay_changed = false;
         let mut map_events_changed = false;
+        let mut history_changed = false;
         let mut alerts_changed = false;
         let mut reminders_changed = false;
         for e in batch.events {
@@ -463,7 +464,9 @@ pub async fn ingest(
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.stall_sale_observation')=1"
                 )?.exists(params![target, installation, account, session])? {
-                    alerts_changed |= sale.record(&tx, target, account, e.id, e.at)?;
+                    let recorded = sale.record(&tx, target, account, e.id, e.at)?;
+                    history_changed |= recorded;
+                    alerts_changed |= recorded;
                 }
                 continue;
             }
@@ -509,6 +512,7 @@ pub async fn ingest(
                 ],
             )?;
             if inserted == 1 {
+                history_changed |= e.kind != "no_progress";
                 uniques_changed |= e.kind == "unique" && e.label.is_some();
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
@@ -562,6 +566,7 @@ pub async fn ingest(
             uniques_changed.then_some(Change::ConsoleUniques(target)),
             overlay_changed.then_some(Change::OverlayEvent(target)),
             map_events_changed.then_some(Change::NewMapEvent),
+            history_changed.then_some(Change::HistoryEvents(target)),
             alerts_changed.then_some(Change::AlertInbox(None)),
             reminders_changed.then_some(Change::ReminderInbox(None)),
         ])
@@ -632,6 +637,18 @@ pub(crate) fn alchemy_history_version(db: &Connection, viewer: i64, id: i64, ran
          WHERE c.id=?2 AND {VISIBLE} GROUP BY c.id"
     ), params![viewer, id, start], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(json!({"count":count,"latest_id":latest_id}))
+}
+
+pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
+    let newest: Option<i64> = db.query_row(&format!(
+        "SELECT max((
+            SELECT e.id FROM character_events e
+            WHERE e.character=c.id AND e.kind!='no_progress'
+              AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT} AND (c.owner_id=?1 OR e.account IS c.account_id)
+            ORDER BY e.id DESC LIMIT 1
+        )) FROM sroster_character c WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)"
+    ), params![viewer,character], |row| row.get(0))?;
+    Ok(json!({"latest_id":newest}))
 }
 
 pub async fn list(
@@ -760,7 +777,7 @@ pub async fn list(
                 "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
-        Ok(json!({"events":events,"next":next}))
+        Ok(json!({"events":events,"next":next,"now":now}))
     }).await?;
     Ok(Json(data))
 }
