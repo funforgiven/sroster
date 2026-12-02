@@ -28,6 +28,7 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
   const number = (value: number | null | undefined) => value?.toLocaleString(locale) ?? "—";
   switch (entry.kind) {
     case "walk": return t("walk", { x: number(entry.x), y: number(entry.y) });
+    case "movement_obstacle": return t("movementObstacle");
     case "gold_pickup": return t("goldPickup", { amount: number(entry.amount) });
     case "gold_deposit": return t("goldDeposit", { amount: number(entry.amount) });
     case "experience_gain": return t("experience", { xp: number(entry.amount), sp: number(entry.sp) });

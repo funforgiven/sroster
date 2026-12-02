@@ -415,6 +415,7 @@ mod tests {
         let now = post("/v1/report", report(at)).await;
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
+        assert_eq!(now.headers().get(native_log::NAVIGATION_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -470,6 +471,18 @@ mod tests {
         let new_rows = read(&after).await;
         assert_eq!(new_rows.len(), 1);
         assert_eq!(new_rows[0]["sp"], 0);
+
+        batch["batch_id"] = json!("d".repeat(32));
+        batch["entries"] = json!([{"kind":"movement_obstacle","text":"unqualified text"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        batch["entries"] = json!([{"kind":"movement_obstacle"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
+        let walking = read("source=log&character=1&log_categories=walking").await;
+        assert_eq!(walking.len(), 2);
+        assert_eq!((walking[0]["kind"].as_str(), walking[1]["kind"].as_str()), (Some("movement_obstacle"), Some("walk")));
+        assert!(walking[0]["label"].is_null());
+        assert_eq!(snapshot(&mut stream).await, json!({"events":walking}));
+
         app.db(|db| {
             db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
             Ok(())

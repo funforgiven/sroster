@@ -4310,8 +4310,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops",
-                                defaults=(False, False, False, False, False, False, False, False))
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation",
+                                defaults=(False,) * 9)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4468,7 +4468,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Party-Regions") == "1",
                                           response.getheader("X-Sroster-Live-Level-Ups") == "1",
                                           response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
-                                          response.getheader("X-Sroster-Live-Town-Shops") == "1")
+                                          response.getheader("X-Sroster-Live-Town-Shops") == "1",
+                                          response.getheader("X-Sroster-Console-Navigation") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8898,6 +8899,7 @@ class GoldLog:
     deposit = re.compile(timestamp + rb"Storage: Storing \[([1-9]\d{0,15})\] gold")
     pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
     walk = re.compile(timestamp + rb"Script: Walking to (-?\d{1,7}), (-?\d{1,7})")
+    movement_obstacle = re.compile(timestamp + rb"Stuck: Attempting to move out of obstacle")
     decimal = rb"(0|[1-9]\d{0,2}(?:,\d{3}){1,5}|[1-9]\d{0,15})"
     bracketed_name = rb"\[([^\[\]\r\n]{1,480})\]"
     experience = re.compile(timestamp + rb"Gained " + decimal + rb" experience and " + decimal + rb" SP experience")
@@ -8930,12 +8932,14 @@ class GoldLog:
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def gameplay_line(self, line, report, plugin_names, containers):
+    def gameplay_line(self, line, report, plugin_names, containers, navigation=False):
         match = self.walk.fullmatch(line)
         if match:
             x, y = map(int, match.groups())
             if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
                 return {"kind": "walk", "x": x, "y": y}
+        if navigation and self.movement_obstacle.fullmatch(line):
+            return {"kind": "movement_obstacle"}
         match = self.experience.fullmatch(line)
         if match:
             amount, sp = (int(field.replace(b",", b"")) for field in match.groups())
@@ -8984,7 +8988,7 @@ class GoldLog:
                 return {"kind": "plugin_connected", "label": console_plugin_name(name, plugin_names)}
         return None
 
-    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None):
+    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None, navigation=False):
         server, name = report["server"], report["name"]
         at = report["at"]
         capture = console and self.console
@@ -9047,7 +9051,7 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        entry = self.gameplay_line(line, report, plugin_names, containers or {})
+                        entry = self.gameplay_line(line, report, plugin_names, containers or {}, navigation)
                         if entry is not None:
                             entries.append(entry)
                 result = {}
@@ -9066,7 +9070,7 @@ class GoldLog:
 gold_log = GoldLog()
 
 
-ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture")
+ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture navigation")
 
 
 class ConsoleCapture:
@@ -9086,12 +9090,12 @@ class NativeConsolePublisher:
         frame = self.frame
         return frame is not None and frame.scope == scope and frame.source == source
 
-    def accept(self, scope, source, report, containers, enabled):
+    def accept(self, scope, source, report, containers, enabled, navigation=False):
         if not enabled or source is None or not source[0] or not report.get("game_session"):
             self.frame = None
             return
         capture = self.frame.capture if self.active(scope, source) else ConsoleCapture()
-        self.frame = ConsoleFrame(scope, source, report, containers, capture)
+        self.frame = ConsoleFrame(scope, source, report, containers, capture, navigation)
 
     def current(self, frame):
         return (self.frame is frame and frame.source[1] == game_epoch
@@ -9120,7 +9124,7 @@ class NativeConsolePublisher:
                 return
             evidence = capture.reader.read(frame.source[0], frame.scope, frame.source[1], dict(frame.report, at=at),
                                            console=True, plugin_names=config.get("native_log_plugin_names"),
-                                           containers=frame.containers)
+                                           containers=frame.containers, navigation=frame.navigation)
             entries = (evidence or {}).get("native_log")
             if not entries:
                 return
@@ -9128,6 +9132,11 @@ class NativeConsolePublisher:
         if not self.current(frame):
             return
         _, batch_id, entries = capture.pending
+        if not frame.navigation:
+            entries = [entry for entry in entries if entry["kind"] != "movement_obstacle"]
+            if not entries:
+                capture.pending = None
+                return
         body = {key: frame.report[key] for key in ("server", "name", "at", "game_session")}
         body.update(batch_id=batch_id, entries=entries)
         try:
@@ -9433,7 +9442,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.party_region_frame = confirmed if party_regions else None
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
-    native_console.accept(scope, log_source, data, containers, console_log and live_console)
+    native_console.accept(scope, log_source, data, containers, console_log and live_console,
+                          navigation=live_console and capabilities.console_navigation)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):

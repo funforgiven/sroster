@@ -962,6 +962,7 @@ pub async fn ingest(
     }
     Ok((StatusCode::NO_CONTENT, [
         (crate::console::native_log::CAPABILITY_HEADER, "1"),
+        (crate::console::native_log::NAVIGATION_HEADER, "1"),
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
         ("x-sroster-live-guild", "1"),

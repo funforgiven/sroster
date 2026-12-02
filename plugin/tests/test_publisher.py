@@ -60,6 +60,7 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.status = 204
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
+            "X-Sroster-Console-Navigation": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
             "X-Sroster-Live-Town-Shops": "1",
@@ -69,7 +70,8 @@ class PublisherTests(unittest.TestCase):
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
-                                                                    party_regions=True, level_ups=True, alchemy_attempts=True, town_shops=True))
+                                                                    party_regions=True, level_ups=True, alchemy_attempts=True,
+                                                                    town_shops=True, console_navigation=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -4531,7 +4533,8 @@ class PublisherTests(unittest.TestCase):
             publisher.accept(scope, source, report, {}, True)
             initial_frame = publisher.frame
             with path.open("ab") as stream:
-                stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n")
+                stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n"
+                             b"[09:00:01] Stuck: Attempting to move out of obstacle\n")
             post.side_effect = OSError("reply lost")
             publisher.publish(self.config, initial_frame)
             sent = post.call_args.args[1]
@@ -4547,20 +4550,30 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(plugin.gold_log.read(str(logs), scope, source[1], next_report, console=False),
                              {"gold_pickup": {"from_at": 100, "amount": 25}})
             plugin.last_confirmed_game_frame = (scope, 120)
-            publisher.accept(scope, source, next_report, {}, True)
+            publisher.accept(scope, source, next_report, {}, True, navigation=True)
             self.assertIs(publisher.frame.capture, initial_frame.capture)
             with path.open("ab") as stream:
-                stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n")
+                stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n"
+                             b"[09:00:23] Stuck: Attempting to move out of obstacle\r\n"
+                             b"[09:00:24] Stuck: Attempting to move out of obstacle extra text\n"
+                             b"[09:00:25] Plugin: Stuck: Attempting to move out of obstacle\n")
             clock.return_value = 121
             post.side_effect = None
             publisher.publish(self.config, publisher.frame)
             self.assertEqual(post.call_args.args[1], dict(sent, at=120))
+            post.side_effect = OSError("reply lost")
             publisher.publish(self.config, publisher.frame)
-            self.assertEqual(post.call_args.args[1]["entries"], [{"kind": "experience_gain", "amount": 15, "sp": 0}])
-            self.assertNotEqual(post.call_args.args[1]["batch_id"], sent["batch_id"])
+            navigation_batch = post.call_args.args[1]
+            gain = {"kind": "experience_gain", "amount": 15, "sp": 0}
+            self.assertEqual(navigation_batch["entries"], [gain, {"kind": "movement_obstacle"}])
+            self.assertNotEqual(navigation_batch["batch_id"], sent["batch_id"])
+            publisher.accept(scope, source, next_report, {}, True)
+            post.side_effect = None
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_args.args[1], dict(navigation_batch, entries=[gain]))
             plugin.game_epoch += 1
             publisher.publish(self.config, publisher.frame)
-            self.assertEqual(post.call_count, 3)
+            self.assertEqual(post.call_count, 4)
             publisher.accept(scope, source, next_report, {}, False)
             self.assertFalse(publisher.active(scope, source))
 
