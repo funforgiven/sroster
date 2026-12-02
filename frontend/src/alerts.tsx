@@ -307,11 +307,10 @@ export function Alerts({ csrf }: { csrf: string }) {
                 <p>{t("watchHelp")}</p>
                 <form className="actions" onSubmit={(event) => {
                   event.preventDefault();
-                  const term = watchTerm.trim();
-                  if (disabled || !term) return;
-                  save.mutate({ ...prefs, watch_terms: [...terms, term] }, { onSuccess: () => setWatchTerm("") });
+                  if (disabled || !watchTerm.trim()) return;
+                  save.mutate({ ...prefs, watch_terms: [...terms, watchTerm] }, { onSuccess: () => setWatchTerm("") });
                 }}>
-                  <input aria-label={t("watchInput")} placeholder={t("watchInput")} disabled={disabled} required value={watchTerm}
+                  <input aria-label={t("watchInput")} placeholder={t("watchInput")} disabled={disabled} required maxLength={120} value={watchTerm}
                     onChange={(event) => setWatchTerm(event.target.value)} />
                   <Button type="submit" variant="outline" disabled={disabled || !watchTerm.trim()}>{t("add")}</Button>
                 </form>

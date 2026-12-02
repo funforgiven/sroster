@@ -3287,6 +3287,12 @@ A read-only check of Gorgonzola’s owned profiles mapped the three remaining sw
 
 Two disposable browser sessions checked an older character outside the 24-hour roster. A friend linked it to a personal note and began an unsaved edit. The character owner saw an empty note list. Revoking the read grant removed the character from the open friend editor. The friend saved and reopened the edited text with the character absent. A real WebSocket integration test also verified the access-change signal when the roster itself was already empty.
 
+#### Watch word spelling and matching — 2026-12-02
+
+Schema 150 stores the submitted Watch words labels separately from their normalized match values. Settings, the private socket and account exports show the label’s original case and whitespace. Earlier records display the spelling they already stored. Each accepted acquisition uses its native item name for matching. All four delivery channels apply the same normalized rules, and outbound delivery rechecks them before a send. [Alert rules API](docs/api.md#in-app-gameplay-alerts)
+
+Written cases cover the v149 upgrade, preserved Unicode and spacing, normalized duplicates, omitted fields, author-only export, one match per channel, a spelling change and withdrawal before delivery. In final browser verification, enter a mixed-case phrase with doubled spaces and an accented native item name, reload, and switch the dashboard language. Compare the displayed phrase and export, then try a case and whitespace variant. Use a controlled acquisition and dedicated outbound recipients. Compare one receipt per channel and verify that removing a term suppresses future delivery that relies on it.
+
 #### Watched items from completed player exchanges — 2026-12-01
 
 The vSRO exchange observer uses the current partner ID, that partner’s latest valid offer and the native completion event. It resolves item names through phBot and stores one event per distinct named model received. Private History and the watch list use the same scoped event. The request and receipt use the existing character, linked account and session boundaries. Push and Discord use the existing delivery rules and link to Alerts.

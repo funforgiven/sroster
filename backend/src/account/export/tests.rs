@@ -34,6 +34,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
                 VALUES(1,3,'simple','color_badge','light','pt-BR',1),(2,7,'full','soft_color','dark',NULL,0);
             INSERT INTO expiry_warning_preferences(player,revision,days,style)
                 VALUES(1,2,3,'pulsing'),(2,1,7,'color');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms,watch_term_labels)
+                VALUES(1,3,1,0,'[]','["rare blade"]','[" Rare  BLADE "]'),
+                      (2,1,1,0,'[]','["friend-only watch"]',NULL);
             INSERT INTO stream_overlays(owner,revision,session_at,session_event,settings) VALUES(1,3,0,0,'{"characters":[1,2],"corner":"top_left","hide_names":false,"split":false,"panels":true,"level_xp":true,"hp_mp":true,"drops":true,"session_totals":false}');
             INSERT INTO sroster_publiclink VALUES(1,'private-link-digest','For friends','[]',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO protection_frames(character,installation,account,profile,at,settings)
@@ -89,6 +92,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     let bytes = to_bytes(response.into_body(), 2_000_000).await.unwrap();
     assert!(bytes.len() > 65_536);
     let result: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(result["alert_preferences"], serde_json::json!([
+        {"revision":3,"in_app":1,"shared":0,"kinds":[],"no_progress_minutes":15,"watch_terms":[" Rare  BLADE "]}
+    ]));
     assert_eq!(result["characters"].as_array().unwrap().len(), 1);
     assert_eq!(result["combat_encounters"], serde_json::json!([
         {"character":1,"sequence":1,"observation":{"name":"Owned encounter"}}
@@ -142,6 +148,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
         "private-",
         "Friend-only",
         "Friend journal",
+        "friend-only watch",
         &owner,
         &friend,
         "pending_digest",
@@ -155,6 +162,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     )
     .unwrap();
     assert_eq!(other["characters"][0]["name"], "Friend-only Blade");
+    assert_eq!(other["alert_preferences"][0]["watch_terms"], serde_json::json!(["friend-only watch"]));
     assert!(other["pick_filter"].as_array().unwrap().is_empty());
     assert!(other["pick_rules"].as_array().unwrap().is_empty());
     assert!(other["town_buy"].as_array().unwrap().is_empty());

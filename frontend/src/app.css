@@ -1067,6 +1067,7 @@ body:has(.stream-page) {
 .alert-group label small { display: block; color: var(--soft); }
 .alert-group + .alert-group { margin-block-start: .5rem; }
 .alert-watch-list input, .alert-watch-list li span { min-width: 0; overflow-wrap: anywhere; }
+.alert-watch-list li span { white-space: pre-wrap; }
 .alert-bell-position { z-index: var(--z-popover, 30); }
 .alert-bell-popup {
   width: min(22rem, calc(100vw - 2rem), var(--available-width, 100vw));

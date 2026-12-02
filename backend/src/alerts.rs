@@ -86,22 +86,25 @@ pub struct Preferences {
     kinds: Vec<String>,
     no_progress_minutes: Option<i64>,
     watch_terms: Option<Vec<String>>,
+    // The existing SQLite watch_terms column supplies these normalized match keys.
+    #[serde(skip)]
+    watch_keys: Vec<String>,
 }
 
 fn normalized_term(term: &str) -> String {
     term.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-fn normalize_watch_terms(terms: Vec<String>) -> Result<Vec<String>> {
+fn normalize_watch_terms(terms: &[String]) -> Result<Vec<String>> {
     let invalid = || ApiError(StatusCode::BAD_REQUEST, "Use up to 100 different item watch terms of 1 to 120 characters.");
     if terms.len() > WATCH_LIMIT {
         return Err(invalid());
     }
     let mut unique = HashSet::new();
-    terms.into_iter().map(|raw| {
-        let normalized = normalized_term(&raw);
+    terms.iter().map(|raw| {
+        let normalized = normalized_term(raw);
         if raw.chars().any(char::is_control) || normalized.is_empty()
-            || normalized.chars().count() > WATCH_TERM_LENGTH || !unique.insert(normalized.clone()) {
+            || raw.chars().count() > WATCH_TERM_LENGTH || !unique.insert(normalized.clone()) {
             return Err(invalid());
         }
         Ok(normalized)
@@ -115,7 +118,8 @@ fn parse_settings<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
 fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
     let row = db
         .query_row(
-            "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms FROM alert_preferences WHERE player=?1",
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms,watch_term_labels
+             FROM alert_preferences WHERE player=?1",
             [player],
             |r| {
                 Ok((
@@ -125,11 +129,12 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
                     r.get::<_, String>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((revision, in_app, shared, raw, minutes, watch)) = row else {
+    let Some((revision, in_app, shared, raw, minutes, watch, labels)) = row else {
         return Ok(Preferences {
             revision: 0,
             in_app: true,
@@ -137,6 +142,7 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
             kinds: DEFAULTS.iter().map(|s| s.to_string()).collect(),
             no_progress_minutes: Some(DEFAULT_PROGRESS_MINUTES),
             watch_terms: Some(Vec::new()),
+            watch_keys: Vec::new(),
         });
     };
     Ok(Preferences {
@@ -145,7 +151,8 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
         shared,
         no_progress_minutes: Some(minutes),
         kinds: parse_settings(&raw)?,
-        watch_terms: Some(parse_settings(&watch)?),
+        watch_terms: Some(parse_settings(labels.as_deref().unwrap_or(&watch))?),
+        watch_keys: parse_settings(&watch)?,
     })
 }
 
@@ -182,7 +189,7 @@ pub async fn save(
     if prefs.no_progress_minutes.is_some_and(|minutes| !PROGRESS_MINUTES.contains(&minutes)) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a supported no-progress duration."));
     }
-    prefs.watch_terms = prefs.watch_terms.take().map(normalize_watch_terms).transpose()?;
+    let watch_keys = prefs.watch_terms.as_deref().map(normalize_watch_terms).transpose()?;
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous = preferences(&tx, player)?;
@@ -190,15 +197,18 @@ pub async fn save(
             return Err(ApiError(StatusCode::CONFLICT, "Alert settings changed in another session."));
         }
         let delivery_changed = prefs.shared != previous.shared || prefs.kinds != previous.kinds
-            || prefs.watch_terms.as_ref().is_some_and(|terms| Some(terms) != previous.watch_terms.as_ref());
+            || watch_keys.as_ref().is_some_and(|keys| keys != &previous.watch_keys);
         prefs.revision += 1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
         prefs.watch_terms = prefs.watch_terms.or(previous.watch_terms);
-        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms) VALUES(?1,?2,?3,?4,?5,?6,?7)
+        prefs.watch_keys = watch_keys.unwrap_or(previous.watch_keys);
+        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms,watch_term_labels)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,
-                kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms",
+                kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms,
+                watch_term_labels=excluded.watch_term_labels",
             params![player,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
-                json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
+                json!(prefs.watch_keys).to_string(),json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
         if delivery_changed {
             delivery::cancel_withdrawn_rules(&tx, player, &prefs)?;
         }

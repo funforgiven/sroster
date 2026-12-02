@@ -66,7 +66,7 @@ pub(super) struct DisconnectedCharacter {
 
 fn follows_watch_list(rules: &Preferences, label: Option<&str>) -> bool {
     label.map(normalized_term).is_some_and(|label| {
-        rules.watch_terms.as_deref().unwrap_or_default().iter()
+        rules.watch_keys.iter()
             .any(|term| !term.is_empty() && label.contains(term.as_str()))
     })
 }

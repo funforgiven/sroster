@@ -265,17 +265,21 @@ async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channe
     duplicate["watch_terms"] = json!(["ÉBÈNE  BOW", "ébène bow"]);
     assert_eq!(save(duplicate).await.0, 400);
     let mut first = request(0);
-    first["watch_terms"] = json!(["  ÉBÈNE  BOW ", "bow"]);
+    let entries = json!(["  ÉBÈNE  BOW ", "BOW"]);
+    first["watch_terms"] = entries.clone();
     let (status, prefs) = save(first).await;
     assert_eq!(status, 200);
-    assert_eq!(prefs["settings"]["watch_terms"], json!(["ébène bow", "bow"]));
-    assert_eq!(save(request(1)).await.1["settings"]["watch_terms"], json!(["ébène bow", "bow"]));
+    assert_eq!(prefs["settings"]["watch_terms"], entries);
+    assert!(prefs["settings"].get("watch_keys").is_none());
+    assert_eq!(save(request(1)).await.1["settings"]["watch_terms"], entries);
 
     app.db(|db| {
         let tx = db.transaction()?;
-        tx.execute_batch("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+        tx.execute_batch(r#"INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
           INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
-          VALUES('phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());")?;
+          VALUES('phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());
+          INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+          VALUES(2,1,5,X'03',X'02','["drop_accessories","drop_armor","drop_shields","drop_weapons","item_watch"]');"#)?;
         for (key, kind, name, category) in [
             ("first", "rare_drop", "Ébène bow", Some("weapons")),
             ("second", "drop", "Armor", Some("armor")),
@@ -299,6 +303,7 @@ async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channe
             "SELECT kind FROM gameplay_alerts WHERE recipient=2 ORDER BY kind",
             "SELECT kind FROM discord_alert_deliveries WHERE recipient=2 ORDER BY kind",
             "SELECT kind FROM push_alert_deliveries WHERE device='phone' ORDER BY kind",
+            "SELECT kind FROM telegram_alert_deliveries WHERE recipient=2 ORDER BY kind",
         ] {
             assert_eq!(kinds(sql)?, expected.map(str::to_owned).to_vec());
         }
@@ -307,7 +312,18 @@ async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channe
         Ok(())
     }).await.unwrap();
 
-    let mut clear = request(2);
+    let mut relabel = request(2);
+    relabel["watch_terms"] = json!(["Ébène Bow", "Bow"]);
+    assert_eq!(save(relabel).await.0, 200);
+    app.db(|db| {
+        let id = db.query_row("SELECT id FROM character_events WHERE event_key='first'", [], |r| r.get(0))?;
+        let source = delivery::Source { player:2,event:Some(id),note:None,reminder:None,
+            kind:ITEM_WATCH.to_owned(),occurred_at:0 };
+        assert!(delivery::content(db, &source)?.is_some());
+        Ok(())
+    }).await.unwrap();
+
+    let mut clear = request(3);
     clear["watch_terms"] = json!([]);
     assert_eq!(save(clear).await.0, 200);
     app.db(|db| {

@@ -766,7 +766,8 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     shared INTEGER NOT NULL,
     kinds TEXT NOT NULL CHECK(json_valid(kinds)),
     no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60)),
-    watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')
+    watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array'),
+    watch_term_labels TEXT CHECK(json_type(watch_term_labels)='array')
 );
 
 CREATE TABLE IF NOT EXISTS alert_group_mutes (
