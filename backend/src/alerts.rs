@@ -29,6 +29,7 @@ use crate::{
 const KINDS: &[&str] = &[
     "game_disconnect",
     "back_in_game",
+    "login_queue",
     "hunter",
     "thief",
     "offline",
@@ -249,7 +250,7 @@ fn repeated_death_source(db: &Connection, event: i64) -> Result<Option<i64>> {
 const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
-        AND (e.kind NOT IN ('stall_sale','entitlement_ending','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)
+        AND (e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
           AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))

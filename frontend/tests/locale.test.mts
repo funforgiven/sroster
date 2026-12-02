@@ -693,6 +693,7 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertTitle("level_up", 0, "de"), "Stufenaufstieg · 0");
   assert.equal(alertTitle("level_up", null, "de"), "Stufenaufstieg");
   assert.equal(alertTitle("no_progress", 15, "pt-BR"), "Sem progresso há pelo menos 15 min");
+  assert.equal(alertTitle("login_queue", 60, "pt-BR"), "Fila de login concluída · Esperou 60 segundos");
   assert.equal(alertKindLabel("future_kind", "es"), "Alerta del juego");
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
@@ -725,6 +726,7 @@ test("History descriptions localize measured values and preserve names, model ID
   assert.equal(describe(event, "de"), "0 → 12.345 Gold");
   assert.equal(describe({ ...event, kind: "storage_deposit" }, "es"), "Se depositaron 12.345 de oro");
   assert.equal(describe({ ...event, kind: "drop", amount: 12345 }, "de"), "Modell 12345");
+  assert.equal(describe({ ...event, kind: "login_queue", amount: 1234 }, "de"), "1.234 Sekunden gewartet");
   assert.equal(describe({ ...event, kind: "alchemy_attempt", label: "芙蓉 $&", amount: 0,
     alchemy_attempt: { slot: 14, success: false, model: 12345 } }, "de"), "芙蓉 $& · Fehlgeschlagen · +0");
   assert.equal(describe({ ...event, kind: "job_level_up", previous: 4, amount: 5,

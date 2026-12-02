@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -298,6 +298,7 @@ fn watches_items(
 const PLUGIN_EVENTS: &[&str] = &[
     "game_disconnect",
     "back_in_game",
+    "login_queue",
     "hunter",
     "thief",
     "death",
@@ -388,11 +389,15 @@ pub async fn ingest(
                 })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
+                || (e.kind == "login_queue"
+                    && (e.reconnect_session.is_none() || e.label.is_some()
+                        || !e.amount.is_some_and(|seconds| (0..=e.at).contains(&seconds))))
                 || e.disconnect_session.as_deref().is_some_and(|session| {
                     e.kind != "game_disconnect" || !crate::social::valid_session(session)
                 })
                 || e.reconnect_session.as_deref().is_some_and(|session| {
-                    e.kind != "back_in_game" || !crate::social::valid_session(session)
+                    !matches!(e.kind.as_str(), "back_in_game" | "login_queue")
+                        || !crate::social::valid_session(session)
                 })
                 || e.pet_session.as_deref().is_some_and(|session| {
                     e.kind != "transport_death" || e.amount.is_some() || !crate::social::valid_session(session)
@@ -464,6 +469,11 @@ pub async fn ingest(
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
             }
+            if e.kind == "login_queue"
+                && (account.is_none() || e.amount.is_some_and(|seconds| seconds < 60))
+            {
+                continue;
+            }
             if let (Some(session), Some(level)) = (e.level_session.as_deref(), e.amount) {
                 let journal = Journal { db: &tx, target, account, at: e.at };
                 if let Some(recorded) = levels::callback(&journal, levels::Callback {
@@ -526,7 +536,7 @@ pub async fn ingest(
                 None
             };
             let event_key = match reconnect {
-                Some(session) => format!("presence:back_in_game:{session}"),
+                Some(session) => format!("presence:{}:{session}", e.kind),
                 None => e.id.to_string(),
             };
             let disconnect = e.disconnect_session.as_deref();
@@ -778,7 +788,7 @@ pub async fn list(
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='messages' AND e.kind IN ('private_message','gm_message'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
-        ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
+        ('first_report','reconnected','offline','game_disconnect','back_in_game','login_queue','observed_bot_stop','bot_start','bot_stop')))
         AND (?8 IS NULL OR COALESCE(d.category,p.category)=?8)
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)

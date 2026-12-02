@@ -41,7 +41,7 @@ type Alert = {
   stall_sale?: StallSale | null;
 };
 const triggerGroups = [
-  ["stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
+  ["stopped", ["offline", "game_disconnect", "back_in_game", "login_queue", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
   ["people", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
   ["progress", ["level_up", "unique", "alchemy", "stall_sale", "entitlement_ending"]],
   ["drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
@@ -247,6 +247,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                       <p className="muted">{t("messageHelp")}</p>
                     )}
                     {title === "progress" && prefs.kinds.includes("entitlement_ending") && <p className="muted">{t("entitlementHelp")}</p>}
+                    {title === "stopped" && prefs.kinds.includes("login_queue") && <p className="muted">{t("queueHelp")}</p>}
                     {title === "stopped" && prefs.kinds.includes("no_progress") && (
                       <div className="actions" style={{ marginTop: "0.5rem" }}>
                         <label>
