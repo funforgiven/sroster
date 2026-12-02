@@ -137,7 +137,7 @@ function Scene({
     ...latestFocus,
     zone: inMapArea(reportedFocus, latestFocus) ? reportedFocus.zone : undefined,
   } : reportedFocus;
-  const terrainFocus = outdoorRegion(focus.x, focus.y) === focus.region ? focus : reportedFocus;
+  const terrainFocus = focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region ? focus : reportedFocus;
   const members: Located[] = reportedMembers.map((member) => member.online
     ? { ...member, ...positions.targets.get(member.id) } : member);
   const visual = (member: Located) => member.online ? positions.visual(member.id) ?? member : member;

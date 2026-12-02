@@ -24,6 +24,7 @@ use crate::{auth, db::{ApiError, App, Result}, native_assets, profile_settings::
 const MAX_TILES: usize = 64;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAP_LIMIT: f64 = 1_000_000.;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 // Live phBot positions in Donwhang can read -10 at the calibrated -7.17
 // lower edge while remaining on the same walkable floor.
@@ -113,6 +114,9 @@ impl CaveFloor<'_> {
     }
 
     fn discovery_height(&self, height: Option<f64>) -> Option<f64> {
+        if self.selected.is_none() && !self.bands.is_empty() {
+            return None;
+        }
         height.map(|height| self.selected.map_or(height, |band| height.max(band.min)))
     }
 
@@ -167,7 +171,7 @@ pub(crate) struct TrainingBounds {
 
 impl Bounds {
     fn valid(self) -> bool {
-        [self.left, self.bottom, self.right, self.top].iter().all(|n| n.abs() <= 1_000_000.0)
+        [self.left, self.bottom, self.right, self.top].iter().all(|n| n.abs() <= MAP_LIMIT)
             && self.left < self.right && self.bottom < self.top
     }
 
@@ -348,6 +352,29 @@ fn discovery_image(images: &[native_assets::Image], height: Option<f64>) -> Opti
     images.iter().find(|image| image.band.is_none_or(|[low, high]| height.is_some_and(|z| low <= z && z < high)))
 }
 
+fn discovery_id(id: String, band: Option<[f64; 2]>) -> String {
+    match band {
+        Some([low, high]) => format!("{id}-{:016x}{:016x}", low.to_bits(), high.to_bits()),
+        None => id,
+    }
+}
+
+fn constrain_discovery_heights(
+    range: &mut [f64; 2], height: f64, floor_min: Option<f64>, bands: impl Iterator<Item = [f64; 2]>,
+) {
+    for edge in bands.flatten() {
+        // The live standing-height allowance clamps raw values below this edge.
+        if floor_min.is_some_and(|minimum| edge <= minimum) {
+            continue;
+        }
+        if edge <= height {
+            range[0] = range[0].max(edge);
+        } else {
+            range[1] = range[1].min(edge);
+        }
+    }
+}
+
 fn unavailable() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Terrain tile unavailable.")
 }
@@ -362,10 +389,12 @@ async fn scope(app: &App, headers: &HeaderMap, id: i64) -> Result<Scope> {
              FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
              WHERE c.id=?2 AND i.revoked_at IS NULL AND {VISIBLE}"),
             params![viewer, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
-        if let Some(point) = measurements.current_position(&tx, id)?
-            && outdoor_region(point.x, point.y) == Some(point.region)
-        {
-            return Ok(Scope { viewer, character: id, server, region: Some(point.region), outdoor: true, z: None, live: true });
+        if let Some(point) = measurements.current_position(&tx, id)? {
+            let outdoor = outdoor_region(point.x, point.y) == Some(point.region);
+            if outdoor || point.region >= 0x8000 {
+                return Ok(Scope { viewer, character: id, server, region: Some(point.region),
+                    outdoor, z: (!outdoor).then_some(point.z), live: true });
+            }
         }
         let outdoor = x.zip(y).and_then(|(x, y)| outdoor_region(x, y)).is_some_and(|r| region == Some(r));
         Ok(Scope { viewer, character: id, server, region, outdoor, z: if outdoor { None } else { z }, live: true })
@@ -386,6 +415,11 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
     let terrain = app.terrain.as_deref();
     let floor = scope.cave_floor(terrain);
     let discovery_height = floor.discovery_height(scope.z);
+    let mut reusable_heights = floor.reusable_heights(scope.z, scope.live).or_else(|| {
+        (scope.live && scope.region.is_some_and(|region| region >= 0x8000)
+            && scope.z.is_some() && floor.bands.is_empty())
+            .then_some([-MAP_LIMIT, MAP_LIMIT])
+    });
     let mut tiles: Vec<_> = terrain
         .and_then(|terrain| terrain.servers.get(&scope.server))
         .into_iter().flatten()
@@ -406,10 +440,16 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
             for (request, found) in assets.read(&source, requests).await? {
                 let native_assets::Request::Terrain { column,row,.. } = request else { continue; };
                 match found {
-                    Some(images) if discovery_image(&images, discovery_height).is_some() => {
-                        tiles.push((grid.id(source.build(), column, row), grid.tile(column, row)));
+                    Some(images) => {
+                        if let Some((range, height)) = reusable_heights.as_mut().zip(discovery_height) {
+                            constrain_discovery_heights(range, height, floor.selected.map(|band| band.min),
+                                images.iter().filter_map(|image| image.band));
+                        }
+                        if let Some(image) = discovery_image(&images, discovery_height) {
+                            let id = discovery_id(grid.id(source.build(), column, row), image.band);
+                            tiles.push((id, grid.tile(column, row)));
+                        }
                     }
-                    Some(_) => {},
                     None => missing.push(request),
                 }
             }
@@ -418,11 +458,7 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
     }
     tiles.sort_by(|(a_id,a),(b_id,b)| a.distance_to_center(viewport).total_cmp(&b.distance_to_center(viewport)).then_with(|| a_id.cmp(b_id)));
     truncated |= tiles.len() > MAX_TILES;
-    let reusable_heights = if !scope.outdoor && !tiles.is_empty() && tiles.iter().all(|(id, _)| !id.starts_with("native-")) {
-        floor.reusable_heights(scope.z, scope.live)
-    } else {
-        None
-    };
+    let reusable_heights = reusable_heights.filter(|[low, high]| low < high);
     let tiles: Vec<_> = tiles.into_iter().take(MAX_TILES).map(|(id,bounds)| json!({"id":id, "bounds":bounds})).collect();
     let mut response = json!({"server":scope.server,"region":scope.region,"outdoor":scope.outdoor,"z":scope.z,
         "tiles":tiles,"truncated":truncated});
@@ -454,13 +490,18 @@ async fn tile_image(app: &App, scope: &Scope, tile_id: &str) -> Result<Response>
             .ok_or_else(unavailable)?;
         let (viewer, character) = (scope.viewer, scope.character);
         let source = app.db(move |db| native_assets::Scope::visible(db, viewer, character)).await?.ok_or_else(unavailable)?;
-        if grid.id(source.build(), column, row) != tile_id {
+        let id = grid.id(source.build(), column, row);
+        if tile_id != id && !tile_id.strip_prefix(id.as_str()).is_some_and(|suffix| suffix.starts_with('-')) {
             return Err(unavailable());
         }
         let (_, images) = assets.read(&source, vec![native_assets::Request::Terrain { cave: grid.cave, column, row }])
             .await?.pop().ok_or_else(unavailable)?;
-        let png = discovery_image(images.as_deref().ok_or_else(unavailable)?, floor.discovery_height(scope.z))
-            .and_then(native_assets::Image::bytes).ok_or_else(unavailable)?;
+        let image = discovery_image(images.as_deref().ok_or_else(unavailable)?, floor.discovery_height(scope.z))
+            .ok_or_else(unavailable)?;
+        if tile_id != id && tile_id != discovery_id(id, image.band) {
+            return Err(unavailable());
+        }
+        let png = image.bytes().ok_or_else(unavailable)?;
         return Ok(crate::item_cards::art::response(png));
     }
     let terrain = terrain.ok_or_else(unavailable)?;

@@ -49,11 +49,14 @@ async fn native_assets_are_requested_on_view_and_cached_for_the_exact_owner_and_
     let two = auth::digest(&other);
     let at = Utc::now().timestamp();
     let build = "a".repeat(64);
+    let session = "c".repeat(32);
+    let observed_session = session.clone();
     let latest = json!({"level":114,"native_asset_build":build,"region":32769,"x":-24100.0,"y":-100.0,"z":1.0})
         .to_string();
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",[one])?;
         db.execute("UPDATE sroster_character SET latest=?1,reported_at=?2 WHERE id=1",params![latest,at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&observed_session))?;
         db.execute("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
                 VALUES(2,'Other PC',?1,CURRENT_TIMESTAMP,2)", [two])?;
         db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
@@ -158,6 +161,7 @@ async fn native_assets_are_requested_on_view_and_cached_for_the_exact_owner_and_
     let (_, after) = request(&app, map, Some(&friend), None, Value::Null).await;
     let after: Value = serde_json::from_slice(&after).unwrap();
     assert_eq!(after["pending"], false);
+    assert_eq!(after["reusable_heights"], json!([-5.0, 5.0]));
     assert_eq!(
         after["tiles"][0]["bounds"],
         json!({"left":-24192.0,"bottom":-192.0,"right":-24000.0,"top":0.0})
@@ -173,20 +177,32 @@ async fn native_assets_are_requested_on_view_and_cached_for_the_exact_owner_and_
             .as_ref(),
         tile_png
     );
-    app.db(|db| {
-        db.execute(
-            "UPDATE sroster_character SET latest=json_set(latest,'$.z',7) WHERE id=1",
-            [],
-        )?;
-        Ok(())
-    })
-    .await
-    .unwrap();
+    let moved = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"teleport":1,"position":{"region":32769,"x":-24100.0,"y":-100.0,"z":7}});
     assert_eq!(
-        request(&app, &tile, Some(&friend), None, Value::Null)
+        request(&app, "/v1/telemetry/live", None, Some(&token), moved).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, moved) = request(&app, map, Some(&friend), None, Value::Null).await;
+    let moved: Value = serde_json::from_slice(&moved).unwrap();
+    assert_eq!(moved["z"], 7.0);
+    assert_eq!(moved["reusable_heights"], json!([5.0, 15.0]));
+    let upper_tile = format!("/api/characters/1/map/terrain/{}", moved["tiles"][0]["id"].as_str().unwrap());
+    assert_ne!(tile, upper_tile);
+    assert_eq!(
+        request(&app, &tile, Some(&friend), None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &upper_tile, Some(&friend), None, Value::Null)
             .await
             .1
             .as_ref(),
+        upper_png
+    );
+    let (legacy, _) = tile.rsplit_once('-').unwrap();
+    assert_eq!(
+        request(&app, legacy, Some(&friend), None, Value::Null).await.1.as_ref(),
         upper_png
     );
     app.db(|db| {
@@ -194,7 +210,7 @@ async fn native_assets_are_requested_on_view_and_cached_for_the_exact_owner_and_
         Ok(())
     }).await.unwrap();
     assert_eq!(
-        request(&app, &tile, Some(&friend), None, Value::Null)
+        request(&app, &upper_tile, Some(&friend), None, Value::Null)
             .await
             .0,
         StatusCode::NOT_FOUND

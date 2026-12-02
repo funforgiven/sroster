@@ -108,6 +108,47 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let session = "a".repeat(32);
+    let observed_session = session.clone();
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=json_set(latest,'$.z',0)
+            WHERE id=1", [at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&observed_session))?;
+        Ok(())
+    }).await.unwrap();
+    let live = async |sequence, region, z| {
+        let body = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+            "sequence":sequence,"teleport":sequence,
+            "position":{"region":region,"x":6428.2,"y":1086.7,"z":z}});
+        let response = router(app.clone()).oneshot(Request::post("/v1/telemetry/live")
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    live(1, 32769, 12).await;
+    let view = read(&app, &friend, &listing).await;
+    let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(value["z"], 12.0);
+    assert_eq!(value["tiles"][0]["id"], "upper_floor");
+    assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 200);
+    live(2, 32770, 12).await;
+    let view = read(&app, &friend, &listing).await;
+    let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(value["region"], 32770);
+    assert_eq!(value["tiles"][0]["id"], "other_cave");
+    assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 200);
+
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
@@ -250,6 +291,18 @@ fn overlapping_cave_altitudes_do_not_supply_a_floor() {
     assert!(floor.compare(Some(6.)) == FloorRelation::Unknown);
     assert!(floor.compare(Some(10.)) == FloorRelation::Other);
     assert!(CaveFloor::band_at(&bands, Some(6.)).is_none());
+    assert_eq!(CaveFloor { bands: &bands, selected: None }.discovery_height(Some(6.)), None);
+}
+
+#[test]
+fn native_height_boundaries_narrow_a_reusable_floor_without_losing_its_standing_margin() {
+    let mut lower = [-8., 10.];
+    let mut upper = lower;
+    let native = [[-5., 4.], [4., 10.]];
+    constrain_discovery_heights(&mut lower, -5., Some(-5.), native.into_iter());
+    constrain_discovery_heights(&mut upper, 7., Some(-5.), native.into_iter());
+    assert_eq!(lower, [-8., 4.]);
+    assert_eq!(upper, [4., 10.]);
 }
 
 #[test]

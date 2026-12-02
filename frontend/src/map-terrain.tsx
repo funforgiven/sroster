@@ -21,6 +21,8 @@ type Terrain = {
 
 const worldLimit = 1_000_000;
 const grid = 192;
+const discoveryInterval = 3000;
+const discoveryWindow = 30 * discoveryInterval;
 
 function viewportBounds(x: number, y: number, factor: number, width: number, height: number): Bounds {
   const dx = width / (2 * factor);
@@ -63,21 +65,43 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
   }, [expires]);
   const usable = expires === undefined || expires !== expired && Date.now() < expires * 1000;
   const space = { server: focus.server, region: focus.region, outdoor, z };
+  const liveCave = !source && focus.region >= 0x8000;
   const key = ["map-terrain", focus.id, path, selection] as const;
+  const queryKey = [...key, focus.server, focus.region, outdoor, liveCave ? "current-floor" : z, bounds];
+  const discoveryKey = liveCave ? JSON.stringify(queryKey) : null;
+  const [discovery, setDiscovery] = useState<{ key: string; started: number }>();
   const result = useQuery({
-    queryKey: [...key, focus.server, focus.region, outdoor, z, bounds],
+    queryKey,
     queryFn: ({ signal }) => api<Terrain>(`${path}?${query}`, { signal }),
     placeholderData: (previous, request) => previous && key.every((value, index) => request?.queryKey[index] === value)
       && terrainMatches(previous, space) ? previous : undefined,
     enabled: usable && bounds.left < bounds.right && bounds.bottom < bounds.top,
     meta: { characterAccess: true },
     staleTime: 5 * 60_000,
-    refetchInterval: ({ state }) => state.data?.pending && state.dataUpdateCount < 30 ? 3000 : false,
+    refetchInterval: ({ state }) => {
+      // Height can change on every observation. Refresh only when the
+      // receiver's last confirmation can no longer describe the floor.
+      if (liveCave && state.data && !terrainMatches(state.data, space)) return 750;
+      if (!state.data?.pending) return false;
+      if (!liveCave) return state.dataUpdateCount < 30 ? discoveryInterval : false;
+      return !discovery || discovery.key !== discoveryKey || Date.now() - discovery.started < discoveryWindow
+        ? discoveryInterval : false;
+    },
     gcTime: 60_000,
     retry: false,
   });
   const terrain = result.data;
-  if (!usable || result.isError || !terrain || !terrainMatches(terrain, space)) {
+  const matches = terrainMatches(terrain, space);
+  const pendingDiscovery = usable && matches && terrain?.pending === true;
+  useEffect(() => {
+    if (!pendingDiscovery || !discoveryKey) {
+      setDiscovery(undefined);
+      return;
+    }
+    const started = Date.now();
+    setDiscovery((previous) => previous?.key === discoveryKey ? previous : { key: discoveryKey, started });
+  }, [discoveryKey, pendingDiscovery]);
+  if (!usable || result.isError || !terrain || !matches) {
     return null;
   }
   return (
