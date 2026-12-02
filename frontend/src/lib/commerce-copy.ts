@@ -20,6 +20,7 @@ export const commerceCopy = {
   stopped: ["Stopped", "Durdu", "Angehalten", "Detenido", "Parado"],
   waitingState: ["Awaiting native state", "Oyun durumu bekleniyor", "Warte auf Spielstatus", "Esperando el estado del juego", "Aguardando o estado do jogo"],
   profile: ["Active phBot profile", "Etkin phBot profili", "Aktives phBot-Profil", "Perfil activo de phBot", "Perfil ativo do phBot"],
+  savedRuns: ["Saved trade runs", "Kayıtlı ticaret seferleri", "Gespeicherte Handelsstrecken", "Recorridos comerciales guardados", "Percursos de comércio salvos"],
   unavailable: profileEditorCopy.unavailable,
   jobProgress: ["Job progress", "Meslek ilerlemesi", "Berufsfortschritt", "Progreso de profesión", "Progresso de profissão"],
   job: characterCopy.job,

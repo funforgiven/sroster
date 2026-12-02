@@ -16,7 +16,8 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups | Premium | Ping | Vip | GuildDonationFrame | GuildInviteFrame;
+  | ProfileBackups | Premium | Ping | Vip | GuildDonationFrame | GuildInviteFrame | TradeLoop;
+export type TradeLoop = { runs: number; revision: string };
 export type GuildDonationFrame = { guild: string; revision: string; available_sp: number };
 export type GuildInviteChoice = { player: string; expected_revision: string };
 export type GuildInviteFrame = { guild: string; choices: GuildInviteChoice[] };
@@ -90,6 +91,7 @@ export interface Character {
   trace_targets?: string[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
+  trade_loop?: TradeLoop;
   premium?: Premium;
   vip?: Vip;
   ping?: Ping;

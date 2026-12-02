@@ -5413,6 +5413,9 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(report["trade_options_edit_keys"], sorted(observed))
         self.assertEqual(frame["revision"], report["trade_options_edit_revision"])
         self.assertNotIn("private-fixture", json.dumps(frame))
+        self.assertEqual(report["trade_loop"], self.plugin.trade_loop_snapshot(native, "Hunt", report["game_session"]))
+        self.assertEqual(report["trade_loop"]["runs"], 1)
+        self.assertNotIn("private-fixture", json.dumps(report))
         for mode, flag in self.plugin.TRADE_TRANSPORT_FLAGS.items():
             changes = {mode_key: mode, "trade.Attack Radius": 0, "trade.Repeat Trade Loop Count": 10000}
             command = {"action": "set_trade_options", "parameters": {
@@ -7439,6 +7442,13 @@ class PublisherTests(unittest.TestCase):
         scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
         self.plugin.active_game_frame = (scope, int(time.time()))
         expected = {"expected_profile": "Default"}
+        profile_path = self.root / "Legion_Blade.Default.json"
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+
+        def save_loop(rows):
+            saved = {"Trade": {"Loop": rows}}
+            profile_path.write_text(json.dumps(saved))
+            return self.plugin.trade_loop_snapshot(saved, "Default", session)
 
         def run(action, parameters, epoch=None):
             cmd = {**target, "id": str(uuid4()), "action": action, "expires": int(time.time()) + 50,
@@ -7451,6 +7461,7 @@ class PublisherTests(unittest.TestCase):
 
         with patch.object(self.plugin.phBot, "start_trade", create=True, return_value=False) as start, \
              patch.object(self.plugin.phBot, "stop_trade", create=True, return_value=True) as stop, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(profile_path)), \
              patch.object(self.plugin.threading, "Thread") as worker:
             self.assertFalse(run("start_trade", expected, self.plugin.game_epoch + 1))
             self.assertFalse(run("start_trade", {"expected_profile": "Past"}))
@@ -7469,9 +7480,26 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.collect(me)["trading"])
             self.assertTrue(self.plugin.collect(me)["botting"])
 
+            empty = save_loop([])
+            self.assertEqual(empty["runs"], 0)
+            self.assertFalse(run("start_trade", {**expected, "expected_loop_revision": empty["revision"]}))
+            self.assertFalse(run("start_trade", expected))
+            # Opaque fixture rows exercise ordering without assuming phBot's row fields.
+            routes = [{"fixture": "first"}, {"fixture": "second"}]
+            selected = save_loop(routes)
+            reviewed = {**expected, "expected_loop_revision": selected["revision"]}
+            revised = save_loop(list(reversed(routes)))
+            self.assertEqual(revised["runs"], selected["runs"])
+            self.assertNotEqual(revised["revision"], selected["revision"])
+            self.assertFalse(run("start_trade", reviewed))
+            self.assertEqual(start.call_count, 2)
+            self.assertTrue(run("start_trade", {**expected, "expected_loop_revision": revised["revision"]}))
+            self.assertIsNone(save_loop({"unexpected": []}))
+            self.assertFalse(run("start_trade", {**expected, "expected_loop_revision": revised["revision"]}))
+
             me["trading"] = True
             self.assertFalse(run("start_trade", expected))
-            self.assertEqual(start.call_count, 2)
+            self.assertEqual(start.call_count, 3)
             entry["actions"] = ["stop_trade"]
             self.plugin.get_profile.return_value = None
             self.assertTrue(run("stop_trade", {}))

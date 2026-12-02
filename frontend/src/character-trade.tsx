@@ -45,6 +45,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
             {t(!character.online ? "stale" : character.trading === true ? "running" : character.trading === false ? "stopped" : "waitingState")}
           </span></dd></div>
           <div><dt>{t("profile")}</dt><dd>{typeof character.profile === "string" ? profileLabel(character.profile, locale) : t("unavailable")}</dd></div>
+          <div><dt>{t("savedRuns")}</dt><dd>{character.trade_loop?.runs.toLocaleString(locale) ?? t("unavailable")}</dd></div>
         </dl>
         {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
       </section>

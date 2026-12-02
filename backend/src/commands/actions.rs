@@ -216,16 +216,30 @@ impl Transition {
 #[serde(deny_unknown_fields)]
 struct TradeStart {
     expected_profile: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_loop_revision: Option<String>,
 }
 
 impl TradeStart {
     fn parse(parameters: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Pass the active profile for the trade loop.");
         let start: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
-        if !crate::telemetry::profile_name(&start.expected_profile) {
+        if !crate::telemetry::profile_name(&start.expected_profile)
+            || start.expected_loop_revision.as_deref().is_some_and(|revision| !crate::telemetry::hex_revision(revision))
+        {
             return Err(invalid());
         }
         Ok(start)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        let revision = self.expected_loop_revision.as_deref();
+        report["profile"].as_str() == Some(self.expected_profile.as_str())
+            && match report.get("trade_loop") {
+                Some(loop_state) => loop_state["runs"].as_u64().is_some_and(|count| count > 0)
+                    && revision.is_some() && loop_state["revision"].as_str() == revision,
+                None => revision.is_none(),
+            }
     }
 }
 
@@ -427,9 +441,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "start_trace" => Trace::parse(parameters.clone()).is_ok_and(|trace| trace.matches(report)),
         "stop_trace" => report["stop_trace_controls"] == true,
         "start_trade" => report["start_trade_controls"] == true && report["trading"] != true
-            && report["dead"] != true && TradeStart::parse(parameters.clone()).is_ok_and(|start| {
-                report["profile"].as_str() == Some(start.expected_profile.as_str())
-            }),
+            && report["dead"] != true && TradeStart::parse(parameters.clone()).is_ok_and(|start| start.matches(report)),
         "stop_trade" => report["stop_trade_controls"] == true && report["trading"] != false,
         "walk_to" => WalkTo::parse(parameters.clone()).is_ok_and(|walk| walk.matches(report)),
         "use_teleport" => UseTeleport::parse(parameters.clone()).is_ok_and(|tp| tp.matches(report)),
@@ -457,7 +469,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn trade_start_is_profile_scoped_and_stop_uses_its_own_capability() {
+    async fn trade_start_is_bound_to_the_reviewed_loop_and_stop_is_independent() {
         let (_tmp, app, viewer) = fixture().await;
         let credential = format!("sroster_{}", auth::random());
         let digest = auth::digest(&credential);
@@ -488,6 +500,13 @@ mod tests {
             serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap())
                 .unwrap()["command"].clone()
         };
+        let set_loop = async |sample: Option<Value>| {
+            app.db(move |db| {
+                db.execute("UPDATE sroster_character SET latest=CASE WHEN ?1 IS NULL THEN json_remove(latest,'$.trade_loop')
+                    ELSE json_set(latest,'$.trade_loop',json(?1)) END WHERE id=1", [sample.map(|value| value.to_string())])?;
+                Ok(())
+            }).await.unwrap();
+        };
         assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 404);
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -496,6 +515,28 @@ mod tests {
         assert_eq!(queue("stop_trade", json!({})).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":"Wrong"})).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":"","route":"unexpected"})).await, 400);
+
+        let revision = "c".repeat(64);
+        let replacement = "d".repeat(64);
+        let mut observed = report;
+        observed["trade_loop"] = json!({"runs":0,"revision":revision,"local_only":"Private path"});
+        let empty = crate::telemetry::clean(114, observed.as_object().unwrap());
+        assert_eq!(empty["trade_loop"], json!({"runs":0,"revision":revision}));
+        observed["trade_loop"]["runs"] = json!(-1);
+        assert!(!crate::telemetry::clean(114, observed.as_object().unwrap()).contains_key("trade_loop"));
+        set_loop(Some(empty["trade_loop"].clone())).await;
+        let reviewed = json!({"expected_profile":"","expected_loop_revision":revision});
+        assert_eq!(queue("start_trade", reviewed.clone()).await, 409);
+        set_loop(Some(json!({"runs":2,"revision":revision}))).await;
+        assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 409);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"","expected_loop_revision":"invalid"})).await, 400);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"","expected_loop_revision":replacement})).await, 409);
+        assert_eq!(queue("start_trade", reviewed.clone()).await, 202);
+        set_loop(Some(json!({"runs":2,"revision":replacement}))).await;
+        assert!(claim().await.is_null());
+
+        set_loop(None).await;
+        assert_eq!(queue("start_trade", reviewed).await, 409);
         assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 202);
         app.db(|db| {
             db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Trade','$.trading',json('true')) WHERE id=1", [])?;

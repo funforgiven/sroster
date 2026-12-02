@@ -2173,6 +2173,14 @@ def mastery_revision(session, profile, settings):
     return hashlib.blake2s(raw.encode("ascii"), key=MASTERY_KEY).hexdigest()
 
 
+def trade_loop_snapshot(saved, profile, session):
+    trade = profile_section(saved, "Trade")
+    if not valid_profile_name(profile) or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session):
+        return None
+    if isinstance(trade, dict) and isinstance(runs := trade.get("Loop"), list):
+        return {"runs": len(runs), "revision": mastery_revision(session, "trade-loop:" + profile, runs)}
+
+
 def native_catalog_path(config, key, server):
     if not isinstance(config, dict):
         return None
@@ -8815,6 +8823,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    data.pop("trade_loop", None)
+    if (loop := trade_loop_snapshot(profile, active_profile, data.get("game_session"))) is not None:
+        data["trade_loop"] = loop
     data.pop("lure_script_revision", None)
     lure_script = None
     lure_path = lure_script_path(profile)
@@ -10731,8 +10742,18 @@ def change_trade(config, me, cmd):
     parameters = cmd.get("parameters")
     if action == "start_trade":
         profile = get_profile()
-        if (not valid_profile_name(profile) or parameters != {"expected_profile": profile}
+        if (not valid_profile_name(profile) or not isinstance(parameters, dict)
+                or parameters.keys() - {"expected_profile", "expected_loop_revision"}
+                or parameters.get("expected_profile") != profile
                 or me.get("dead") is True or me.get("trading") is True):
+            return False
+        saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+        loop = trade_loop_snapshot(saved, profile, game_session_id(game_epoch))
+        if loop is not None and loop["runs"] == 0:
+            return False
+        if "expected_loop_revision" in parameters and (loop is None or parameters["expected_loop_revision"] != loop["revision"]):
+            return False
+        if get_profile() != profile or not same_game_session(config, me, cmd):
             return False
         changed = phBot.start_trade()
     else:

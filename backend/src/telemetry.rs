@@ -218,6 +218,13 @@ fn clean_with_instances(
     {
         out.insert("profile".into(), json!(profile));
     }
+    if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+        && let Some(loop_state) = input.get("trade_loop")
+        && let Some(runs) = loop_state["runs"].as_u64().and_then(|count| u32::try_from(count).ok())
+        && let Some(revision) = loop_state["revision"].as_str().filter(|revision| hex_revision(revision))
+    {
+        out.insert("trade_loop".into(), json!({"runs":runs,"revision":revision}));
+    }
     if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
         let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();
         if !known.is_empty() {

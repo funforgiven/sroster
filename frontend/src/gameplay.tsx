@@ -83,7 +83,7 @@ function trainingArea(m: Character) {
   };
 }
 
-type TradeParameters = { expected_profile: string };
+type TradeParameters = { expected_profile: string; expected_loop_revision?: string };
 
 function TradeControls({ character, disabled, send }: {
   character: Character;
@@ -96,7 +96,8 @@ function TradeControls({ character, disabled, send }: {
   const profile = typeof character.profile === "string" ? character.profile : null;
   const start = character.start_trade_controls === true;
   const stop = character.stop_trade_controls === true;
-  const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true;
+  const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true
+    && character.trade_loop?.runs !== 0;
   const confirming = profile !== null && startAllowed && startProfile === profile;
   if (!start && !stop) return <p>{t("tradeUnavailable")}</p>;
   return <div className="actions" aria-label={t("tradeCommands")}>
@@ -108,7 +109,7 @@ function TradeControls({ character, disabled, send }: {
       <p role="status">{t("tradeStart", { profile: profileLabel(profile, locale), name: character.name })}</p>
       <Button type="button" onClick={() => {
         setStartProfile(null);
-        send("start_trade", { expected_profile: profile });
+        send("start_trade", { expected_profile: profile, expected_loop_revision: character.trade_loop?.revision });
       }}>{t("confirmStart")}</Button>
       <Button type="button" variant="outline" onClick={() => setStartProfile(null)}>{t("cancel")}</Button>
     </>}
@@ -359,7 +360,7 @@ export function Gameplay({
       {party && canWrite && <NativeTransitionControls members={[character]} actions={["leave_party"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
-      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading])} character={character}
+      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading, character.trade_loop?.revision])} character={character}
         disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
