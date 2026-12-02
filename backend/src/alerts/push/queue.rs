@@ -8,10 +8,10 @@ use serde_json::json;
 const WINDOW: i64 = 15 * 60;
 const RETENTION: i64 = 7 * 86400;
 
-pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
+pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>, due: Option<i64>) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO push_alert_deliveries(device,event,kind,occurred_at,created,due)
-        SELECT d.id,s.id,?2,s.at,unixepoch(),unixepoch() FROM recipients r CROSS JOIN source s
+        SELECT d.id,s.id,?2,s.at,unixepoch(),coalesce(?5,unixepoch()) FROM recipients r CROSS JOIN source s
         JOIN push_devices d ON d.player=r.recipient AND (d.expires IS NULL OR d.expires>unixepoch())
         LEFT JOIN alert_preferences p ON p.player=r.recipient
         WHERE s.at>unixepoch()-900 AND {EVENT_RULE_MATCH}
@@ -19,7 +19,7 @@ pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label
             SELECT 1 FROM push_alert_deliveries h JOIN character_events e ON e.id=h.event
             WHERE h.device=d.id AND h.kind=?2 AND h.state IN ('queued','sending','sent','unconfirmed')
               AND e.character=s.character AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
+        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
     Ok(())
 }
 
@@ -67,7 +67,7 @@ struct Candidate {
 }
 
 pub(super) struct Job {
-    pub id: i64,
+    ids: Vec<i64>,
     pub device: String,
     pub player: i64,
     pub subscription: Vec<u8>,
@@ -104,12 +104,9 @@ pub(super) fn claim(db: &mut Connection, now: i64, public: &str) -> Result<Optio
                 "muted"
             } else {
                 let locale = Locale::for_player(&tx, job.source.player)?;
-                tx.execute(
-                    "UPDATE push_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",
-                    params![job.id,now],
-                )?;
+                let (ids, content) = delivery::claim_attempt(&tx, delivery::Channel::Push, job.id, &job.source, content, now, WINDOW)?;
                 tx.commit()?;
-                return Ok(Some(Job { id:job.id,device:job.device,player:job.source.player,
+                return Ok(Some(Job { ids,device:job.device,player:job.source.player,
                     subscription,content,locale,created:job.created,attempts:job.attempts+1 }));
             }
         } else {
@@ -150,7 +147,7 @@ pub(super) fn finish(db: &mut Connection, job: &Job, outcome: Outcome, now: i64)
         Outcome::Throttled(delay) if now+delay>=job.created+WINDOW => ("expired",delay),
         Outcome::Throttled(delay) => ("queued",delay),
     };
-    delivery::finish_attempt(&tx, delivery::Channel::Push, job.id, state, now + delay)?;
+    delivery::finish_attempt(&tx, delivery::Channel::Push, &job.ids, state, now + delay)?;
     if delay>0 {
         tx.execute("UPDATE push_devices SET paused_until=max(paused_until,?2) WHERE id=?1",params![job.device,now+delay])?;
     }

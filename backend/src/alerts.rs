@@ -296,9 +296,10 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
         AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
     ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
-    discord::enqueue_event(db, event, kind, watch_label)?;
-    push::enqueue_event(db, event, kind, watch_label)?;
-    telegram::enqueue_event(db, event, kind, watch_label)?;
+    let due = if kind == "game_disconnect" { disconnects::delivery_due(db, event)? } else { None };
+    discord::enqueue_event(db, event, kind, watch_label, due)?;
+    push::enqueue_event(db, event, kind, watch_label, due)?;
+    telegram::enqueue_event(db, event, kind, watch_label, due)?;
     Ok(inserted > 0)
 }
 

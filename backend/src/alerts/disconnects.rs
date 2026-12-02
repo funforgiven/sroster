@@ -3,6 +3,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 const WINDOW_SECONDS: i64 = 8;
 
+pub(super) fn delivery_due(db: &Connection, event: i64) -> Result<Option<i64>> {
+    Ok(db.query_row("SELECT opened+?2 FROM alert_disconnect_events WHERE event=?1",
+        params![event, WINDOW_SECONDS], |row| row.get(0)).optional()?)
+}
+
 /// Attach a newly accepted, login-qualified disconnect within the History transaction.
 pub(crate) fn attach(db: &Connection, event: i64, character: i64, at: i64, received: i64) -> Result<()> {
     // Bound the group from its first receipt and native time, even after the anchor is pruned.

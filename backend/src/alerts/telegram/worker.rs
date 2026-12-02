@@ -38,6 +38,12 @@ fn message(content: &Content, origin: &str, locale: Locale) -> String {
             ]);
             format!("{title}\n{origin}/notifications")
         }
+        Content::Disconnects(members) => {
+            let link = format!("\n{origin}/alerts");
+            let limit = 4096usize.saturating_sub(link.encode_utf16().count());
+            let summary = super::super::delivery::disconnect_message(members, locale, plain_name, limit);
+            format!("{summary}{link}")
+        }
         Content::Event {
             character,
             name,

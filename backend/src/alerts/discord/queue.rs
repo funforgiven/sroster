@@ -7,10 +7,10 @@ const WINDOW: i64 = 15 * 60;
 const RECEIPTS: i64 = 7 * 86400;
 const MAX_ATTEMPTS: i64 = 3;
 
-pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
+pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>, due: Option<i64>) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO discord_alert_deliveries(recipient,revision,event,kind,occurred_at,created,due)
-        SELECT r.recipient,d.revision,s.id,?2,s.at,unixepoch(),unixepoch() FROM recipients r CROSS JOIN source s
+        SELECT r.recipient,d.revision,s.id,?2,s.at,unixepoch(),coalesce(?5,unixepoch()) FROM recipients r CROSS JOIN source s
         JOIN discord_alert_settings d ON d.player=r.recipient AND d.enabled=1
         LEFT JOIN alert_preferences p ON p.player=r.recipient
         WHERE s.at>unixepoch()-900 AND {EVENT_RULE_MATCH}
@@ -19,7 +19,7 @@ pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label
                 WHERE h.recipient=r.recipient AND h.revision=d.revision AND h.kind=?2
                     AND h.state IN ('queued','sending','sent','unconfirmed') AND e.character=s.character
                     AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
+        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
     Ok(())
 }
 
@@ -45,7 +45,7 @@ struct Candidate {
 }
 
 pub(super) struct Delivery {
-    pub(super) id: i64,
+    pub(super) ids: Vec<i64>,
     pub(super) player: i64,
     pub(super) revision: i64,
     pub(super) webhook: Vec<u8>,
@@ -81,13 +81,10 @@ pub(super) fn claim(db: &mut Connection, now: i64) -> Result<Option<Delivery>> {
                 "muted"
             } else {
                 let locale = Locale::for_player(&tx, job.source.player)?;
-                tx.execute(
-                    "UPDATE discord_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",
-                    params![job.id,now],
-                )?;
+                let (ids, content) = delivery::claim_attempt(&tx, delivery::Channel::Discord, job.id, &job.source, content, now, WINDOW)?;
                 tx.commit()?;
                 return Ok(Some(Delivery {
-                    id:job.id,player:job.source.player,revision:job.revision,webhook:webhook.clone(),
+                    ids,player:job.source.player,revision:job.revision,webhook:webhook.clone(),
                     content,locale,created:job.created,attempts:job.attempts+1,
                 }));
             }
@@ -134,7 +131,7 @@ pub(super) fn finish(
             (if current { "queued" } else { "cancelled" }, seconds)
         }
     };
-    delivery::finish_attempt(&tx, delivery::Channel::Discord, delivery.id, state, now + pause)?;
+    delivery::finish_attempt(&tx, delivery::Channel::Discord, &delivery.ids, state, now + pause)?;
     if pause>0 {
         tx.execute(
             "UPDATE discord_alert_settings SET paused_until=max(paused_until,?3) WHERE player=?1 AND revision=?2",

@@ -18,10 +18,11 @@ pub(crate) fn enqueue_event(
     event: i64,
     kind: &str,
     watch_label: Option<&str>,
+    due: Option<i64>,
 ) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO telegram_alert_deliveries(recipient,revision,event,kind,occurred_at,created,due)
-        SELECT r.recipient,t.revision,s.id,?2,s.at,unixepoch(),unixepoch() FROM recipients r CROSS JOIN source s
+        SELECT r.recipient,t.revision,s.id,?2,s.at,unixepoch(),coalesce(?5,unixepoch()) FROM recipients r CROSS JOIN source s
         JOIN telegram_alert_settings t ON t.player=r.recipient AND t.destination IS NOT NULL
         LEFT JOIN alert_preferences p ON p.player=r.recipient
         WHERE s.at>unixepoch()-900 AND {EVENT_RULE_MATCH}
@@ -31,7 +32,7 @@ pub(crate) fn enqueue_event(
             WHERE h.recipient=r.recipient AND h.revision=t.revision AND h.kind=?2
               AND h.state IN ('queued','sending','sent','unconfirmed') AND e.character=s.character
               AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
+        ON CONFLICT(recipient,revision,event,kind) DO NOTHING"), params![event,kind,json!(DEFAULTS).to_string(),watch_label,due])?;
     Ok(())
 }
 
@@ -101,7 +102,7 @@ struct Candidate {
 }
 
 pub(super) struct Job {
-    pub(super) id: i64,
+    pub(super) ids: Vec<i64>,
     pub(super) player: i64,
     revision: i64,
     pub(super) destination: Vec<u8>,
@@ -132,10 +133,10 @@ pub(super) fn claim(db: &mut Connection, now: i64, bot: i64) -> Result<Option<Jo
         {
             if delivery::audible(&tx, &row.source, row.created, now)? {
                 let locale = Locale::for_player(&tx, row.source.player)?;
-                tx.execute("UPDATE telegram_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",params![row.id,now])?;
+                let (ids, content) = delivery::claim_attempt(&tx, delivery::Channel::Telegram, row.id, &row.source, content, now, WINDOW)?;
                 tx.commit()?;
                 return Ok(Some(Job {
-                    id: row.id,
+                    ids,
                     player: row.source.player,
                     revision: row.revision,
                     destination,
@@ -183,7 +184,7 @@ pub(super) fn finish(db: &mut Connection, job: &Job, outcome: Outcome, now: i64)
         Outcome::Throttled(_) if job.attempts >= 3 => ("failed", now),
         Outcome::Throttled(seconds) => ("queued", now + seconds),
     };
-    delivery::finish_attempt(&tx, delivery::Channel::Telegram, job.id, state, due)?;
+    delivery::finish_attempt(&tx, delivery::Channel::Telegram, &job.ids, state, due)?;
     tx.commit()?;
     Ok(())
 }

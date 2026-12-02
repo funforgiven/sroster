@@ -1,6 +1,7 @@
 use super::{ITEM_WATCH, Preferences, normalized_term, preferences, quiet};
 use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde_json::json;
 
 #[derive(Clone, Copy)]
 pub(super) enum Channel {
@@ -26,6 +27,13 @@ impl Channel {
             Self::Push => "q.device IN (SELECT id FROM push_devices WHERE player=?1)",
         }
     }
+
+    fn same_destination(self) -> &'static str {
+        match self {
+            Self::Discord | Self::Telegram => "q.recipient=anchor.recipient AND q.revision=anchor.revision",
+            Self::Push => "q.device=anchor.device",
+        }
+    }
 }
 
 pub(super) struct Source {
@@ -40,6 +48,7 @@ pub(super) struct Source {
 pub(super) enum Content {
     Test,
     Reminder,
+    Disconnects(Vec<DisconnectedCharacter>),
     Event {
         character: i64,
         name: String,
@@ -48,6 +57,11 @@ pub(super) enum Content {
         amount: Option<i64>,
         stall_sale: Option<StallSale>,
     },
+}
+
+pub(super) struct DisconnectedCharacter {
+    pub(super) name: String,
+    pub(super) server: String,
 }
 
 fn follows_watch_list(rules: &Preferences, label: Option<&str>) -> bool {
@@ -103,14 +117,59 @@ pub(crate) fn cancel_without_grant(tx: &Transaction<'_>, owner: i64, player: i64
     Ok(())
 }
 
+pub(super) fn claim_attempt(
+    tx: &Transaction<'_>, channel: Channel, id: i64, source: &Source, mut message: Content, now: i64, window: i64,
+) -> Result<(Vec<i64>, Content)> {
+    let mut ids = vec![id];
+    let table = channel.table();
+    if source.kind == "game_disconnect" && let Content::Event { name, server, .. } = &message {
+        let mut statement = tx.prepare(&format!(
+            "SELECT q.id,q.event,q.occurred_at,q.created FROM {table} anchor
+             JOIN alert_disconnect_events d ON d.event=anchor.event
+             JOIN alert_disconnect_events other ON other.batch=d.batch AND other.event!=d.event
+             JOIN {table} q ON q.event=other.event AND {}
+             WHERE anchor.id=?1 AND q.kind='game_disconnect' AND q.state='queued'
+               AND q.due<=?2 AND q.created>?3 AND q.attempts=anchor.attempts AND q.retry_cancelled=0
+             ORDER BY q.id", channel.same_destination(),
+        ))?;
+        let candidates = statement.query_map(params![id, now, now - window], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?,
+        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut members = vec![DisconnectedCharacter { name: name.clone(), server: server.clone() }];
+        for (other_id, event, occurred_at, created) in candidates {
+            let other = Source { player: source.player, event: Some(event), note: None, reminder: None,
+                kind: source.kind.clone(), occurred_at };
+            let suppressed = match content(tx, &other)? {
+                Some(Content::Event { name, server, .. }) if audible(tx, &other, created, now)? => {
+                    ids.push(other_id);
+                    members.push(DisconnectedCharacter { name, server });
+                    continue;
+                }
+                Some(_) => "muted",
+                None => "cancelled",
+            };
+            tx.execute(&format!("UPDATE {table} SET state=?2 WHERE id=?1"), params![other_id, suppressed])?;
+        }
+        if members.len() > 1 {
+            members.sort_by(|a, b| a.server.cmp(&b.server).then_with(|| a.name.cmp(&b.name)));
+            message = Content::Disconnects(members);
+        }
+    }
+    tx.execute(&format!(
+        "UPDATE {table} SET state='sending',attempts=attempts+1,attempted_at=?2
+         WHERE id IN (SELECT value FROM json_each(?1)) AND state='queued'",
+    ), params![json!(&ids).to_string(), now])?;
+    Ok((ids, message))
+}
+
 pub(super) fn finish_attempt(
-    tx: &Transaction<'_>, channel: Channel, id: i64, state: &str, due: i64,
+    tx: &Transaction<'_>, channel: Channel, ids: &[i64], state: &str, due: i64,
 ) -> Result<()> {
     // A rate limit requests a new attempt. Other outcomes describe the claimed send.
     tx.execute(&format!(
         "UPDATE {} SET state=CASE WHEN ?2='queued' AND retry_cancelled=1 THEN 'cancelled' ELSE ?2 END,
-         due=?3 WHERE id=?1 AND state='sending'", channel.table(),
-    ), params![id, state, due])?;
+         due=?3 WHERE id IN (SELECT value FROM json_each(?1)) AND state='sending'", channel.table(),
+    ), params![json!(ids).to_string(), state, due])?;
     Ok(())
 }
 
@@ -171,6 +230,43 @@ pub(super) fn audible(db: &Connection, source: &Source, created: i64, now: i64) 
         || quiet::permits(db, source.player, &source.kind, [source.occurred_at, created, now])?)
 }
 
+pub(super) fn disconnect_heading(locale: Locale) -> &'static str {
+    locale.text(["Several characters disconnected", "Birden fazla karakterin bağlantısı kesildi",
+        "Mehrere Charaktere wurden getrennt", "Varios personajes se desconectaron", "Vários personagens foram desconectados"])
+}
+
+pub(super) fn disconnect_message(members: &[DisconnectedCharacter], locale: Locale,
+    escape: impl Fn(&str) -> String, limit: usize) -> String {
+    let shared_server = members.first().map(|member| member.server.as_str())
+        .filter(|server| members.iter().all(|member| member.server == *server));
+    let mut text = match shared_server {
+        Some(server) => locale.text(["Characters disconnected from {server}", "Karakterlerin {server} sunucusuyla bağlantısı kesildi",
+            "Charaktere wurden von {server} getrennt", "Varios personajes se desconectaron de {server}",
+            "Personagens foram desconectados de {server}"]).replace("{server}", &escape(server)),
+        None => disconnect_heading(locale).to_owned(),
+    };
+    let mut units = text.encode_utf16().count();
+    let remaining = |count: usize| locale.text(["See {count} more in Sroster", "{count} karakter daha Sroster’da",
+        "{count} weitere in Sroster ansehen", "Consulta {count} más en Sroster", "Veja mais {count} no Sroster"])
+        .replace("{count}", &locale.grouped_integer(count as i64));
+    for (index, member) in members.iter().enumerate() {
+        let name = escape(&member.name);
+        let line = if shared_server.is_some() { name } else { format!("{name} ({})", escape(&member.server)) };
+        let line_units = 1 + line.encode_utf16().count();
+        let after = members.len() - index - 1;
+        let reserved = if after > 0 { 1 + remaining(after).encode_utf16().count() } else { 0 };
+        if units + line_units + reserved > limit {
+            text.push('\n');
+            text.push_str(&remaining(after + 1));
+            break;
+        }
+        text.push('\n');
+        text.push_str(&line);
+        units += line_units;
+    }
+    text
+}
+
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
     locale.text(match kind {
         "game_disconnect" => ["Disconnected from the game", "Oyun bağlantısı kesildi", "Verbindung zum Spiel getrennt", "Desconectado del juego", "Desconectado do jogo"],
@@ -207,6 +303,27 @@ pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disconnect_messages_use_locale_and_keep_native_names_within_the_delivery_limit() {
+        let name = "Bıçak {name} $&";
+        let server = "Legion {server}";
+        let make = |name: &str, server: &str| DisconnectedCharacter { name:name.to_owned(), server:server.to_owned() };
+        let shared = [make(name, server), make("Wizard", server)];
+        let mixed = [make(name, server), make("Wizard", "Other server")];
+        for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
+            let text = disconnect_message(&shared, locale, str::to_owned, 1600);
+            assert!(text.lines().next().unwrap().contains(server));
+            assert!(text.ends_with(&format!("\n{name}\nWizard")));
+            let text = disconnect_message(&mixed, locale, str::to_owned, 1600);
+            assert!(text.starts_with(disconnect_heading(locale)));
+            assert!(text.ends_with(&format!("\n{name} ({server})\nWizard (Other server)")));
+        }
+        let crowded: Vec<_> = (0..30).map(|index| make(&format!("{index}{}", "🌙".repeat(100)), server)).collect();
+        let text = disconnect_message(&crowded, Locale::De, str::to_owned, 300);
+        assert!(text.encode_utf16().count() <= 300);
+        assert!(text.ends_with("29 weitere in Sroster ansehen"));
+    }
 
     #[test]
     fn supported_event_kinds_have_specific_labels_in_every_language() {
@@ -398,7 +515,7 @@ mod tests {
                     let id: i64 = tx.query_row(&format!("SELECT q.id FROM {} q JOIN character_events e ON e.id=q.event
                         WHERE e.event_key=?1", channel.table()), [key], |row| row.get(0))?;
                     assert_eq!(delivery_state(&tx, channel, key)?, ("sending".to_owned(), true));
-                    finish_attempt(&tx, channel, id, outcome, now + 5)?;
+                    finish_attempt(&tx, channel, &[id], outcome, now + 5)?;
                 }
                 for (key, state, cancelled) in [
                     ("account-only", "cancelled", true), ("overlap", "cancelled", true),

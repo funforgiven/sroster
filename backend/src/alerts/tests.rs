@@ -6,6 +6,26 @@ use axum::{
 };
 use tower::ServiceExt;
 
+pub(super) fn seed_outbound_disconnect_group(db: &mut Connection, received: i64, at: i64) -> Result<i64> {
+    let tx = db.transaction()?;
+    tx.execute_batch("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+        (2,'Wizard','Legion',1,1,CURRENT_TIMESTAMP,100,'{}','[]'),
+        (3,'Scout','Other server',1,1,CURRENT_TIMESTAMP,100,'{}','[]');
+        INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2),('read',3,2);
+        INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(2,1,0,1,'[\"game_disconnect\"]');")?;
+    let mut due = None;
+    for (character, offset) in [(1, 0), (2, -1), (3, -2)] {
+        let source_at = at + offset;
+        let event_id = tx.query_row("INSERT INTO character_events(character,event_key,at,kind)
+            VALUES(?1,'native disconnect',?2,'game_disconnect') RETURNING id", params![character, source_at], |row| row.get(0))?;
+        disconnects::attach(&tx, event_id, character, source_at, received)?;
+        event(&tx, event_id, "game_disconnect")?;
+        due = disconnects::delivery_due(&tx, event_id)?;
+    }
+    tx.commit()?;
+    Ok(due.expect("qualified disconnect deadline"))
+}
+
 #[tokio::test]
 async fn native_disconnect_alerts_group_only_visible_members_at_read_time() {
     let (_tmp, app, friend) = fixture().await;

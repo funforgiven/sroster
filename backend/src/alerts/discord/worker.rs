@@ -34,6 +34,12 @@ pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value 
                 "Eine Sroster-Erinnerung ist fällig.","Hay un recordatorio de Sroster pendiente.","Um lembrete do Sroster está pendente."]);
             format!("{notice} <{origin}/notifications>")
         }
+        Content::Disconnects(members) => {
+            let link = format!("\n<{origin}/alerts>");
+            let limit = 2000usize.saturating_sub(link.encode_utf16().count());
+            let summary = super::super::delivery::disconnect_message(members, locale, markdown_name, limit);
+            format!("{summary}{link}")
+        }
         Content::Event { character, name, server, kind, amount, stall_sale } => {
             let measured = match (kind.as_str(), amount) {
                 ("no_progress", Some(minutes)) => locale.text([

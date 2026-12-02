@@ -102,6 +102,29 @@ async fn push_devices_are_private_independent_and_revocable_on_signout() {
 }
 
 #[tokio::test]
+async fn simultaneous_disconnects_claim_once_per_device() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = Utc::now().timestamp();
+        db.execute_batch("INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+            VALUES('home',2,'one','one','one',X'01','vapid','Home',unixepoch()),
+                  ('phone',2,'two','two','two',X'02','vapid','Phone',unixepoch());")?;
+        let due = super::super::tests::seed_outbound_disconnect_group(db, now, now)?;
+        assert!(queue::claim(db, due-1, "vapid")?.is_none());
+        let first = queue::claim(db, due, "vapid")?.expect("one group for the first device");
+        let second = queue::claim(db, due, "vapid")?.expect("one group for the second device");
+        assert_ne!(first.device, second.device);
+        assert!(matches!(&first.content, super::super::delivery::Content::Disconnects(members) if members.len()==3));
+        assert!(matches!(&second.content, super::super::delivery::Content::Disconnects(members) if members.len()==3));
+        assert!(queue::claim(db, due, "vapid")?.is_none());
+        queue::finish(db, &first, queue::Outcome::Sent, due)?;
+        queue::finish(db, &second, queue::Outcome::Sent, due)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM push_alert_deliveries WHERE state='sent'", [], |r| r.get::<_, i64>(0))?, 6);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn queued_shared_alerts_recheck_access_and_provider_expiry_removes_only_that_device() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {
