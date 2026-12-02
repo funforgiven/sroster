@@ -8366,6 +8366,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if opcode in (ENTITY_STATE, ENTITY_DESPAWN) and frame is not None:
+        pet_deaths.packet(frame, opcode, data)
     if opcode in PARTY_REGION_OPCODES:
         observe_party_regions(opcode, data, frame)
     elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
@@ -8633,6 +8635,109 @@ def connection_event(kind):
     return {"kind": kind, "at": int(time.time()), "id": str(uuid.uuid4())}
 
 
+PetLifeReading = namedtuple("PetLifeReading", "kind model code name hp")
+PET_LIFE_WINDOW = 3
+PET_HEALTH_TYPES = ("attack", "wolf", "fellow")
+
+
+class PetDeathObserver:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.context = None
+        self.rows = {}
+        self.reported = {}
+        self.read_at = None
+        self.locale = None
+
+    def current(self, frame):
+        return self.context == (frame[0], game_epoch, gold_location_epoch)
+
+    def bind(self, frame):
+        if not self.current(frame):
+            self.reset()
+            self.context = (frame[0], game_epoch, gold_location_epoch)
+
+    def observe(self, frame, pets, locale, now):
+        self.bind(frame)
+        previous = self.rows if self.read_at is not None and now - self.read_at <= PET_LIFE_WINDOW else {}
+        self.read_at = now
+        self.locale = locale
+        self.rows = {}
+        if isinstance(pets, dict) and len(pets) <= 16:
+            for uid, pet in pets.items():
+                if social_int(uid, 1, 2**32 - 1) is None or not isinstance(pet, dict):
+                    continue
+                kind = pet.get("type")
+                model = social_int(pet.get("model"), 1, 2**32 - 1)
+                if kind not in PET_KINDS or model is None:
+                    continue
+                hp = social_int(pet.get("hp"), 0, 2**32 - 1)
+                maximum = social_int(pet.get("hp_max"), 1, 2**32 - 1)
+                if hp is not None and maximum is not None and hp > maximum:
+                    hp = None
+                row = PetLifeReading(kind, model, social_label(pet.get("servername")), social_label(pet.get("name")), hp)
+                prior = previous.get(uid)
+                if prior is not None and prior[:2] != row[:2]:
+                    self.reported.pop(uid, None)
+                    prior = None
+                if prior is not None and hp is not None and hp > 0 and prior.hp == 0:
+                    self.reported.pop(uid, None)
+                self.rows[uid] = row
+                if kind in PET_HEALTH_TYPES and hp == 0 and prior is not None and prior.hp is not None and prior.hp > 0:
+                    self.record(frame, uid, row, now)
+        self.prune(now)
+
+    def packet(self, frame, opcode, data):
+        if not self.current(frame) or self.locale != VSRO or not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode == ENTITY_DESPAWN and len(data) == 4:
+            self.rows.pop(int.from_bytes(data, "little"), None)
+        elif opcode == ENTITY_STATE and len(data) == 6:
+            uid, kind, value = struct.unpack("<IBB", data)
+            now = time.monotonic()
+            row = self.rows.get(uid)
+            if kind != 0 or row is None or now - self.read_at > PET_LIFE_WINDOW:
+                return
+            if value == 1:
+                self.reported.pop(uid, None)
+                self.rows[uid] = row._replace(hp=None)
+            elif value == 2 and row.kind not in ("horse", "transport"):
+                self.record(frame, uid, row, now)
+            elif value == 3:
+                self.rows.pop(uid, None)
+
+    def transport_callback(self, frame, uid):
+        self.bind(frame)
+        now = time.monotonic()
+        self.prune(now)
+        self.record(frame, uid, self.rows.get(uid), now)
+
+    def prune(self, now):
+        if self.read_at is not None and now - self.read_at > PET_LIFE_WINDOW:
+            self.rows.clear()
+        self.reported = {uid: at for uid, at in self.reported.items() if uid in self.rows or now - at <= PET_LIFE_WINDOW}
+
+    def record(self, frame, uid, row, now):
+        if uid in self.reported:
+            return
+        self.reported[uid] = now
+        event = connection_event("transport_death")
+        event["pet_session"] = game_session_id(game_epoch)
+        name = row.name if row is not None else None
+        if name is None and row is not None and row.code is not None:
+            model = optional_read("get_monster", row.model)
+            if isinstance(model, dict) and model.get("servername") == row.code:
+                name = social_label(model.get("name"))
+        if name is not None:
+            event["label"] = name
+        buffer_event(frame[0], event)
+
+
+pet_deaths = PetDeathObserver()
+
+
 def disconnected():
     global active_game_frame, lost_game_scope, game_loading, next_report, game_epoch
     global disconnect_request
@@ -8658,6 +8763,7 @@ def disconnected():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    pet_deaths.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -8686,6 +8792,7 @@ def connected():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    pet_deaths.reset()
     active_game_frame = None
 
 
@@ -8707,6 +8814,7 @@ def joined_game():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    pet_deaths.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -8723,6 +8831,7 @@ def teleported():
     shop_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
+    pet_deaths.reset()
     character_inventory.close_chests()
 
 
@@ -8792,6 +8901,11 @@ def handle_event(t, data):
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
         frame = active_game_frame
+        if (kind == "transport_death" and frame is not None and frame[0] == scope
+                and isinstance(data, str) and re.fullmatch(r"[0-9]{1,10}", data)
+                and 0 < (uid := int(data)) < 2**32):
+            pet_deaths.transport_callback(frame, uid)
+            return
         if kind == "level_up":
             capable = live_game_events.level_frame
             level = social_int(int(data), 1, 255)
@@ -8929,7 +9043,8 @@ def publish_events(config, report=None, target=None):
     for scope, event, anchor in entries:
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
-        if event["kind"] == "level_up" and (scope != target or not live_game_events.allows_callback(event, frame, session)):
+        if ((event["kind"] == "level_up" or "pet_session" in event)
+                and (scope != target or not live_game_events.allows_callback(event, frame, session))):
             continue
         if "alchemy_session" in event and (scope != target or not allows_alchemy_attempt(config, scope, session, event)):
             continue
@@ -8997,6 +9112,8 @@ class LiveGameEvents:
         return fields
 
     def allows_callback(self, event, frame, session):
+        if "pet_session" in event:
+            return frame is not None and session is not None and event["pet_session"] == session
         if event["kind"] != "level_up":
             return True
         return frame is not None and self.level_frame == frame and session is not None and event.get("level_session") == session
@@ -10176,6 +10293,7 @@ class LiveMeasurementPublisher:
             if self.quests_frame == confirmed:
                 self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs)}
             locale = native_pick_locale(me)
+            pet_deaths.observe(confirmed, pets, locale, now)
             if self.academy_frame == confirmed:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party, locale)
@@ -12889,6 +13007,7 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    pet_deaths.observe(active_game_frame, pets, locale, now)
                     if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)
                     else:

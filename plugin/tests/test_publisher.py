@@ -604,6 +604,104 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(read(config, 4), {"trace_targets": ["Current Native Name"], "trace_targets_source": "nearby"})
             self.assertEqual(read(dict(config, command_characters=[]), 4.5), {})
 
+    def test_pet_deaths_require_current_ownership_and_match_native_sources_once(self):
+        plugin = self.plugin
+        now = int(time.time())
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        frame = (scope, now)
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = frame
+        plugin.active_config = self.config
+        wolf = {"type": "wolf", "model": 23, "hp": 900, "hp_max": 1000, "name": "Owned wolf"}
+        pick = {"type": "pick", "model": 24, "hp": 0, "name": "", "servername": "COS_P_NATIVE"}
+        horse = {"type": "horse", "model": 25, "hp": 80, "name": "Owned horse"}
+        pets = {11: wolf, 12: pick, 13: horse}
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+
+        def state(uid, value, kind=0):
+            return plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", uid, kind, value))
+
+        def receipts():
+            return [event for _, event, _ in plugin.event_buffer if event["kind"] == "transport_death"]
+
+        with patch.object(plugin.time, "monotonic", return_value=10) as clock, \
+             patch.object(plugin.phBot, "get_monster", create=True, return_value={
+                 "name": "Native pickup pet", "servername": "COS_P_NATIVE"}), \
+             patch.object(plugin.phBot, "get_pets", create=True, return_value=pets), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher = plugin.LiveMeasurementPublisher()
+            publisher.tick(self.config, 10)
+            state(90, 2)  # An unrelated actor died next to the reporter.
+            state(11, 2, kind=1)
+            plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", 11, 0, 2) + b"\x00")
+            state(12, 3)  # A despawn or expiry is not a death.
+            self.assertEqual(receipts(), [])
+            plugin.pet_deaths.observe(frame, pets, plugin.VSRO, 10.5)
+
+            clock.return_value = 11
+            state(11, 2)
+            state(11, 2)
+            wolf["hp"] = 0
+            publisher.tick(self.config, 11)
+            plugin.handle_event(3, "11")
+            self.assertEqual([event["label"] for event in receipts()], ["Owned wolf"])
+            state(12, 2)
+            plugin.handle_joymax(plugin.ENTITY_DESPAWN, struct.pack("<I", 12))
+            plugin.handle_event(3, "12")
+            state(13, 2)
+            plugin.handle_event(3, "13")
+            plugin.handle_event(3, "13")
+            self.assertEqual([event["label"] for event in receipts()], ["Owned wolf", "Native pickup pet", "Owned horse"])
+
+            clock.return_value = 12
+            wolf["hp"] = 100
+            publisher.tick(self.config, 12)
+            clock.return_value = 13
+            wolf["hp"] = 0
+            publisher.tick(self.config, 13)
+            self.assertEqual([event["label"] for event in receipts()].count("Owned wolf"), 2)
+            self.assertEqual(len({event["id"] for event in receipts()}), 4)
+            session = plugin.game_session_id(plugin.game_epoch)
+            self.assertTrue(all(event["pet_session"] == session for event in receipts()))
+            self.assertTrue(all(set(event) == {"id", "at", "kind", "label", "pet_session"} for event in receipts()))
+
+            plugin.live_game_events.tick(self.config, 13)
+            self.assertEqual(thread.call_args.kwargs["args"][-1], receipts())
+            plugin.teleported()
+            state(12, 2)
+            self.assertEqual(len(receipts()), 4)
+            plugin.joined_game()
+            report = {"at": now + 1, "game_session": plugin.game_session_id(plugin.game_epoch)}
+            with patch.object(plugin, "deliver_events") as deliver:
+                plugin.publish_events(self.config, report, scope)
+                deliver.assert_not_called()
+
+    def test_pet_health_fallback_does_not_join_across_unavailable_or_changed_readings(self):
+        plugin = self.plugin
+        frame = (plugin.event_scope(self.config, "Legion", "Blade", 17), int(time.time()))
+        plugin.active_game_frame = frame
+        observer = plugin.pet_deaths
+        wolf = {"type": "wolf", "model": 23, "hp": 90}
+        gone = {"type": "fellow", "model": 25, "hp": 0}
+        observer.observe(frame, {1: wolf}, 18, 10)
+        plugin.handle_joymax(plugin.ENTITY_STATE, struct.pack("<IBB", 1, 0, 2))
+        observer.observe(frame, None, 18, 11)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 12)
+        observer.observe(frame, {1: wolf}, 18, 13)
+        observer.observe(frame, {1: gone}, 18, 14)
+        observer.observe(frame, {1: wolf}, 18, 15)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 20)
+        self.assertEqual(list(plugin.event_buffer), [])
+        observer.observe(frame, {1: wolf}, 18, 21)
+        observer.observe(frame, {1: {**wolf, "hp": 0}}, 18, 22)
+        self.assertEqual(len(plugin.event_buffer), 1)
+        plugin.handle_event(3, "108")
+        plugin.handle_event(3, "108")
+        self.assertEqual(len(plugin.event_buffer), 2)
+        _, transport, _ = plugin.event_buffer[-1]
+        self.assertEqual(transport["pet_session"], plugin.game_session_id(plugin.game_epoch))
+        self.assertNotIn("label", transport)
+
     def test_monster_names_rank_native_sightings_with_stable_ties(self):
         rows = {index: {"name": name, "model": 100 + index} for index, name in
                 enumerate(["First", "Second", "Third", "Fourth", "Fifth", "Fifth"])}

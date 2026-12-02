@@ -91,7 +91,7 @@ export const eventKindCopy = {
   job_level_down: ["Job level losses", "Meslek seviyesi kayıpları", "Berufsstufenverluste", "Pérdidas de nivel de oficio", "Perdas de nível da profissão"],
   job_reset: ["Job tracking reset", "Meslek takibi sıfırlandı", "Berufsverfolgung zurückgesetzt", "Seguimiento del oficio reiniciado", "Acompanhamento da profissão redefinido"],
   death: ["Character deaths", "Karakter ölümleri", "Charaktertode", "Muertes del personaje", "Mortes do personagem"],
-  transport_death: ["Transport deaths", "Binek ölümleri", "Tode von Transporttieren", "Muertes de monturas", "Mortes de montarias"],
+  transport_death: ["Pet and transport deaths", "Hayvan ve binek ölümleri", "Tode von Begleitern und Reittieren", "Muertes de mascotas y monturas", "Mortes de pets e montarias"],
   attack: ["Attacks", "Saldırılar", "Angriffe", "Ataques", "Ataques"],
   gm: ["GMs", "GM'ler", "GMs", "GMs", "GMs"],
   messages: ["Messages", "Mesajlar", "Nachrichten", "Mensajes", "Mensagens"],

@@ -122,6 +122,7 @@ struct Event {
     level_session: Option<String>,
     alchemy_session: Option<String>,
     disconnect_session: Option<String>,
+    pet_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -389,6 +390,9 @@ pub async fn ingest(
                 || e.disconnect_session.as_deref().is_some_and(|session| {
                     e.kind != "game_disconnect" || !crate::social::valid_session(session)
                 })
+                || e.pet_session.as_deref().is_some_and(|session| {
+                    e.kind != "transport_death" || e.amount.is_some() || !crate::social::valid_session(session)
+                })
                 || e.drop_item.as_ref().is_some_and(|item| {
                     !matches!(e.kind.as_str(), "drop" | "rare_drop")
                         || item.source != "equipment"
@@ -494,7 +498,7 @@ pub async fn ingest(
                 && !watches_items(&tx, target, installation, account, session)? {
                 continue;
             }
-            if let Some(session) = e.alchemy_session.as_deref()
+            if let Some(session) = e.alchemy_session.as_deref().or(e.pet_session.as_deref())
                 && !tx.prepare(
                     "SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4",
                 )?.exists(params![target, installation, account, session])? {

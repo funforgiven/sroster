@@ -191,9 +191,12 @@ async fn native_alert_callbacks_refresh_history_and_inboxes_before_the_next_repo
     let credential = format!("sroster_{}", auth::random());
     let publisher_digest = auth::digest(&credential);
     let report_at = chrono::Utc::now().timestamp() - 5;
+    let pet_session = "a".repeat(32);
+    let current_session = pet_session.clone();
     app.db(move |db| {
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [report_at])?;
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_digest])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&current_session))?;
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
         db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES
             (1,1,1,0,'["alchemy","attack","gm","hunter","thief","transport_death"]'),
@@ -201,16 +204,21 @@ async fn native_alert_callbacks_refresh_history_and_inboxes_before_the_next_repo
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
-    let events: Vec<_> = [
+    let mut events: Vec<_> = [
         ("alchemy", None), ("attack", Some("Native attacker")), ("gm", Some("Native GM")),
         ("hunter", Some("Native hunter")), ("thief", Some("Native thief")), ("transport_death", None),
     ].into_iter().map(|(kind, label)| json!({
         "id":Uuid::new_v4(), "at":report_at+4, "kind":kind, "label":label
     })).collect();
+    let pet = json!({"id":Uuid::new_v4(),"at":report_at+4,"kind":"transport_death",
+        "label":"Native wolf","pet_session":pet_session});
+    events.push(pet.clone());
+    events.push(json!({"id":Uuid::new_v4(),"at":report_at+4,"kind":"transport_death",
+        "label":"Retired login pet","pet_session":"b".repeat(32)}));
     let batch = json!({"server":"Legion","name":"Blade","at":report_at,"events":events});
-    let publish = async || {
+    let publish = async |data: &Value| {
         api.clone().oneshot(Request::post("/v1/events").header("authorization", format!("Bearer {credential}"))
-            .header("content-type", "application/json").body(Body::from(batch.to_string())).unwrap())
+            .header("content-type", "application/json").body(Body::from(data.to_string())).unwrap())
             .await.unwrap().status()
     };
     let inbox = async |session: &str| {
@@ -220,25 +228,40 @@ async fn native_alert_callbacks_refresh_history_and_inboxes_before_the_next_repo
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
     };
     let mut changes = app.view_changes.subscribe();
-    assert_eq!(publish().await, StatusCode::NO_CONTENT);
+    let mut invalid = batch.clone();
+    invalid["events"] = json!([pet]);
+    invalid["events"][0]["amount"] = json!(11); // Native actor IDs stay with phBot.
+    assert_eq!(publish(&invalid).await, StatusCode::BAD_REQUEST);
+    assert_eq!(publish(&batch).await, StatusCode::NO_CONTENT);
     assert!(matches!(changes.try_recv(), Ok(Change::HistoryEvents(1))));
     assert!(matches!(changes.try_recv(), Ok(Change::AlertInbox(None))));
-    assert_eq!(publish().await, StatusCode::NO_CONTENT);
+    assert_eq!(publish(&batch).await, StatusCode::NO_CONTENT);
     assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
 
     let receipts = inbox(&owner).await;
     let mut kinds: Vec<_> = receipts["alerts"].as_array().unwrap().iter()
         .map(|alert| alert["kind"].as_str().unwrap()).collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, ["alchemy", "attack", "gm", "hunter", "thief", "transport_death"]);
+    assert_eq!(kinds, ["alchemy", "attack", "gm", "hunter", "thief", "transport_death", "transport_death"]);
+    assert!(receipts["alerts"].as_array().unwrap().iter().any(|alert| alert["label"] == "Native wolf"));
     let shared = inbox(&friend).await;
     assert_eq!(shared["unread"], 1);
     assert_eq!(shared["alerts"][0]["label"], "Native hunter");
+    let history = api.clone().oneshot(Request::get("/api/history?kind=deaths&character=1&range=24h")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(history.status(), StatusCode::OK);
+    let history: Value = serde_json::from_slice(&to_bytes(history.into_body(), 8192).await.unwrap()).unwrap();
+    let deaths = history["events"].as_array().unwrap();
+    assert_eq!(deaths.len(), 2);
+    assert!(deaths.iter().any(|event| event["label"] == "Native wolf"));
+    assert!(deaths.iter().all(|event| event.get("pet_session").is_none() && event["amount"].is_null()));
     app.db(move |db| {
         assert_eq!(db.query_row("SELECT reported_at FROM sroster_character WHERE id=1",
             [], |r| r.get::<_, i64>(0))?, report_at);
         assert_eq!(db.query_row("SELECT count(*) FROM character_events WHERE character=1",
-            [], |r| r.get::<_, i64>(0))?, 6);
+            [], |r| r.get::<_, i64>(0))?, 7);
+        assert!(!db.prepare("SELECT 1 FROM character_events WHERE label='Retired login pet'")?.exists([])?);
         Ok(())
     }).await.unwrap();
 }
