@@ -16,6 +16,25 @@ type Positions = ReadonlyMap<number, MapPosition>;
 const empty: Positions = new Map();
 const transitionMs = 240;
 
+export function suppressedActorNames(members: readonly { id: number; name: string }[],
+  plotted: readonly { name: string }[], hidden: readonly number[]) {
+  const names = new Set(plotted.map(({ name }) => name.toLowerCase()));
+  for (const member of members) {
+    if (hidden.includes(member.id)) names.add(member.name.toLowerCase());
+  }
+  return names;
+}
+
+export function distinctMapActors<T extends { name: string }>(markers: readonly T[], suppressed: ReadonlySet<string>): T[] {
+  const seen = new Set(suppressed);
+  return markers.filter(({ name }) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function canAnimate(from: MapPosition | undefined, to: MapPosition): from is MapPosition {
   return !!from && (!from.motion || !to.motion || from.motion === to.motion)
     && itineraryArea(from.region) === itineraryArea(to.region)

@@ -3782,6 +3782,12 @@ The Items HTTP and WebSocket projections include the previous usable offset with
 
 Written regressions cover a three-page search whose third page disappears, HTTP agreement, the remaining final row, and loss of the only visible reporter. The page arithmetic cases in `npm --prefix frontend run test:item-search` cover exact boundaries and older payloads. In the final browser pass, reduce and then regrow a disposable item search across page boundaries. Check repeated reductions, switching filters during a response, navigation into a previously empty cached page, and the same behavior with the socket unavailable.
 
+#### Reconcile roster and nearby map markers — 2026-12-02
+
+Players and Party now hide a duplicate native marker when the corresponding roster pin is displayed in the selected area and floor. A character individually hidden on the map stays hidden. Switching off the roster layer lets otherwise visible native observations show through. Group radar uses the newest qualifying sighting of each native name within each layer and keeps its reporter label. The server still supplies scoped observations for each contributor. [Map API](docs/api.md#private-2d-map) · [phBot party reader](https://plugins.phbot.org/phbot-api/party)
+
+The written map cases cover two cave floors, an explicit hide, the roster layer disabled and two observations of the same native name with different casing and coordinates. During final browser verification, compare a focused phBot party reading and a group scope after a roster position goes stale or moves off-floor. Check the count and marker source before and after a reporter refresh, hide, grant withdrawal and socket fallback.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

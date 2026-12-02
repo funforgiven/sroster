@@ -27,7 +27,7 @@ import { formatStatistics } from "./lib/statistics-format";
 import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { routeCopy } from "./lib/route-copy";
-import { useMapPositions } from "./lib/map-positions";
+import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -557,8 +557,7 @@ function Scene({
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
   ) ?? [];
   const plottedReporters = radarReporters.filter(({ id }) => !hidden.includes(id));
-  const rosterNames = new Set(members.filter((member) => showCharacters || hidden.includes(member.id))
-    .map((member) => member.name.toLowerCase()));
+  const rosterNames = suppressedActorNames(members, showCharacters ? visible : [], hidden);
   function layerMarkers(kind: Layer): Marker[] | undefined {
     const reports = group ? plottedReporters.flatMap(({ layers, name }) => {
       const markers = layers[kind];
@@ -567,9 +566,10 @@ function Scene({
     const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : liveObjects?.[kind];
     const focused = live ?? plotLayers?.[kind];
     const markers = reports ? (reports.length ? reports.flat() : null) : focused;
-    return markers?.filter((marker) => inMapArea(focus, marker) &&
-      (group || marker.z == null || onMapFloor(mapFloor, marker.z)) &&
-      ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
+    const inView = markers?.filter((marker) => inMapArea(focus, marker) &&
+      (group || marker.z == null || onMapFloor(mapFloor, marker.z)));
+    // Group frames arrive newest first. Keep that sighting's reporter on a shared actor.
+    return inView && (kind === "players" || kind === "party") ? distinctMapActors(inView, rosterNames) : inView;
   }
   function markerTitle(kind: Layer, marker: Marker) {
     const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus.toLocaleString(locale)}` : "";

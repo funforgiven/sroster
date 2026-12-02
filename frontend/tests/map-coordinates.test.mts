@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
-import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
+import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("cave pins and captures use unique native bands for their own heights", () => {
@@ -24,6 +24,31 @@ test("cave pins and captures use unique native bands for their own heights", () 
   assert.equal(currentMapFloor(scope, { ...focus, region: 32770 }), undefined);
   assert.equal(onMapFloor(currentMapFloor({ ...scope, floor: null }, focus), undefined), true);
   assert.equal(onMapFloor(currentMapFloor(undefined, { ...focus, region: 25000 }), undefined), true);
+});
+
+test("nearby actor markers cover roster members without a plotted pin and respect explicit hides", () => {
+  const focus = { server: "Legion", region: 32769, z: -10 };
+  const scope: CaveMapScope = {
+    server: "Legion", region: 32769, floor: {
+      bounds: [-20, 10], overlaps: [], reusable_heights: [-20, 10],
+    },
+  };
+  const roster = [
+    { id: 1, name: "SameFloor", z: 0 },
+    { id: 2, name: "OtherFloor", z: 42 },
+    { id: 3, name: "Hidden", z: 45 },
+  ];
+  const plotted = roster.filter(({ id, z }) => id !== 3 && onMapFloor(currentMapFloor(scope, focus), z));
+  const actors = [
+    { name: "samefloor", reporter: "Bard", x: 15 },
+    { name: "OtherFloor", reporter: "Bard", x: 16 },
+    { name: "Hidden", reporter: "Bard", x: 17 },
+    { name: "otherfloor", reporter: "Wizard", x: 19 },
+    { name: "NewArrival", reporter: "Wizard", x: 20 },
+  ];
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, plotted, [3])), [actors[1], actors[4]]);
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, [], [3])), [actors[0], actors[1], actors[4]]);
+  assert.deepEqual(distinctMapActors(actors, suppressedActorNames(roster, plotted, [])), [actors[1], actors[2], actors[4]]);
 });
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
