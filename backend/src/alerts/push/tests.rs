@@ -102,6 +102,103 @@ async fn push_devices_are_private_independent_and_revocable_on_signout() {
 }
 
 #[tokio::test]
+async fn push_settings_and_browser_reset_stay_with_the_initiating_session() {
+    let (_tmp, app, first) = fixture().await;
+    let same_account = auth::random();
+    let different_account = auth::random();
+    let browser = auth::random();
+    let another_browser = auth::random();
+    let local = Uuid::new_v4();
+    let remote = Uuid::new_v4();
+    let endpoint = auth::digest("https://fcm.googleapis.com/wp/local-fixture");
+    let local_endpoint = endpoint.clone();
+    let browser_hash = auth::digest(&browser);
+    let other_browser_hash = auth::digest(&another_browser);
+    let first_hash = auth::digest(&first);
+    let same_hash = auth::digest(&same_account);
+    let other_hash = auth::digest(&different_account);
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600),(?2,1,'fixture-csrf',unixepoch()+600)",
+            params![same_hash, other_hash],
+        )?;
+        db.execute(
+            "INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+             VALUES(?1,2,?2,?3,?4,X'01','vapid','Local',unixepoch()),
+                   (?5,2,'remote-endpoint',?6,?4,X'02','vapid','Remote',unixepoch())",
+            params![local.to_string(), local_endpoint, browser_hash, first_hash, remote.to_string(), other_browser_hash],
+        )?;
+        db.execute(
+            "INSERT INTO push_alert_deliveries(device,kind,occurred_at,created,due) VALUES(?1,'test',unixepoch(),unixepoch(),unixepoch())",
+            [local.to_string()],
+        )?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |method: Method, path: &str, token: &str, browser: &str,
+                      expected_scope: &str, csrf: &str, input: Option<Value>| {
+        let request = Request::builder().method(method).uri(path)
+            .header(header::COOKIE, format!("sroster_session={token}; sroster_push_browser={browser}"))
+            .header("x-csrf-token", csrf).header(header::CONTENT_TYPE, "application/json");
+        let request = if expected_scope.is_empty() { request }
+            else { request.header("x-sroster-cache-scope", expected_scope) };
+        let reply = api.clone().oneshot(request
+            .body(input.map_or_else(Body::empty, |data| Body::from(data.to_string()))).unwrap()).await.unwrap();
+        let status = reply.status();
+        let cookies = reply.headers().get_all(header::SET_COOKIE).iter()
+            .map(|cookie| cookie.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let body = to_bytes(reply.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null), cookies)
+    };
+    let scope = call(Method::GET, "/api/session", &first, &browser, "", "", None).await
+        .1["cache_scope"].as_str().unwrap().to_owned();
+    let path = "/api/alerts/push";
+    let reset = "/api/alerts/push/reset";
+    let input = Some(json!({"endpoint_digest":endpoint}));
+    let devices = call(Method::GET, path, &first, &browser, &scope, "", None).await.1;
+    assert_eq!(devices["devices"].as_array().unwrap().len(), 2);
+    assert!(!devices.to_string().contains(endpoint.as_str()));
+    assert_eq!(devices["devices"].as_array().unwrap().iter().find(|row| row["name"] == "Local").unwrap()["current"], true);
+    for replacement in [&same_account, &different_account] {
+        assert_eq!(call(Method::GET, path, replacement, &browser, &scope, "", None).await.0, 409);
+        let enrollment = json!({"name":"Old tab","public_key":"unused","subscription":{
+            "endpoint":"https://fcm.googleapis.com/wp/local-fixture","expirationTime":null,"keys":{"p256dh":"","auth":""},
+        }});
+        assert_eq!(call(Method::POST, path, replacement, &browser, &scope, "fixture-csrf",
+            Some(enrollment)).await.0, 409);
+        assert_eq!(call(Method::DELETE, &format!("{path}/{local}"), replacement, &browser, &scope, "fixture-csrf", None).await.0, 409);
+        assert_eq!(call(Method::POST, &format!("{path}/{local}/test"), replacement, &browser, &scope, "fixture-csrf", None).await.0, 409);
+        assert_eq!(call(Method::POST, reset, replacement, &browser, &scope, "fixture-csrf", input.clone()).await.0, 409);
+    }
+    assert_eq!(call(Method::POST, reset, &first, &browser, &scope, "", input.clone()).await.0, 403);
+    assert_eq!(call(Method::POST, reset, &different_account, &browser, "", "fixture-csrf", input.clone()).await.0, 409);
+    assert_eq!(call(Method::POST, reset, &first, &browser, &scope, "fixture-csrf",
+        Some(json!({"endpoint_digest":"bad"}))).await.0, 400);
+    let orphan = call(Method::POST, reset, &first, &browser, &scope, "fixture-csrf",
+        Some(json!({"endpoint_digest":auth::digest("unregistered")}))).await;
+    assert_eq!(orphan.0, 204);
+    assert!(orphan.2.is_empty());
+    assert_eq!(call(Method::GET, path, &first, &browser, &scope, "", None).await.1["devices"], devices["devices"]);
+
+    let removed = call(Method::POST, reset, &first, &browser, &scope, "fixture-csrf", input).await;
+    assert_eq!(removed.0, 204);
+    assert!(removed.2.iter().any(|cookie| cookie.starts_with("sroster_push_browser=") && cookie.contains("Max-Age=0")));
+    let remaining = call(Method::GET, path, &first, &browser, &scope, "", None).await.1;
+    assert_eq!(remaining["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["devices"][0]["name"], "Remote");
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM push_alert_deliveries")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+
+    let absent = call(Method::POST, reset, &first, &another_browser, &scope, "fixture-csrf",
+        Some(json!({"endpoint_digest":null}))).await;
+    assert_eq!(absent.0, 204);
+    assert!(absent.2.iter().any(|cookie| cookie.starts_with("sroster_push_browser=")));
+    assert_eq!(call(Method::GET, path, &first, &browser, &scope, "", None).await.1["devices"], json!([]));
+}
+
+#[tokio::test]
 async fn simultaneous_disconnects_claim_once_per_device() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {

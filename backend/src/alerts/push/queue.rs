@@ -23,8 +23,7 @@ pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_recip
     Ok(())
 }
 
-pub(super) fn enqueue_test(db: &mut Connection, player: i64, device: &str, key: &str) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+pub(super) fn enqueue_test(tx: &Connection, player: i64, device: &str, key: &str) -> Result<()> {
     let current = tx.query_row(
         "SELECT vapid_public=?3 AND (expires IS NULL OR expires>unixepoch())
          FROM push_devices WHERE player=?1 AND id=?2",
@@ -45,7 +44,6 @@ pub(super) fn enqueue_test(db: &mut Connection, player: i64, device: &str, key: 
          VALUES(?1,'test',unixepoch(),unixepoch(),unixepoch())",
         [device],
     )?;
-    tx.commit()?;
     Ok(())
 }
 

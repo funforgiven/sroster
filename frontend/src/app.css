@@ -1135,6 +1135,10 @@ body:has(.stream-page) {
 .alert-settings fieldset > :is(p, .actions, ul, .alert-fieldset-full) {
   grid-column: 1 / -1;
 }
+.push-device-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .alert-settings .quiet-window-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: 0.75rem 1rem;

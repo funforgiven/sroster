@@ -232,6 +232,7 @@ npm --prefix frontend run test:chat
 npm --prefix frontend run test:character-navigation
 npm --prefix frontend run test:install
 npm --prefix frontend run test:locale
+npm --prefix frontend run test:push
 npm --prefix frontend run test:reverse
 python3 -m unittest discover -s plugin/tests
 ```

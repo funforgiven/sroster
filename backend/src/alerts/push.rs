@@ -75,6 +75,20 @@ fn missing_device() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Push device unavailable.")
 }
 
+fn foreign_subscription() -> ApiError {
+    ApiError(StatusCode::CONFLICT, "This browser subscription is enrolled to a different account.")
+}
+
+fn require_session(db: &Connection, viewer: &auth::User, write: bool) -> Result<()> {
+    let current = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM web_sessions s WHERE s.digest=?1 AND s.player=?2 AND s.expires>unixepoch()
+         AND (NOT ?3 OR NOT EXISTS(SELECT 1 FROM dashboard_pins WHERE player=?2)
+             OR EXISTS(SELECT 1 FROM dashboard_unlocks WHERE session=s.digest)))",
+        params![viewer.session_digest(), viewer.id, write], |row| row.get::<_, bool>(0),
+    )?;
+    if current { Ok(()) } else { Err(auth::unauthenticated()) }
+}
+
 #[derive(Serialize)]
 struct Receipt {
     state: String,
@@ -132,10 +146,14 @@ pub(crate) fn forget_browser(app: &App, headers: &mut HeaderMap) {
 }
 
 pub async fn devices(State(app): State<App>, headers: HeaderMap) -> Result<Json<Settings>> {
-    let player = auth::user(&app,&headers).await?.id;
+    let viewer = auth::user(&app,&headers).await?;
     let key = public(&app);
     let browser = browser_digest(&headers);
-    Ok(Json(app.db(move |db| settings(db,player,browser.as_deref(),key)).await?))
+    Ok(Json(app.db(move |db| {
+        let tx = db.transaction()?;
+        require_session(&tx, &viewer, false)?;
+        settings(&tx, viewer.id, browser.as_deref(), key)
+    }).await?))
 }
 
 #[derive(Deserialize)]
@@ -172,24 +190,17 @@ pub async fn register(
     let old_browser = browser_digest(&headers);
     let cookie = auth::random();
     let current_browser = auth::digest(&cookie);
-    let session = viewer.session_digest().to_owned();
-    let player = viewer.id;
     let info = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let still_current = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM web_sessions s WHERE s.digest=?1 AND s.player=?2 AND s.expires>unixepoch()
-             AND (NOT EXISTS(SELECT 1 FROM dashboard_pins WHERE player=?2)
-                 OR EXISTS(SELECT 1 FROM dashboard_unlocks WHERE session=s.digest)))",
-            params![session,player], |r|r.get::<_,bool>(0),
-        )?;
-        if !still_current { return Err(auth::unauthenticated()); }
+        require_session(&tx, &viewer, true)?;
+        let player = viewer.id;
         let digest = auth::digest(endpoint.as_str());
         let prior: Option<(String,i64)> = tx.query_row(
             "SELECT id,player FROM push_devices WHERE endpoint_digest=?1",
             [&digest], |r|Ok((r.get(0)?,r.get(1)?)),
         ).optional()?;
         if prior.as_ref().is_some_and(|(_,owner)| *owner!=player) {
-            return Err(ApiError(StatusCode::CONFLICT, "This browser subscription is enrolled to a different account."));
+            return Err(foreign_subscription());
         }
         let id = prior.as_ref().map_or_else(||Uuid::new_v4().to_string(),|(id,_)|id.clone());
         tx.execute(
@@ -208,7 +219,7 @@ pub async fn register(
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(id) DO UPDATE SET browser_digest=excluded.browser_digest,session=excluded.session,subscription=excluded.subscription,
                vapid_public=excluded.vapid_public,name=excluded.name,expires=excluded.expires,paused_until=0",
-            params![id,player,digest,current_browser,session,sealed,input.public_key,name,now,expiry],
+            params![id,player,digest,current_browser,viewer.session_digest(),sealed,input.public_key,name,now,expiry],
         )?;
         let info = settings(&tx,player,Some(&current_browser),Some(input.public_key))?;
         tx.commit()?;
@@ -222,15 +233,19 @@ pub async fn register(
 pub async fn remove(
     State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap,
 ) -> Result<Response> {
-    let player = auth::writer(&app,&headers).await?.id;
+    let viewer = auth::writer(&app,&headers).await?;
     let browser = browser_digest(&headers);
     let id = id.to_string();
     let current = app.db(move |db| {
         db.pragma_update(None,"secure_delete",true)?;
-        db.query_row(
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_session(&tx, &viewer, true)?;
+        let current = tx.query_row(
             "DELETE FROM push_devices WHERE player=?1 AND id=?2 RETURNING browser_digest IS ?3",
-            params![player,id,browser], |r|r.get::<_,bool>(0),
-        ).optional()?.ok_or_else(missing_device)
+            params![viewer.id,id,browser], |r|r.get::<_,bool>(0),
+        ).optional()?.ok_or_else(missing_device)?;
+        tx.commit()?;
+        Ok(current)
     }).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
     if current {
@@ -239,11 +254,59 @@ pub async fn remove(
     Ok(response)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserReset {
+    endpoint_digest: Option<String>,
+}
+
+pub async fn reset_browser(
+    State(app): State<App>, headers: HeaderMap, Json(reset): Json<BrowserReset>,
+) -> Result<Response> {
+    let viewer = auth::writer(&app, &headers).await?;
+    let browser = browser_digest(&headers);
+    if reset.endpoint_digest.as_ref().is_some_and(|digest| !crate::telemetry::hex_revision(digest)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Use a supported browser push subscription."));
+    }
+    let current = app.db(move |db| {
+        db.pragma_update(None, "secure_delete", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_session(&tx, &viewer, true)?;
+        let current = if let Some(digest) = reset.endpoint_digest {
+            let owner = tx.query_row("SELECT player FROM push_devices WHERE endpoint_digest=?1", [&digest],
+                |row| row.get::<_, i64>(0)).optional()?;
+            if owner.is_some_and(|owner| owner != viewer.id) {
+                return Err(foreign_subscription());
+            }
+            tx.query_row(
+                "DELETE FROM push_devices WHERE player=?1 AND endpoint_digest=?2 RETURNING browser_digest IS ?3",
+                params![viewer.id, digest, browser], |row| row.get::<_, bool>(0),
+            ).optional()?.unwrap_or(false)
+        } else {
+            tx.execute("DELETE FROM push_devices WHERE player=?1 AND browser_digest=?2",
+                params![viewer.id, browser])? > 0
+        };
+        tx.commit()?;
+        Ok(current)
+    }).await?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if current {
+        forget_browser(&app, response.headers_mut());
+    }
+    Ok(response)
+}
+
 pub async fn test_delivery(
     State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap,
 ) -> Result<StatusCode> {
-    let player = auth::writer(&app,&headers).await?.id;
+    let viewer = auth::writer(&app,&headers).await?;
     let key = public(&app).ok_or_else(unavailable)?;
-    app.db(move |db| queue::enqueue_test(db,player,&id.to_string(),&key)).await?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_session(&tx, &viewer, true)?;
+        queue::enqueue_test(&tx, viewer.id, &id.to_string(), &key)?;
+        tx.commit()?;
+        Ok(())
+    }).await?;
     Ok(StatusCode::ACCEPTED)
 }

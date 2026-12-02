@@ -285,6 +285,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/alerts/discord/test", post(alerts::discord::test_delivery))
         .route("/api/alerts/push", get(alerts::push::devices).post(alerts::push::register))
+        .route("/api/alerts/push/reset", post(alerts::push::reset_browser))
         .route("/api/alerts/push/{id}", axum::routing::delete(alerts::push::remove))
         .route("/api/alerts/push/{id}/test", post(alerts::push::test_delivery))
         .route("/api/alerts/telegram", get(alerts::telegram::settings).put(alerts::telegram::save).delete(alerts::telegram::disconnect))
