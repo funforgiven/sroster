@@ -482,7 +482,7 @@ class PublisherTests(unittest.TestCase):
         plugin.get_inventory.return_value = None
         native_item = {"name": "Native potion", "model": 8, "servername": "ITEM_ETC_HP_POTION_01", "quantity": 3}
         pets = {10: {"type": "pick", "model": 7493, "items": [None, native_item]},
-                12: {"type": "transport", "items": [None]}}
+                12: {"type": "transport", "items": [{}]}}
         with patch.object(plugin.threading, "Thread") as thread, \
              patch.object(plugin.phBot, "get_pets", return_value=pets, create=True) as pet_reader, \
              patch.object(plugin.phBot, "get_job_pouch", return_value={"size": 4, "items": []}, create=True) as pouch:
@@ -498,14 +498,20 @@ class PublisherTests(unittest.TestCase):
                 "pickup_pet": {"size": 2, "items": [{"slot": 1, "name": "Native potion", "model": 8,
                                                       "code": "ITEM_ETC_HP_POTION_01", "quantity": 3}]},
             })
-            pet_reader.return_value = {**pets, 13: pets[10]}
+            self.assertEqual(first["job_goods"], {"pouch_units": 0, "transport_units": 0})
+            trade_good = {"name": "Native shipment", "model": 7, "servername": "ITEM_ETC_TRADE_CH_01", "quantity": 11}
+            pet_reader.return_value = {**pets, 13: pets[10], 14: {"type": "transport", "items": [native_item, trade_good]}}
             pouch.return_value = {"size": 4, "items": [native_item]}
             publisher.tick(self.config, 3)
             update = thread.call_args.kwargs["args"][1]
             self.assertEqual(update["sequence"], first["sequence"] + 1)
             self.assertEqual(update["containers"], {
-                "job_pouch": None, "pickup_pet": None, "transport": {"size": 1, "items": []},
+                "job_pouch": None, "pickup_pet": None, "transport": None,
             })
+            self.assertEqual(update["job_goods"], {"pouch_units": None, "transport_units": 11})
+            pet_reader.return_value = {14: {"type": "transport", "size": 5, "items": [trade_good]}}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["job_goods"], {"pouch_units": None, "transport_units": None})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

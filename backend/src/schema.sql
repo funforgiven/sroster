@@ -1445,6 +1445,8 @@ CREATE TABLE IF NOT EXISTS live_inventory_frames (
     at INTEGER NOT NULL,
     changed_at INTEGER NOT NULL,
     contents TEXT CHECK(contents IS NULL OR json_valid(contents)),
+    job_units TEXT CHECK(job_units IS NULL OR job_units='null' OR
+        (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991)),
     PRIMARY KEY(character,kind)
 );
 

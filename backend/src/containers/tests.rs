@@ -39,8 +39,10 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
         (status, serde_json::from_slice::<Value>(&bytes).unwrap())
     };
     let login = "a".repeat(32);
+    let regular_goods = json!({"pouch_units":3,"transport_units":5});
     let report = |time, session: &str| json!({"server":"Legion","name":"Blade","version":1,"level":114,"at":time,
-        "game_account_id":17,"game_session":session,"inventory":[{"slot":13,"name":"Carried potion","quantity":1}]});
+        "game_account_id":17,"game_session":session,"job_goods":regular_goods,
+        "inventory":[{"slot":13,"name":"Carried potion","quantity":1}]});
     let saved = json!({"slot":2,"name":"Stored pet potion","model":731,"quantity":1});
     let new = json!({"slot":2,"name":"Live pet potion","model":731,"quantity":3});
     let cargo = json!({"pickup_pet":{"size":4,"items":[new]},"transport":{"size":4,"items":[]},"job_pouch":null});
@@ -57,8 +59,27 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
     let mut partial = upload(1, &login, cargo.clone());
     partial["carried"] = json!({"size":16,"items":[]});
     assert_eq!(send(path, partial).await, 400);
-    assert_eq!(send(path, upload(2, &login, cargo)).await, 204);
-    assert_eq!(send(path, upload(1, &login, json!({"pickup_pet":null}))).await, 204);
+    let mut unpaired = upload(1, &login, json!({"pickup_pet":null}));
+    unpaired["job_goods"] = json!({"transport_units":0});
+    assert_eq!(send(path, unpaired).await, 400);
+    let mut live_cargo = upload(2, &login, cargo);
+    live_cargo["job_goods"] = json!({"pouch_units":null,"transport_units":9_007_199_254_740_992u64});
+    assert_eq!(send(path, live_cargo.clone()).await, 400);
+    let mut roster_changes = app.changes.subscribe();
+    live_cargo["job_goods"]["transport_units"] = json!(0);
+    assert_eq!(send(path, live_cargo.clone()).await, 204);
+    assert!(roster_changes.has_changed().unwrap());
+    roster_changes.borrow_and_update();
+    live_cargo["sequence"] = json!(3);
+    assert_eq!(send(path, live_cargo).await, 204);
+    assert!(!roster_changes.has_changed().unwrap());
+    let mut replay = upload(1, &login, json!({"pickup_pet":null,"job_pouch":null,"transport":null}));
+    replay["job_goods"] = json!({"pouch_units":17,"transport_units":20});
+    assert_eq!(send(path, replay).await, 204);
+    assert!(!roster_changes.has_changed().unwrap());
+    let live_goods = json!({"transport_units":0});
+    assert_eq!(read("/api/party").await.1["members"][0]["job_goods"], live_goods);
+    assert_eq!(read("/api/characters/1").await.1["character"]["job_goods"], live_goods);
 
     let inventory = "/api/characters/1/containers";
     let current = read(inventory).await.1;
@@ -74,7 +95,9 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
     assert_eq!(read(search).await.1["items"][0]["item"], new);
     assert_eq!(read("/api/items?source=job_pouch").await.1["items"], json!([]));
     assert_eq!(read("/api/characters/1/containers?carried_and_worn=true").await.1["containers"], json!({}));
-    assert_eq!(read("/api/public/profile").await.1["sections"]["inventory"][0]["name"], "Carried potion");
+    let anonymous = read("/api/public/profile").await.1;
+    assert_eq!(anonymous["sections"]["inventory"][0]["name"], "Carried potion");
+    assert!(!anonymous.to_string().contains("job_goods"));
 
     app.db(|db| {
         db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
@@ -82,11 +105,12 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
     }).await.unwrap();
     assert_eq!(read(card).await.1["item"]["name"], saved["name"]);
     assert_eq!(read(search).await.1["items"][0]["item"], saved);
-    assert_eq!(send(path, upload(3, &login, json!({"pickup_pet":null}))).await, 204);
+    assert_eq!(read("/api/party").await.1["members"][0]["job_goods"], regular_goods);
+    assert_eq!(send(path, upload(4, &login, json!({"pickup_pet":null}))).await, 204);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
     let next_login = "c".repeat(32);
     assert_eq!(send("/v1/report", report(at+1, &next_login)).await, 204);
-    assert_eq!(send(path, upload(4, &login, json!({"pickup_pet":null}))).await, 409);
+    assert_eq!(send(path, upload(5, &login, json!({"pickup_pet":null}))).await, 409);
     assert!(read(inventory).await.1["containers"].get("pickup_pet").is_none());
 
     app.db(|db| {
@@ -95,6 +119,7 @@ async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_sc
     }).await.unwrap();
     assert_eq!(read(inventory).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search).await.1["items"], json!([]));
+    assert_eq!(read("/api/party").await.1["members"], json!([]));
 }
 
 #[tokio::test]

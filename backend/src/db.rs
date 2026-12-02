@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 122;
+const SCHEMA_VERSION: i64 = 123;
 
 #[derive(Clone)]
 pub struct App {
@@ -286,13 +286,18 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('live_inventory_frames') WHERE name='observed_at'")?.exists([])? {
         tx.execute_batch("ALTER TABLE live_inventory_frames ADD COLUMN observed_at INTEGER")?;
     }
-    if version < 118 {
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('live_inventory_frames') WHERE name='job_units'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE live_inventory_frames ADD COLUMN job_units TEXT
+            CHECK(job_units IS NULL OR job_units='null' OR
+                (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991))")?;
+    }
+    if version < 123 {
         tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
             DROP VIEW IF EXISTS inventory_display_containers;
             DROP VIEW IF EXISTS current_live_inventory;")?;
     }
     tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
-        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at
+        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at,f.job_units
         FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
           AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
@@ -470,6 +475,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_122_keeps_live_cargo_slots_without_inventing_counts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE live_inventory_frames DROP COLUMN job_units;
+            CREATE VIEW current_live_inventory AS SELECT character,kind,installation,account,at,changed_at,contents,observed_at
+                FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                 VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,NULL,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+                 VALUES(1,'job_pouch',1,'session',10,2,unixepoch(),unixepoch(),'{\"size\":4,\"items\":[]}');
+            PRAGMA user_version=122;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM current_live_inventory WHERE character=1 AND kind='job_pouch'
+            AND json_extract(contents,'$.size')=4 AND job_units IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_121_preserves_live_inventory_when_adding_cargo() {

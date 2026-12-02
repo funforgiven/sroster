@@ -10,7 +10,7 @@ use axum::{
 };
 use chrono::Utc;
 use rusqlite::{Connection, Row, params, types::Type};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
 
@@ -23,6 +23,10 @@ const ACCESS: &str =
     WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id)
     THEN 'play' ELSE 'read' END";
 const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at),c.reported_at";
+const LIVE_JOB_GOODS: &str = "(SELECT json_group_object(
+    CASE kind WHEN 'job_pouch' THEN 'pouch_units' ELSE 'transport_units' END,json(job_units))
+    FROM current_live_inventory WHERE character=c.id AND kind IN ('job_pouch','transport')
+        AND job_units IS NOT NULL) AS live_job_goods";
 
 fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let raw: String = row.get(3)?;
@@ -42,6 +46,25 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     const PERMISSIONS_INDEX: usize = 7;
     record["permissions"] = serde_json::from_str(&row.get::<_, String>(PERMISSIONS_INDEX)?)
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(PERMISSIONS_INDEX, Type::Text, Box::new(error)))?;
+    let goods_index = row.as_ref().column_index("live_job_goods")?;
+    let current: Map<String, Value> = serde_json::from_str(&row.get::<_, String>(goods_index)?)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(goods_index, Type::Text, Box::new(error)))?;
+    if !current.is_empty() && let Some(fields) = record.as_object_mut() {
+        let mut counts = fields.remove("job_goods").and_then(|value| match value {
+            Value::Object(counts) => Some(counts),
+            _ => None,
+        }).unwrap_or_default();
+        for (source, units) in current {
+            if units.is_null() {
+                counts.remove(&source);
+            } else {
+                counts.insert(source, units);
+            }
+        }
+        if !counts.is_empty() {
+            fields.insert("job_goods".into(), Value::Object(counts));
+        }
+    }
     let xp = record["xp"].as_f64();
     let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
     if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {
@@ -70,7 +93,8 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS}
+         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
@@ -107,7 +131,7 @@ pub async fn detail(
 
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
     );
     Ok(db.query_row(&sql, params![viewer, id], |r| {
         Ok(json!({
