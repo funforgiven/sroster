@@ -72,8 +72,10 @@ def snapshot(source, destination, restore):
                     if "schedules" in tables:
                         db.execute("UPDATE schedules SET enabled=0,revision=revision+1 WHERE enabled=1")
                     db.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE status='queued'")
-                    # A dispatched command might have run before the snapshot. Keep
-                    # its receipt eligible for reconciliation, and never redeliver it.
+                    if "command_dispatch" in tables:
+                        db.execute("""UPDATE gameplay_commands SET status='cancelled',completed=unixepoch()
+                            WHERE status='dispatched' AND id IN (SELECT command FROM command_dispatch WHERE authorized=0)""")
+                    # Authorized and legacy dispatches may have run before the snapshot.
                     db.execute("UPDATE gameplay_commands SET expires=min(expires,unixepoch()) WHERE status='dispatched'")
             db.execute("VACUUM")
             verify(db)
@@ -113,7 +115,25 @@ def access_state(path, now):
         all_accounts = "g.all_accounts_owner" if "all_accounts_owner" in grant_columns else "NULL"
         permissions = "g.permissions" if "permissions" in grant_columns else "'[]'"
 
-        return {
+        approvals = set()
+        admissions = {}
+        if "character_admissions" in tables:
+            columns = {column[1] for column in db.execute("PRAGMA table_info(character_admissions)")}
+            cutoff = "report_after" if "report_after" in columns else "NULL"
+            login = "deleted_game_session" if "deleted_game_session" in columns else "NULL"
+            for owner, server, name, state, installation, account, after, session in db.execute(f"""
+                SELECT owner,server,name,state,installation,game_account,{cutoff},{login} FROM character_admissions
+                WHERE state IN ('approved','ignored') OR {cutoff} IS NOT NULL OR {login} IS NOT NULL
+            """):
+                if state == "approved":
+                    approvals.add((owner, server, name, installation, account))
+                if state == "ignored" or after is not None or session is not None:
+                    admissions[owner, server, name] = (state, after, session)
+        review_owners = set()
+        if "admission_preferences" in tables:
+            review_owners = {owner for (owner,) in db.execute("SELECT owner FROM admission_preferences WHERE ask_first=1")}
+
+        allowed = {
             "sign-in profiles": set(db.execute(f"""
                 SELECT p.id,p.issuer,p.subject,p.friend_code,{pin}
                 FROM sroster_player p {pin_join}
@@ -134,19 +154,42 @@ def access_state(path, now):
                 SELECT character_id,digest,sections FROM sroster_publiclink WHERE revoked_at IS NULL
             """)},
             "published layouts": set(db.execute("SELECT id,owner,visibility FROM layout_gallery")) if "layout_gallery" in tables else set(),
+            "character admission approvals": approvals,
         }
+        return allowed, review_owners, admissions
 
 
 def check_access(candidate, current):
     if candidate.samefile(current):
         raise ValueError("Provide a restored database and a separate current access source")
     now = int(time.time())
-    restored = access_state(candidate, now)
-    current_access = access_state(current, now)
+    restored, restored_review, restored_admissions = access_state(candidate, now)
+    current_access, current_review, current_admissions = access_state(current, now)
     differences = []
     for category, rows in restored.items():
         if count := len(rows - current_access[category]):
             differences.append(f"{category} ({count})")
+    # Protections have the opposite direction from active credentials and grants.
+    restored_owners = {profile[0] for profile in restored["sign-in profiles"]}
+    if count := len((current_review - restored_review) & restored_owners):
+        differences.append(f"character admission review ({count})")
+    missing_ignores = 0
+    missing_boundaries = 0
+    for key, (state, after, session) in current_admissions.items():
+        if key[0] not in restored_owners:
+            continue
+        old_state, old_after, old_session = restored_admissions.get(key, (None, None, None))
+        if old_state == "ignored":
+            continue
+        if state == "ignored":
+            missing_ignores += 1
+        elif ((after is not None and (old_after is None or old_after < after))
+              or (session is not None and old_session != session)):
+            missing_boundaries += 1
+    if missing_ignores:
+        differences.append(f"ignored characters ({missing_ignores})")
+    if missing_boundaries:
+        differences.append(f"deleted character report boundaries ({missing_boundaries})")
     if differences:
         raise ValueError("Restored access needs review for " + ", ".join(differences) + ".")
 

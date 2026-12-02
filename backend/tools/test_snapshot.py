@@ -63,11 +63,21 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
                         ('1','a',1,1,1,'start_bot','queued',unixepoch(),unixepoch()+60,NULL),
                         ('2','b',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
-                        ('3','c',1,1,1,'start_bot','done',unixepoch(),unixepoch()+60,unixepoch());
+                        ('3','c',1,1,1,'start_bot','done',unixepoch(),unixepoch()+60,unixepoch()),
+                        ('4','d',1,1,1,'start_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
+                        ('5','e',1,1,1,'start_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
+                        ('6','f',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+60,NULL);
+                    INSERT INTO command_dispatch VALUES('4','login',1),('5','login',0),('6','login',0);
+                    INSERT INTO schedule_commands VALUES('wake','4'),('wake','5');
+                    INSERT INTO command_browser_sessions VALUES('6','private');
                 """)
                 snapshot(source, backup, restore=False)
                 self.assertEqual(live.execute("SELECT count(*) FROM web_sessions").fetchone(), (1,))
                 self.assertEqual(live.execute("SELECT count(*) FROM telegram_alert_settings").fetchone(), (1,))
+                self.assertEqual(live.execute("SELECT status FROM gameplay_commands WHERE id='6'").fetchone(), ("dispatched",))
+            with closing(sqlite3.connect(backup)) as db:
+                self.assertEqual(db.execute("SELECT id,status FROM gameplay_commands WHERE id IN ('5','6') ORDER BY id").fetchall(),
+                                 [("5", "dispatched"), ("6", "cancelled")])
             snapshot(backup, restored, restore=True)
             for path in (backup, restored):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -99,8 +109,12 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT enabled,revision FROM schedules").fetchone(), (0,2))
                 self.assertEqual(db.execute("SELECT enabled,revision FROM stall_publication").fetchone(), (0,2))
                 self.assertEqual(db.execute("SELECT status FROM gameplay_commands ORDER BY id").fetchall(),
-                                 [("cancelled",), ("dispatched",), ("done",)])
-                self.assertEqual(db.execute("SELECT expires<=unixepoch() FROM gameplay_commands WHERE id='2'").fetchone(), (1,))
+                                 [("cancelled",), ("dispatched",), ("done",), ("dispatched",), ("cancelled",), ("cancelled",)])
+                self.assertEqual(db.execute("SELECT id,expires<=unixepoch(),completed IS NULL FROM gameplay_commands\n"
+                                            "WHERE status='dispatched' ORDER BY id").fetchall(),
+                                 [("2", 1, 1), ("4", 1, 1)])
+                self.assertEqual(db.execute("SELECT schedule,command FROM schedule_commands ORDER BY command").fetchall(),
+                                 [("wake", "4"), ("wake", "5")])
             with self.assertRaises(ValueError):
                 snapshot(backup, restored, restore=True)
             with self.assertRaises(FileNotFoundError):
@@ -178,3 +192,42 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM sroster_publiclink WHERE revoked_at IS NULL").fetchone(), (2,))
             with self.assertRaisesRegex(ValueError, "separate current access source"):
                 check_access(current, current)
+
+    def test_access_check_reports_admissions_that_would_reopen_after_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            current, candidate = (Path(tmp) / name for name in ("current", "candidate"))
+            with closing(sqlite3.connect(current)) as db:
+                db.executescript(SCHEMA.read_text())
+                db.executescript("""
+                    PRAGMA foreign_keys=ON;
+                    INSERT INTO sroster_player VALUES(1,'fixture-issuer','owner','Owner','code');
+                    INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+                    INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen,report_after,deleted_game_session)
+                    VALUES ('approved',1,'Test server','Previously approved',1,42,'approved',90,NULL,NULL),
+                           ('deleted',1,'Test server','Deleted',1,42,'reconsidered',90,100,'retired-login'),
+                           ('stricter',1,'Test server','Retained block',1,42,'ignored',90,NULL,NULL),
+                           ('unchanged',1,'Test server','Same boundary',1,42,'reconsidered',90,120,'same-login'),
+                           ('later',1,'Test server','Later cutoff',1,42,'reconsidered',90,140,'protected-login');
+                """)
+            snapshot(current, candidate, restore=True)
+            check_access(candidate, current)
+            with closing(sqlite3.connect(current)) as db:
+                db.executescript("""
+                    INSERT INTO admission_preferences VALUES(1,1);
+                    UPDATE character_admissions SET state='pending' WHERE id='approved';
+                    UPDATE character_admissions SET deleted_game_session='just-deleted-login' WHERE id='deleted';
+                    UPDATE character_admissions SET state='reconsidered',report_after=130 WHERE id='stricter';
+                    UPDATE character_admissions SET report_after=135 WHERE id='later';
+                    INSERT INTO character_admissions(id,owner,server,name,installation,state,first_seen,report_after) VALUES
+                        ('ignored',1,'Test server','Newly ignored',1,'ignored',130,NULL),
+                        ('cutoff',1,'Test server','Newly deleted',1,'reconsidered',150,150);
+                """)
+            with self.assertRaises(ValueError) as error:
+                check_access(candidate, current)
+            self.assertEqual(str(error.exception), "Restored access needs review for character admission approvals (1), "
+                             "character admission review (1), ignored characters (1), deleted character report boundaries (2).")
+            with closing(sqlite3.connect(candidate)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM admission_preferences").fetchone(), (0,))
+                self.assertEqual(db.execute("SELECT state FROM character_admissions WHERE id='approved'").fetchone(), ("approved",))
+            with closing(sqlite3.connect(current)) as db:
+                self.assertEqual(db.execute("SELECT state FROM character_admissions WHERE id='ignored'").fetchone(), ("ignored",))
