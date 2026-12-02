@@ -291,6 +291,7 @@ test("Reverse Return distinguishes unavailable party data and keeps native place
   for (const locale of Object.keys(localeNames) as Locale[]) {
     const copy = copyFor(reverseCopy, locale);
     assert.notEqual(copy("partyUnavailable"), copy("noParty"), locale);
+    assert.notEqual(copy("scrollStatusUnavailable"), copy("noScroll"), locale);
     assert.ok(copy("changePlace", { place }).includes(place), locale);
   }
   assert.equal(copyFor(reverseCopy, "de")("changePlace", { place }), `Ort ändern: ${place}`);

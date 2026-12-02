@@ -114,6 +114,11 @@ export interface Character {
   trace_targets_source?: "nearby" | "spawns" | "party";
   trace_targets_live?: boolean;
   job_suit_live?: boolean;
+  reverse_controls_live?: boolean;
+  reverse_scrolls?: number;
+  reverse_busy?: boolean;
+  reverse_party_targets?: string[];
+  reverse_places?: string[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   trade_loop?: TradeLoop;

@@ -272,6 +272,36 @@ test("job suit controls use one current observation for the worn state, label an
   assert.equal(legacy.job_suit_on_revision, "a".repeat(64));
 });
 
+test("live Reverse Return controls clear expired or unavailable scroll state and keep the accepted place catalog", () => {
+  const reporter = { id: 1, name: "Blade", server: "Legion", level: 114, online: true, received_at: 21,
+    reported_at: 20, reverse_controls_live: true, reverse_scrolls: 3, reverse_busy: false,
+    reverse_party_targets: ["Previous party member"], reverse_places: ["Native place"] };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { reverse_scrolls: 2, reverse_busy: true, reverse_party_targets: ["New party member"] } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.reverse_scrolls, 2);
+  assert.equal(current.reverse_busy, true);
+  assert.deepEqual(current.reverse_party_targets, ["New party member"]);
+  assert.deepEqual(current.reverse_places, ["Native place"]);
+  const empty = withLiveMeasurements(reporter, { ...sample, values: {
+    reverse_scrolls: 0, reverse_busy: false, reverse_party_targets: [],
+  } });
+  assert.equal(empty.reverse_scrolls, 0);
+  assert.equal(empty.reverse_busy, false);
+  assert.deepEqual(empty.reverse_party_targets, []);
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 }, { ...sample, values: {} }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.reverse_scrolls, undefined);
+    assert.equal(unavailable.reverse_busy, undefined);
+    assert.equal(unavailable.reverse_party_targets, undefined);
+    assert.deepEqual(unavailable.reverse_places, ["Native place"]);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, reverse_controls_live: undefined }, sample);
+  assert.equal(legacy.reverse_scrolls, 3);
+  assert.equal(legacy.reverse_busy, false);
+  assert.deepEqual(legacy.reverse_party_targets, ["Previous party member"]);
+});
+
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {
   const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
     reported_at: 15, xp_percent: 99 };

@@ -11028,9 +11028,10 @@ class LiveMeasurementPublisher:
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
         trace_allowed = action_enabled(config, me, "start_trace")
+        reverse_entry = action_entry(config, me, "reverse_return")
         suit_actions = enabled_job_suit_actions(config, me)
         detail_scope = (confirmed, session, gold_location_epoch, region, position is not None, trace_allowed,
-                        suit_actions, "suit" in native_transitions)
+                        reverse_entry, suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
@@ -11054,6 +11055,9 @@ class LiveMeasurementPublisher:
             if self.academy_frame == confirmed:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party, locale)
+            if reverse_entry is not None:
+                reverse, _ = reverse_state(reverse_entry, me, now, bag=bag, party=party)
+                self.details.update(reverse)
             if suit_actions and locale == VSRO:
                 suit, _ = job_suit_options(me, (scope, game_epoch), complete_inventory_slots(bag), suit_actions)
                 self.details.update(suit)
@@ -11558,6 +11562,7 @@ REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
 REVERSE_SCROLL_TYPE = (3, 3, 3)
 REVERSE_WAIT = 90
 REVERSE_ARRIVAL_WAIT = 12
+UNREAD_REVERSE_INPUT = object()
 ReversePartyTarget = namedtuple("ReversePartyTarget", "member name player party_epoch")
 ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch origin point party scrolls")
 
@@ -11651,9 +11656,11 @@ def native_reverse_places(config, me):
     return dict(list(places.items())[:128])
 
 
-def reverse_scroll_count(entry):
-    bag = optional_read("get_inventory")
-    if not isinstance(bag, dict) or not isinstance(bag.get("items"), list):
+def reverse_scroll_count(entry, bag=UNREAD_REVERSE_INPUT):
+    if bag is UNREAD_REVERSE_INPUT:
+        bag = optional_read("get_inventory")
+    slots = complete_inventory_slots(bag)
+    if not slots:
         return None
 
     extra_codes = entry.get("reverse_scroll_codes", [])
@@ -11672,15 +11679,13 @@ def reverse_scroll_count(entry):
         codes.add(code)
 
     count = 0
-    for item in bag["items"]:
-        if item is None:
+    for item in slots[BAG_START:]:
+        if empty_inventory_slot(item):
             continue
         if not isinstance(item, dict):
             return None
-        code = item.get("servername")
-        if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
-            code = item_model(model).get("code")
-        if not valid_label(code, 128):
+        code = carried_item_code(item)
+        if code is None:
             return None
         if code not in codes:
             continue
@@ -11691,27 +11696,39 @@ def reverse_scroll_count(entry):
     return social_int(count, 0, 2**32 - 1)
 
 
-def reverse_party_members(me):
-    native = optional_read("get_party")
+def reverse_party_members(me, native=UNREAD_REVERSE_INPUT):
+    if native is UNREAD_REVERSE_INPUT:
+        native = optional_read("get_party")
     if not isinstance(native, dict):
         return None
     members = [(member, row) for key, row in native.items() if isinstance(row, dict)
                and (member := social_int(key, 1, 2**32 - 1)) is not None
                and valid_label(row.get("name"), 64) and row["name"].strip() == row["name"]]
+    reporter = me["name"].casefold()
     names = Counter(row["name"].casefold() for _, row in members)
     return dict(sorted((row["name"], (member, row)) for member, row in members
-                       if names[row["name"].casefold()] == 1 and row["name"] != me["name"]
+                       if names[row["name"].casefold()] == 1 and row["name"].casefold() != reporter
                        and row.get("hp_percent") != 0)[:128])
+
+
+def reverse_state(entry, me, now, *, bag=UNREAD_REVERSE_INPUT, party=UNREAD_REVERSE_INPUT):
+    count = reverse_scroll_count(entry, bag)
+    if count is None:
+        return {}, {}
+    result = {"reverse_scrolls": count, "reverse_busy": now < next_reverse}
+    members = reverse_party_members(me, party) if entry.get("reverse_party") is True else None
+    if members is not None:
+        result["reverse_party_targets"] = list(members)
+    return result, members or {}
 
 
 def reverse_frame(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
         return {}, {}, {}
-    count = reverse_scroll_count(entry)
-    if count is None:
+    result, members = reverse_state(entry, me, time.monotonic())
+    if not result:
         return {}, {}, {}
-    result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
     points = {}
     if "reverse_places" in entry:
         places = entry["reverse_places"]
@@ -11722,10 +11739,7 @@ def reverse_frame(config, me):
     elif (places := native_reverse_places(config, me)) is not None:
         result["reverse_places"] = list(places)
         points = places
-    members = reverse_party_members(me) if entry.get("reverse_party") is True else None
-    if members is not None:
-        result["reverse_party_targets"] = list(members)
-    return result, points, members or {}
+    return result, points, members
 
 
 def reverse_options(config, me):
@@ -14094,6 +14108,9 @@ def event_loop():
                         if choices is not None:
                             payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
+                    if (action_enabled(active_config, me, "reverse_return")
+                            and reports_character(active_config, me, "live_measurement_characters")):
+                        payload["reverse_controls_live"] = True
                     session = (active_game_frame[0], game_epoch)
                     locale = me.get("locale")
                     if type(locale) is not int:

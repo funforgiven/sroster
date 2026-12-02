@@ -366,10 +366,12 @@ fn clean_with_instances(
             out.insert("training_area_revision".into(), json!(revision));
         }
     }
-    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
-        && input.get("trace_targets_live").and_then(Value::as_bool) == Some(true)
-    {
-        out.insert("trace_targets_live".into(), Value::Bool(true));
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
+        for key in ["trace_targets_live", "reverse_controls_live"] {
+            if input.get(key).and_then(Value::as_bool) == Some(true) {
+                out.insert(key.into(), Value::Bool(true));
+            }
+        }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && let Some(names) = input.get("trace_targets").and_then(Value::as_array)

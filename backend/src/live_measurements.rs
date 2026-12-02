@@ -660,6 +660,23 @@ fn live_trace_choices(values: &Map<String, Value>, reporter: &str) -> Option<(Va
         .then(|| (targets.clone(), Some(source.to_owned())))
 }
 
+pub(crate) const REVERSE_LIVE_FIELDS: [&str; 3] = ["reverse_scrolls", "reverse_busy", "reverse_party_targets"];
+
+fn live_reverse(values: &Map<String, Value>, reporter: &str) -> Option<Map<String, Value>> {
+    let scrolls = u32::try_from(values.get("reverse_scrolls")?.as_u64()?).ok()?;
+    let busy = values.get("reverse_busy")?.as_bool()?;
+    let mut reverse = Map::from_iter([("reverse_scrolls".into(), json!(scrolls)), ("reverse_busy".into(), json!(busy))]);
+    if let Some(targets) = values.get("reverse_party_targets") {
+        let mut names = HashSet::from([reporter.to_lowercase()]);
+        if targets.as_array().is_some_and(|rows| rows.len() <= 128 && rows.iter().all(|row| {
+            row.as_str().is_some_and(|name| crate::telemetry::trace_player(name) && names.insert(name.to_lowercase()))
+        })) {
+            reverse.insert("reverse_party_targets".into(), targets.clone());
+        }
+    }
+    Some(reverse)
+}
+
 pub(crate) const JOB_SUIT_FIELDS: [&str; 4] = [
     "job_suit_worn", "job_suit_name", "job_suit_on_revision", "job_suit_off_revision",
 ];
@@ -689,6 +706,7 @@ struct ReportObservation {
     tracks_job: bool,
     live_trace: bool,
     live_job_suit: bool,
+    live_reverse: bool,
 }
 
 fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
@@ -698,7 +716,7 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
                 CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END,
                 coalesce(lower(c.latest->>'job_type')!='none',0),
                 coalesce(c.latest->>'trace_targets_live'=1,0),coalesce(c.latest->>'job_suit_live'=1,0),
-                c.latest->>'botting_since'
+                c.latest->>'botting_since', coalesce(c.latest->>'reverse_controls_live'=1,0)
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
@@ -707,14 +725,15 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          AND (NOT ?6 OR c.latest->>'town_shops_live'=1)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members), upload.town_shops.is_some()],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?,
-            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, bool>(5)?, row.get::<_, Option<i64>>(6)?)),
+            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, bool>(5)?, row.get::<_, Option<i64>>(6)?,
+            row.get::<_, bool>(7)?)),
     ).optional()?;
-    let Some((guild, received_at, botting, tracks_job, live_trace, live_job_suit, since)) = observation else {
+    let Some((guild, received_at, botting, tracks_job, live_trace, live_job_suit, since, live_reverse)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
     let botting_since = (botting == Some(true)).then(|| since.unwrap_or(upload.target.at)).filter(|since| *since <= upload.target.at);
     Ok(ReportObservation { character, installation, account, guild, received_at, botting, botting_since,
-        tracks_job, live_trace, live_job_suit })
+        tracks_job, live_trace, live_job_suit, live_reverse })
 }
 
 pub async fn ingest(
@@ -726,12 +745,13 @@ pub async fn ingest(
     let point = upload.position;
     let trace = live_trace_choices(&upload.values, &upload.target.name);
     let suit = live_job_suit(&upload.values);
+    let reverse = live_reverse(&upload.values, &upload.target.name);
     let mut values = values(std::mem::take(&mut upload.values));
     if point.is_none() {
         values.remove("zone");
     }
     if !valid_session(&upload.game_session)
-        || (point.is_none() && values.is_empty() && trace.is_none() && suit.is_none() && upload.party.is_none()
+        || (point.is_none() && values.is_empty() && trace.is_none() && suit.is_none() && reverse.is_none() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
             && upload.players.is_none() && upload.town_shops.is_none())
@@ -779,6 +799,9 @@ pub async fn ingest(
         }
         if binding.live_job_suit && scoped_at.is_some() && let Some(suit) = suit {
             values.extend(suit);
+        }
+        if binding.live_reverse && scoped_at.is_some() && let Some(reverse) = reverse {
+            values.extend(reverse);
         }
         let job = if binding.tracks_job && let Some(at) = fresh_at
             && let Ok(sequence) = i64::try_from(upload.sequence) && sequence > 0

@@ -299,6 +299,109 @@ async fn trace_choices_follow_current_native_visibility_at_queue_claim_and_dispa
 }
 
 #[tokio::test]
+async fn reverse_return_requires_current_live_scrolls_and_party_choices_at_each_stage() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {credential}"))
+        } else {
+            request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+        };
+        let response = api.clone().oneshot(request.body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/telemetry?focus=1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report = |time, session: &str, live| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "game_session":session,"game_account_id":17,"level":114,"bot_controls":true,"dead":false,
+        "reverse_controls_live":live,"reverse_scrolls":3,"reverse_busy":false,
+        "reverse_party_targets":["Bard"],"reverse_places":["Hotan"]});
+    let sample = |time, session: &str, sequence, values: Value| json!({"server":"Legion","name":"Blade","at":time,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":chrono::Utc::now().timestamp(),"values":values});
+    let reading = |count, busy, names: Value| json!({"hp":100,"reverse_scrolls":count,"reverse_busy":busy,
+        "reverse_party_targets":names,"reverse_places":["Unreported place"]});
+    let travel = |mode: &str, target: &str, count| json!({"action":"reverse_return","request_id":uuid::Uuid::new_v4(),
+        "parameters":{"mode":mode,"target":target,"expected_scrolls":count}});
+    let target = json!({"server":"Legion","name":"Blade","game_session":session});
+    let claim = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let queue = "/api/characters/1/commands";
+    let upload = "/v1/telemetry/live";
+    let next = "/v1/commands/next";
+
+    assert_eq!(send("/v1/report", report(at, &session, true)).await.0, 204);
+    assert_eq!(send(queue, travel("party_member", "Bard", 3)).await.0, 409);
+    assert_eq!(send(upload, sample(at, &session, 1, reading(2, false, json!(["Scout"])))).await.0, 204);
+    let current = read().await;
+    assert_eq!(current[0]["values"]["reverse_scrolls"], 2);
+    assert_eq!(current[0]["values"]["reverse_party_targets"], json!(["Scout"]));
+    assert!(current[0]["values"].get("reverse_places").is_none());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(axum::serve(listener, api.clone()).into_future());
+    let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap(), current);
+    drop(socket);
+    server.abort();
+
+    assert_eq!(send(queue, travel("party_member", "Scout", 3)).await.0, 409);
+    assert_eq!(send(queue, travel("place", "Unreported place", 2)).await.0, 409);
+    assert_eq!(send(queue, travel("party_member", "Scout", 2)).await.0, 202);
+    assert_eq!(send(upload, sample(at, &session, 2, reading(2, false, json!([])))).await.0, 204);
+    assert_eq!(read().await[0]["values"]["reverse_party_targets"], json!([]));
+    assert!(send(next, claim.clone()).await.1["command"].is_null());
+
+    let (status, receipt) = send(queue, travel("place", "Hotan", 2)).await;
+    assert_eq!(status, 202);
+    assert_eq!(send(next, claim.clone()).await.1["command"]["id"], receipt["id"]);
+    assert_eq!(send(upload, sample(at, &session, 3, reading(2, true, json!(["Scout", "scout"])))).await.0, 204);
+    assert!(read().await[0]["values"].get("reverse_party_targets").is_none());
+    let authorize = format!("/v1/commands/{}/authorize", receipt["id"].as_str().unwrap());
+    assert_eq!(send(&authorize, target).await.0, 403);
+    assert_eq!(send(upload, sample(at, &session, 4, reading(0, false, Value::Null))).await.0, 204);
+    assert_eq!(read().await[0]["values"]["reverse_scrolls"], 0);
+    assert_eq!(send(queue, travel("place", "Hotan", 2)).await.0, 409);
+    assert_eq!(send(upload, sample(at, &session, 5, reading(2, false, json!(["Scout"])))).await.0, 204);
+    assert_eq!(send(upload, sample(at, &session, 6, json!({"hp":100,"reverse_scrolls":2}))).await.0, 204);
+    assert!(read().await[0]["values"].get("reverse_scrolls").is_none());
+    assert_eq!(send(queue, travel("party_member", "Scout", 2)).await.0, 409);
+    assert_eq!(send(upload, sample(at, &session, 7, reading(2, false, json!(["Scout"])))).await.0, 204);
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(send(queue, travel("party_member", "Scout", 2)).await.0, 409);
+
+    let new_session = "b".repeat(32);
+    assert_eq!(send("/v1/report", report(at + 1, &new_session, true)).await.0, 204);
+    assert_eq!(send(upload, sample(at, &session, 8, reading(2, false, json!(["Scout"])))).await.0, 409);
+    assert_eq!(send(queue, travel("party_member", "Bard", 3)).await.0, 409);
+    assert_eq!(send("/v1/report", report(at + 2, &new_session, false)).await.0, 204);
+    assert_eq!(send(upload, sample(at + 2, &new_session, 1, reading(2, false, json!(["Scout"])))).await.0, 204);
+    assert!(read().await[0]["values"].get("reverse_scrolls").is_none());
+    assert_eq!(send(queue, travel("party_member", "Bard", 3)).await.0, 202);
+}
+
+#[tokio::test]
 async fn trade_commands_recheck_live_activity_at_queue_claim_and_dispatch() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

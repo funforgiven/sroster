@@ -770,6 +770,51 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(read(config, 4), {"trace_targets": ["Current Native Name"], "trace_targets_source": "nearby"})
             self.assertEqual(read(dict(config, command_characters=[]), 4.5), {})
 
+    def test_live_reverse_observes_carried_scrolls_and_party_from_the_existing_native_sample(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = scope, 50
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        entry = {"server": "Legion", "name": "Blade", "actions": ["reverse_return"],
+                 "reverse_party": True, "reverse_places": ["Native place"]}
+        config = dict(self.config, command_characters=[entry])
+        publisher = plugin.LiveMeasurementPublisher()
+        inventory = plugin.get_inventory.return_value
+        slot = {"servername": plugin.REVERSE_SCROLL, "quantity": 3}
+        inventory["items"][14] = slot
+        plugin.get_party.return_value = {1: {"name": "BLADE"}, 2: {"name": "Bard", "hp_percent": 8},
+                                       3: {"name": "Down", "hp_percent": 0}}
+        plugin.get_inventory.reset_mock()
+        plugin.get_party.reset_mock()
+        with patch.object(plugin.phBot, "reverse_return", create=True), \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+
+            def sample(config, tick):
+                publisher.tick(config, tick)
+                upload = thread.call_args.kwargs["args"][1]
+                self.assertEqual(upload["at"], 50)
+                return {key: value for key, value in upload["values"].items() if key.startswith("reverse_")}
+
+            self.assertEqual(sample(config, 1), {"reverse_scrolls": 3, "reverse_busy": False,
+                                                 "reverse_party_targets": ["Bard"]})
+            plugin.get_inventory.assert_called_once_with()
+            plugin.get_party.assert_called_once_with()
+            slot["quantity"] = 2
+            plugin.get_party.return_value.clear()
+            plugin.next_reverse = 2.5
+            self.assertEqual(sample(config, 2), {"reverse_scrolls": 2, "reverse_busy": True,
+                                                 "reverse_party_targets": []})
+            inventory["items"][14] = {}
+            plugin.get_party.return_value = None
+            self.assertEqual(sample(config, 3), {"reverse_scrolls": 0, "reverse_busy": False})
+            plugin.get_inventory.return_value = None
+            self.assertEqual(sample(config, 4), {})
+            plugin.get_inventory.return_value = inventory
+            self.assertEqual(sample(config, 5), {"reverse_scrolls": 0, "reverse_busy": False})
+            self.assertEqual(sample(dict(config, command_characters=[]), 5.5), {})
+
     def test_pet_deaths_require_current_ownership_and_match_native_sources_once(self):
         plugin = self.plugin
         now = int(time.time())
@@ -5613,15 +5658,18 @@ class PublisherTests(unittest.TestCase):
         native = {code: {"servername": code, "tid1": 3, "tid2": 3, "tid3": 3}
                   for code in [regular, event, rental, certificate]}
         models = {1: native[regular], 2: native[event]}
-        bag = self.plugin.get_inventory.return_value
-        bag["items"] = [
+        start = self.plugin.BAG_START
+        items = [None] * start + [
             {"model": 1, "name": "Localized standard", "quantity": 2},
             {"model": 2, "name": "Localized event", "quantity": 3},
             {"servername": rental, "name": "Reverse Return Scroll", "quantity": 4},
             {"servername": certificate, "name": "Reverse Return Scroll", "quantity": 20},
             {"servername": "ITEM_ETC_SCROLL_RETURN_02", "name": "Reverse Return Scroll", "quantity": 20},
-            None,
+            {},
         ]
+        items[0] = {"servername": regular, "quantity": 31}
+        bag = {"size": len(items), "items": items}
+        self.plugin.get_inventory.return_value = bag
         with patch.object(self.plugin.phBot, "get_item", side_effect=models.get, create=True), \
              patch.object(self.plugin.phBot, "get_item_string", side_effect=native.get, create=True):
             self.assertEqual(self.plugin.reverse_scroll_count({}), 2)
@@ -5632,14 +5680,16 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.reverse_scroll_count({}), 2)
             self.assertIsNone(self.plugin.reverse_scroll_count({"reverse_scroll_codes": ["Unknown"]}))
             self.assertIsNone(self.plugin.reverse_scroll_count({"reverse_scroll_codes": "invalid"}))
-            bag["items"][0]["quantity"] = True
+            items[start]["quantity"] = True
             self.assertIsNone(self.plugin.reverse_scroll_count({}))
-            bag["items"][0]["quantity"] = 2**32 - 1
-            bag["items"].append({"servername": regular, "quantity": 1})
+            items[start]["quantity"] = 2**32 - 1
+            items[-1] = {"servername": regular, "quantity": 1}
             self.assertIsNone(self.plugin.reverse_scroll_count({}))
-            bag["items"] = [{"model": 50, "name": "Reverse Return Scroll", "quantity": 1}]
+            items[start] = {"model": 50, "name": "Reverse Return Scroll", "quantity": 1}
             self.assertIsNone(self.plugin.reverse_scroll_count({}))
-            bag["items"] = []
+            bag["items"] = items[:-1]
+            self.assertIsNone(self.plugin.reverse_scroll_count({}))
+            bag["items"] = [{}] * bag["size"] + [{"servername": regular, "quantity": 99}]
             self.assertEqual(self.plugin.reverse_scroll_count({}), 0)
 
     def test_reverse_places_join_native_id_and_zone_and_recheck_eligibility_at_dispatch(self):

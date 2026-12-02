@@ -15,9 +15,9 @@ export function useParty({ enabled = true, refetchInterval }: {
   const scope = session?.cache_scope ?? null;
   const live = useContext(LiveRosterContext);
   const measurements = useContext(LiveMeasurementsContext);
-  const select = useCallback((data: Party) => !measurements.size ? data : {
-    ...data,
-    members: data.members.map((member) => withLiveMeasurements(member, measurements.get(member.id))),
+  const select = useCallback((data: Party) => {
+    const members = data.members.map((member) => withLiveMeasurements(member, measurements.get(member.id)));
+    return members.every((member, index) => member === data.members[index]) ? data : { ...data, members };
   }, [measurements]);
   return useQuery({
     queryKey: partyKey(scope),

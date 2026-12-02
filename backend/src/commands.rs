@@ -290,7 +290,7 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
     let state: &[&str] = match action {
         "start_trade" | "stop_trade" => &["trading", "dead"],
         "set_trade_options" if actions::is_trade_loop_edit(action, parameters) => &["trading"],
-        "start_trace" | "job_suit_on" | "job_suit_off" => &["dead"],
+        "start_trace" | "job_suit_on" | "job_suit_off" | "reverse_return" => &["dead"],
         _ => return Ok(actions::enabled(action, parameters, &report)),
     };
     if let Some(fields) = report.as_object_mut() {
@@ -301,18 +301,18 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
                 fields.insert(key.into(), Value::Bool(value));
             }
         }
-        if action == "start_trace" && fields.get("trace_targets_live") == Some(&Value::Bool(true)) {
-            fields.remove("trace_targets");
-            if let Some(targets) = values.and_then(|values| values.get("trace_targets")) {
-                fields.insert("trace_targets".into(), targets.clone());
-            }
-        }
-        if matches!(action, "job_suit_on" | "job_suit_off") && fields.get("job_suit_live") == Some(&Value::Bool(true)) {
-            for key in crate::live_measurements::JOB_SUIT_FIELDS {
-                fields.remove(key);
-                if let Some(value) = values.and_then(|values| values.get(key)) {
-                    fields.insert(key.into(), value.clone());
-                }
+        let scoped_fields: &[&str] = match action {
+            "start_trace" if fields.get("trace_targets_live") == Some(&Value::Bool(true)) => &["trace_targets"],
+            "job_suit_on" | "job_suit_off" if fields.get("job_suit_live") == Some(&Value::Bool(true)) =>
+                &crate::live_measurements::JOB_SUIT_FIELDS,
+            "reverse_return" if fields.get("reverse_controls_live") == Some(&Value::Bool(true)) =>
+                &crate::live_measurements::REVERSE_LIVE_FIELDS,
+            _ => &[],
+        };
+        for &key in scoped_fields {
+            fields.remove(key);
+            if let Some(value) = values.and_then(|values| values.get(key)) {
+                fields.insert(key.into(), value.clone());
             }
         }
     }

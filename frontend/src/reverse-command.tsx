@@ -60,10 +60,14 @@ type ReverseCommandProps = {
   send: (changes: ReverseTarget[]) => void;
 };
 
+function hasScrollStatus(member: Character) {
+  return typeof member.reverse_scrolls === "number" && typeof member.reverse_busy === "boolean";
+}
+
 export function ReverseCommand(props: ReverseCommandProps) {
   const { members } = props;
   if (!members.length || !members.every((member) => member.bot_controls === true
-    && typeof member.reverse_scrolls === "number" && typeof member.reverse_busy === "boolean")) return null;
+    && (member.reverse_controls_live === true || hasScrollStatus(member)))) return null;
   const scope = JSON.stringify([...members].sort((a, b) => a.id - b.id)
     .map(({ id, name, server }) => [id, server, name]));
   return <ReverseForm key={scope} {...props} />;
@@ -86,9 +90,10 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
   const selected = choices?.includes(target) ? target : "";
   const targetRemoved = needsTarget && choices !== undefined && target !== "" && selected === "";
   const unavailable = members.some((m) => !m.online || m.dead === true);
+  const scrollStatusAvailable = members.every(hasScrollStatus);
   const busy = members.some((m) => m.reverse_busy === true);
   const noScrolls = members.some((m) => m.reverse_scrolls === 0);
-  const ready = !disabled && !unavailable && !busy && !noScrolls && (!needsTarget || selected !== "");
+  const ready = !disabled && !unavailable && scrollStatusAvailable && !busy && !noScrolls && (!needsTarget || selected !== "");
   const changes = members.map((member): ReverseTarget => ({
     character: member.id,
     parameters: {
@@ -107,7 +112,7 @@ function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
   }, [targetRemoved]);
 
   const partyMessage = players === undefined ? "partyUnavailable" : players.length === 0 ? "noParty" : undefined;
-  const message = unavailable ? "online" : busy ? "busy" : noScrolls ? "noScroll"
+  const message = unavailable ? "online" : !scrollStatusAvailable ? "scrollStatusUnavailable" : busy ? "busy" : noScrolls ? "noScroll"
     : mode === "party_member" ? partyMessage : undefined;
 
   function chooseTarget(name: string) {
