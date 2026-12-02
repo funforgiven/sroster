@@ -186,7 +186,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>{t("options")}</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
-    <Tabs.Panel value="inventory"><StallInventory id={id} character={character} onRule={(model) => {
+    <Tabs.Panel value="inventory"><StallInventory key={id} id={id} character={character} csrf={csrf} canWrite={canWrite} onRule={(model) => {
       setFilterItem(model);
       setTab("filter");
     }} /></Tabs.Panel>

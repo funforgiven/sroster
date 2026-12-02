@@ -5,7 +5,8 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE}, telemetry::label};
+use crate::{auth, db::{ApiError, App, Result}, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
+    saved_item_rules::Catalog, telemetry::label};
 
 use super::{Rule, decode, price};
 
@@ -77,7 +78,10 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| snapshot(db, viewer, id, &filter).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, viewer, id, &filter).map(Json)
+    }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -> Result<Value> {
@@ -86,31 +90,27 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
     }
     let term = filter.term().to_lowercase();
     let model = term.parse::<u64>().ok().filter(|model| model.to_string() == term);
-    let (latest, bag, at, report_at, live, fresh, rules_at, raw_rules): (Option<String>, Option<String>, i64, i64, bool, bool, Option<i64>, Option<String>) = db.query_row(
+    let (latest, bag, at, report_at, live, fresh): (Option<String>, Option<String>, i64, i64, bool, bool) = db.query_row(
         &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
             CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN bag.items END,
             bag.at,bag.report_at,bag.live,
-            unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL,f.at,f.rules
+            unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL
           FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
           JOIN current_carried_inventory bag ON bag.character=c.id
-          LEFT JOIN stall_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
-            AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.stall_rules_revision')
           WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     )?;
     let latest: Value = match latest {
         Some(raw) => serde_json::from_str(&raw)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved stall inventory unavailable."))?,
         None => Value::Null,
     };
-    let rules_status = if rules_at.is_some() { "ready" }
-        else if latest["stall_rules_revision"].is_string() { "waiting" }
-        else { "unavailable" };
     let bag = bag.as_deref().map(serde_json::from_str::<Value>).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved stall inventory unavailable."))?;
     let bag = bag.as_ref().and_then(Value::as_array);
+    let frame = Catalog::StallRules.read(db, viewer, id, bag.is_some())?;
     let rows = if let Some(items) = bag {
-        let rules = raw_rules.as_deref().map(decode).transpose()?.unwrap_or_default();
+        let rules = frame.raw.as_deref().map(decode).transpose()?.unwrap_or_default();
         let mut rows: Vec<_> = items.iter().filter(|item| {
             term.is_empty()
                 || ["name", "code"].iter().any(|&key| item[key].as_str()
@@ -145,6 +145,7 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
         "at":bag.map(|_| at),"report_at":bag.map(|_| report_at),"live":bag.is_some() && live,
         "fresh":bag.is_some() && fresh,"profile":latest["profile"].as_str(),
         "item_settings":{"stall":map_state("items"),"consignment":map_state("consignment")},
-        "rules_status":rules_status,"rules_at":rules_at,"total":bag.map(Vec::len),"rows":rows,
+        "rules_status":frame.status(),"rules_at":frame.at,"rules_revision":frame.revision,
+        "rules_editable":bag.is_some() && fresh && frame.editable,"total":bag.map(Vec::len),"rows":rows,
     }))
 }
