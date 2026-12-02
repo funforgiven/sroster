@@ -102,8 +102,13 @@ async fn saved_item_rule_markers_follow_committed_rows_permissions_and_native_pr
     let (catalog, marker) = next(&mut socket).await;
     assert_eq!(catalog, "town_buy");
     assert_eq!(marker["editable"], true);
-    assert_eq!(read("trade-items").await.1["editable"], false);
-    assert_eq!(read("stall-rules").await.1["editable"], false);
+    // An access change clears browser snapshots and replays all active views.
+    for (catalog, path) in [("trade_items", "trade-items"), ("stall_rules", "stall-rules")] {
+        let (actual, marker) = next(&mut socket).await;
+        assert_eq!(actual, catalog);
+        assert_eq!(marker["editable"], false);
+        assert_eq!(read(path).await.1["editable"], false);
+    }
 
     assert_eq!(publish("/v1/report", report(at + 1, &next_trade)).await, 204);
     let (catalog, waiting) = next(&mut socket).await;
