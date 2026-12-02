@@ -1245,17 +1245,11 @@ def party_distribution_upload(values):
     return {**values, PARTY_DISTRIBUTION: legacy}, {"party_distribution": choice}
 
 
-def training_snapshot(profile, area):
-    if not valid_profile_name(profile):
-        return None
-    if area is None:
-        return {"profile": profile, "camp": None}
-    if not isinstance(area, dict) or not valid_label(area.get("name")):
-        return None
+def training_geometry(area):
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
         return None
-    snapshot = {"profile": profile, "camp": area["name"], "region": region % 65536}
+    geometry = {"region": region % 65536}
     for key, minimum, maximum in (("x", -1e6, 1e6), ("y", -1e6, 1e6), ("z", -1e6, 1e6),
                                   ("radius", 0, 1e16), ("pick_radius", 0, 1e16)):
         value = area.get(key)
@@ -1263,8 +1257,19 @@ def training_snapshot(profile, area):
             continue
         if type(value) not in (float, int) or not minimum <= value <= maximum:
             return None
-        snapshot[key] = float(value)
-    return snapshot
+        geometry[key] = float(value)
+    return geometry
+
+
+def training_snapshot(profile, area):
+    if not valid_profile_name(profile):
+        return None
+    if area is None:
+        return {"profile": profile, "camp": None}
+    if not isinstance(area, dict) or not valid_label(area.get("name")):
+        return None
+    geometry = training_geometry(area)
+    return {"profile": profile, "camp": area["name"], **geometry} if geometry is not None else None
 
 
 def saved_training_definitions(profile):
@@ -1308,6 +1313,31 @@ def saved_training_areas(profile):
             area["radius_based"] = True
         areas.append(area)
     return sorted(areas, key=lambda area: area["name"])
+
+
+def identify_training_area(area, saved):
+    if not isinstance(area, dict) or area.get("name") not in (None, ""):
+        return area
+    # Some phBot versions expose live geometry without the saved area name.
+    geometry = training_geometry(area)
+    if geometry is None:
+        return area
+    matches = [row for row in saved_training_areas(saved) or ()
+               if row["enabled"] and all(row.get(field) == value for field, value in geometry.items())]
+    return dict(area, name=matches[0]["name"]) if len(matches) == 1 else area
+
+
+def read_training_profile(me, profile):
+    if not valid_profile_name(profile) or not all(me.get(key) and valid_profile_name(me[key]) for key in ("server", "name")):
+        return None
+    return read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+
+
+def current_training_area(me):
+    profile, area = get_profile(), get_training_area()
+    if isinstance(area, dict) and area.get("name") in (None, ""):
+        area = identify_training_area(area, read_training_profile(me, profile))
+    return profile, area
 
 
 def editable_training_areas(profile):
@@ -4250,7 +4280,6 @@ def fit_live_town_shops(core, frame, limit):
     return bounded
 
 
-UNREAD_AREA = object()
 UNREAD_PETS = object()
 
 
@@ -4370,7 +4399,7 @@ def carried_supplies(slots, capacity, locale=None):
     return supplies
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native_pets=UNREAD_PETS,
+def collect(me, containers=None, nearby=None, *, training_area=None, native_pets=UNREAD_PETS,
             social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
@@ -4386,7 +4415,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         ),
         None,
     )
-    area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
+    profile, area = current_training_area(me) if training_area is None else training_area
+    area = area or {}
+    camp = area.get("name")
     native_party = get_party()
     native_players, player_source = None, "nearby"
     if nearby is not None or social is not None:
@@ -4441,8 +4472,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         max_xp=me.get("max_exp"),
         job_xp=me.get("job_current_exp"),
         job_max_xp=me.get("job_max_exp"),
-        profile=get_profile(),
-        camp=area.get("name"),
+        profile=profile,
+        camp=camp if valid_label(camp) else None,
         camp_region=area.get("region"),
         camp_x=area.get("x"),
         camp_y=area.get("y"),
@@ -12893,17 +12924,19 @@ class ProfileWriter:
         profile = parameters["profile"]
         if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
             return False
-        if command["action"] == "edit_training_area":
-            changes = parameters["changes"]
-            if isinstance(changes, dict) and changes.get("operation") == "delete":
-                current = get_training_area()
-                if isinstance(current, dict) and current.get("name") == changes.get("name"):
-                    return False
         paths = profile_write_files(me, profile)
         if paths is None or not active_profile_is(profile, paths[0]):
             return False
         base, hold, marker = paths
         saved = read_native_profile(str(base), base.name)
+        if command["action"] == "edit_training_area":
+            changes = parameters["changes"]
+            if isinstance(changes, dict) and changes.get("operation") == "delete":
+                current = identify_training_area(get_training_area(), saved)
+                if current is not None:
+                    name = current.get("name") if isinstance(current, dict) else None
+                    if not valid_label(name) or name == changes.get("name"):
+                        return False
         edit = prepare_profile_edit(config, me, command, saved)
         if edit is None:
             return False
@@ -13081,13 +13114,13 @@ def change_training_area(config, me, cmd):
             or set(parameters) != {"expected_profile", "expected_camp", "revision", "area"}):
         return False
     profile = get_profile()
-    snapshot = training_snapshot(profile, get_training_area())
     desired = parameters["area"]
-    if (snapshot is None or profile != parameters["expected_profile"]
-            or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]
-            or not valid_label(desired)):
+    if profile != parameters["expected_profile"] or not valid_label(desired):
         return False
-    saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+    saved = read_training_profile(me, profile)
+    snapshot = training_snapshot(profile, identify_training_area(get_training_area(), saved))
+    if snapshot is None or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]:
+        return False
     choices = training_choices(saved, snapshot)
     if (not choices or choices["training_area_revision"] != parameters["revision"]
             or desired not in choices["training_area_options"]):
@@ -13533,11 +13566,10 @@ def assign_training_script(config, me, cmd):
     profile = get_profile()
     if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or parameters["profile"] != profile:
         return False
-    target = training_script_target(profile, get_training_area())
+    saved = read_training_profile(me, profile)
+    target = training_script_target(profile, identify_training_area(get_training_area(), saved))
     if target is None or target[0]["camp"] != parameters["camp"]:
         return False
-    filename = profile_filename(me, profile)
-    saved = read_native_profile(optional_read("get_config_path"), filename)
     revision = training_script_revision(game_session_id(game_epoch), saved, target)
     if revision is None or revision != parameters["expected_revision"]:
         return False
@@ -13545,16 +13577,18 @@ def assign_training_script(config, me, cmd):
     path = materialize_training_script(payload) if payload is not None else None
     if path is None or time.time() >= cmd["expires"] or not same_game_session(config, me, cmd):
         return False
-    if get_profile() != profile or training_script_target(profile, get_training_area()) != target:
+    if get_profile() != profile:
         return False
-    saved = read_native_profile(optional_read("get_config_path"), filename)
-    if training_script_revision(game_session_id(game_epoch), saved, target) != revision:
+    saved = read_training_profile(me, profile)
+    if (training_script_target(profile, identify_training_area(get_training_area(), saved)) != target
+            or training_script_revision(game_session_id(game_epoch), saved, target) != revision):
         return False
     if same_training_script(target[1], path):
         return True
     changed = phBot.set_training_script(str(path))
     next_report = 0
-    after = training_script_target(get_profile(), get_training_area())
+    active_profile, active_area = current_training_area(me)
+    after = training_script_target(active_profile, active_area)
     return changed is True and after is not None and after[0] == target[0] and same_training_script(after[1], path)
 
 
@@ -13566,11 +13600,12 @@ def change_radius(config, me, parameters):
     expected, radius = parameters["expected"], parameters["radius"]
     if type(radius) not in (int, float) or not math.isfinite(radius) or not 0 < radius <= 3.402824e38:
         return False
-    area = get_training_area() or {}
+    profile, area = current_training_area(me)
+    area = area or {}
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
         return False
-    current = {"profile": get_profile(), "camp": area.get("name") or None, "camp_region": region % 65536,
+    current = {"profile": profile, "camp": area.get("name") or None, "camp_region": region % 65536,
                "camp_x": area.get("x"), "camp_y": area.get("y"), "radius": area.get("radius")}
     if expected != current:
         return False
@@ -13737,10 +13772,10 @@ def event_loop():
                     containers = {}
                     nearby = {}
                     social = {}
-                    native_area = get_training_area()
+                    training_area = current_training_area(me)
                     roll_state = character_inventory.roll_state
                     pets = optional_read("get_pets")
-                    payload = collect(me, containers, nearby, native_area=native_area, social=social,
+                    payload = collect(me, containers, nearby, training_area=training_area, social=social,
                                       native_pets=pets, publisher_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
@@ -13849,7 +13884,7 @@ def event_loop():
                     training = None
                     script_target = None
                     if isinstance(payload.get("profile"), str):
-                        profile = payload["profile"]
+                        profile, native_area = training_area
                         profiles = available_profiles(active_config, me, profile)
                         if profiles:
                             payload["available_profiles"] = profiles

@@ -5886,7 +5886,9 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
         self.plugin.CONFIG.write_text(json.dumps(config))
         active = self.root / "Legion_Blade.Default.json"
-        saved = {"Loop": {"Script": {"Field": {"Enabled": True, "Path": ""}}}}
+        field = {"Enabled": True, "Path": "", "Region": 65519, "X": 129.25, "Y": -5,
+                 "Radius": 35, "Pick Radius": 30}
+        saved = {"Loop": {"Script": {"Field": field}}}
         active.write_text(json.dumps(saved))
         area = self.plugin.get_training_area.return_value
         area["path"] = ""
@@ -5898,7 +5900,8 @@ class PublisherTests(unittest.TestCase):
             return {"parameters": {"profile": "Default", "camp": "Field", "script_id": 1,
                                    "expected_revision": self.plugin.training_script_revision(
                                        self.plugin.game_session_id(self.plugin.game_epoch), saved,
-                                       self.plugin.training_script_target("Default", area))},
+                                       self.plugin.training_script_target("Default",
+                                           self.plugin.identify_training_area(area, saved)))},
                     "script": script, "_local_session": (scope, self.plugin.game_epoch),
                     "expires": int(time.time()) + 30}
 
@@ -5922,6 +5925,7 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.assign_training_script(config, me, command))
             area["pick_radius"] -= 1
             assign.assert_not_called()
+            del area["name"]
             self.assertTrue(self.plugin.assign_training_script(config, me, command))
             file = Path(assign.call_args.args[0])
             self.assertEqual(file.parent, self.root / "SrosterTrainingScripts")
@@ -6227,6 +6231,46 @@ class PublisherTests(unittest.TestCase):
         path.write_bytes(native.replace("wait,300", "wait,500").encode("utf-16"))
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, request, profile))
 
+    def test_training_area_name_uses_only_matching_enabled_native_geometry(self):
+        me = self.plugin.get_character_data()
+        path = self.root / "Legion_Blade.Default.json"
+        native = {"region": -17, "x": 129.25, "y": -5, "z": 0, "radius": 35, "pick_radius": 30,
+                  "path": "C:/private/walk.txt"}
+        self.plugin.get_training_area.return_value = native
+        field = {"Enabled": True, "Region": 65519, "X": 129.25, "Y": -5, "Z": 0,
+                 "Radius": 35, "Pick Radius": 30, "Path": "C:/private/walk.txt"}
+        areas = {"Field": field, "Disabled twin": {**field, "Enabled": False},
+                 "Another floor": {**field, "Z": 18}}
+        saved = {"Loop": {"Script": areas}}
+        path.write_text(json.dumps(saved))
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(path)) as config_path:
+            report = self.plugin.collect(me)
+            self.assertEqual(report["camp"], "Field")
+            self.assertEqual(report["radius"], native["radius"])
+            self.assertNotIn("private", json.dumps(report))
+            self.assertNotIn("name", native)
+            config_path.assert_called_once()
+
+            qualified = self.plugin.identify_training_area(native, saved)
+            snapshot = self.plugin.training_snapshot("Default", qualified)
+            self.assertEqual(snapshot["region"], 65519)
+            self.assertEqual(snapshot["camp"], "Field")
+
+            areas["Same geometry"] = dict(field)
+            path.write_text(json.dumps(saved))
+            self.assertIsNone(self.plugin.collect(me)["camp"])
+            self.assertIsNone(self.plugin.training_snapshot("Default", self.plugin.identify_training_area(native, saved)))
+            del areas["Same geometry"]
+
+            self.assertNotIn("name", self.plugin.identify_training_area({**native, "pick_radius": 31}, saved))
+            self.assertEqual(self.plugin.identify_training_area({**native, "name": "Native name"}, saved)["name"],
+                             "Native name")
+            wrong_profile = self.root / "Legion_Blade.Other.json"
+            wrong_profile.write_text(json.dumps(saved))
+            config_path.return_value = str(wrong_profile)
+            self.assertIsNone(self.plugin.collect(me)["camp"])
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 
@@ -6234,7 +6278,8 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "command_characters": [{**target, "settings": ["training_area"]}]}
         self.plugin.CONFIG.write_text(json.dumps(config))
         active = self.root / "Legion_Blade.Default.json"
-        scripts = {"Field": {"Enabled": True}, "Next camp": {"Enabled": False, "Path": "private-script"}}
+        field = {"Enabled": True, "Region": 65519, "X": 129.25, "Y": -5, "Radius": 35, "Pick Radius": 30}
+        scripts = {"Field": field, "Next camp": {"Enabled": False, "Path": "private-script"}}
         profile = {"Loop": {"Script": scripts}, "Other": "private-setting"}
         active.write_text(json.dumps(profile))
         area = self.plugin.get_training_area.return_value
@@ -6276,6 +6321,14 @@ class PublisherTests(unittest.TestCase):
 
             new_choices = self.plugin.training_choices(profile, snapshot)
             fresh = {**parameters, "revision": new_choices["training_area_revision"]}
+            del area["name"]
+            scripts["Duplicate geometry"] = dict(field)
+            active.write_text(json.dumps(profile))
+            ambiguous = self.plugin.training_choices(profile, snapshot)
+            self.assertFalse(dispatch({**fresh, "revision": ambiguous["training_area_revision"]}))
+            native.assert_not_called()
+            del scripts["Duplicate geometry"]
+            active.write_text(json.dumps(profile))
             self.assertTrue(dispatch(fresh))
             native.assert_called_once_with("Next camp")
             self.assertEqual(area["radius"], 35)
@@ -6547,6 +6600,22 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(projected["South"], {"linked_conditions": 0, "unresolved_reference": True})
             self.assertEqual(frame["area_revision"], report["training_area_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
+
+        me = self.plugin.get_character_data()
+        target = {"server": me["server"], "name": me["name"]}
+        scope = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        area = self.plugin.get_training_area.return_value
+        del area["name"]  # The saved profile has no matching live geometry.
+        command = {"action": "edit_training_area", "parameters": {
+            "profile": "Hunt", "expected_revision": revision,
+            "changes": {**remove, "remove_linked_conditions": True},
+        }, "_local_session": (scope, self.plugin.game_epoch)}
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(path)), \
+             patch.object(self.plugin.phBot, "set_profile", create=True, return_value=True) as select_profile:
+            self.assertFalse(self.plugin.profile_writer.start(config, target, me, command))
+            select_profile.assert_not_called()
+        self.assertEqual(json.loads(path.read_text()), native)
 
     def test_training_settings_and_saved_areas_keep_native_paths_and_conditions_local(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "training-fields.json"
