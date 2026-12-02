@@ -341,6 +341,10 @@ impl Measurements {
         self.current(db, id, |sample| sample.point)
     }
 
+    pub(crate) fn current_position_after(&self, db: &Connection, id: i64, sequence: u64) -> Result<Option<Point>> {
+        self.current(db, id, |sample| (sample.sequence > sequence).then_some(sample.point).flatten())
+    }
+
     pub(crate) fn current_map_observation(&self, db: &Connection, id: i64) -> Result<Option<MapObservation>> {
         self.current(db, id, |sample| {
             let position = sample.point?;

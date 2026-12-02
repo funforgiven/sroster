@@ -630,23 +630,18 @@ pub(super) fn reporter_position(db: &Connection, measurements: &Measurements, sc
     if !scope.online() {
         return Ok(None);
     }
-    let position = measurements.current_position(db, character)?.map(|point| Destination {
-        region: point.region, x: point.x, y: point.y, z: Some(point.z),
-    }).or_else(|| Some(Destination {
-        x: scope.report["x"].as_f64()?, y: scope.report["y"].as_f64()?, z: Some(scope.report["z"].as_f64()?),
-        region: u16::try_from(scope.report["region"].as_u64()?).ok()?,
-    }));
-    Ok(position.filter(|point| point.valid_coordinates()
-        && (point.cave_region().is_some() || outdoor_region(point.x, point.y) == Some(point.region))))
+    let position = measurements.current_position(db, character)?.map(Destination::from)
+        .or_else(|| scope.reported_position());
+    Ok(position.filter(Destination::valid_reporter_position))
 }
 
 #[derive(PartialEq)]
-struct CaveStanding {
+pub(super) struct CaveStanding {
     region: u16,
     floor: Option<[f64; 2]>,
 }
 
-fn cave_standing(terrain: Option<&Terrain>, server: &str, position: &Destination) -> Option<CaveStanding> {
+pub(super) fn cave_standing(terrain: Option<&Terrain>, server: &str, position: &Destination) -> Option<CaveStanding> {
     let region = position.cave_region()?;
     let floor = terrain.and_then(|terrain| terrain.standing_floor(server, region, position.z))
         .and_then(|floor| floor.bounds);

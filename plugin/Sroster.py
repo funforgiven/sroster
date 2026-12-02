@@ -10371,7 +10371,7 @@ def poll_route(config, target, session):
         pass
 
 
-def native_route_script(job, me):
+def native_route_script(job, me, position=None):
     destination = job.get("destination")
     if not isinstance(destination, dict):
         return "unavailable", None
@@ -10382,11 +10382,12 @@ def native_route_script(job, me):
     walking = job["mode"] == "walking"
     crosses_section = False
     if walking:
-        current = social_region(me.get("region"))
+        current, start_x, start_y = (position[:3] if position is not None
+                                     else (social_region(me.get("region")), me.get("x"), me.get("y")))
         if current is None:
             return "unavailable", None
         crosses_section = current != region
-        if crosses_section and (outdoor_map_region(me.get("x"), me.get("y")) != current
+        if crosses_section and (outdoor_map_region(start_x, start_y) != current
                                 or outdoor_map_region(x, y) != region):
             return "unavailable", None
         values = phBot.generate_path(x, y)
@@ -10484,10 +10485,12 @@ def route_teleport_fares(config, me, script):
         return None
 
 
-def send_route(config, target, key, job_id, status, script, *, teleport_fares=None):
+def send_route(config, target, key, job_id, status, script, *, teleport_fares=None, origin=None):
     for attempt in range(2):
         try:
             body = dict(target, status=status, script=script)
+            if origin is not None:
+                body["origin"] = origin
             if teleport_fares is not None:
                 body["teleport_fares"] = [{key: value for key, value in fare.items() if key != "reverse_gold"}
                                           if fare is not None else None for fare in teleport_fares]
@@ -10519,6 +10522,7 @@ def handle_route():
         return
     status, script = "unavailable", None
     fares = None
+    origin = None
     try:
         live = get_character_data() or {}
         mode = job.get("mode")
@@ -10531,13 +10535,20 @@ def handle_route():
             if (active_game_frame and active_game_frame[0] == scope
                     and session == (scope, game_epoch) and now - last_route_attempt >= 5):
                 last_route_attempt = now
-                status, script = native_route_script(job, live)
+                position = native_position()
+                if position is not None:
+                    region, x, y, z = position
+                    if region >= 0x8000 or outdoor_map_region(x, y) == region:
+                        origin = {"game_session": game_session_id(game_epoch), "report_at": active_game_frame[1],
+                                  "sequence": live_measurements.sequence,
+                                  "position": {"region": region, "x": x, "y": y, "z": z}}
+                status, script = native_route_script(job, live, position)
                 if status == "ready" and mode == "allow_teleports":
                     fares = route_teleport_fares(config, live, script)
     except (ValueError, TypeError, OSError, OverflowError, RuntimeError):
         pass
     route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script),
-                                    kwargs={"teleport_fares": fares}, daemon=True)
+                                    kwargs={"teleport_fares": fares, "origin": origin}, daemon=True)
     route_worker.start()
 
 

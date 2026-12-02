@@ -3,6 +3,7 @@ use crate::{
     auth, commands,
     db::{ApiError, App, Result},
     live::Change,
+    live_measurements::Point,
     roster::{ONLINE_SECONDS, VISIBLE},
     telemetry,
 };
@@ -52,6 +53,12 @@ struct Destination {
     z: Option<f64>,
 }
 
+impl From<Point> for Destination {
+    fn from(point: Point) -> Self {
+        Self { region: point.region, x: point.x, y: point.y, z: Some(point.z) }
+    }
+}
+
 impl Destination {
     fn valid_coordinates(&self) -> bool {
         [Some(self.x), Some(self.y), self.z].into_iter().flatten().all(|n| n.is_finite() && n.abs() <= 1_000_000.)
@@ -61,6 +68,11 @@ impl Destination {
     fn position(&self) -> ([f64; 2], Option<f64>) { (self.xy(), self.z) }
     fn regional_position(&self) -> (u16, [f64; 2], Option<f64>) { (self.region, self.xy(), self.z) }
     fn cave_region(&self) -> Option<u16> { (self.region >= 0x8000).then_some(self.region) }
+
+    fn valid_reporter_position(&self) -> bool {
+        self.z.is_some() && self.valid_coordinates()
+            && (self.cave_region().is_some() || outdoor_region(self.x, self.y) == Some(self.region))
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -100,19 +112,20 @@ struct Scope {
     session: Option<String>,
     disconnected: bool,
     report: Value,
+    reported_at: i64,
 }
 
 fn scope(db: &Connection, actor: i64, character: i64) -> Result<Option<Scope>> {
     Ok(db.query_row(
         &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest,c.server,
-            f.session,f.game_disconnected_at IS NOT NULL
+            f.session,f.game_disconnected_at IS NOT NULL,c.reported_at
           FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
           LEFT JOIN social_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
           WHERE {VISIBLE} AND c.id=?2 AND i.revoked_at IS NULL"),
         params![actor,character], |r| {
             let raw: String = r.get(3)?;
             Ok(Scope { installation:r.get(0)?,account:r.get(1)?,age:r.get(2)?,server:r.get(4)?,
-                session:r.get(5)?,disconnected:r.get(6)?,
+                session:r.get(5)?,disconnected:r.get(6)?,reported_at:r.get(7)?,
                 report:serde_json::from_str(&raw)
                     .map_err(|e|rusqlite::Error::FromSqlConversionFailure(3,rusqlite::types::Type::Text,Box::new(e)))? })
         },
@@ -138,12 +151,22 @@ impl Scope {
         !self.disconnected && self.age <= ONLINE_SECONDS
     }
 
-    fn supports(&self, mode: &str, destination: &Destination) -> bool {
+    fn reported_position(&self) -> Option<Destination> {
+        Some(Destination {
+            region: u16::try_from(self.report["region"].as_u64()?).ok()?,
+            x: self.report["x"].as_f64()?, y: self.report["y"].as_f64()?, z: Some(self.report["z"].as_f64()?),
+        })
+    }
+
+    fn supports(&self, mode: &str, destination: &Destination, position: Option<&Destination>) -> bool {
         self.online() && match mode {
             "walking" => {
-                let region = self.report["region"].as_u64().and_then(|region| u16::try_from(region).ok());
+                let (region, start) = position.map_or_else(
+                    || (self.report["region"].as_u64().and_then(|region| u16::try_from(region).ok()),
+                        self.report["x"].as_f64().zip(self.report["y"].as_f64())),
+                    |point| (Some(point.region), Some((point.x, point.y))),
+                );
                 self.report["route_walk"] == true && region.is_some_and(|region| {
-                    let start = self.report["x"].as_f64().zip(self.report["y"].as_f64());
                     region == destination.region || (self.report["route_walk_world"] == true
                         && start.and_then(|(x, y)| outdoor_region(x, y)) == Some(region)
                         && outdoor_region(destination.x, destination.y) == Some(destination.region))
@@ -256,8 +279,11 @@ fn enqueue(
         }) {
             return Err(ApiError(StatusCode::CONFLICT, "Waypoint routing is unavailable for this character, mode or region."));
         }
-    } else if !scope.supports(mode, &input.destination) {
-        return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
+    } else {
+        let position = app.live_measurements.current_position(db, character)?.map(Destination::from);
+        if !scope.supports(mode, &input.destination, position.as_ref()) {
+            return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
+        }
     }
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM native_route_requests WHERE character=?1 AND installation=?2 AND account IS ?3
@@ -384,6 +410,7 @@ pub async fn next(
     State(app): State<App>, headers: HeaderMap, Json(target): Json<commands::Target>,
 ) -> Result<Json<Value>> {
     let hash = telemetry::installation_hash(&headers)?;
+    let measurements = app.live_measurements.clone();
     let (result, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,character) = commands::target(&tx,&hash,&target.server,&target.name)?;
@@ -401,9 +428,10 @@ pub async fn next(
             return Ok((json!({"route":null}), None));
         };
         let destination: Destination = serde_json::from_str(&raw).map_err(|_|unavailable())?;
+        let position = measurements.current_position(&tx, character)?.map(Destination::from);
         let valid = scope(&tx,actor,character)?.is_some_and(|s| {
             s.installation == installation && s.account == account
-                && s.supports(&mode, &destination)
+                && s.supports(&mode, &destination, position.as_ref())
         });
         let route = if valid {
             tx.execute("UPDATE native_route_requests SET status='running',dispatched=?2 WHERE id=?1",params![id,now])?;
@@ -431,6 +459,15 @@ enum Outcome {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteOrigin {
+    game_session: String,
+    report_at: i64,
+    sequence: u64,
+    position: Destination,
+}
+
+#[derive(Deserialize)]
 pub struct Finish {
     #[serde(flatten)]
     target: commands::Target,
@@ -438,27 +475,37 @@ pub struct Finish {
     script: Option<String>,
     teleport_fares: Option<Vec<Option<routes::TeleportFare>>>,
     reverse_teleport_gold: Option<Vec<Option<u32>>>,
+    origin: Option<RouteOrigin>,
 }
 
 pub async fn finish(
     State(app): State<App>, Path(request): Path<Uuid>, headers: HeaderMap, Json(result): Json<Finish>,
 ) -> Result<StatusCode> {
     let hash = telemetry::installation_hash(&headers)?;
+    let measurements = app.live_measurements.clone();
+    let terrain = app.terrain.clone();
     let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,character) = commands::target(&tx,&hash,&result.target.server,&result.target.name)?;
         let id = request.to_string();
-        let (actor,account,mode,old,old_script,expires,old_fares):(i64,Option<i64>,String,String,Option<String>,i64,Option<String>) =
-            tx.query_row("SELECT actor,account,mode,status,script,expires,teleport_fares FROM native_route_requests
+        let (actor,account,mode,old,old_script,expires,old_fares,destination):(i64,Option<i64>,String,String,Option<String>,i64,Option<String>,String) =
+            tx.query_row("SELECT actor,account,mode,status,script,expires,teleport_fares,destination FROM native_route_requests
                 WHERE id=?1 AND character=?2 AND installation=?3 AND mode<>'job_ferries' AND itinerary IS NULL",
-                params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
+                params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)),
             ).optional()?.ok_or_else(unavailable)?;
-        if old == "cancelled" || expires<=Utc::now().timestamp()
-            || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation)
-        {
+        let now = Utc::now().timestamp();
+        if old == "cancelled" || expires<=now {
             return Err(unavailable());
         }
+        let current = scope(&tx,actor,character)?.filter(|s| s.account == account && s.installation == installation)
+            .ok_or_else(unavailable)?;
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "The publisher did not return a valid route.");
+        if result.origin.as_ref().is_some_and(|origin| {
+            !crate::social::valid_session(&origin.game_session) || !origin.position.valid_reporter_position()
+                || origin.report_at > now + telemetry::REPORT_CLOCK_SKEW
+        }) {
+            return Err(invalid());
+        }
         let mut quotes = result.teleport_fares;
         if quotes.iter().flatten().flatten().any(|fare| fare.reverse_gold.is_some()) {
             return Err(invalid());
@@ -490,6 +537,26 @@ pub async fn finish(
             .map(|fares| json!(fares).to_string());
         if old != "running" {
             return if old == state && old_script == result.script && old_fares == fares { Ok(None) } else { Err(unavailable()) };
+        }
+        let destination = serde_json::from_str(&destination).map_err(|_| unavailable())?;
+        let same_context = if let Some(origin) = result.origin {
+            let later = measurements.current_position_after(&tx, character, origin.sequence)?.map(Destination::from)
+                .or_else(|| (current.reported_at > origin.report_at).then(|| current.reported_position()).flatten());
+            current.session.as_deref() == Some(origin.game_session.as_str())
+                && current.supports(&mode, &destination, Some(&origin.position))
+                && later.as_ref().is_none_or(|position| {
+                    current.supports(&mode, &destination, Some(position))
+                        && job::cave_standing(terrain.as_deref(), &current.server, position)
+                            == job::cave_standing(terrain.as_deref(), &current.server, &origin.position)
+                })
+        } else {
+            let position = measurements.current_position(&tx, character)?.map(Destination::from);
+            current.supports(&mode, &destination, position.as_ref())
+        };
+        if !same_context {
+            tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1", [id])?;
+            tx.commit()?;
+            return Ok(Some((actor, character)));
         }
         tx.execute("UPDATE native_route_requests SET status=?2,script=?3,teleport_fares=?4 WHERE id=?1",
             params![id,state,result.script,fares])?;

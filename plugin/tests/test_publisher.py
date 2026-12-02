@@ -9372,6 +9372,36 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(native(cave_job, cave), ("ready", "walk,32769,-24247,-167,0"))
             self.assertEqual(native(job, cave), ("unavailable", None))
 
+    def test_native_route_result_carries_the_position_used_for_pathfinding(self):
+        from uuid import uuid4
+
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "route_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        at = int(time.time())
+        plugin.active_game_frame = (scope, at)
+        plugin.live_measurements.sequence = 9
+        login = plugin.game_session_id(plugin.game_epoch)
+        origin = {"region": -32767, "x": -24376, "y": 2, "z": 2}
+        job = {**target, "id": str(uuid4()), "mode": "walking", "expires": at + 35,
+               "destination": {"region": 32769, "x": -24368, "y": 2, "z": 2}}
+        plugin.pending_route.put((config, target, (scope, plugin.game_epoch), job))
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=origin), \
+             patch.object(plugin.phBot, "generate_path", create=True, return_value=[(-32767, -24368, 2)]) as walk, \
+             patch.object(plugin.threading, "Thread") as worker, \
+             patch.object(plugin.time, "monotonic", return_value=10):
+            plugin.handle_route()
+            walk.assert_called_once_with(-24368, 2)
+        result = worker.call_args.kwargs
+        self.assertEqual(result["args"][-2:], ("ready", "walk,32769,-24368,2,2"))
+        self.assertEqual(result["kwargs"]["origin"], {"game_session": login, "report_at": at, "sequence": 9,
+                                                       "position": {**origin, "region": 32769}})
+        with patch.object(plugin, "post") as send:
+            result["target"](*result["args"], **result["kwargs"])
+            self.assertEqual(send.call_args.args[1]["origin"], result["kwargs"]["origin"])
+
     def test_requested_radar_samples_only_the_confirmed_scope_and_native_login(self):
         plugin = self.plugin
         config = {**self.config, "radar_characters": [{"server": "Legion", "name": "Blade"}]}
