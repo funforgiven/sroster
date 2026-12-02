@@ -4192,6 +4192,12 @@ The final pass uses `check_non3d.py` to prepare a pending register from the cand
 
 The audit inspected the 24-hour main-branch window ending at 20:18 Istanbul time, through `e96ce7d`. All 348 subjects follow Conventional Commits. The audit traced the gate history, the release notes, the changed feature areas, the documented full-report cadence and the current API error dictionary. Follow-up commits corrected five future-dated evidence entries and the missing error translations. Existing release notes record earlier builds and live rehearsals. Their results apply to the revisions and acceptance cases they exercised. The current candidate still needs the final verification pass.
 
+#### UI and localization review — 2026-12-02
+
+The source review checked the shared visual tokens, the combat KPI and table patterns, and the reminder editor and notification copy. Notes now uses the shared button sizing and gives reminder inputs a responsive, labeled grid with space for the repeated-time choice. The editor and notification list share complete level and gold threshold messages in English, Turkish, German, Spanish and Brazilian Portuguese. The written locale regression covers wording and number formats in all five languages, zero gold, missing thresholds and the two offline causes.
+
+In final verification, run the locale dictionary and authored JSX checks. Review the changed Notes and Combat views in light and dark themes on phone and desktop with the rail expanded and collapsed. Check field and button alignment, local table scrolling, long labels and character names, keyboard focus, and nested dialogs and popovers. Switch through all five languages with an unsaved reminder, a selected repeated time and an open combat history page. Verify the draft, selected character, exact clock occurrence and history cursor survive, and that delivered notifications use the current language.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

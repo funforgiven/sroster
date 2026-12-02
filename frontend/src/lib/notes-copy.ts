@@ -1,4 +1,5 @@
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
+import { formatReminderClock } from "./reminder-clock.ts";
 
 export const notesCopy = {
   introduction: ["To-dos and reminders for your characters.", "Karakterlerin için görevler ve hatırlatıcılar.", "Aufgaben und Erinnerungen für deine Charaktere.", "Tareas y recordatorios para tus personajes.", "Tarefas e lembretes para seus personagens."],
@@ -75,6 +76,14 @@ export const notesCopy = {
   time: ["At a time", "Belirli bir zamanda", "Zu einem Zeitpunkt", "A una hora", "Em um horário"],
   level: ["Reaches level", "Seviyeye ulaşınca", "Erreicht Stufe", "Alcanza el nivel", "Alcança o nível"],
   gold: ["Gold above", "Altın şu değerin üzerindeyse", "Gold über", "Oro por encima de", "Ouro acima de"],
+  levelThreshold: [
+    "Reaches level {value}", "{value}. seviyeye ulaşınca", "Erreicht Stufe {value}",
+    "Alcanza el nivel {value}", "Alcança o nível {value}",
+  ],
+  goldThreshold: [
+    "Gold above {value}", "Altın {value} değerini aşınca", "Gold über {value}",
+    "Oro por encima de {value}", "Ouro acima de {value}",
+  ],
   death: ["Dies", "Ölünce", "Stirbt", "Muere", "Morre"],
   offline: ["Goes offline", "Çevrimdışı olunca", "Geht offline", "Se desconecta", "Fica offline"],
   game_disconnect: ["Disconnected from the game", "Oyun bağlantısı koptu", "Verbindung zum Spiel getrennt", "Se desconectó del juego", "Desconectou-se do jogo"],
@@ -132,3 +141,15 @@ export const notesCopy = {
     "Os horários usam {zone}. Cada lembrete dispara uma vez. Se o nível ou a quantidade de ouro já tiver sido atingido, a verificação ocorre no próximo relatório.",
   ],
 } satisfies Record<string, Translation>;
+
+type ReminderLabel = "time" | "level" | "gold" | "death" | "offline" | "bot_stop" | "game_disconnect" | "report_timeout";
+
+export function reminderDescription(kind: ReminderLabel, threshold: number | null, locale: Locale) {
+  const t = copyFor(notesCopy, locale);
+  if (threshold === null) return t(kind);
+  if (kind === "time") return formatReminderClock(threshold, locale);
+  if (kind === "level" || kind === "gold") {
+    return t(kind === "level" ? "levelThreshold" : "goldThreshold", { value: threshold.toLocaleString(locale) });
+  }
+  return t(kind);
+}

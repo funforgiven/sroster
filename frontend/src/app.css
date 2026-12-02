@@ -622,12 +622,14 @@
     flex-wrap: wrap;
   }
 }
-.schedule-fields {
+.schedule-fields,
+.note-reminder-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: 0.85rem 1rem;
 }
-.schedule-form label {
+.schedule-form label,
+.note-reminder-fields > label {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -1149,11 +1151,6 @@ body:has(.stream-page) {
 .notes-filters {
   align-items: center;
 }
-.notes-page button,
-.notes-dialog button,
-.note-delete-dialog button {
-  min-height: 2.5rem;
-}
 .notes-filters label,
 .notes-page input,
 .notes-page select,
@@ -1182,6 +1179,22 @@ body:has(.stream-page) {
 .notes-list-row h2 button { text-align: start; min-height: auto; padding: 0; }
 .notes-dialog {
   width: min(38rem, calc(100vw - 2rem));
+}
+.note-reminders > :is(.row, .actions, p) {
+  margin-block-start: .65rem;
+}
+.note-reminders > .row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.note-reminder-fields {
+  align-items: end;
+}
+.note-reminder-fields > label {
+  min-width: 0;
+}
+.note-reminder-fields :is(input, select) {
+  width: 100%;
 }
 .note-task {
   display: grid;

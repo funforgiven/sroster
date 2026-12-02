@@ -38,7 +38,7 @@ import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/local
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { masteryCopy } from "../src/lib/mastery-copy.ts";
-import { notesCopy } from "../src/lib/notes-copy.ts";
+import { notesCopy, reminderDescription } from "../src/lib/notes-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-filter-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
@@ -717,6 +717,24 @@ test("gold exchange receipts have separate localized outcomes for debits and cre
     assert.ok(result.includes((1200).toLocaleString(locale)));
     assert.ok(sent.includes((1200).toLocaleString(locale)));
     assert.notEqual(result, sent);
+  }
+});
+
+test("note reminders display complete localized threshold messages", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  assert.deepEqual(locales.map((locale) => reminderDescription("level", 42, locale)), [
+    "Reaches level 42", "42. seviyeye ulaşınca", "Erreicht Stufe 42", "Alcanza el nivel 42", "Alcança o nível 42",
+  ]);
+  assert.deepEqual(locales.map((locale) => reminderDescription("gold", 12_345, locale)), [
+    "Gold above 12,345", "Altın 12.345 değerini aşınca", "Gold über 12.345", "Oro por encima de 12.345",
+    "Ouro acima de 12.345",
+  ]);
+  for (const locale of locales) {
+    const t = copyFor(notesCopy, locale);
+    assert.equal(reminderDescription("gold", 0, locale), t("goldThreshold", { value: "0" }));
+    assert.equal(reminderDescription("gold", null, locale), t("gold"));
+    assert.equal(reminderDescription("game_disconnect", null, locale), t("game_disconnect"));
+    assert.equal(reminderDescription("report_timeout", null, locale), t("report_timeout"));
   }
 });
 
