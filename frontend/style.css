@@ -412,7 +412,7 @@
     border-collapse: collapse;
     color: var(--text);
     font-size: .875rem;
-    white-space: nowrap;
+    white-space: normal;
     text-align: left;
     font-variant-numeric: tabular-nums;
   }
@@ -422,6 +422,7 @@
     padding: .7rem .9rem;
     border-bottom: 1px solid var(--line);
     vertical-align: middle;
+    overflow-wrap: break-word;
   }
 
   thead th {
@@ -431,6 +432,7 @@
     text-transform: uppercase;
     color: var(--soft);
     background: var(--panel);
+    white-space: nowrap;
   }
 
   tbody th {
@@ -466,7 +468,7 @@
   dd {
     margin: 0;
     text-align: right;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
   code,
@@ -568,7 +570,7 @@ main > p {
   margin-bottom: 1.1rem;
 }
 
-.page-header > :first-child {
+.page-header > :first-child:not(.actions) {
   display: grid;
   gap: .15rem;
   min-width: 0;
@@ -639,7 +641,7 @@ main > p {
   min-width: 0;
 }
 
-.panel:not(.row):not(.actions):not(.stack):not(.notes-list-row):not(.table-scroll):not(.character-heading) > :not([hidden]) ~ :not([hidden]) {
+.panel:not(.row):not(.actions):not(.stack):not(.notes-list-row):not(.table-scroll):not(.character-heading):not(.gallery-card) > :not([hidden]) ~ :not([hidden]) {
   margin-top: .75rem;
 }
 
@@ -750,7 +752,7 @@ main > p {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   gap: 1rem;
   margin: 1rem 0;
-  align-items: start;
+  align-items: stretch;
 }
 
 .columns > * {
@@ -771,18 +773,23 @@ dl:not([class]) > div {
 }
 
 dl:not([class]) dt {
+  flex: 0 0 auto;
+  max-width: 48%;
   color: var(--text);
   font-size: .9rem;
 }
 
 dl:not([class]) dd {
+  min-width: 0;
   font-weight: 650;
   font-size: .9rem;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
 }
 
 .stack {
   display: grid;
+  align-content: start;
   gap: .85rem;
   min-width: 0;
 }
@@ -864,6 +871,60 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 
 .row > :is(h2, h3, p, .card-label) {
   margin: 0;
+}
+
+/* Aligned list row: flexible content on the left, consistent right-hand action column. */
+.list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .55rem 1rem;
+  min-width: 0;
+}
+
+.list-row > * {
+  min-width: 0;
+}
+
+.list-row > .actions {
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.list-row-center {
+  align-items: center;
+}
+
+/* Numeric and single-line table cells. */
+:is(th, td).num {
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(th, td).nowrap {
+  white-space: nowrap;
+}
+
+/* Paired stacked form controls inside a horizontal row. */
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+  min-width: 0;
+}
+
+.field-pair > label {
+  display: grid;
+  gap: .3rem;
+  font-size: .85rem;
+  font-weight: 500;
+  color: var(--text);
+  min-width: 0;
+}
+
+.field-pair > label > :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  width: 100%;
 }
 
 .actions {
@@ -958,6 +1019,7 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 }
 
 .kpi {
+  container-type: inline-size;
   display: grid;
   align-content: start;
   gap: .3rem;
@@ -977,13 +1039,15 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 }
 
 .kpi-value {
-  font-size: 1.45rem;
+  margin: 0;
+  text-align: start;
+  font-size: clamp(1.05rem, 11cqi, 1.4rem);
   font-weight: 750;
   letter-spacing: -.02em;
   line-height: 1.2;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .kpi-caption {
@@ -1048,7 +1112,7 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 
 .workspace-form-list {
   display: grid;
-  grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+  grid-template-columns: minmax(20rem, 25rem) minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
   margin: 1rem 0;
@@ -1058,14 +1122,8 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .85rem;
-  align-items: start;
+  align-items: stretch;
   margin: 0;
-}
-
-@container (min-width: 1080px) {
-  .delivery-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 
 .card-grid {
@@ -1112,6 +1170,12 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   font-weight: 500;
   color: var(--soft);
   min-width: 0;
+}
+
+.filter-bar select,
+.data-card-toolbar select {
+  max-width: min(17rem, 100%);
+  text-overflow: ellipsis;
 }
 
 .filter-search {
@@ -1202,6 +1266,24 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   }
   .filter-divider {
     display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .list-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list-row > .actions {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 440px) {
+  .list-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list-row > .actions {
+    justify-content: flex-start;
   }
 }
 
