@@ -134,8 +134,20 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
 
 export function withLiveMeasurements(character: Character, frame: LiveFrame | undefined): Character {
   if (!character.online || !frame || frame.id !== character.id) return character;
-  const values = { ...character, ...frame.values };
-  if (values.level !== character.level) {
+  const live = frame.values;
+  const values = { ...character, ...live };
+  const levelChanged = values.level !== character.level;
+  if (levelChanged || live.xp !== undefined || live.max_xp !== undefined || live.xp_percent !== undefined) {
+    values.xp = live.xp;
+    values.max_xp = live.max_xp;
+    values.xp_percent = live.xp_percent;
+  }
+  if (values.job_type !== character.job_type || values.job_level !== character.job_level
+    || live.job_xp !== undefined || live.job_max_xp !== undefined) {
+    values.job_xp = live.job_xp;
+    values.job_max_xp = live.job_max_xp;
+  }
+  if (levelChanged) {
     delete values.xp_rate;
     delete values.xp_per_hour;
     delete values.xp_percent_per_hour;

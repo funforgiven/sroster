@@ -7,6 +7,23 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[test]
+fn live_percentage_requires_a_complete_bounded_experience_pair() {
+    for (xp, max, percentage) in [
+        (json!(0), json!(500), Some(0.0)),
+        (json!(500), json!(500), Some(100.0)),
+        (json!(501), json!(500), None),
+        (json!(0), json!(0), None),
+        (Value::Null, json!(500), None),
+        (json!(0), Value::Null, None),
+        (json!("unknown"), json!(500), None),
+    ] {
+        let data = json!({"xp":xp,"max_xp":max,"xp_percent":99});
+        let sanitized = values(data.as_object().unwrap().clone());
+        assert_eq!(sanitized.get("xp_percent").and_then(Value::as_f64), percentage);
+    }
+}
+
+#[test]
 fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let measurements = Measurements::default();
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
@@ -169,10 +186,12 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     let mut cleared_stats = point.clone();
     cleared_stats["sequence"] = json!(3);
     cleared_stats["values"] = json!({"exp_ratio":null,"gold_per_loop":null,"native_sp":null,
-        "hp":0,"botting":false,"received_at":null,"private_metadata":null});
+        "hp":0,"botting":false,"received_at":null,"private_metadata":null,"level":115,"xp":0,"max_xp":null,
+        "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"xp_percent":99});
     assert_eq!(push(cleared_stats).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"],
-        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null}));
+        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,
+            "level":115,"xp":0,"max_xp":null,"job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null}));
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"].get("native_sp"), Some(&Value::Null));
 

@@ -78,6 +78,33 @@ test("current native Statistics absences clear a previous reading while older fr
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
 });
 
+test("live level and job changes never borrow experience readings from the previous context", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
+    xp: 99, max_xp: 100, xp_percent: 99, xp_rate: 50, level_eta_seconds: 20,
+    job_type: "Hunter", job_level: 4, job_xp: 60, job_max_xp: 80 };
+  const merge = (values: LiveFrame["values"]) => withLiveMeasurements(reporter, { id: 1, position: null, values });
+
+  const levelUp = merge({ level: 115, xp: 0, max_xp: null });
+  assert.equal(levelUp.xp, 0);
+  assert.equal(levelUp.max_xp, null);
+  assert.equal(levelUp.xp_percent, undefined);
+  assert.equal(levelUp.level_eta_seconds, undefined);
+  assert.equal(levelUp.job_xp, 60);
+  assert.equal(merge({ level: 115 }).xp, undefined);
+  assert.equal(merge({ level: 115, xp: 0, max_xp: 200, xp_percent: 0 }).xp_percent, 0);
+  assert.equal(merge({ level: 114, xp: 101 }).xp_percent, undefined);
+
+  const jobChanged = merge({ job_type: "Thief", job_level: 1, job_xp: 0 });
+  assert.equal(jobChanged.job_xp, 0);
+  assert.equal(jobChanged.job_max_xp, undefined);
+  assert.equal(jobChanged.xp_percent, 99);
+  assert.equal(merge({ job_level: 5 }).job_xp, undefined);
+  assert.equal(merge({ job_type: null, job_level: null }).job_max_xp, undefined);
+  assert.equal(merge({ job_type: "Thief", job_level: 1, job_xp: 0, job_max_xp: 40 }).job_max_xp, 40);
+  assert.equal(merge({ hp: 50 }).xp_percent, 99);
+  assert.equal(merge({ hp: 50 }).job_max_xp, 80);
+});
+
 test("live map movement interpolates across adjacent outdoor sections and snaps on teleports", () => {
   const start: LivePosition = { region: 25000, x: 6527, y: 1095, z: 10, motion: "current:0" };
   const walking = { ...start, region: 25001, x: 6531, y: 1097 };

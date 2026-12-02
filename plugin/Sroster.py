@@ -9179,14 +9179,16 @@ class LiveMeasurementPublisher:
         # Explicit absence replaces the last full report's optional native readings.
         for field in ("exp_ratio", "gold_per_loop", "native_sp"):
             values.setdefault(field, None)
-        for field in ("level", "job_level"):
-            if (value := social_int(me.get(field), 1, 255)) is not None:
-                values[field] = value
-        if (job := social_label(me.get("job_type"))) is not None:
-            values["job_type"] = job
-        for field in ("hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "job_xp", "job_max_xp", "gold", "sp", "kill_count"):
-            native = {"xp": "current_exp", "max_xp": "max_exp", "job_xp": "job_current_exp"}.get(field, field)
-            if (value := social_int(me.get(native), 0, 2**53 - 1)) is not None:
+        if (level := social_int(me.get("level"), 1, 255)) is not None:
+            values["level"] = level
+        values["job_level"] = social_int(me.get("job_level"), 1, 255)
+        values["job_type"] = social_label(me.get("job_type"))
+        # An incomplete pair cannot inherit a denominator or a total from the full report.
+        for field, native in (("xp", "current_exp"), ("max_xp", "max_exp"),
+                              ("job_xp", "job_current_exp"), ("job_max_xp", "job_max_exp")):
+            values[field] = social_int(me.get(native), 0, 2**53 - 1)
+        for field in ("hp", "hp_max", "mp", "mp_max", "gold", "sp", "kill_count"):
+            if (value := social_int(me.get(field), 0, 2**53 - 1)) is not None:
                 values[field] = value
         if type(me.get("dead")) is bool:
             values["dead"] = me["dead"]

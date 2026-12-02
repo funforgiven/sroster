@@ -220,6 +220,9 @@ class PublisherTests(unittest.TestCase):
             me["exp_ratio"] = 0
             me["gold_per_loop"] = 0
             me["sp_hour"] = 50
+            me["job_level"] = 2
+            me["job_current_exp"] = 0
+            me["job_max_exp"] = 100
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["hp"], 0)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["xp"], 24)
@@ -228,10 +231,17 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(latest["native_sp"], {"per_hour": 50})
             self.assertEqual(latest["exp_ratio"], 0)
             self.assertEqual(latest["gold_per_loop"], 0)
+            self.assertEqual(latest["job_level"], 2)
+            self.assertEqual(latest["job_xp"], 0)
+            self.assertEqual(latest["job_max_xp"], 100)
             del me["exp_ratio"], me["gold_per_loop"], me["sp_hour"]
+            del me["max_exp"], me["job_level"], me["job_current_exp"], me["job_max_exp"]
+            me["job_type"] = ""
             publisher.tick(self.config, 8.25)
             latest = thread.call_args.kwargs["args"][1]["values"]
-            for field in ("native_sp", "exp_ratio", "gold_per_loop"):
+            self.assertEqual(latest["xp"], 24)
+            for field in ("native_sp", "exp_ratio", "gold_per_loop", "max_xp", "job_type", "job_level",
+                          "job_xp", "job_max_xp"):
                 self.assertIsNone(latest[field])
             current_calls = thread.call_count
             plugin.active_game_frame = (scope, 51)

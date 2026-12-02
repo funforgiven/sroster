@@ -279,13 +279,18 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
         "party_size", "buffs", "free_slots", "durability", "potions", "session_events"];
     let input = details.into_iter().filter_map(|key| values.remove(key).map(|value| (key.to_owned(), value)))
         .collect::<Map<_, _>>();
-    values.retain(|key, value| match key.as_str() {
-        "level" | "job_level" => value.as_u64().is_some_and(|n| (1..=255).contains(&n)),
-        "hp" | "hp_max" | "mp" | "mp_max" | "xp" | "max_xp" | "job_xp" | "job_max_xp"
-        | "gold" | "sp" | "kill_count" => value.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991),
-        "dead" => value.is_boolean(),
-        "job_type" => value.as_str().is_some_and(|job| label(job, 120)),
-        _ => false,
+    values.retain(|key, value| {
+        let valid_level = || value.as_u64().is_some_and(|n| (1..=255).contains(&n));
+        let valid_counter = || value.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991);
+        match key.as_str() {
+            "level" => valid_level(),
+            "job_level" => value.is_null() || valid_level(),
+            "job_type" => value.is_null() || value.as_str().is_some_and(|job| label(job, 120)),
+            "xp" | "max_xp" | "job_xp" | "job_max_xp" => value.is_null() || valid_counter(),
+            "hp" | "hp_max" | "mp" | "mp_max" | "gold" | "sp" | "kill_count" => valid_counter(),
+            "dead" => value.is_boolean(),
+            _ => false,
+        }
     });
     if !input.is_empty() {
         values.extend(crate::telemetry::clean(1, &input).into_iter()
@@ -298,7 +303,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
         }
     }
     if let (Some(xp), Some(total)) = (values.get("xp").and_then(Value::as_f64),
-        values.get("max_xp").and_then(Value::as_f64)) && total > 0.0
+        values.get("max_xp").and_then(Value::as_f64)) && total > 0.0 && xp <= total
     {
         values.insert("xp_percent".into(), json!(100.0 * xp / total));
     }
