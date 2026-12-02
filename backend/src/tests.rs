@@ -1554,6 +1554,64 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
 }
 
 #[tokio::test]
+async fn roster_xp_rate_retains_the_time_window_at_one_report_per_second() {
+    use crate::telemetry::{self, Report};
+    use serde_json::json;
+
+    let (_temp, app, friend) = fixture().await;
+    let newest = chrono::Utc::now().timestamp() - 1;
+    let oldest = newest - 331;
+    app.db(move |db| {
+        for offset in 0..=331 {
+            let at = oldest + offset;
+            let xp = match offset {
+                0 => 0,
+                1..=9 => 50,
+                _ => 100,
+            };
+            let report: Report = serde_json::from_value(json!({
+                "version": 1, "server": "Legion", "name": "Fast reporter",
+                "at": at, "level": 30, "xp": xp, "max_xp": 1000,
+            })).unwrap();
+            assert!(telemetry::save(db, "test".into(), report, at)?);
+            if matches!(offset, 59 | 60 | 330) {
+                let (latest, samples): (String, String) = db.query_row(
+                    "SELECT latest,xp_samples FROM sroster_character WHERE name='Fast reporter'", [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let latest: Value = serde_json::from_str(&latest).unwrap();
+                let samples: Value = serde_json::from_str(&samples).unwrap();
+                assert_eq!(samples[0][0], oldest);
+                assert_eq!(latest["xp_rate"], match offset {
+                    59 => Value::Null,
+                    60 => json!(100.0),
+                    _ => json!(100.0 * 60.0 / 330.0),
+                });
+            }
+        }
+        let samples: String = db.query_row(
+            "SELECT xp_samples FROM sroster_character WHERE name='Fast reporter'", [],
+            |row| row.get(0),
+        )?;
+        let samples: Value = serde_json::from_str(&samples).unwrap();
+        assert_eq!(samples.as_array().unwrap().len(), 331);
+        assert_eq!(samples[0][0], oldest + 1);
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id)
+            SELECT 'read',id,2 FROM sroster_character WHERE name='Fast reporter'", [])?;
+        Ok(())
+    }).await.unwrap();
+
+    let response = router(app).oneshot(Request::get("/api/party")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap();
+    let reporter = body["members"].as_array().unwrap().iter()
+        .find(|member| member["name"] == "Fast reporter").unwrap();
+    assert_eq!(reporter["xp_rate"], 50.0 * 60.0 / 330.0);
+}
+
+#[tokio::test]
 async fn roster_time_boundaries_and_identity_survive_the_receiver_migration() {
     use super::{
         roster::snapshot,

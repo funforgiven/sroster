@@ -63,6 +63,7 @@ fn trade_transport_choices(input: &Value) -> Option<Vec<Value>> {
 }
 
 type Sample = (i64, i64, f64, Option<f64>, f64);
+const XP_RATE_WINDOW_SECONDS: i64 = 330;
 pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
 #[derive(Deserialize)]
@@ -583,13 +584,11 @@ fn clean_with_instances(
 }
 
 fn experience(samples: &mut Vec<Sample>, report: &Report, values: &mut Map<String, Value>) {
+    // Accepted timestamps advance in whole seconds, bounding this window to 331 samples.
+    samples.retain(|(at, ..)| report.at.saturating_sub(*at) <= XP_RATE_WINDOW_SECONDS);
     let Some(xp) = values.get("xp").and_then(Value::as_f64) else {
         return;
     };
-    samples.retain(|(at, ..)| report.at.saturating_sub(*at) <= 330);
-    if samples.len() > 39 {
-        samples.drain(0..samples.len() - 39);
-    }
     let mut total = 0.0;
     if let Some(&(_, prev_level, prev_xp, prev_max, prev_total)) = samples.last() {
         let gain = if report.level == prev_level {

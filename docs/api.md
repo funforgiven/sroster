@@ -20,7 +20,7 @@ A roster frame with `visibility_updates: true` advertises that the server accept
 
 ### Roster experience rate
 
-Roster XP/min uses at least 60 seconds of native samples from a window of up to 330 seconds. One-level rollover uses the prior reported maximum XP. A gap longer than 90 seconds on either the publisher or receiver clock starts a new window, as does a change of installation, game account or detected game login. Rotating the credential on the same installation preserves a continuous window. Older publishers without login identifiers still accumulate within their installation and account scope.
+Roster XP/min uses at least 60 seconds of native samples from a window of up to 330 seconds. This window uses elapsed time at any supported reporting cadence. An accepted report has a unique whole-second timestamp per character, so the rolling window retains at most 331 samples. One-level rollover uses the prior reported maximum XP. A gap longer than 90 seconds on either the publisher or receiver clock starts a new window, as does a change of installation, game account or detected game login. Rotating the credential on the same installation preserves a continuous window. Older publishers without login identifiers still accumulate within their installation and account scope.
 
 ### Private view subscriptions
 

@@ -3692,6 +3692,12 @@ The roster now starts a fresh XP/min window after a login, account or installati
 
 The written regression covers 59 and 60 seconds, rollover, credential rotation, a quick relog, a second installation, exactly 90 seconds and a 91-second publisher gap masked by faster arrivals. During final verification, compare continuous readings from the current revision with PartyStats and verify that a reconnect leaves XP/min and the fleet mean unavailable until the new window is ready.
 
+#### Roster XP window with faster publishers — 2026-12-02
+
+The previous 40-sample cap reduced the XP/min window to 78 seconds with Sroster’s two-second snapshots. The receiver now keeps all accepted XP observations within 330 elapsed seconds. Strictly increasing, whole-second report timestamps bound the in-row state to 331 samples. The 60-second minimum, one-level rollover and existing continuity checks remain part of the calculation. [Roster API](docs/api.md#roster-experience-rate) · [PartyStats calculation](../infra/deployments/homelab/cluster/apps/legion-party/server.py)
+
+The written receiver and roster GET regression uses one-second snapshots with an early XP gain and then a plateau. It verifies the minimum at 59 and 60 seconds, the retained sample at 330 seconds, and the first eviction on the next snapshot. During final verification, compare the two dashboards and direct reads with steady gain, an early burst, a level-up, and a stale gap for the same account. Use each publisher’s actual timestamps to explain any difference caused by sampling.
+
 #### Repeated-death alerts with delayed events — 2026-12-02
 
 A late phBot death callback can now complete a 30-minute window ending at an already-recorded death. Sroster orders the window by observation time and event ID and applies it to the same character and game account. The repeated-death alert uses the ending event’s time and position. The in-app inbox and outbound queues share that source and keep their existing delivery rules. [Alerts API](docs/api.md#in-app-gameplay-alerts) · [phBot death event](https://plugins.phbot.org/phbot-api/events)
