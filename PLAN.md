@@ -612,6 +612,12 @@ The publisher sends buffered Unique, equipment drop and rare equipment drop call
 
 Written regressions cover a stale report response, retry with identical event IDs, character and endpoint selection, pickup correlation and a login change before dispatch. In the final pass, time a Unique sighting and an ordinary, rare and blue equipment drop from phBot to both dashboards or OBS. Use a long full-report interval to show the independent delivery. Check the five-second card, match the native model and available options, then repeat with an interrupted connection, a report rollover, a relog and an older publisher.
 
+#### Native character death reminders — 2026-12-02
+
+The Dies reminder can fire from phBot’s character-death callback before the next full report, including when the character revives in that interval. The callback uses the scoped event upload and the reminder's publisher-clock arming cutoff. A report’s alive-to-dead transition continues to work. Both paths update the same one-shot receipt and recheck the note author’s current access. Existing death reminders without a native cutoff acquire one on the next accepted report. [Reminder API](docs/api.md#note-reminders-and-notifications) · [phBot events](https://plugins.phbot.org/phbot-api/events)
+
+Written regressions cover an earlier buffered death, a transport death, a wrong report anchor, a duplicate callback, a legacy reminder, a normal report transition and revoked read access. During final verification, use a disposable fixture for death and revival within one full-report interval, and compare a naturally observed death with phBot and SROverseer. Check the notification, one-shot delivery and behavior on a legacy publisher.
+
 #### Live OBS sources — 2026-12-02
 
 The anonymous source receives the same overlay projection over a same-origin WebSocket and the bearer-authenticated HTTP read. Drop commits and settings changes wake the relevant open sources. The socket schedules timed card removal from the next expiry, suppresses identical frames, and closes as soon as a recheck finds that the source link was rotated or revoked. The browser restores HTTP polling on connection loss and clears the cached frame on capability rejection. [Stream overlay API](docs/api.md#stream-overlays)

@@ -75,7 +75,7 @@ pub fn sync(
                 |r| r.get(0),
             )
             .optional()?;
-        let armed_after = online_at.filter(|_| def.kind == "offline");
+        let armed_after = online_at.filter(|_| matches!(def.kind.as_str(), "offline" | "death"));
         // Edits with an unchanged definition preserve a prior one-shot delivery.
         db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after)
             VALUES (?1,?2,?3,?4,?5,?6,?7)
@@ -124,7 +124,7 @@ pub fn report(
 ) -> Result<()> {
     db.execute(
         "UPDATE note_reminders SET armed=1,armed_after=(SELECT reported_at FROM sroster_character WHERE id=?1)
-         WHERE character=?1 AND kind='offline' AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
+         WHERE character=?1 AND kind IN ('offline','death') AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
         [target],
     )?;
     let died = was_alive && values["dead"].as_bool() == Some(true);
@@ -147,12 +147,17 @@ pub fn bot_stopped(db: &Connection, target: i64, now: i64) -> Result<()> {
     )?;
     Ok(())
 }
-pub fn game_disconnected(db: &Connection, target: i64, event_at: i64, now: i64) -> Result<()> {
+pub fn native_event(db: &Connection, target: i64, kind: &str, event_at: i64, now: i64) -> Result<()> {
+    let (reminder, cause) = match kind {
+        "game_disconnect" => ("offline", "'game_disconnect'"),
+        "death" => ("death", "NULL"),
+        _ => return Ok(()),
+    };
     deliver(
         db,
-        "r.character=?2 AND r.kind='offline' AND r.armed=1 AND r.armed_after<=?3",
-        "'game_disconnect'",
-        params![now, target, event_at],
+        "r.character=?2 AND r.kind=?4 AND r.armed=1 AND r.armed_after<=?3",
+        cause,
+        params![now, target, event_at, reminder],
     )?;
     Ok(())
 }

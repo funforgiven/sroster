@@ -547,9 +547,7 @@ pub async fn ingest(
                     loot.record(&tx, id)?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
-                if e.kind == "game_disconnect" {
-                    crate::reminders::game_disconnected(&tx, target, e.at, now)?;
-                }
+                crate::reminders::native_event(&tx, target, &e.kind, e.at, now)?;
             }
         }
         tx.commit()?;

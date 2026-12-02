@@ -1830,6 +1830,103 @@ async fn native_disconnect_delivers_armed_notes_once_for_the_matching_report() {
 }
 
 #[tokio::test]
+async fn death_reminders_deliver_between_reports_and_keep_the_report_fallback() {
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let anchor = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch'),
+            latest=json_set(latest,'$.dead',json('false')) WHERE id=1", [anchor])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let create = async |note: Uuid| {
+        let body = json!({"revision":0,"title":"Death reminder","characters":[1],"reminders":[
+            {"id":Uuid::new_v4(),"kind":"death","character":1,"threshold":null}
+        ]});
+        let response = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+    };
+    let publish = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let notifications = async || {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let event = |report_at, at, kind: &str, id: Uuid| {
+        json!({"at":report_at,"server":"Legion","name":"Blade","events":[{"id":id,"at":at,"kind":kind}]})
+    };
+    let report = |at, dead| json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,"dead":dead});
+
+    let first = Uuid::new_v4();
+    create(first).await;
+    let armed: i64 = app.db(move |db| {
+        Ok(db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1", [first.to_string()], |row| row.get(0))?)
+    }).await.unwrap();
+    assert!(armed > anchor);
+    assert_eq!(publish("/v1/events", event(anchor - 1, armed, "death", Uuid::new_v4())).await, StatusCode::CONFLICT);
+    assert_eq!(publish("/v1/events", event(anchor, armed - 1, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(publish("/v1/events", event(anchor, armed, "transport_death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await["unread"], 0);
+
+    let death = event(anchor, armed, "death", Uuid::new_v4());
+    assert_eq!(publish("/v1/events", death.clone()).await, StatusCode::NO_CONTENT);
+    let delivered = notifications().await;
+    assert_eq!(delivered["unread"], 1);
+    assert_eq!(delivered["notifications"][0]["note"], first.to_string());
+    assert_eq!(publish("/v1/events", death).await, StatusCode::NO_CONTENT);
+    assert_eq!(publish("/v1/report", report(armed + 1, false)).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await, delivered);
+
+    let legacy = Uuid::new_v4();
+    create(legacy).await;
+    app.db(move |db| {
+        db.execute("UPDATE note_reminders SET armed_after=NULL WHERE note=?1", [legacy.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(publish("/v1/events", event(armed + 1, armed + 2, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await, delivered);
+    assert_eq!(publish("/v1/report", report(armed + 3, true)).await, StatusCode::NO_CONTENT);
+    let with_fallback = notifications().await;
+    assert_eq!(with_fallback["unread"], 2);
+    assert!(with_fallback["notifications"].as_array().unwrap().iter()
+        .any(|entry| entry["note"] == legacy.to_string()));
+
+    let revoked = Uuid::new_v4();
+    create(revoked).await;
+    let revoked_cutoff: i64 = app.db(move |db| {
+        let cutoff = db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1",
+            [revoked.to_string()], |row| row.get(0))?;
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(cutoff)
+    }).await.unwrap();
+    assert_eq!(publish("/v1/events", event(armed + 3, revoked_cutoff, "death", Uuid::new_v4())).await, StatusCode::NO_CONTENT);
+    assert_eq!(notifications().await["unread"], 0);
+    app.db(move |db| {
+        let fired: Option<i64> = db.query_row("SELECT fired FROM note_reminders WHERE note=?1",
+            [revoked.to_string()], |row| row.get(0))?;
+        assert_eq!(fired, None);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn history_records_transitions_once_and_checks_the_current_grant_on_every_page() {
     use super::telemetry;
     use serde_json::json;

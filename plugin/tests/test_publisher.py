@@ -7980,7 +7980,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
         self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
-    def test_live_unique_and_drop_retry_against_the_latest_confirmed_report(self):
+    def test_live_game_events_retry_against_the_latest_confirmed_report(self):
         plugin = self.plugin
         publisher = plugin.LiveGameEvents()
         report = plugin.collect(plugin.get_character_data())
@@ -7988,6 +7988,8 @@ class PublisherTests(unittest.TestCase):
         scope, at = plugin.active_game_frame
         plugin.handle_event(0, "Fixture unique")
         plugin.handle_event(5, "731")
+        plugin.handle_event(7, "")
+        plugin.handle_event(3, "50")
         plugin.handle_event(4, "Fixture attacker")
         other_scope = plugin.event_scope(self.config, "Other", "Blade", scope[2])
         plugin.buffer_event(other_scope, {"id": "other", "at": at, "kind": "unique"})
@@ -8003,7 +8005,7 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 10)
             pending = thread.call_args.kwargs
             first = pending["args"][-1]
-            self.assertEqual([event["kind"] for event in first], ["unique", "rare_drop"])
+            self.assertEqual([event["kind"] for event in first], ["unique", "rare_drop", "death"])
             self.assertEqual(first[0]["label"], "Fixture unique")
             self.assertEqual(first[1]["amount"], 731)
             post.side_effect = plugin.error.HTTPError("", 409, "Stale report", None, None)
@@ -8027,7 +8029,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(thread.call_count, 2)
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
-            self.assertEqual([event["kind"] for event in post.call_args.args[1]["events"]], ["attack"])
+            self.assertEqual([event["kind"] for event in post.call_args.args[1]["events"]], ["transport_death", "attack"])
 
     def test_live_drop_waits_for_pickup_correlation_and_rechecks_login_before_send(self):
         plugin = self.plugin

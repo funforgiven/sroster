@@ -8155,7 +8155,7 @@ class LiveGameEvents:
         wall_time = int(time.time())
         with event_lock:
             events = [event for target, event, _ in event_buffer
-                      if target == scope and event["kind"] in ("unique", "drop", "rare_drop")
+                      if target == scope and event["kind"] in ("unique", "drop", "rare_drop", "death")
                       and wall_time - 86400 <= event["at"] <= wall_time + 75]
         if not events:
             return
