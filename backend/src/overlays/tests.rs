@@ -207,17 +207,20 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
         assert_eq!(frame["type"], "frame");
         frame["data"].clone()
     }
-    async fn next_preview(socket: &mut Socket, seconds: u64) -> Value {
+    async fn next_view(socket: &mut Socket, seconds: u64, topic: &str) -> Value {
         tokio::time::timeout(Duration::from_secs(seconds), async {
             while let Some(message) = socket.next().await {
                 let Message::Text(text) = message.unwrap() else { continue };
                 let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-                if frame["type"] == "view" && frame["view"]["topic"] == "overlay_preview" {
+                if frame["type"] == "view" && frame["view"]["topic"] == topic {
                     return frame["data"].clone();
                 }
             }
-            panic!("Preview subscription closed");
+            panic!("Dashboard subscription closed: {topic}");
         }).await.unwrap()
+    }
+    async fn next_preview(socket: &mut Socket, seconds: u64) -> Value {
+        next_view(socket, seconds, "overlay_preview").await
     }
 
     let (_tmp, app, friend) = fixture().await;
@@ -290,20 +293,33 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
 
     let preview_path = "/api/overlay/preview";
     let read_preview = async || response(manage("GET", preview_path, Value::Null).await).await;
+    let read_settings = async || response(manage("GET", "/api/overlay", Value::Null).await).await;
     let open_preview = async |session: &str| {
         let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
         request.headers_mut().insert("origin", app.origin.parse().unwrap());
         request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
         let (mut socket, _) = connect_async(request).await.unwrap();
-        socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"overlay_preview"}]}"#.into())).await.unwrap();
+        socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"overlay_preview"},{"topic":"overlay_settings"}]}"#.into())).await.unwrap();
         socket
     };
     let mut owner_socket = open_preview(&owner).await;
+    let mut management_socket = open_preview(&owner).await;
+    let initial_settings = next_view(&mut management_socket, 2, "overlay_settings").await;
+    assert_eq!(initial_settings, read_settings().await);
+    assert_eq!(initial_settings["source_version"], source["source_version"]);
+    assert_ne!(initial_settings["source_version"].as_str().unwrap(), panel.as_str());
+    assert_ne!(initial_settings["source_version"].as_str().unwrap(), auth::digest(&panel).as_str());
+    assert!(initial_settings.get("panel").is_none() && initial_settings.get("drops").is_none());
     let initial_preview = next_preview(&mut owner_socket, 2).await;
     assert_eq!(initial_preview, read_preview().await);
     assert_eq!(initial_preview["selected_characters"], json!([1]));
     assert_eq!(initial_preview["live_panels"], false);
     let mut friend_socket = open_preview(&friend).await;
+    let mut friend_management = open_preview(&friend).await;
+    let friend_settings = next_view(&mut friend_management, 2, "overlay_settings").await;
+    assert_eq!(friend_settings["characters"], json!([]));
+    assert_eq!(friend_settings["revision"], 0);
+    assert!(friend_settings["source_version"].is_null());
     let friend_preview = next_preview(&mut friend_socket, 2).await;
     assert_eq!(friend_preview["selected_characters"], json!([]));
     assert_eq!(friend_preview["panels"], json!([]));
@@ -370,16 +386,36 @@ async fn public_stream_delivers_current_panels_and_drops_without_a_full_report()
     assert!(tokio::time::timeout(Duration::from_millis(150), next_preview(&mut friend_socket, 2)).await.is_err());
 
     let replacement = response(manage("POST", "/api/overlay/links", json!({"revision":2})).await).await;
+    let rotated = next_view(&mut management_socket, 2, "overlay_settings").await;
+    assert_eq!(rotated, read_settings().await);
+    assert_eq!(rotated["source_version"], replacement["source_version"]);
+    assert_ne!(rotated["source_version"], initial_settings["source_version"]);
     for socket in [&mut panel_socket, &mut drop_socket] {
         assert!(matches!(next_message(socket, 2).await, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
     }
     assert_eq!(read(&drops).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(manage("POST", "/api/overlay/session", json!({"revision":3})).await.status(), StatusCode::NO_CONTENT);
+    let reset = next_view(&mut management_socket, 2, "overlay_settings").await;
+    assert_eq!(reset["revision"], 4);
+    assert_eq!(reset["source_version"], rotated["source_version"]);
+    let mut edits = reset["settings"].clone();
+    edits["scale"] = json!(125);
+    assert_eq!(manage("PUT", "/api/overlay", json!({"revision":2,"settings":edits})).await.status(), StatusCode::CONFLICT);
+    response(manage("PUT", "/api/overlay", json!({"revision":4,"settings":edits})).await).await;
+    let edited = next_view(&mut management_socket, 2, "overlay_settings").await;
+    assert_eq!(edited["settings"]["scale"], 125);
+    assert_eq!(edited["source_version"], rotated["source_version"]);
     let (mut current, _) = open(&app.origin).await.unwrap();
     let new_drops = token(&replacement, "drops");
     current.send(auth_frame(&new_drops)).await.unwrap();
     assert_eq!(next_frame(&mut current, 2).await, response(read(&new_drops).await).await);
-    assert_eq!(manage("POST", "/api/overlay/revoke", json!({"revision":3})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(manage("POST", "/api/overlay/revoke", json!({"revision":5})).await.status(), StatusCode::NO_CONTENT);
     assert!(matches!(next_message(&mut current, 2).await, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
+    let revoked = next_view(&mut management_socket, 2, "overlay_settings").await;
+    assert_eq!(revoked, read_settings().await);
+    assert_eq!(revoked["active"], false);
+    assert!(revoked["source_version"].is_null());
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_view(&mut friend_management, 2, "overlay_settings")).await.is_err());
     server.abort();
 }
 

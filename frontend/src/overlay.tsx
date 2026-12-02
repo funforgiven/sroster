@@ -8,41 +8,34 @@ import { useItemArtUrl } from "./lib/item-art";
 import { useLiveView } from "./lib/live-views";
 import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
 import { overlayCopy } from "./lib/overlay-copy";
+import {
+  isCurrentOverlaySource,
+  reviewOverlayDraft,
+  type OverlayDraft,
+  type OverlaySettings as Settings,
+} from "./lib/overlay-settings";
 import { usePublicToken, usePublicView } from "./lib/public";
+import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
-interface Settings {
-  characters: number[];
-  corner: string;
-  hide_names: boolean;
-  split: boolean;
-  panels: boolean;
-  level_xp: boolean;
-  hp_mp: boolean;
-  job: boolean;
-  drops: boolean;
-  drop_filter: "all" | "rare" | "rare_and_blue";
-  session_totals: boolean;
-  theme: "light" | "dark";
-  scale: number;
-  drop_seconds: number;
-  keep_drops: boolean;
-}
 interface OverlayState {
   revision: number;
   active: boolean;
+  source_version?: string | null;
   session_at: number | null;
   settings: Settings;
   characters: { id: number; name: string; server: string }[];
 }
 interface SourceLinks {
+  revision: number;
+  source_version?: string;
   panel: string;
   drops: string | null;
 }
 type Change =
-  | { kind: "save"; settings: Settings }
-  | { kind: "links" | "revoke" | "session" };
+  | { kind: "save"; revision: number; settings: Settings }
+  | { kind: "links" | "revoke" | "session"; revision: number };
 
 interface Panel {
   name: string;
@@ -101,7 +94,6 @@ function refreshAfter(frame: Frame | undefined, interval: number) {
 }
 const corners = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
 const fields = ["hide_names", "panels", "level_xp", "hp_mp", "job", "session_totals", "drops", "split"] as const;
-const previewKey = ["overlay-preview"];
 
 function Meter({
   kind,
@@ -257,28 +249,45 @@ function SettingsForm({
   state,
   save,
   pending,
+  saved,
+  error,
 }: {
   state: OverlayState;
-  save: (d: Settings) => void;
+  save: (settings: Settings, revision: number, onSaved: () => void) => void;
   pending: boolean;
+  saved: boolean;
+  error: Error | null;
 }) {
-  const [d, set] = useState(state.settings);
+  const [draft, setDraft] = useState<OverlayDraft | null>(null);
+  const d = draft?.settings ?? state.settings;
+  const stale = draft !== null && draft.revision !== state.revision;
+  function set(settings: Settings) {
+    setDraft((previous) => ({
+      revision: previous?.revision ?? state.revision,
+      base: previous?.base ?? state.settings,
+      settings,
+    }));
+  }
   const t = useCopy(overlayCopy);
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   return (
     <form
       className="panel overlay-form"
+      aria-label={t("title")}
+      tabIndex={-1}
       onSubmit={(e) => {
         e.preventDefault();
-        save(d);
+        if (draft && !stale && !pending) {
+          save(draft.settings, draft.revision, () => setDraft(null));
+        }
       }}
     >
-      <fieldset>
+      <fieldset disabled={pending}>
         <legend>{t("characters")}</legend>
         {state.characters.length ? (
           state.characters.map((c) => (
-            <label key={c.id}>
+            <label className="checkbox-option" key={c.id}>
               <input
                 type="checkbox"
                 checked={d.characters.includes(c.id)}
@@ -291,17 +300,17 @@ function SettingsForm({
                   })
                 }
               />
-              {c.name} <small>{c.server}</small>
+              <span>{c.name} <small>{c.server}</small></span>
             </label>
           ))
         ) : (
           <p>{t("noCharacters")}</p>
         )}
       </fieldset>
-      <fieldset>
+      <fieldset disabled={pending}>
         <legend>{t("display")}</legend>
         {fields.map((key) => (
-          <label key={key}>
+          <label className="checkbox-option" key={key}>
             <input
               type="checkbox"
               checked={d[key]}
@@ -396,9 +405,38 @@ function SettingsForm({
           </>
         )}
       </fieldset>
-      <Button type="submit" disabled={pending}>
-        {t("saveOverlay")}
-      </Button>
+      {stale && <p role="status">{t("changedElsewhere")}</p>}
+      <div className="actions">
+        <Button type="submit" disabled={!draft || stale || pending}>{t("saveOverlay")}</Button>
+        {draft && stale && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={(event) => {
+                event.currentTarget.form?.focus();
+                setDraft(reviewOverlayDraft(draft, state));
+              }}
+            >
+              {t("reviewLatest")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={(event) => {
+                event.currentTarget.form?.focus();
+                setDraft(null);
+              }}
+            >
+              {t("discardDraft")}
+            </Button>
+          </>
+        )}
+      </div>
+      {saved && !draft && <p role="status">{t("save")}</p>}
+      {error && !stale && <p role="alert"><RequestErrorText error={error} /></p>}
     </form>
   );
 }
@@ -439,45 +477,50 @@ export function Overlay({ csrf }: { csrf: string }) {
   const [links, showLinks] = useState<SourceLinks | null>(null);
   const [notice, setNotice] = useState<Change["kind"]>();
   const client = useQueryClient();
+  const scope = useSession().data?.cache_scope ?? null;
+  const settingsKey = ["overlay", scope];
+  const previewKey = ["overlay-preview", scope];
+  const settingsLive = useLiveView({ topic: "overlay_settings" }, settingsKey, scope !== null);
+  const previewLive = useLiveView({ topic: "overlay_preview" }, previewKey, scope !== null);
   const state = useQuery({
-    queryKey: ["overlay"],
-    queryFn: () => api<OverlayState>("/api/overlay"),
+    queryKey: settingsKey,
+    enabled: scope !== null,
+    queryFn: ({ signal }) => api<OverlayState>("/api/overlay", { signal, cacheScope: scope }),
+    refetchInterval: settingsLive ? false : 10000,
+    refetchOnWindowFocus: !settingsLive,
   });
-  const previewLive = useLiveView({ topic: "overlay_preview" }, previewKey, true);
   const preview = useQuery({
     queryKey: previewKey,
+    enabled: scope !== null,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Frame>("/api/overlay/preview", { signal }),
+    queryFn: ({ signal }) => api<Frame>("/api/overlay/preview", { signal, cacheScope: scope }),
     refetchInterval: previewLive ? false : ({ state }) => refreshAfter(state.data, 5000),
     refetchOnWindowFocus: !previewLive,
   });
   const sample = useMutation({
     mutationFn: (kind: "characters" | "rare_drop" | "blue_drop") =>
-      post("/api/overlay/preview/samples", csrf, { kind }),
+      post("/api/overlay/preview/samples", csrf, { kind }, { cacheScope: scope }),
     onSuccess: () => {
       if (!previewLive) return client.invalidateQueries({ queryKey: previewKey });
     },
   });
   const change = useMutation({
+    onMutate: () => setNotice(undefined),
     mutationFn: async (action: Change) => {
-      const revision = state.data!.revision;
+      const { revision } = action;
       if (action.kind === "save") {
         await api("/api/overlay", {
+          cacheScope: scope,
           method: "PUT",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
           body: JSON.stringify({ revision, settings: action.settings }),
         });
-        if (
-          action.settings.split !== state.data!.settings.split ||
-          !action.settings.characters.length
-        )
-          showLinks(null);
       } else if (action.kind === "links") {
         showLinks(
-          await post<SourceLinks>("/api/overlay/links", csrf, { revision }),
+          await post<SourceLinks>("/api/overlay/links", csrf, { revision }, { cacheScope: scope }),
         );
       } else {
-        await post("/api/overlay/" + action.kind, csrf, { revision });
+        await post("/api/overlay/" + action.kind, csrf, { revision }, { cacheScope: scope });
         if (action.kind === "revoke") showLinks(null);
       }
       return action.kind;
@@ -485,15 +528,16 @@ export function Overlay({ csrf }: { csrf: string }) {
     onSuccess: async (msg) => {
       setNotice(msg);
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["overlay"] }),
+        client.invalidateQueries({ queryKey: settingsKey }),
         !previewLive && client.invalidateQueries({ queryKey: previewKey }),
       ]);
     },
-    onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),
+    onError: () => client.invalidateQueries({ queryKey: settingsKey }),
   });
-  if (state.isError) return <p role="alert"><RequestErrorText error={state.error} /></p>;
+  if (state.isError && !state.data) return <p role="alert"><RequestErrorText error={state.error} /></p>;
   if (!state.data) return <p role="status">{t("loadingSettings")}</p>;
   const s = state.data;
+  const visibleLinks = links && isCurrentOverlaySource(links, s) ? links : null;
   return (
     <>
       <div className="page-header">
@@ -502,12 +546,15 @@ export function Overlay({ csrf }: { csrf: string }) {
           <p>{t("intro")}</p>
         </div>
       </div>
-      <div className="overlay-columns">
+      {state.isRefetchError && <p role="alert"><RequestErrorText error={state.error} /></p>}
+      <div className="columns overlay-workspace">
         <SettingsForm
-          key={s.revision}
           state={s}
           pending={change.isPending}
-          save={(settings) => change.mutate({ kind: "save", settings })}
+          saved={notice === "save"}
+          error={change.variables?.kind === "save" ? change.error : null}
+          save={(settings, revision, onSuccess) =>
+            change.mutate({ kind: "save", settings, revision }, { onSuccess })}
         />
         <div className="stack">
           <section className="panel overlay-preview">
@@ -558,7 +605,7 @@ export function Overlay({ csrf }: { csrf: string }) {
             <div className="actions">
               <Button
                 disabled={!s.settings.characters.length || change.isPending}
-                onClick={() => change.mutate({ kind: "links" })}
+                onClick={() => change.mutate({ kind: "links", revision: s.revision })}
               >
                 {t(s.active ? "rotate" : "issue")}
               </Button>
@@ -566,7 +613,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                 <Button
                   variant="outline"
                   disabled={change.isPending}
-                  onClick={() => change.mutate({ kind: "revoke" })}
+                  onClick={() => change.mutate({ kind: "revoke", revision: s.revision })}
                 >
                   {t("revokeAddresses")}
                 </Button>
@@ -575,20 +622,25 @@ export function Overlay({ csrf }: { csrf: string }) {
                 <Button
                   variant="outline"
                   disabled={change.isPending}
-                  onClick={() => change.mutate({ kind: "session" })}
+                  onClick={() => change.mutate({ kind: "session", revision: s.revision })}
                 >
                   {t("resetTotals")}
                 </Button>
               )}
             </div>
-            {s.active && links && (
-              <div key={links.panel}>
-                <Address kind="panel" address={links.panel} />
-                {links.drops && <Address kind="drops" address={links.drops} />}
+            {visibleLinks && (
+              <div key={visibleLinks.source_version ?? visibleLinks.revision}>
+                <Address kind="panel" address={visibleLinks.panel} />
+                {visibleLinks.drops && <Address kind="drops" address={visibleLinks.drops} />}
               </div>
             )}
-            {notice && <p role="status">{t(notice)}</p>}
-            {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
+            {links && s.revision >= links.revision && !visibleLinks && (
+              <p role="status">{t("addressesInactive")}</p>
+            )}
+            {notice && notice !== "save" && <p role="status">{t(notice)}</p>}
+            {change.error && change.variables?.kind !== "save" && (
+              <p role="alert"><RequestErrorText error={change.error} /></p>
+            )}
           </section>
         </div>
       </div>

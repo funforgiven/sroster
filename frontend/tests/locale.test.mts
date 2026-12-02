@@ -650,6 +650,11 @@ test("overlay settings and OBS output translate complete labels with matching pl
   assert.equal(t("characterAlias", { count: "2" }), "Personagem 2");
   assert.equal(t("gold", { count: "−1.000" }), "Ouro −1.000");
   assert.equal(copyFor(overlayCopy, "de")("sampleStrength"), "Stärke +3");
+  for (const key of ["changedElsewhere", "reviewLatest", "discardDraft", "addressesInactive"] as const) {
+    const messages = (Object.keys(localeNames) as (keyof typeof localeNames)[])
+      .map((locale) => copyFor(overlayCopy, locale)(key));
+    assert.equal(new Set(messages).size, Object.keys(localeNames).length, key);
+  }
 });
 
 test("feedback forms and review keep stable category and relay IDs in every language", () => {

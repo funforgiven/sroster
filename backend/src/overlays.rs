@@ -157,19 +157,51 @@ fn initial_settings() -> Settings {
 
 pub async fn manage(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    app.db(move |db|{
-        let tx=db.transaction()?;
-        let mut query=tx.prepare("SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name")?;
-        let characters=query.query_map([owner],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let saved:Option<(u32,String,bool,i64)>=tx.query_row("SELECT revision,settings,panel_digest IS NOT NULL,session_at FROM stream_overlays WHERE owner=?1",
-            [owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-        let (revision,settings,active,session)=match saved {
-            Some((rev,raw,active,start))=>(rev,decode(&raw)?,active,Some(start)),
-            None=>(0,initial_settings(),false,None)
-        };
-        Ok(Json(json!({"settings":settings,"revision":revision,"active":active,"session_at":session,"characters":characters})))
-    }).await
+    app.db(move |db| management_snapshot(&db.transaction()?, owner).map(Json))
+        .await
+}
+
+fn source_version(digest: &str) -> String {
+    auth::digest(&format!("overlay-source:{digest}"))
+}
+
+pub(crate) fn management_snapshot(db: &Connection, owner: i64) -> Result<Value> {
+    let mut query = db.prepare(
+        "SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name",
+    )?;
+    let characters = query
+        .query_map([owner], |row| {
+            Ok(json!({
+                "id": row.get::<_, i64>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "server": row.get::<_, String>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let saved: Option<(u32, String, Option<String>, i64)> = db
+        .query_row(
+            "SELECT revision,settings,panel_digest,session_at FROM stream_overlays WHERE owner=?1",
+            [owner],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let (revision, settings, version, session) = match saved {
+        Some((revision, raw, digest, start)) => (
+            revision,
+            decode(&raw)?,
+            digest.as_deref().map(source_version),
+            Some(start),
+        ),
+        None => (0, initial_settings(), None, None),
+    };
+    Ok(json!({
+        "settings": settings,
+        "revision": revision,
+        "active": version.is_some(),
+        "source_version": version,
+        "session_at": session,
+        "characters": characters,
+    }))
 }
 
 pub async fn save(
@@ -231,11 +263,17 @@ pub async fn issue(
         let settings=decode(&raw)?;
         if settings.characters.is_empty(){return Err(ApiError(StatusCode::CONFLICT,"Select an owned character first."));}
         let main=auth::random();
+        let digest=auth::digest(&main);
         let drops=settings.split.then(auth::random);
         tx.execute("UPDATE stream_overlays SET revision=revision+1,panel_digest=?2,drops_digest=?3 WHERE owner=?1",
-            params![owner,auth::digest(&main),drops.as_deref().map(auth::digest)])?;
+            params![owner,digest,drops.as_deref().map(auth::digest)])?;
         tx.commit()?;
-        Ok(Json(json!({"revision":revision+1,"panel":format!("{origin}/stream/#{main}"),"drops":drops.map(|t|format!("{origin}/stream/#{t}"))})))
+        Ok(Json(json!({
+            "revision": revision+1,
+            "source_version": source_version(&digest),
+            "panel": format!("{origin}/stream/#{main}"),
+            "drops": drops.map(|t|format!("{origin}/stream/#{t}")),
+        })))
     }).await?;
     let _ = app.view_changes.send(Change::OverlaySettings(owner));
     Ok(issued)

@@ -23,7 +23,7 @@ pub(super) const TOPICS: &[&str] = &[
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
-    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
+    "overlay_preview", "overlay_settings", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
     "map_preferences", "expiry_warning_preferences", "schedule_preview",
 ];
 
@@ -43,6 +43,7 @@ pub(super) enum View {
     BrowserSessions {},
     TrainingSummary {},
     OverlayPreview {},
+    OverlaySettings {},
     ScheduleList {},
     SchedulePreview { draft: schedules::Draft },
     ScheduleRun {
@@ -281,7 +282,7 @@ impl View {
             | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
             | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
-            | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
+            | Self::TrainingSummary {} | Self::OverlayPreview {} | Self::OverlaySettings {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
@@ -338,6 +339,7 @@ impl View {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
             (Self::OverlayPreview {}, Change::OverlaySettings(owner) | Change::OverlayPreviewSamples(owner)) => owner == viewer,
+            (Self::OverlaySettings {}, Change::OverlaySettings(owner)) => owner == viewer,
             (Self::OverlayPreview {}, Change::OverlayEvent(id) | Change::OverlayMeasurements(id)) => {
                 previous.and_then(|data| data["selected_characters"].as_array())
                     .is_some_and(|characters| characters.iter().any(|character| character.as_i64() == Some(id)))
@@ -592,6 +594,7 @@ impl View {
             Self::ExpiryWarningPreferences {} => expiry_warnings::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
+            Self::OverlaySettings {} => overlays::management_snapshot(db, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
             Self::NoteCharacters {} | Self::CharacterChoices {} => roster::character_choices_snapshot(db, viewer),

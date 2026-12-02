@@ -34,7 +34,7 @@ export type SchedulePreviewDraft = {
 type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox"
   | "alert_settings" | "alert_groups" | "alert_quiet_hours" | "roster_organization" | "roster_columns" | "appearance"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "character_choices" | "gold_preferences"
-  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" | "map_preferences" | "expiry_warning_preferences" }
+  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" | "overlay_settings" | "map_preferences" | "expiry_warning_preferences" }
   | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "layout_publication_preview"; surface: "overview" | "roster"; source: string; device: "computer" | "phone" }
