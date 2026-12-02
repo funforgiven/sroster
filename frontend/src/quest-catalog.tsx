@@ -4,6 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { useLiveCatalogMarker } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { questCopy } from "./lib/quest-copy";
 import { profileLabel } from "./native-selection";
@@ -20,8 +21,11 @@ type CatalogPage<Row = CatalogQuest> = {
   total: number; rows: Row[]; next_offset: number | null;
   rules_revision: string | null; edit_profile: string | null;
   script_choices: { id: string; label: string }[] | null;
+  script_version: string | null;
   bulk_selection: boolean;
 };
+type CatalogMarker = Pick<CatalogPage, "status" | "revision" | "rules_revision" | "fresh" | "edit_profile" | "script_version" | "bulk_selection">;
+const catalogPageKeys = ["quest-catalog"] as const;
 const columns = ["id", "name", "npc", "monster", "level", "enabled", "return_scroll", "script"] as const;
 type Sort = (typeof columns)[number];
 const editableFlags = ["enabled", "return_scroll"] as const;
@@ -51,17 +55,38 @@ export function targetLabel(targets: QuestTarget[]) {
   return targets.map((target) => target.name ?? target.code).join(", ");
 }
 
+function currentPage(page: CatalogPage | undefined, marker: CatalogMarker | undefined) {
+  if (!page || !marker || page.status !== marker.status || page.revision !== marker.revision
+      || page.rules_revision !== marker.rules_revision) return undefined;
+  const fresh = page.fresh && marker.fresh;
+  const profile = fresh && page.edit_profile === marker.edit_profile ? page.edit_profile : null;
+  return {
+    ...page,
+    fresh,
+    edit_profile: profile,
+    bulk_selection: profile != null && page.bulk_selection && marker.bulk_selection,
+    script_choices: profile != null && page.script_version === marker.script_version ? page.script_choices : null,
+  };
+}
+
 export function useQuestCatalog(id: string, filter: Record<string, string>, character?: Character, enabled = true,
   activityScope?: string) {
   const query = new URLSearchParams(filter).toString();
-  return useQuery({
+  const { live, marker } = useLiveCatalogMarker<CatalogMarker>(
+    { topic: "quest_catalog", character: Number(id) }, id, "quest_catalog", catalogPageKeys, enabled,
+  );
+  const result = useQuery({
     queryKey: ["quest-catalog", id, query, character?.quest_catalog_revision, character?.quest_rules_revision,
       character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile, activityScope],
     queryFn: ({ signal }) => api<CatalogPage>(`/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal }),
     meta: { characterAccess: true },
     enabled,
-    refetchInterval: 10000,
+    refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
+  const data = live ? currentPage(result.data, marker) : result.data;
+  return { data, error: result.error, isFetching: result.isFetching, refetch: result.refetch,
+    isPending: !result.error && (result.isPending || (live && !data)), accessLost: live && !marker };
 }
 
 function flagLabel(value: boolean | null | undefined, trueLabel: string, falseLabel: string) {
@@ -86,6 +111,7 @@ export function useQuestRuleSave({ id, character, csrf, canWrite }: QuestEditorP
 
   function submit(rows: QuestSelection[], changes: Changes, script?: ScriptEdit) {
     if (saved.blocked || editProfile === null || !page?.revision || !page.rules_revision || !rows.length) return false;
+    if (script && (!page.script_choices || (script.kind === "local" && !page.script_choices.some((choice) => choice.id === script.id)))) return false;
     saved.submit({ action: "edit_quest_rules", request_id: crypto.randomUUID(), parameters: {
       profile: editProfile, catalog_revision: page.revision, expected_revision: page.rules_revision,
       ...(bulkSelection ? { quest_ids: rows.map(({ id }) => id) }
@@ -111,12 +137,13 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const [anchor, setAnchor] = useState<{ id: number; listing: string } | null>(null);
   const [selectionLoad, setSelectionLoad] = useState<SelectionLoad | null>(null);
   const [openMenu, setOpenMenu] = useState<{ id: number; anchor?: Element } | null>(null);
-  const [detailsId, setDetailsId] = useState<number | null>(null);
+  const [viewing, setViewing] = useState<QuestSelection | null>(null);
   const [scriptPicker, setScriptPicker] = useState<ScriptPicker | null>(null);
   const selectionRead = useRef<AbortController | null>(null);
   const catalog = useQuestCatalog(id, { q: search, sort, direction, offset: String(offset) }, character);
   const page = catalog.data;
-  const details = catalog.error ? null : page?.rows.find((row) => row.id === detailsId) ?? null;
+  const details = catalog.error || catalog.accessLost || page?.status === "unavailable"
+    || (page?.status === "ready" && !page.rows.some((row) => row.id === viewing?.id && row.code === viewing?.code)) ? null : viewing;
   const { saved: save, editProfile, scope, bulkSelection, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const listing = JSON.stringify([scope, search, sort, direction]);
   const selectionLimit = bulkSelection ? catalogSelectionLimit : legacySelectionLimit;
@@ -369,7 +396,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
               <td><QuestRowMenu quest={quest} open={menu !== null} anchor={menu?.anchor} onOpenChange={(open) => {
                 if (open) openRowMenu(quest);
                 else setOpenMenu((current) => current?.id === quest.id ? null : current);
-              }} onView={() => setDetailsId(quest.id)} editable={scope !== null} pending={save.blocked || selecting}
+              }} onView={() => setViewing(quest)} editable={scope !== null} pending={save.blocked || selecting}
                 targets={targets} canPickScript={canUseScript && Boolean(scriptChoices?.length)}
                 canClearScript={canUseScript && targets.some((row) => row.automation?.has_script === true)}
                 onScript={() => { if (scope !== null) setScriptPicker({ scope, targets, chosen: "" }); }}
@@ -386,7 +413,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
         </div>}
       </>}
     {canWrite && <ProfileSaveFeedback save={save} label={t("save")} />}
-    <QuestDetails id={id} character={character} quest={details} close={() => setDetailsId(null)} />
+    <QuestDetails id={id} character={character} quest={details} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={save.blocked}
       choose={(chosen) => { if (picker) setScriptPicker({ ...picker, chosen }); }}
       review={() => { if (picker) reviewRows(picker.targets, {}, picker.chosen); setScriptPicker(null); }}
@@ -511,12 +538,12 @@ export function QuestDetails({ id, character, quest, active, activityScope, clos
   const canRead = quest?.code != null;
   const result = useQuestCatalog(id, filter, character, canRead, activityScope);
   const details = result.error ? undefined : result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
-  return <Dialog.Root open={quest !== null} onOpenChange={(open) => { if (!open) close(); }}>
+  return <Dialog.Root open={quest !== null && !result.accessLost} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
       <Dialog.Popup className="panel pin-dialog quest-details-dialog stack">
         {quest && <>
-          <Dialog.Title>{quest.name}</Dialog.Title>
+          <Dialog.Title>{details?.name ?? quest.name}</Dialog.Title>
           {details?.notice ? <p className="quest-notice">{details.notice}</p>
             : canRead && result.isPending ? <p role="status">{t("loadingDescription")}</p>
             : canRead && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>

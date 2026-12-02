@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
 export type StallInventoryFilter = {
@@ -34,7 +34,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "training_area_map"; selection: { profile: string; area: string } }
   | { topic: "profile_settings"; panel: ProfileSettingsPanel }
   | { topic: "saved_item_rules"; catalog: SavedItemRuleCatalog }
-  | { topic: "pick_rule_catalog" }
+  | { topic: "pick_rule_catalog" | "quest_catalog" }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }
@@ -163,4 +163,31 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
     });
   }, [cache, client, enabled, key, views, wire]);
   return enabled && ready?.views === views && ready?.key === key;
+}
+
+export function useLiveCatalogMarker<Marker>(view: View, id: string, name: string, pageKeys: readonly string[], enabled = true) {
+  const client = useQueryClient();
+  const queryKey = ["catalog-marker", id, name];
+  const live = useLiveView(view, queryKey, enabled);
+  const marker = useQuery<Marker>({ queryKey, meta: { characterAccess: true }, enabled: false }).data;
+  const wasLive = useRef(false);
+
+  useEffect(() => {
+    const refresh = enabled && (live || wasLive.current);
+    wasLive.current = live;
+    if (!refresh) return;
+    const pages = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+      typeof queryKey[0] === "string" && pageKeys.includes(queryKey[0]) && queryKey[1] === id };
+    if (live && !marker) {
+      void client.resetQueries(pages);
+      return;
+    }
+    let current = true;
+    void client.cancelQueries(pages).then(() => {
+      if (current) void client.invalidateQueries(pages, { cancelRefetch: false });
+    });
+    return () => { current = false; };
+  }, [client, enabled, id, live, marker, pageKeys]);
+
+  return { live, marker };
 }

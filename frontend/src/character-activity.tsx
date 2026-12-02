@@ -226,7 +226,8 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     {review && target && editProfile !== null && <QuestChangeReview character={character} profile={editProfile}
       rows={[target]} changes={review.changes}
       scriptLabel={review.script?.kind === "clear" ? t("none") : scriptChoice?.label ?? (scriptSelection ? t("unavailable") : undefined)}
-      blocked={saved.blocked || Boolean(scriptSelection && !scriptChoice)} confirm={confirm} close={() => setEditing(null)} />}
+      blocked={saved.blocked || Boolean(review.script && !scriptChoices) || Boolean(scriptSelection && !scriptChoice)}
+      confirm={confirm} close={() => setEditing(null)} />}
     {canWrite && <ProfileSaveFeedback save={saved} label={t("save")} />}
     <QuestDetails id={id} character={character} quest={openedQuest} active activityScope={catalogScope} close={() => setViewing(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}

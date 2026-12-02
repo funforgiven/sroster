@@ -51,7 +51,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid quest rules."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let (expected, profile, editable): (Option<String>, Option<String>, bool) = tx.query_row(
@@ -77,8 +77,9 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Quest rules revision already describes different rows."));
         }
         tx.commit()?;
-        Ok(())
+        Ok(character)
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::QuestCatalog(character));
     Ok(StatusCode::NO_CONTENT)
 }
 

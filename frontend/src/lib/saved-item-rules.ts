@@ -1,8 +1,5 @@
-import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-
 import type { PickRuleSource } from "./api";
-import { useLiveView, type SavedItemRuleCatalog } from "./live-views";
+import { useLiveCatalogMarker, type SavedItemRuleCatalog } from "./live-views";
 
 type Catalog = SavedItemRuleCatalog | "pick_rules";
 
@@ -18,32 +15,10 @@ type Marker = { status: Status; revision: string | null; fresh: boolean; editabl
   ez_status?: Status; source?: PickRuleSource | null };
 
 export function useSavedItemRules(catalog: Catalog, id: string, enabled = true) {
-  const client = useQueryClient();
-  const headKey = ["saved-item-rules", id, catalog];
   const character = Number(id);
   const view = catalog === "pick_rules" ? { topic: "pick_rule_catalog", character } as const
     : { topic: "saved_item_rules", character, catalog } as const;
-  const live = useLiveView(view, headKey, enabled);
-  const marker = useQuery<Marker>({ queryKey: headKey, meta: { characterAccess: true }, enabled: false }).data;
-  const wasLive = useRef(false);
-
-  useEffect(() => {
-    const refresh = enabled && (live || wasLive.current);
-    wasLive.current = live;
-    if (!refresh) return;
-    const keys: readonly string[] = pageKeys[catalog];
-    const pages = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      typeof queryKey[0] === "string" && keys.includes(queryKey[0]) && queryKey[1] === id };
-    if (live && !marker) {
-      void client.resetQueries(pages);
-      return;
-    }
-    let current = true;
-    void client.cancelQueries(pages).then(() => {
-      if (current) void client.invalidateQueries(pages);
-    });
-    return () => { current = false; };
-  }, [catalog, client, enabled, id, live, marker]);
+  const { live, marker } = useLiveCatalogMarker<Marker>(view, id, catalog, pageKeys[catalog], enabled);
 
   return {
     live,
