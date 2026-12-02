@@ -256,9 +256,9 @@ export function columnCell(key: string, m: Character, now: number, locale: Local
       return counts.join(" · ") || "—";
     }
     case "premium":
-      return m.premium ? <PremiumTimer premium={m.premium} now={now} /> : "—";
+      return m.premium ? <PremiumTimer premium={m.premium} /> : "—";
     case "vip":
-      return m.vip ? <VipTimer vip={m.vip} now={now} /> : "—";
+      return m.vip ? <VipTimer vip={m.vip} /> : "—";
     case "ping":
       return formatPing(m.ping?.ms, locale);
     default:

@@ -168,6 +168,12 @@ The Features card and active Premium and VIP timers now share the viewer’s pri
 
 Written cases compare HTTP and socket defaults, changes to Warn and Show, a stale write, a different player’s socket, and a reconnect. The frontend regression checks a delayed older response with a different choice list. In the final pass, run `npm --prefix frontend run test:expiry-warnings` and the backend suite. Keep the Roster, Overview and Live Statistics timers open as one player while saving from another browser. Compare a friend’s chosen warning while they view the same character, then repeat with HTTP fallback, both palettes and reduced motion. Check that live preference changes preserve current character selection and affect only the visual warning.
 
+#### Premium and VIP countdowns between reports — 2026-12-02
+
+The three character views use the same native period end times and the viewer’s latest receiver clock sample. One browser timer advances visible countdowns through a warning boundary and expiration even when no new report arrives. Returning to a visible tab recalculates the time, and a newer roster sample can correct the clock. Premium Gold Time shows the observed quota and pause state separately. [Countdown contract](docs/api.md#premium-and-vip-warning-preferences)
+
+Written cases cover a skewed browser clock, an elapsed interval without reports, renewal, the browser-clock fallback and all three warning thresholds. The API regression compares the two native period endpoints across the roster and character detail after the reporter becomes stale. In final verification, hold a disposable countdown through warning and expiry in the roster, Overview and Live Statistics. Compare hidden-tab return, reconnect, native renewal, pause and an explicit inactive reading, including translated durations in each language. Compare the actual native readings with phBot and the reference separately.
+
 #### Premium Gold Time and expiry alerts — 2026-12-01
 
 The native `0x3206` Gold Time frame reports the calendar period and the sampled previous-day and current-day bonus quota separately. The opt-in vSRO adapter resolves the reference item through phBot and validates the current session. The private Premium column and Overview use the period for the countdown and preserve the quota as its own observed field. Schema v98 tracks 3-day and 1-day alert crossings by character, linked game account and period, including relog and renewal. [Native Premium API](docs/api.md#native-premium-gold-time) · [Alerts API](docs/api.md#in-app-gameplay-alerts)

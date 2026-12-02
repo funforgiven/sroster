@@ -80,7 +80,6 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
     ? 100 * jobXp / maxJobXp : undefined;
   const run = useOverviewMetrics(character.id, true, character.online);
   const gains = run.isError ? null : run.data?.values;
-  const now = Math.floor(Date.now() / 1000);
   function skillPointReading(native: number | undefined, observed: unknown) {
     const value = native ?? observed;
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -97,8 +96,8 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
       ? `X ${number(position.x)} · Y ${number(position.y)}` : "—"],
     ["goldPerLoop", goldAmount(character.gold_per_loop, locale)],
     ["gameTime", duration(gains?.in_game_time)],
-    ["vip", character.vip ? <VipTimer vip={character.vip} now={now} /> : "—"],
-    ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
+    ["vip", character.vip ? <VipTimer vip={character.vip} /> : "—"],
+    ["premium", character.premium ? <PremiumTimer premium={character.premium} /> : "—"],
   ] as const;
   const rightDetails = [
     ["dps", <span className="actions">

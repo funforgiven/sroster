@@ -72,6 +72,22 @@ async fn vip_and_premium_keep_independent_thresholds_and_current_account_visibil
     assert_eq!(detail["character"]["premium"]["period_ends_at"], ends);
     assert_eq!(get("/api/alerts").await.1["unread"], 5);
     app.db(move |db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime(?1,'unixepoch') WHERE id=1", [now-91])?;
+        Ok(())
+    }).await.unwrap();
+    let (status, roster) = get("/api/party").await;
+    assert_eq!(status, 200);
+    assert!(roster["now"].as_i64().unwrap() >= now);
+    let member = roster["members"].as_array().unwrap().iter().find(|member| member["id"] == 1).unwrap();
+    assert_eq!(member["online"], false);
+    assert_eq!(member["vip"], detail["character"]["vip"]);
+    assert_eq!(member["premium"], detail["character"]["premium"]);
+    let (_, stale_detail) = get("/api/characters/1").await;
+    assert_eq!(stale_detail["character"]["online"], false);
+    assert_eq!(stale_detail["character"]["vip"], member["vip"]);
+    assert_eq!(stale_detail["character"]["premium"], member["premium"]);
+
+    app.db(move |db| {
         let third = "c".repeat(32);
         let report = json!({"version":1,"server":"Legion","name":"Blade","at":now,"level":114,
             "game_account_id":18,"game_session":third,"vip":vip(&third,now,None)});
