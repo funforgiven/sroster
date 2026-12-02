@@ -1147,6 +1147,20 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
         .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
         .header("content-type", "application/json").body(Body::from(json!({"request_id":Uuid::new_v4(),"action":action})
             .to_string())).unwrap()).await.unwrap();
+    let arm_offline = async || {
+        let note = Uuid::new_v4();
+        let reply = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
+            .header("content-type", "application/json").body(Body::from(json!({
+                "revision":0,"title":"Watch game connection","characters":[1],"reminders":[
+                    {"id":Uuid::new_v4(),"kind":"offline","character":1,"threshold":null}
+                ]
+            }).to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::CREATED);
+        note.to_string()
+    };
+    let disconnect_count = |rows: &Value| rows.as_array().unwrap().iter()
+        .filter(|row| row["kind"] == "game_disconnect").count();
     let first = "a".repeat(32);
     let second = "b".repeat(32);
     let report = |offset, session: &str, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","level":114,
@@ -1159,6 +1173,7 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     let before = read("/api/party").await;
     assert_eq!(before["online"], 1);
     assert_eq!(before["members"][0]["publisher_fresh"], true);
+    let first_note = arm_offline().await;
     assert_eq!(queue("disconnect").await.status(), 202);
     let claimed = publish("/v1/commands/next", claim.clone()).await;
     let receipt: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 8192).await.unwrap()).unwrap();
@@ -1177,24 +1192,46 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     assert_eq!(member["publisher_fresh"], true);
     assert_eq!(member["received_at"], before["members"][0]["received_at"]);
     assert_eq!(read("/api/characters/1").await["character"]["online"], false);
+    assert_eq!(disconnect_count(&read("/api/history").await["events"]), 1);
+    assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 1);
+    let notifications = read("/api/notifications").await;
+    assert_eq!(notifications["notifications"][0]["note"], first_note);
+    assert_eq!(notifications["notifications"][0]["cause"], "game_disconnect");
     assert_eq!(queue("start_bot").await.status(), 409);
     assert_eq!(publish("/v1/commands/next", claim.clone()).await.status(), 409);
     assert_eq!(publish(&format!("/v1/commands/{id}/ack"), json!({
         "server":"Legion","name":"Blade","success":true})).await.status(), 204);
     assert_eq!(publish("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,
         "game_session":first,"sequence":1,"teleport":0,"values":{"hp":15}})).await.status(), 409);
-    assert_eq!(publish("/v1/events", batch(0, disconnect)).await.status(), 204);
+    assert_eq!(publish("/v1/events", batch(0, disconnect.clone())).await.status(), 204);
+    assert_eq!(publish("/v1/events", batch(0, lost(3, &first))).await.status(), 204);
     assert!(!presence.has_changed().unwrap());
+    assert_eq!(disconnect_count(&read("/api/history").await["events"]), 1);
+    assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 1);
 
     assert_eq!(publish("/v1/report", report(2, &first, "New guild")).await.status(), 204);
     assert_eq!(read("/api/party").await["online"], 0);
     assert_eq!(publish("/v1/report", report(4, &second, "New guild")).await.status(), 204);
-    assert_eq!(publish("/v1/events", batch(4, lost(3, &first))).await.status(), 204);
     assert_eq!(publish("/v1/events", batch(4, json!({"id":Uuid::new_v4(),"at":at+4,"kind":"game_disconnect"}))).await.status(), 204);
+    let next_note = arm_offline().await;
+    let mut replay = lost(15, &second);
+    replay["id"] = disconnect["id"].clone();
+    assert_eq!(publish("/v1/events", batch(4, replay)).await.status(), 204);
+    assert_eq!(publish("/v1/events", batch(4, lost(15, &first))).await.status(), 204);
     let recovered = read("/api/party").await;
     assert_eq!(recovered["online"], 1);
     assert!(recovered["members"][0]["game_disconnected_at"].is_null());
+    assert_eq!(disconnect_count(&read("/api/history").await["events"]), 2);
+    assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 2);
+    assert_eq!(read("/api/notifications").await["unread"], 1);
     assert_eq!(queue("start_bot").await.status(), 202);
+
+    assert_eq!(publish("/v1/events", batch(4, lost(15, &second))).await.status(), 204);
+    assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 3);
+    let notifications = read("/api/notifications").await;
+    assert_eq!(notifications["unread"], 2);
+    assert!(notifications["notifications"].as_array().unwrap().iter()
+        .any(|entry| entry["note"] == next_note && entry["cause"] == "game_disconnect"));
 
     app.db(|db| {
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;

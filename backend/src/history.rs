@@ -519,13 +519,22 @@ pub async fn ingest(
             } else {
                 None
             };
+            let event_key = e.id.to_string();
+            let disconnect = e.disconnect_session.as_deref();
+            // Qualify the native transition before journaling or delivering it.
+            // The immediate transaction keeps the UUID check and insert atomic.
+            if let Some(session) = disconnect
+                && !crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at, &event_key)?
+            {
+                continue;
+            }
             let inserted = tx.execute(
                 "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner)
                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
                     target,
                     account,
-                    e.id.to_string(),
+                    event_key,
                     e.at,
                     e.kind,
                     e.label,
@@ -538,9 +547,7 @@ pub async fn ingest(
                 uniques_changed |= e.kind == "unique" && e.label.is_some();
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
-                if let Some(session) = e.disconnect_session.as_deref()
-                    && crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at)?
-                {
+                if let Some(session) = disconnect {
                     game_presence_changed = true;
                     crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
                     crate::market::close_stall(&tx, target, installation, account)?;

@@ -452,12 +452,13 @@ pub(crate) fn bind_report(
 }
 
 pub(crate) fn observe_game_disconnect(
-    db: &Connection, character: i64, installation: i64, account: Option<i64>, session: &str, at: i64,
+    db: &Connection, character: i64, installation: i64, account: Option<i64>, session: &str, at: i64, event_key: &str,
 ) -> Result<bool> {
     Ok(db.execute(
         "UPDATE social_frames SET game_disconnected_at=?5 WHERE character=?1 AND installation=?2
-         AND account IS ?3 AND session=?4 AND game_disconnected_at IS NULL",
-        params![character, installation, account, session, at],
+         AND account IS ?3 AND session=?4 AND game_disconnected_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM character_events WHERE character=?1 AND event_key=?6)",
+        params![character, installation, account, session, at, event_key],
     )? != 0)
 }
 
