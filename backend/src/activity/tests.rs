@@ -113,6 +113,107 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
 }
 
 #[tokio::test]
+async fn mastery_view_streams_changed_native_choices_and_staleness() {
+    let (_tmp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 6;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let publish = async |path: &str, value: Value| service.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap().status();
+    let read = async |filter: &str| {
+        let response = service.clone().oneshot(Request::get(format!("/api/characters/1/activity?{filter}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let revision = "b".repeat(64);
+    let book = json!({"id":9,"mastery":3,"series":0,"name":"Future skill","required_level":65});
+    let report = |time, session: &str, catalog: Value| json!({"version":1,"at":time,"level":114,
+        "server":"Legion","name":"Blade","game_account_id":17,"game_session":session,"profile":"Hunt",
+        "mastery_edit_revision":revision,"bot_controls":true,"activity":{"quests":[],
+            "pets":[{"kind":"horse","model":6}],"town_shops":{"shops":[],"limited":false},
+            "mastery":{"profile":"Hunt","disciplines":[{"id":3,"name":"Fire","level":64}],
+                "skills":[{"id":99,"name":"Aura ","mastery":3,"level":18}],"catalog":catalog,
+                "auto":{"gap":2,"masteries":[],"skills":["Legacy"]},"edit_revision":revision}}});
+    assert_eq!(publish("/v1/report", report(at, &session, json!([book]))).await, 204);
+    assert_eq!(read("mastery_only=true&pets_only=true").await.0, 400);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let view = json!({"topic":"masteries","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let next = async |socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>| {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"] == view { return frame["data"].clone(); }
+            }
+            panic!("Masteries subscription closed");
+        }).await.unwrap()
+    };
+    let first = next(&mut socket).await;
+    assert_eq!(first, read("mastery_only=true").await.1);
+    assert!(first["observations"]["pets"].is_null());
+    assert!(first["observations"]["quests"].is_null());
+    assert!(first["observations"].get("town_shops").is_none());
+    assert_eq!(first["observations"]["mastery"]["skills"][0]["name"], "Aura ");
+
+    assert_eq!(publish("/v1/report", report(at + 1, &session, json!([book]))).await, 204);
+    assert!(tokio::time::timeout(Duration::from_millis(125), next(&mut socket)).await.is_err());
+    assert_eq!(publish("/v1/report", report(at + 2, &session, json!([]))).await, 204);
+    let changed = next(&mut socket).await;
+    assert_eq!(changed, read("mastery_only=true").await.1);
+    assert_eq!(changed["observations"]["mastery"]["catalog"], json!([]));
+    assert_eq!(changed["observations"]["mastery"]["edit_revision"], revision);
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(next(&mut socket).await["fresh"], false);
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=NULL WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(next(&mut socket).await["fresh"], true);
+
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+2,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+3,"kind":"game_disconnect","disconnect_session":session}
+    ]})).await, 204);
+    let disconnected = next(&mut socket).await;
+    assert_eq!(disconnected["fresh"], false);
+    assert_eq!(disconnected["observations"], changed["observations"]);
+    let mut recovered = report(at + 4, &"c".repeat(32), Value::Null);
+    recovered.as_object_mut().unwrap().remove("activity");
+    assert_eq!(publish("/v1/report", recovered).await, 204);
+    assert!(next(&mut socket).await["observations"].is_null());
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(next(&mut socket).await.is_null());
+    assert_eq!(read("mastery_only=true").await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn pet_view_streams_private_summons_and_distinguishes_empty_from_unavailable() {
     let (_tmp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

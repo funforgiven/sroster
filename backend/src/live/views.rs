@@ -16,7 +16,7 @@ pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
     "history_head", "history_marks", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
-    "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "nearby_players",
+    "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
@@ -46,6 +46,9 @@ pub(super) enum View {
         character: i64,
     },
     QuestCatalog {
+        character: i64,
+    },
+    Masteries {
         character: i64,
     },
     PartyRoster {
@@ -227,6 +230,7 @@ impl View {
             | Self::Pets { character }
             | Self::ActiveQuests { character }
             | Self::QuestCatalog { character }
+            | Self::Masteries { character }
             | Self::PartyRoster { character }
             | Self::Taxi { character }
             | Self::GuildRoster { character }
@@ -408,6 +412,7 @@ impl View {
             Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Pets),
             Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::QuestCatalog { character } => crate::quest_catalog::marker(db, viewer, character),
+            Self::Masteries { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Mastery),
             Self::PartyRoster { character } => social::party_snapshot(db, live_data, viewer, character),
             Self::Taxi { character } => social::taxi_snapshot(db, live_data, viewer, character),
             Self::GuildRoster { character } => social::guild_snapshot(db, live_data, viewer, character),
@@ -464,6 +469,9 @@ impl View {
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::Masteries { .. }) {
+            return ["fresh", "observations"].into_iter().all(|key| prior.get(key) == next.get(key));
+        }
         if matches!(self, Self::ProfileSettings { .. })
             && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
         {

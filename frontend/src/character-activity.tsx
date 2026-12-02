@@ -54,15 +54,18 @@ export type Mastery = {
   edit_revision: string | null;
 };
 
-export function useActivity(id: string, focus?: "pets" | "quests") {
+const activityTopics = { pets: "pets", quests: "active_quests", mastery: "masteries" } as const;
+
+export function useActivity(id: string, focus?: keyof typeof activityTopics) {
   const key = focus ? ["character-activity", id, focus] : ["character-activity", id];
-  const live = useLiveView({ topic: focus === "quests" ? "active_quests" : "pets", character: Number(id) }, key, !!focus);
+  const live = useLiveView({ topic: activityTopics[focus ?? "pets"], character: Number(id) }, key, !!focus);
   const query = focus ? `?${focus}_only=true` : "";
   return useQuery({
     queryKey: key,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity${query}`, { signal }),
     refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
 }
 

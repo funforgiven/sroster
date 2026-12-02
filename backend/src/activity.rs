@@ -11,7 +11,7 @@ use crate::{
     commands::mastery::AutoMastery,
     db::{ApiError, App, Result},
     live_measurements::Measurements,
-    roster::{ONLINE_SECONDS, VISIBLE},
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     telemetry::label,
 };
 
@@ -385,6 +385,8 @@ pub struct Selection {
     pets_only: bool,
     #[serde(default)]
     quests_only: bool,
+    #[serde(default)]
+    mastery_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -392,17 +394,19 @@ pub(crate) enum Focus {
     All,
     Pets,
     Quests,
+    Mastery,
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
     Query(selection): Query<Selection>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let focus = match (selection.pets_only, selection.quests_only) {
-        (true, false) => Focus::Pets,
-        (false, true) => Focus::Quests,
-        (false, false) => Focus::All,
-        (true, true) => return Err(ApiError(StatusCode::BAD_REQUEST, "Choose one character activity view.")),
+    let focus = match (selection.pets_only, selection.quests_only, selection.mastery_only) {
+        (true, false, false) => Focus::Pets,
+        (false, true, false) => Focus::Quests,
+        (false, false, true) => Focus::Mastery,
+        (false, false, false) => Focus::All,
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Choose one character activity view.")),
     };
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
@@ -414,20 +418,24 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
 pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64, focus: Focus) -> Result<Value> {
     let pets_only = matches!(focus, Focus::Pets);
     let quests_only = matches!(focus, Focus::Quests);
+    let mastery_only = matches!(focus, Focus::Mastery);
     let (mut at, mut fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
-        &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS},0),
+        &format!("SELECT f.at,coalesce(f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+            AND (NOT ?5 OR ({GAME_DISCONNECTED_AT} IS NULL AND EXISTS (
+                SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL))),0),
             CASE WHEN ?3 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',json_extract(f.observations,'$.pets'))
                  WHEN ?4 AND f.at IS NOT NULL THEN json_object('quests',json_extract(f.observations,'$.quests'),'pets',NULL)
+                 WHEN ?5 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'mastery',json_extract(f.observations,'$.mastery'))
                 ELSE f.observations END
          FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
-         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only],
+         WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only, mastery_only],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let mut observations = raw.map(|raw| serde_json::from_str::<Observation>(&raw)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?;
     let mut pets_live = false;
     let mut quests_live = false;
-    if !quests_only && let Some((observed_at, pets)) = measurements.current_pets(db, id)? {
+    if matches!(focus, Focus::All | Focus::Pets) && let Some((observed_at, pets)) = measurements.current_pets(db, id)? {
         observations.get_or_insert_with(Observation::default).pets = pets.rows;
         pets_live = true;
         if pets_only {
@@ -435,7 +443,7 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
             fresh = true;
         }
     }
-    if !pets_only && let Some((observed_at, quests)) = measurements.current_quests(db, id)? {
+    if matches!(focus, Focus::All | Focus::Quests) && let Some((observed_at, quests)) = measurements.current_quests(db, id)? {
         observations.get_or_insert_with(Observation::default).quests = quests.rows;
         quests_live = true;
         if quests_only {

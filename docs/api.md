@@ -28,6 +28,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `character` | | `/api/characters/{id}` |
 | `pets` | | `/api/characters/{id}/activity?pets_only=true` |
 | `active_quests` | | `/api/characters/{id}/activity?quests_only=true` |
+| `masteries` | | `/api/characters/{id}/activity?mastery_only=true` |
 | `quest_catalog` | | [Change marker for the live quest catalog and personal rules](#live-quest-catalog-updates) |
 | `containers` | `carried_and_worn` Boolean | `/api/characters/{id}/containers?carried_and_worn=...` |
 | `overview` | `live` Boolean | `/api/characters/{id}/overview-metrics?live=...` |
@@ -1273,11 +1274,15 @@ Both private activity reads use the live pet rows while their credential, report
 
 ### Masteries and skills
 
+`GET /api/characters/{id}/activity?mastery_only=true` reads the current accepted mastery observation by itself. Combine it with no other activity focus. The private `masteries` subscription returns the same projection and sends a frame when observations or freshness change. Unchanged report renewals stay quiet. A confirmed native disconnect or revoked installation leaves the last observation readable as stale. Loss of character access clears the subscription. The browser falls back to the focused HTTP read.
+
 The optional `observations.mastery` object carries the active `profile`, native `disciplines` and learned `skills`, and saved `auto` settings. `disciplines` list game IDs, names, observed levels and optional catalog categories. `skills` list game IDs, exact native names, mastery IDs, observed levels and nullable active and can-cast flags. An empty list is an observed empty result. Null means unavailable. When the operator configures a matching phBot data source, `catalog` supplies book IDs, mastery IDs, series numbers, exact names and the lowest required level from the preferred native ranks. A book is identified by `(mastery, id)`. [phBot character API](https://plugins.phbot.org/phbot-api/character) · [phBot Mastery guide](https://guide.phbot.org/phbot/mastery)
 
 The read-only Data query uses `mastery.type` for categories, `skills.group_id` for books and `skills.skillgroup` for series. Series zero is valid. A rank with a valid series takes priority over ungrouped variants in the same book. Conflicting valid series leave that book's series unavailable. A learned row includes `book` only when the live ID, mastery and code match an exact Data rank. Use the learned row’s own `mastery` with that book ID. The optional catalog may be omitted at the report size limit. Keep learned and catalog state independent when the join is unavailable. [Native evidence](../PLAN.md#mastery-tree-and-book-identity--2026-12-01)
 
 `auto` has `{gap,masteries,skills}` for the selected native profile. Names retain phBot spelling and order. `set_auto_mastery` takes `{profile,expected_revision,settings}` on the [character command endpoint](#gameplay-commands). Use `edit_revision` from the private activity snapshot and the same revision in the latest character’s `mastery_edit_revision`. `settings` supplies a gap of 0–9, up to 32 mastery names and up to 256 skill names. Each list is ordered and needs distinct exact names. New entries must match an observed discipline, learned skill or catalog book of the appropriate kind. Axum verifies the current activity frame, profile, saved revision, available names and gameplay access at queue and claim. The publisher rechecks these against native data before writing. Existing names may be retained even if their catalog row is unavailable. A no-op or missing current frame returns 409. Clear either list by sending that list empty.
+
+The open editor revalidates its draft against the latest native names even when the saved revision stays the same. A newly unavailable name must be removed before confirmation. A name already in the corresponding saved list can still be retained, reordered or removed.
 
 In the Tree, individual mastery and book actions draft changes to the same settings. A series bulk action uses the whole catalog series for its mastery. A mastery bulk action uses all of its catalog books. Search changes the display and the review shows every affected name. New entries append in series and required-level order. Removals preserve the order of the remaining entries. Because phBot stores exact names, a name shared by multiple rows represents one saved entry. The Tree uses the native series number. The sampled `skillgroup` descriptions were empty, so a locale with populated series titles needs separate source verification. Direct Level up and Learn now were disabled in the inspected reference and remain disabled in Sroster. [Source and acceptance](../PLAN.md#mastery-tree-and-book-identity--2026-12-01)
 
