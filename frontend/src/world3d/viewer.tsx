@@ -124,7 +124,6 @@ export function World3dViewer({
   const [rememberChoice, setRememberChoice] = useState(false);
   const [draftSettings, setDraftSettings] = useState<Viewer3dSettings | null>(null);
   const [draftPause, setDraftPause] = useState<number | null>(null);
-  const [sessionDismissedTips, setSessionDismissedTips] = useState({ controls: false, appearance: false });
   const [statusMessage, setStatusMessage] = useState<ViewerToast | null>(null);
   const [assetManager, setAssetManager] = useState<World3dAssetManager | null>(null);
   const requestedScope = useRef<string | null>(null);
@@ -593,23 +592,6 @@ export function World3dViewer({
     );
   }, [csrf, draftPause, draftSettings, locked, savePrefs, savedPause]);
 
-  const dismissTip = useCallback(
-    (tip: "controls" | "appearance", permanent: boolean) => {
-      setSessionDismissedTips((prev) => ({ ...prev, [tip]: true }));
-      if (permanent && csrf && !locked) {
-        const next: Viewer3dSettings = {
-          ...savedSettings,
-          dismissed_tips: {
-            ...savedSettings.dismissed_tips,
-            [tip]: true,
-          },
-        };
-        savePrefs.mutate({ settings: next });
-      }
-    },
-    [csrf, locked, savePrefs, savedSettings],
-  );
-
   // Keyboard shortcuts (I, P, +/-, Arrows, Escape)
   useEffect(() => {
     if (!consented || paused) return;
@@ -789,7 +771,6 @@ export function World3dViewer({
               t(statusMessage.message, Object.fromEntries(Object.entries(statusMessage.values ?? {})
                 .map(([key, value]) => [key, typeof value === "number" ? value.toLocaleString(locale) : value]))),
           }}
-          sessionDismissedTips={sessionDismissedTips}
           onClearSelected={() => setSelected(null)}
           onZoomIn={() => engineRef.current?.zoomBy(0.86)}
           onZoomOut={() => engineRef.current?.zoomBy(1.16)}
@@ -802,7 +783,6 @@ export function World3dViewer({
             window.open(`/characters/${characterId}/3d`, "_blank", "noopener,noreferrer,width=1280,height=780");
           }}
           onUseTeleport={handleUseTeleport}
-          onDismissTip={dismissTip}
         />
       )}
 

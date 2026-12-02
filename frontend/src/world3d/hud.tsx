@@ -57,7 +57,6 @@ export function World3dHud({
   locked,
   actionBusy,
   statusMessage,
-  sessionDismissedTips,
   onClearSelected,
   onZoomIn,
   onZoomOut,
@@ -68,7 +67,6 @@ export function World3dHud({
   onToggleSettings,
   onOpenDetached,
   onUseTeleport,
-  onDismissTip,
 }: {
   snapshot: Scene3dSnapshot;
   settings: Viewer3dSettings;
@@ -84,7 +82,6 @@ export function World3dHud({
   locked: boolean;
   actionBusy: boolean;
   statusMessage: { tone: "info" | "ok" | "warn" | "danger"; text: ReactNode } | null;
-  sessionDismissedTips: { controls: boolean; appearance: boolean };
   onClearSelected: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -95,7 +92,6 @@ export function World3dHud({
   onToggleSettings: () => void;
   onOpenDetached: () => void;
   onUseTeleport: (teleport: Teleport3d, destination: TeleportLink3d) => void;
-  onDismissTip: (tip: "controls" | "appearance", permanent: boolean) => void;
 }) {
   const locale = useLocale();
   const t = useCopy(hudCopy);
@@ -219,8 +215,6 @@ export function World3dHud({
 
   const targetIconUrl = targetIconKey ? rankUrls[targetIconKey] ?? null : null;
 
-  const showControlsTip = !settings.dismissed_tips.controls && !sessionDismissedTips.controls;
-  const showAppearanceTip = !settings.dismissed_tips.appearance && !sessionDismissedTips.appearance;
 
   const statusTone = !ch.online ? "warn" : ch.dead ? "danger" : ch.botting ? "ok" : "primary";
   const statusLabel = t(!ch.online ? "offline" : ch.dead ? "dead" : ch.botting ? "botting" : "manual");
@@ -525,64 +519,11 @@ export function World3dHud({
         )}
       </div>
 
-      {/* Bottom Stack: Tips, Status Feedback, EXP Bar & Coordinate Strip */}
+      {/* Status feedback, experience and coordinates */}
       <div className="world3d-hud-bottom">
         {statusMessage && (
           <div className="world3d-status-toast" role="status" data-tone={statusMessage.tone}>
             {statusMessage.text}
-          </div>
-        )}
-
-        {(showControlsTip || showAppearanceTip) && (
-          <div className="world3d-tips-stack">
-            {showControlsTip && (
-              <div className="world3d-tip-banner" role="note">
-                <span>
-                  {t("controlTip")}
-                </span>
-                <div className="world3d-tip-actions">
-                  <button
-                    type="button"
-                    className="world3d-tip-link"
-                    onClick={() => onDismissTip("controls", true)}
-                  >
-                    {t("dontShow")}
-                  </button>
-                  <button
-                    type="button"
-                    className="world3d-icon-btn"
-                    aria-label={t("dismissControl")}
-                    onClick={() => onDismissTip("controls", false)}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              </div>
-            )}
-            {showAppearanceTip && (
-              <div className="world3d-tip-banner" role="note">
-                <span>
-                  {t("appearanceTip")}
-                </span>
-                <div className="world3d-tip-actions">
-                  <button
-                    type="button"
-                    className="world3d-tip-link"
-                    onClick={() => onDismissTip("appearance", true)}
-                  >
-                    {t("dontShow")}
-                  </button>
-                  <button
-                    type="button"
-                    className="world3d-icon-btn"
-                    aria-label={t("dismissAppearance")}
-                    onClick={() => onDismissTip("appearance", false)}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -605,7 +546,7 @@ export function World3dHud({
 
         <div className="world3d-coord-strip">
           <span>
-            {t("dragZoom")} · X {formatNum(ch.x)} · Y {formatNum(ch.y)}
+            X {formatNum(ch.x)} · Y {formatNum(ch.y)}
             {ch.zone ? ` · ${ch.zone}` : ch.region != null ? ` · ${t("region", { id: String(ch.region) })}` : null}
           </span>
           <span className="world3d-asset-pill">

@@ -3797,45 +3797,6 @@ body:has(.stream-page) {
 .world3d-status-toast[data-tone="warn"] { border-color: var(--gold); }
 .world3d-status-toast[data-tone="danger"] { border-color: var(--danger); }
 
-.world3d-tips-stack {
-  display: grid;
-  gap: .35rem;
-  max-width: 44rem;
-  margin-inline: auto;
-  width: 100%;
-}
-.world3d-tip-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: .4rem .75rem;
-  padding: .4rem .65rem;
-  border-radius: .5rem;
-  border: 1px solid var(--world3d-hud-line);
-  background: var(--world3d-hud-bg);
-  color: var(--world3d-hud-text);
-  font-size: .78rem;
-  backdrop-filter: blur(8px);
-}
-.world3d-tip-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-  margin-left: auto;
-}
-.world3d-tip-link {
-  background: transparent;
-  color: var(--world3d-hud-accent);
-  border: 0;
-  padding: .1rem .3rem;
-  min-height: auto;
-  font-size: .76rem;
-  font-weight: 500;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .world3d-exp-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
