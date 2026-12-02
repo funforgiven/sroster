@@ -82,7 +82,13 @@ async fn session_only_panels_use_one_live_interval_and_clear_it_on_reset() {
     };
     let full = async |at, level, xp, kills, gold| {
         send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":level,
-            "xp":xp,"max_xp":100,"kill_count":kills,"gold":gold,"game_account_id":17,"game_session":login})).await;
+            "xp":xp,"max_xp":100,"kill_count":kills,"gold":gold,"bank_gold":500,
+            "game_account_id":17,"game_session":login})).await;
+    };
+    let deposit = async |at: i64, wallet, bank, amount| {
+        send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":52,
+            "xp":10,"max_xp":100,"kill_count":27,"gold":wallet,"bank_gold":bank,
+            "game_account_id":17,"game_session":login,"storage_deposit":{"from_at":at-1,"amount":amount}})).await;
     };
     let live = async |at: i64, sequence, values: Value| {
         send("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,"game_session":login,
@@ -139,6 +145,7 @@ async fn session_only_panels_use_one_live_interval_and_clear_it_on_reset() {
     let reset = totals(&next_frame(&mut socket).await);
     assert_eq!(reset["xp_change"], Value::Null);
     assert_eq!(reset["kills"], Value::Null);
+    assert_eq!(reset["adjusted_gold_change"], Value::Null);
     live(anchor + 1, 5, json!({"level":52,"xp":9,"kill_count":26})).await;
     assert_eq!(totals(&read("panel").await), reset);
     let (reset_at, excluded_report): (i64, i64) = app.db(|db| Ok(db.query_row(
@@ -147,7 +154,8 @@ async fn session_only_panels_use_one_live_interval_and_clear_it_on_reset() {
     )?)).await.unwrap();
     assert!(reset_at < excluded_report);
     assert_eq!(excluded_report, anchor + 1);
-    full(excluded_report + 1, 52, 10, 27, 400).await;
+    deposit(excluded_report + 1, 350, 540, 40).await;
+    assert_eq!(totals(&read("panel").await), reset);
     live(excluded_report + 1, 6, json!({"level":52,"xp":10,"kill_count":27})).await;
     let zero = totals(&next_frame(&mut socket).await);
     assert_eq!(zero["xp_change"], 0.0);
@@ -156,6 +164,25 @@ async fn session_only_panels_use_one_live_interval_and_clear_it_on_reset() {
     assert_eq!(expired["xp_change"], Value::Null);
     assert_eq!(expired["kills"], Value::Null);
     assert_eq!(expired, totals(&read("panel").await));
+
+    deposit(excluded_report + 2, 320, 560, 20).await;
+    let frame = next_frame(&mut socket).await;
+    assert_eq!(totals(&frame)["carried_gold_change"], -30);
+    assert_eq!(totals(&frame)["adjusted_gold_change"], -10);
+    assert_eq!(read("panel").await, frame);
+    assert_eq!(totals(&response(manage("GET", "/api/overlay/preview", Value::Null).await).await), totals(&frame));
+    app.db(move |db| {
+        let mut query = db.prepare("SELECT kind,wallet_since FROM character_events
+            WHERE kind IN ('gold','storage_deposit') AND at>?1 ORDER BY id")?;
+        let intervals = query.query_map([excluded_report], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(intervals, vec![
+            ("gold".to_owned(), excluded_report), ("storage_deposit".to_owned(), excluded_report),
+            ("gold".to_owned(), excluded_report + 1), ("storage_deposit".to_owned(), excluded_report + 1),
+        ]);
+        Ok(())
+    }).await.unwrap();
     server.abort();
 }
 

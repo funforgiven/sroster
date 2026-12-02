@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 134;
+const SCHEMA_VERSION: i64 = 135;
 
 #[derive(Clone)]
 pub struct App {
@@ -196,6 +196,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='private_owner'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_events ADD COLUMN private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='wallet_since'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_events ADD COLUMN wallet_since INTEGER")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('drop_items') WHERE name='facts'")?.exists([])? {
         tx.execute_batch("ALTER TABLE drop_items ADD COLUMN facts TEXT CHECK(facts IS NULL OR json_valid(facts))")?;
@@ -495,6 +498,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_135_preserves_wallet_events_without_inventing_interval_starts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE character_events DROP COLUMN wallet_since;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',10,CURRENT_TIMESTAMP,'{}','[]',1,1,1);
+            INSERT INTO character_events(id,character,account,event_key,at,kind,amount,previous)
+                VALUES(50,1,1,'report:10:gold',10,'gold',330,350);
+            PRAGMA user_version=134;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.query_row("SELECT id,amount,previous,wallet_since FROM character_events WHERE account=1", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?))
+        }).unwrap(), (50, 330, 350, None));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_134_captures_new_queue_logins_without_rebinding_old_commands() {

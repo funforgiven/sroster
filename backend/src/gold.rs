@@ -65,7 +65,7 @@ pub fn confirm_deposit(
     if balance_change(prior.bank_gold, &values["bank_gold"]) == Some(amount)
         && balance_change(prior.gold, &values["gold"]).is_some_and(|change| change < 0)
     {
-        storage_event(db, character, prior.account, at, "storage_deposit", amount)?;
+        storage_event(db, character, at, prior, "storage_deposit", amount)?;
     }
     Ok(())
 }
@@ -75,11 +75,11 @@ fn balance_change(before: Option<i64>, after: &Value) -> Option<i64> {
     Some(after.as_i64().filter(|n| *n >= 0)? - before)
 }
 
-fn storage_event(db: &Connection, character: i64, account: Option<i64>, at: i64, kind: &str, amount: i64) -> Result<()> {
+fn storage_event(db: &Connection, character: i64, at: i64, prior: &Previous, kind: &str, amount: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO character_events(character,account,event_key,at,kind,amount)
-        VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(character,event_key) DO NOTHING",
-        params![character, account, format!("report:{at}:{kind}"), at, kind, amount],
+        "INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
+        VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
+        params![character, prior.account, format!("report:{at}:{kind}"), at, kind, amount, prior.at],
     )?;
     Ok(())
 }
@@ -124,7 +124,7 @@ pub(crate) fn confirm_storage_movement(
     };
     let Some(amount) = change.and_then(|n| n.checked_mul(direction)).filter(|n| (1..=MAX_TRANSFER).contains(n))
     else { return Ok(false); };
-    storage_event(db, character, prior.account, at, name, amount)?;
+    storage_event(db, character, at, prior, name, amount)?;
     Ok(true)
 }
 

@@ -41,7 +41,7 @@ fn transition(
     } else {
         None
     };
-    let recorded = journal.add(key, kind, Some(to), Some(from))?;
+    let recorded = journal.add(key, kind, Some(to), Some(from), None)?;
     if let Some((event, start)) = recorded.as_ref().zip(started.filter(|at| *at < journal.at)) {
         journal.db.execute("INSERT INTO character_level_times(event,elapsed) VALUES(?1,?2)",
             params![event.id, journal.at - start])?;
@@ -141,7 +141,7 @@ impl JobReading {
     fn record(&self, journal: &Journal<'_>, next: &Self, key: Option<&str>) -> Result<bool> {
         if self.job != next.job || (self.level.is_some() && next.level.is_none()) {
             let report_key = format!("report:{}:job_reset", journal.at);
-            return Ok(journal.add(key.unwrap_or(&report_key), "job_reset", None, None)?.is_some());
+            return Ok(journal.add(key.unwrap_or(&report_key), "job_reset", None, None, None)?.is_some());
         }
         if let Some((from, to)) = self.level.zip(next.level) {
             return Ok(transition(journal, JOB, from, to, key)?.is_some());

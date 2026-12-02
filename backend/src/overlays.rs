@@ -407,13 +407,15 @@ fn data(
                 panel["alias_number"] = json!(ordinal + 1);
             }
             if settings.session_totals {
+                // Wallet changes and their storage adjustments use the same interval boundary.
                 let (deaths, items, gold, storage): (i64, i64, Option<i64>, i64) = db.query_row(
                     &format!("SELECT count(*) FILTER (WHERE kind='death'),
                             count(*) FILTER (WHERE kind IN ('drop','rare_drop')),
                             sum(amount-previous) FILTER (WHERE kind='gold'),
                             coalesce(sum({}),0)
-                     FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4 AND at>=?3", crate::gold::STORAGE_ADJUSTMENT),
-                    params![id, account, started, after_event],
+                     FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4
+                       AND (wallet_since>=?5 OR (wallet_since IS NULL AND at>=?3))", crate::gold::STORAGE_ADJUSTMENT),
+                    params![id, account, started, after_event, progress_start],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )?;
                 let (xp,kills):(Option<f64>,Option<i64>)=db.query_row(

@@ -46,11 +46,13 @@ struct RecordedEvent {
 }
 
 impl Journal<'_> {
-    fn add(&self, key: &str, kind: &str, amount: Option<i64>, prior: Option<i64>) -> Result<Option<RecordedEvent>> {
+    fn add(
+        &self, key: &str, kind: &str, amount: Option<i64>, prior: Option<i64>, wallet_since: Option<i64>,
+    ) -> Result<Option<RecordedEvent>> {
         let id = self.db.query_row(
-            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
-             VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING RETURNING id",
-            params![self.target, self.account, key, self.at, kind, amount, prior],
+            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous,wallet_since)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING RETURNING id",
+            params![self.target, self.account, key, self.at, kind, amount, prior, wallet_since],
             |row| row.get(0),
         ).optional()?;
         let Some(id) = id else { return Ok(None); };
@@ -68,18 +70,21 @@ pub fn record_report(
     values: &Value,
 ) -> Result<()> {
     let journal = Journal { db, target, account, at };
-    let add = |kind: &str, amount, prior| journal.add(&format!("report:{at}:{kind}"), kind, amount, prior);
+    let add = |kind: &str, amount, prior, since| {
+        journal.add(&format!("report:{at}:{kind}"), kind, amount, prior, since)
+    };
     let previous = old.filter(|old| old.account == account);
     if previous.is_none() {
-        add("first_report", None, None)?;
+        add("first_report", None, None, None)?;
     } else if previous.is_some_and(|old| received - old.received > 90) {
-        add("reconnected", None, None)?;
+        add("reconnected", None, None, None)?;
     }
     levels::report(&journal, old, values)?;
     let gold = values["gold"].as_i64();
     let prior = previous.and_then(|old| old.gold);
     if gold.is_some() && gold != prior {
-        add("gold", gold, prior)?;
+        let wallet_since = previous.filter(|old| old.gold.is_some()).map(|old| old.at);
+        add("gold", gold, prior, wallet_since)?;
     }
     Ok(())
 }
