@@ -1309,7 +1309,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         Ok(())
     }).await.unwrap();
     for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"}),
-        json!({"party.distribution":"exp_share_items_share"}), json!({"party.distribution":"unrecognized"}),
+        json!({"party.distribution":"unrecognized"}),
         json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1}),
         json!({"party.Accept Delay":3601}), json!({"party.matchingEndLvl":0}),
         json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
@@ -1320,6 +1320,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         assert_eq!(queue(&revision, change).await, 400);
     }
     for change in [
+        json!({"party.distribution":"exp_share_items_distribution"}),
         json!({"party.InviteList":["^Bard.*$"]}),
         json!({"party.InviteList":["^(Cleric|Bard)$","^(Cleric|Bard)$"]}),
         json!({"party.Party Leader Names":["^Leader$"]}),
@@ -1356,6 +1357,84 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
             [], |r| r.get::<_, i64>(0))?, 1);
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn party_type_choices_follow_the_qualified_publisher_and_saved_profile() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 6;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/party")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap()
+    };
+    let queue = async |revision: &str, distribution: &str| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_party","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","expected_revision":revision,"changes":{"party.distribution":distribution}
+        }}).to_string())).unwrap()).await.unwrap().status();
+    let claim = async || {
+        let response = publish("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()["command"].clone()
+    };
+    let report = |time, revision: &str, locale, edit| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":"Hunt","game_locale":locale,"bot_controls":true,"party_distribution_edit":edit,
+        "party_edit_revision":revision,"party_edit_keys":["party.distribution","party.PartyAllowInvite"]});
+    let settings = |time, revision: &str, legacy: &str, extension: Option<&str>| {
+        json!({"server":"Legion","name":"Blade","at":time,"profile":"Hunt","revision":revision,
+            "values":{"party.distribution":legacy,"party.PartyAllowInvite":false},"party_distribution":extension})
+    };
+    let legacy = "a".repeat(64);
+    let current = "b".repeat(64);
+    let unsupported = "c".repeat(64);
+    let result = "d".repeat(64);
+    let dist_both = "exp_distribution_items_distribution";
+    let dist_item = "exp_share_items_distribution";
+    let share_items = "exp_distribution_items_share";
+    assert_eq!(publish("/v1/report", report(at, &legacy, 22, false)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at, &legacy, BOTH_SHARED, None)).await.status(), 204);
+    assert_eq!(read().await["values"][PARTY_DISTRIBUTION], BOTH_SHARED);
+    assert_eq!(publish("/v1/report", report(at + 1, &current, 22, true)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at + 1, &current, BOTH_SHARED, Some(dist_both))).await.status(), 400);
+    assert_eq!(publish("/v1/party", settings(at + 1, &current, "unrecognized", Some(dist_both))).await.status(), 204);
+    let readout = read().await;
+    assert_eq!(readout["values"][PARTY_DISTRIBUTION], dist_both);
+    let field = readout["fields"].as_array().unwrap().iter().find(|field| field["key"] == PARTY_DISTRIBUTION).unwrap();
+    let choices: Vec<_> = field["choices"].as_array().unwrap().iter().filter(|choice| choice["read_only"] != true)
+        .map(|choice| choice["value"].as_str().unwrap()).collect();
+    assert_eq!(choices, [dist_both, dist_item, share_items, BOTH_SHARED]);
+    assert_eq!(queue(&current, dist_item).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&current, dist_both).await, 409);
+    assert_eq!(queue(&current, "unrecognized").await, 400);
+    assert_eq!(queue(&current, dist_item).await, 202);
+    assert_eq!(publish("/v1/report", report(at + 2, &unsupported, 18, true)).await.status(), 204);
+    assert_eq!(publish("/v1/party", settings(at + 2, &unsupported, "unrecognized", Some(dist_both))).await.status(), 409);
+    assert_eq!(publish("/v1/party", settings(at + 2, &unsupported, "unrecognized", None)).await.status(), 204);
+    assert_eq!(queue(&unsupported, dist_item).await, 409);
+    assert!(claim().await.is_null());
+    assert_eq!(publish("/v1/report", report(at + 3, &result, 22, true)).await.status(), 204);
+    assert_eq!(queue(&result, share_items).await, 409);
+    assert_eq!(publish("/v1/party", settings(at + 3, &result, "unrecognized", Some(dist_item))).await.status(), 204);
+    assert_eq!(queue(&result, share_items).await, 202);
+    assert_eq!(claim().await["parameters"]["changes"][PARTY_DISTRIBUTION], share_items);
 }
 
 #[tokio::test]

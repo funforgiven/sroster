@@ -9,7 +9,13 @@
   {"section":"Options","key":"party.PartySelectOnSpawn","label":"Select new spawns as a party (bots on this PC)","unit":"toggle"},
   {"section":"Options","key":"party.PartyAllowInvite","label":"Allow other party members to invite players","unit":"toggle"},
   {"section":"Options","key":"party.PartyRefuseInvites","label":"Refuse invites from players outside the list","unit":"toggle"},
-  {"section":"Options","key":"party.distribution","label":"Party type","unit":"choice","choices":[{"value":"exp_share_items_share","label":"Experience Share, Item Share","read_only":true},{"value":"unrecognized","label":"Unrecognized native party type","read_only":true}]},
+  {"section":"Options","key":"party.distribution","label":"Party type","unit":"choice","choices":[
+    {"value":"exp_distribution_items_distribution","label":"Experience Distribution, Item Distribution"},
+    {"value":"exp_share_items_distribution","label":"Experience Share, Item Distribution"},
+    {"value":"exp_distribution_items_share","label":"Experience Distribution, Item Share"},
+    {"value":"exp_share_items_share","label":"Experience Share, Item Share"},
+    {"value":"unrecognized","label":"Unrecognized native party type","read_only":true}
+  ]},
   {"section":"Options","key":"party.InviteList","label":"Accept and invite list","unit":"invite_rules"},
   {"section":"Options","key":"party.Party Leader Names","label":"Party leader list","unit":"player_names"},
   {"section":"Matching","key":"party.MatchingTitle","label":"Party listing title","unit":"text","max":64},

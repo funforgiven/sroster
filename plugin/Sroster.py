@@ -748,8 +748,16 @@ PARTY_MODES = {
                          ("LeaveIfLeaderIsInTrainingArea", "training_area")),
 }
 PARTY_MATCHING_LEVELS = ("party.matchingStartLvl", "party.matchingEndLvl")
-# Legion's native profiles use 3 for sharing both experience and items.
-PARTY_VSRO_DISTRIBUTIONS = {3: "exp_share_items_share"}
+PARTY_DISTRIBUTION = "party.distribution"
+# vSRO party setup uses bit 0 for experience share and bit 1 for item share.
+# phBot saves the invitation policy separately as PartyAllowInvite.
+PARTY_VSRO_DISTRIBUTIONS = {
+    0: "exp_distribution_items_distribution",
+    1: "exp_share_items_distribution",
+    2: "exp_distribution_items_share",
+    3: "exp_share_items_share",
+}
+PARTY_VSRO_DISTRIBUTION_CODES = {choice: code for code, choice in PARTY_VSRO_DISTRIBUTIONS.items()}
 # The matching vSRO profile and reference panel identify this value. Other ordinals need native fixtures.
 UNION_PARTY_VSRO_DISTRIBUTIONS = {0: "exp_free_items_random"}
 
@@ -897,7 +905,7 @@ def party_fields(profile):
         distribution = native.get("PartyInviteType")
         if type(distribution) is int:
             label = PARTY_VSRO_DISTRIBUTIONS.get(distribution) if optional_read("get_locale") == VSRO else None
-            values["party.distribution"] = label or "unrecognized"
+            values[PARTY_DISTRIBUTION] = label or "unrecognized"
         password = native.get("Password")
         if "party.Require Password" in values and isinstance(password, str):
             values["party.password_status"] = "configured" if password else "missing"
@@ -1193,7 +1201,7 @@ def edit_academy(saved, current, changes):
 
 def edit_party(saved, current, changes):
     if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
-            or {"party.distribution", "union.distribution", "party.password_status"}.intersection(changes)):
+            or {"union.distribution", "party.password_status"}.intersection(changes)):
         return None
     if changes.get("party.Require Password") is True and current.get("party.password_status") != "configured":
         return None
@@ -1204,6 +1212,14 @@ def edit_party(saved, current, changes):
     updated = deepcopy(saved)
     ordinary = {}
     for key, value in changes.items():
+        if key == PARTY_DISTRIBUTION:
+            party = updated.get("Party")
+            native = party.get("PartyInviteType") if isinstance(party, dict) else None
+            if (optional_read("get_locale") != VSRO or type(native) is not int or native not in PARTY_VSRO_DISTRIBUTIONS
+                    or not isinstance(value, str) or value not in PARTY_VSRO_DISTRIBUTION_CODES):
+                return None
+            party["PartyInviteType"] = PARTY_VSRO_DISTRIBUTION_CODES[value]
+            continue
         mode = PARTY_MODES.get(key)
         if mode is None:
             ordinary[key] = value
@@ -1217,6 +1233,15 @@ def edit_party(saved, current, changes):
         return None
     result = party_fields(updated)
     return (result, updated) if result != current else None
+
+
+def party_distribution_upload(values):
+    choice = (values or {}).get(PARTY_DISTRIBUTION)
+    if choice not in PARTY_VSRO_DISTRIBUTION_CODES:
+        return values, {}
+    # Receivers with only the legacy field still understand a shared or unknown value.
+    legacy = choice if choice == PARTY_VSRO_DISTRIBUTIONS[3] else "unrecognized"
+    return {**values, PARTY_DISTRIBUTION: legacy}, {"party_distribution": choice}
 
 
 def training_snapshot(profile, area):
@@ -9899,6 +9924,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if settings is not None and writable_profile and setting_enabled(config, data, "auto_mastery", "set_profile"):
             revision = mastery_revision(data["game_session"], active_profile, settings)
             mastery["edit_revision"] = data["mastery_edit_revision"] = revision
+    data.pop("party_distribution_edit", None)
     frames = {}
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
                                         ("attack", attack_fields, attack_revision),
@@ -9923,6 +9949,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             revision = fingerprint(data["game_session"], active_profile, values)
             data[panel + "_edit_revision"] = revision
             data[panel + "_edit_keys"] = sorted(values)
+            if panel == "party" and values.get(PARTY_DISTRIBUTION) in PARTY_VSRO_DISTRIBUTION_CODES:
+                data["party_distribution_edit"] = True
             if panel in MATCHING_PASSWORD_FIELDS:
                 secret_revision = matching_password_revision(data["game_session"], active_profile, panel, profile)
                 if secret_revision is not None:
@@ -10039,6 +10067,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                      "flower_choices": flower_choices} if panel == "training" else {}
             if panel == "attack" and lure_script is not None:
                 extra["lure_script"] = lure_script
+            if panel == "party":
+                values, extra = party_distribution_upload(values)
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if (panel != "protection" and values is None and extra.get("areas") is None

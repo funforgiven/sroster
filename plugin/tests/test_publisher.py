@@ -7041,24 +7041,48 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(plugin.matching_password_revision(session, "Hunt", "academy", legacy))
         self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, clear, legacy))
 
-    def test_party_type_reads_only_the_verified_locale_and_preserves_the_native_value(self):
-        native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False}}
+    def test_party_type_round_trips_v_sro_sharing_bits_and_preserves_invitation_policy(self):
+        mapping = {
+            0: "exp_distribution_items_distribution", 1: "exp_share_items_distribution",
+            2: "exp_distribution_items_share", 3: "exp_share_items_share",
+        }
+        native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False, "Party Leader Names": ["Leader"]},
+                  "Union Party": {"UnionPartyType": 0}}
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=self.plugin.VSRO):
-            current = self.plugin.party_fields(native)
-            self.assertEqual(current, {"party.distribution": "exp_share_items_share", "party.PartyAllowInvite": False})
-            for code in (0, 1, 2, 4, 7):
+            for code, choice in mapping.items():
+                source = {**native, "Party": {**native["Party"], "PartyInviteType": code}}
+                current = self.plugin.party_fields(source)
+                self.assertEqual(current["party.distribution"], choice)
+                legacy, extension = self.plugin.party_distribution_upload(current)
+                self.assertEqual(legacy["party.distribution"], choice if code == 3 else "unrecognized")
+                self.assertFalse(legacy["party.PartyAllowInvite"])
+                self.assertEqual(extension, {"party_distribution": choice})
+                for next_code, next_choice in mapping.items():
+                    changes = {"party.distribution": next_choice}
+                    if next_code == code:
+                        self.assertIsNone(self.plugin.edit_party(source, current, changes))
+                    else:
+                        desired, updated = self.plugin.edit_party(source, current, changes)
+                        self.assertEqual(desired, {**current, "party.distribution": next_choice})
+                        self.assertEqual(updated, {**source, "Party": {**source["Party"], "PartyInviteType": next_code}})
+            for code in (-1, 4, 7):
                 unknown = {"Party": {**native["Party"], "PartyInviteType": code}}
                 fields = self.plugin.party_fields(unknown)
                 self.assertEqual(fields["party.distribution"], "unrecognized")
+                self.assertEqual(self.plugin.party_distribution_upload(fields), (fields, {}))
                 self.assertIsNone(self.plugin.edit_party(unknown, fields, {"party.distribution": "exp_share_items_share"}))
                 desired, updated = self.plugin.edit_party(unknown, fields, {"party.PartyAllowInvite": True})
                 self.assertEqual(desired, {**fields, "party.PartyAllowInvite": True})
-                self.assertEqual(updated["Party"], {"PartyInviteType": code, "PartyAllowInvite": True})
+                self.assertEqual(updated["Party"], {**unknown["Party"], "PartyAllowInvite": True})
             for value in (None, False, "3"):
                 self.assertIsNone(self.plugin.party_fields({"Party": {"PartyInviteType": value}}))
             self.assertIsNone(self.plugin.party_fields({"Party": {}}))
+            current = self.plugin.party_fields(native)
+            for value in ("unrecognized", 1, [], None):
+                self.assertIsNone(self.plugin.edit_party(native, current, {"party.distribution": value}))
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=0):
             self.assertEqual(self.plugin.party_fields(native)["party.distribution"], "unrecognized")
+            self.assertIsNone(self.plugin.edit_party(native, current, {"party.distribution": mapping[0]}))
 
     def test_union_party_settings_publish_and_keep_lists_independent(self):
         native = {"Party": {"InviteList": ["^Leader$"]}, "Union Party": {
