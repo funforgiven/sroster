@@ -542,6 +542,8 @@ The style review moved remaining non-3D component color literals and local layer
 
 Statistics uses the underlined tab strip for its main views and the segmented control within DPS. Combat tables have named, keyboard-focusable scroll regions with the shared focus color inset inside their cards. The five dictionaries distinguish the Monsters empty state from a capture with no completed encounters. A written regression checks the backend's encounter outcomes, missing native names and verbatim model identifiers. In the final pass, switch languages on an older Monsters page, check screen-reader announcements and keyboard scrolling, and confirm that the selection and page persist at phone width and in both themes. [Combat acceptance](FEATURES.md#history-and-statistics)
 
+The navigation uses shared badges and complete translated accessible names for the online roster and unread reminders. Written coverage checks an all-offline roster and a grouped unread count in all five languages. In final verification, compare the link names on the expanded and collapsed desktop rail and the Reminders link in the phone’s More dialog. Check zero and nonzero counts, long labels in Light and Dark, and focus and selection while the language changes.
+
 Record the candidate's UI and language results under `PRODUCT-UI` and `PRODUCT-LOCALIZATION` for `RELEASE-NON3D`. Evidence should include the tested viewport, theme, rail state and locale, and the outcomes for visible controls, accessible messages, layout containment and preservation of an in-progress interaction. Include public views, phBot and delivered notifications in the language coverage. [Product acceptance](FEATURES.md#product-architecture-and-authorization)
 
 #### Route planner layout and localization — 2026-12-02

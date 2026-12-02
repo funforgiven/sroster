@@ -551,6 +551,23 @@ test("navigation drafts retain their edits across locale, theme and unrelated na
   assert.deepEqual(draft.changes, { icon_style: "color_badge" });
 });
 
+test("navigation count labels identify online characters and unread reminders in every language", () => {
+  const expected = {
+    en: ["Roster: 0 of 6 online", "Reminders: 12,345 unread"],
+    tr: ["Karakterler: 6 karakterden 0 tanesi çevrimiçi", "Hatırlatıcılar: 12.345 okunmamış"],
+    de: ["Charaktere: 0 von 6 online", "Erinnerungen: 12.345 ungelesen"],
+    es: ["Personajes: 0 de 6 en línea", "Recordatorios: 12.345 sin leer"],
+    "pt-BR": ["Personagens: 0 de 6 online", "Lembretes não lidos: 12.345"],
+  } satisfies Record<Locale, [string, string]>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(shellCopy, locale);
+    assert.deepEqual([
+      t("rosterOnline", { online: (0).toLocaleString(locale), total: (6).toLocaleString(locale) }),
+      t("remindersUnread", { count: (12345).toLocaleString(locale) }),
+    ], expected[locale]);
+  }
+});
+
 
 test("inventory and item search localize containers, results, accessibility and sort receipts", () => {
   for (const dictionary of [containerCopy, containerTabCopy, equipmentSlotCopy, inventorySortCopy, itemSearchCopy]) {

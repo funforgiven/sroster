@@ -119,16 +119,11 @@
 }
 .dashboard-nav-label { min-width: 0; overflow-wrap: anywhere; }
 .dashboard-shell[data-collapsed] .dashboard-rail .dashboard-nav-link { justify-content: center; }
-.dashboard-roster-count {
+.badge.dashboard-nav-count {
   margin-inline-start: auto;
   padding: .05rem .45rem;
-  border-radius: 999px;
-  background: var(--ok-soft);
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: .72rem;
-  font-weight: 600;
-  color: var(--ok);
 }
 .dashboard-characters { padding: .2rem .35rem .5rem; }
 .dashboard-characters summary {
