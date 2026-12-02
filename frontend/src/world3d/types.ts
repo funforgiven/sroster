@@ -102,6 +102,7 @@ export interface Actor3d {
   hp_max?: number | null;
   mp?: number | null;
   mp_max?: number | null;
+  model?: number | null;
   race?: "chinese" | "european" | string;
   gender?: "male" | "female" | string;
   weapon?: string | null;
@@ -188,6 +189,8 @@ export interface EffectEvent3d {
   id: string;
   at: number;
   skill_id?: number | null;
+  source_uid?: number | null;
+  target_uid?: number | null;
   name: string;
   kind?: string | null;
   element?: string | null;
@@ -319,11 +322,42 @@ export interface StaticSceneryMesh3d {
   indices: string;
   diffuse?: [number, number, number];
   texture?: string;
+  double_sided?: boolean;
+  alpha_blend?: boolean;
+  alpha_test?: boolean;
 }
 
 export interface StaticScenery3d {
   models: Record<string, StaticSceneryMesh3d[]>;
   textures: Record<string, string>;
+}
+
+export interface CaveRoomObject3d {
+  asset: string;
+  x: number;
+  y: number;
+  z: number;
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  collision?: boolean;
+  water?: boolean;
+  water_color?: number;
+}
+
+export interface CaveLight3d {
+  x: number;
+  y: number;
+  z: number;
+  diffuse: [number, number, number];
+  ambient?: [number, number, number];
+  attenuation?: [number, number, number];
+}
+
+export interface CaveFog3d {
+  color: [number, number, number];
+  near: number;
+  far: number;
+  intensity?: number;
 }
 
 export interface CaveRoom3d {
@@ -337,19 +371,154 @@ export interface CaveRoom3d {
   floor: number;
   connected: number[];
   visible?: number[];
-  objects: {
-    asset: string;
-    x: number;
-    y: number;
-    z: number;
-    rotation: [number, number, number];
-    scale: [number, number, number];
-  }[];
+  objects: CaveRoomObject3d[];
+  lights?: CaveLight3d[];
+  fog?: CaveFog3d;
 }
 
 export interface CaveWalkMesh3d {
   vertices: string;
   indices: string;
+}
+
+export interface ModelPart3d {
+  name?: string;
+  material?: string;
+  vertices: string;
+  indices: string;
+  vertex_count?: number;
+  face_count?: number;
+  uv2?: string;
+  lightmap?: string;
+  bones?: string[];
+  skin?: string;
+  diffuse?: [number, number, number];
+  emissive?: [number, number, number];
+  shininess?: number;
+  mat_flags?: number;
+  double_sided?: boolean;
+  alpha_blend?: boolean;
+  alpha_test?: boolean;
+  texture?: string;
+}
+
+export interface SkeletonBone3d {
+  name: string;
+  parent: string | null;
+  type?: number;
+  rotation: [number, number, number, number];
+  position: [number, number, number];
+  origin_rotation?: [number, number, number, number];
+  origin_position?: [number, number, number];
+  inv_rotation?: [number, number, number, number];
+  inv_position?: [number, number, number];
+  children?: string[];
+}
+
+export interface Skeleton3d {
+  format?: string;
+  version?: number;
+  bones: SkeletonBone3d[];
+}
+
+export interface ModelKit3d {
+  format: string;
+  version: number;
+  resource: string;
+  type1?: number;
+  parts: ModelPart3d[];
+  bbox?: [number, number, number, number, number, number];
+  attach_bone?: string;
+  skeleton_key?: string;
+  skeleton?: Skeleton3d;
+  weapon_trail?: [[number, number, number], [number, number, number]];
+  animations?: Record<string, Record<string, string>>;
+}
+
+export interface AnimationTrack3d {
+  bone: string;
+  count: number;
+  keys: string;
+}
+
+export interface AnimationClip3d {
+  format: string;
+  version: number;
+  name: string;
+  duration_ms: number;
+  fps: number;
+  times: number[];
+  tracks: AnimationTrack3d[];
+}
+
+export interface EffectEmitter3d {
+  render: "plate" | "mesh";
+  view: "billboard" | "world";
+  textures: string[];
+  meshes: string[];
+  colors: [number, number, number, number][];
+  scale: [number, number];
+  emit_count: number;
+  additive: boolean;
+}
+
+export interface EffectProgram3d {
+  format: string;
+  version: number;
+  textures: string[];
+  meshes: string[];
+  emitters: EffectEmitter3d[];
+}
+
+export interface CatalogDefaults3d {
+  format: string;
+  version: number;
+  bodies: Record<string, string>;
+  starter_armor: Record<string, Record<string, string>>;
+  starter_weapons: Record<string, string>;
+  drop_meshes: Record<string, string>;
+  ui: {
+    portraits: Record<string, string>;
+    ranks: Record<string, string>;
+    gems: Record<string, string>;
+    sky: Record<string, string>;
+  };
+}
+
+export interface CatalogCharacter3d {
+  model: number;
+  code: string;
+  kind: string;
+  bsr: string | null;
+  variant: number;
+  race?: string;
+  gender?: string;
+}
+
+export interface CatalogItem3d {
+  model: number;
+  code: string;
+  bsr: string | null;
+  bsr_alt?: string | null;
+  drop_bsr: string | null;
+  icon: string | null;
+  slot_kind: string | null;
+  weapon_kind: string | null;
+  rare: boolean;
+  rare_efp?: string;
+  rare_bone?: string;
+}
+
+export interface CatalogSkill3d {
+  id: number;
+  code: string;
+  group: string;
+  icon: string | null;
+  element: string;
+  efp_cast?: string;
+  efp_hit?: string;
+  efp_keep?: string;
+  anim?: string;
 }
 
 export interface Region3dBundle {
@@ -368,10 +537,12 @@ export interface Region3dBundle {
   terrain?: { texture_scales?: number[]; surface?: TerrainSurface3d };
   lightmap?: string | null;
   water?: WaterBlock3d[];
+  env_id?: number;
   objects?: PlacedObject3d[];
   scenery?: StaticScenery3d;
   bounds?: { min: [number, number, number]; max: [number, number, number] };
   rooms?: CaveRoom3d[];
+  visual_rooms?: boolean;
   walk_meshes?: Record<string, CaveWalkMesh3d>;
 }
 

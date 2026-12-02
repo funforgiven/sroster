@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import type { World3dAssetManager } from "./asset-manager";
 import { backgroundSightDistance } from "./coordinates";
-import type { Viewer3dSettings } from "./types";
+import type { CaveFog3d, Viewer3dSettings } from "./types";
 
 function createSoftDiscTexture(innerColor: string, midColor: string, size = 128): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -58,6 +59,8 @@ export class AtmosphereSystem {
   private readonly skyMesh: THREE.Mesh;
   private readonly cloudMesh: THREE.Mesh;
   private readonly cloudTexture: THREE.CanvasTexture;
+  private nativeCloudTexture: THREE.Texture | null = null;
+  private assetManager: World3dAssetManager | null = null;
   private readonly stars: THREE.Points;
   private readonly sunSprite: THREE.Sprite;
   private readonly moonSprite: THREE.Sprite;
@@ -228,6 +231,45 @@ export class AtmosphereSystem {
     this.group.add(this.valleyMistMesh);
   }
 
+  setAssetManager(manager: World3dAssetManager | null) {
+    if (this.assetManager === manager) return;
+    this.assetManager = manager;
+    this.nativeCloudTexture = null;
+    const cloudMat = this.cloudMesh.material as THREE.MeshBasicMaterial;
+    cloudMat.map = this.cloudTexture;
+    cloudMat.needsUpdate = true;
+    if (!manager || manager.source === "procedural") return;
+    void manager.loadDefaults().then((defs) => {
+      if (this.assetManager !== manager) return;
+      const sky = defs?.ui?.sky;
+      if (sky?.cloud) {
+        void manager.loadTexture(sky.cloud, { srgb: true, repeat: true }).then((tex) => {
+          if (!tex || this.assetManager !== manager) return;
+          tex.repeat.set(3, 2);
+          this.nativeCloudTexture = tex;
+          cloudMat.map = tex;
+          cloudMat.needsUpdate = true;
+        });
+      }
+      if (sky?.glow) {
+        void manager.loadTexture(sky.glow, { srgb: true, repeat: false }).then((tex) => {
+          if (!tex || this.assetManager !== manager) return;
+          const sm = this.sunSprite.material as THREE.SpriteMaterial;
+          sm.map = tex;
+          sm.needsUpdate = true;
+        });
+      }
+      if (sky?.moon) {
+        void manager.loadTexture(sky.moon, { srgb: true, repeat: false }).then((tex) => {
+          if (!tex || this.assetManager !== manager) return;
+          const mm = this.moonSprite.material as THREE.SpriteMaterial;
+          mm.map = tex;
+          mm.needsUpdate = true;
+        });
+      }
+    });
+  }
+
   update(
     camera: THREE.Camera,
     focusCenter: THREE.Vector3,
@@ -235,6 +277,8 @@ export class AtmosphereSystem {
     worldTimeSeconds: number,
     isCave: boolean,
     dt: number,
+    caveFog?: CaveFog3d | null,
+    hasCaveLights?: boolean,
   ) {
     this.isCave = isCave;
     this.group.position.set(focusCenter.x, 0, focusCenter.z);
@@ -258,24 +302,33 @@ export class AtmosphereSystem {
       this.moonSprite.visible = false;
       for (const f of this.flareSprites) f.sprite.visible = false;
 
-      const fogColor = new THREE.Color(0x131116);
+      const fogColor = caveFog?.color
+        ? new THREE.Color(caveFog.color[0] * 0.85, caveFog.color[1] * 0.85, caveFog.color[2] * 0.85)
+        : new THREE.Color(0x161210);
       this.scene.background = fogColor;
       const sight = backgroundSightDistance(settings.background_sight_range);
-      this.scene.fog = new THREE.FogExp2(
-        fogColor.getHex(),
-        settings.mist_in_valleys ? 1.8 / sight : 1.05 / sight,
-      );
+      if (caveFog && caveFog.far > 20) {
+        const near = Math.max(4, Math.min(sight * 0.25, Math.max(0, caveFog.near) * 0.1));
+        const far = Math.min(sight * 1.15, Math.max(near + 24, caveFog.far * 0.1));
+        this.scene.fog = new THREE.Fog(fogColor.getHex(), near, far);
+      } else {
+        this.scene.fog = new THREE.FogExp2(
+          fogColor.getHex(),
+          settings.mist_in_valleys ? 1.8 / sight : 1.05 / sight,
+        );
+      }
+      const litByTorches = Boolean(hasCaveLights && settings.light_effect);
       this.sunLight.color.setHex(0xffbe7b);
-      this.sunLight.intensity = settings.light_effect ? 0.95 : 0.55;
+      this.sunLight.intensity = litByTorches ? 0.48 : settings.light_effect ? 0.95 : 0.65;
       this.sunLight.position.set(focusCenter.x + 12, focusCenter.y + 34, focusCenter.z + 10);
       this.sunLight.target.position.copy(focusCenter);
-      this.hemiLight.color.setHex(0x6d5848);
-      this.hemiLight.groundColor.setHex(0x1f1916);
-      this.hemiLight.intensity = settings.light_effect ? 0.75 : 0.95;
-      this.ambientLight.intensity = settings.light_effect ? 0.35 : 0.75;
+      this.hemiLight.color.setHex(litByTorches ? 0x8b6f4e : 0x6d5848);
+      this.hemiLight.groundColor.setHex(0x231b15);
+      this.hemiLight.intensity = litByTorches ? 0.52 : settings.light_effect ? 0.75 : 0.95;
+      this.ambientLight.intensity = litByTorches ? 0.28 : settings.light_effect ? 0.35 : 0.75;
       this.rimLight.intensity = settings.finer_character_lighting ? 0.55 : 0;
-      this.valleyMistMat.opacity = settings.mist_in_valleys ? 0.16 : 0;
-      this.valleyMistMat.color.setHex(0x28212d);
+      this.valleyMistMat.opacity = settings.mist_in_valleys ? 0.14 : 0;
+      this.valleyMistMat.color.copy(fogColor);
       this.valleyMistMesh.position.y = focusCenter.y - 0.8;
     } else {
       this.skyMesh.visible = true;
@@ -310,8 +363,9 @@ export class AtmosphereSystem {
       }
 
       if (settings.dynamic_animation) {
-        this.cloudTexture.offset.x = (this.cloudTexture.offset.x + dt * 0.004) % 1;
-        this.cloudTexture.offset.y = (this.cloudTexture.offset.y + dt * 0.0015) % 1;
+        const activeCloud = this.nativeCloudTexture ?? this.cloudTexture;
+        activeCloud.offset.x = (activeCloud.offset.x + dt * 0.004) % 1;
+        activeCloud.offset.y = (activeCloud.offset.y + dt * 0.0015) % 1;
       }
       (this.cloudMesh.material as THREE.MeshBasicMaterial).opacity = 0.2 + 0.45 * dayFactor;
       (this.stars.material as THREE.PointsMaterial).opacity = Math.max(0, (1 - dayFactor * 1.6) * 0.85);

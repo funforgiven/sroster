@@ -3,7 +3,9 @@ import { test } from "node:test";
 import * as THREE from "three";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { assetCategory, assetCopy } from "../src/world3d/asset-copy.ts";
+import { encodeAssetKeyPath } from "../src/world3d/asset-manager.ts";
 import { regionAssetRequest } from "../src/world3d/asset-request.ts";
+import { buildAnimationClip, buildPartGeometry, buildSkeleton } from "../src/world3d/bms-geometry.ts";
 import { CaveFloor } from "../src/world3d/cave-floor.ts";
 import {
   backgroundSightDistance,
@@ -233,4 +235,93 @@ test("nameplate visibility switches act independently per entity category", () =
   assert.equal(shouldShowNameplate(monster, { ...base, show_monster_name: false }), false);
   assert.equal(shouldShowNameplate(npc, { ...base, show_npc_name: false }), false);
   assert.equal(shouldShowNameplate(own, { ...base, show_guild_name: false }), true);
+});
+
+test("native Silkroad skeleton, skinned lightmapped BMS part, and BAN animation clip convert cleanly", () => {
+  const skel = buildSkeleton({
+    bones: [
+      { name: "Bip01", parent: null, rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], position: [0, 10, 0] },
+      { name: "Bip01 Head", parent: "Bip01", rotation: [0, 0, 0, 1], position: [0, 6, 0] },
+    ],
+  });
+  assert.ok(skel);
+  assert.equal(skel.bones.length, 2);
+  assert.equal(skel.rootBones.length, 1);
+  const headWorld = new THREE.Vector3().setFromMatrixPosition(skel.boneByName.get("Bip01 Head")!.matrixWorld);
+  assert.ok(Math.abs(headWorld.y - 1.6) < 1e-4);
+
+  // 3 vertices (32B each), 1 face (6B), uv2 (3 * 8B), skin (3 * 6B)
+  const vbuf = Buffer.alloc(3 * 32);
+  [[0, 0, 0], [10, 0, 0], [0, 10, 5]].forEach(([x, y, z], i) => {
+    const off = i * 32;
+    vbuf.writeFloatLE(x, off);
+    vbuf.writeFloatLE(y, off + 4);
+    vbuf.writeFloatLE(z, off + 8);
+    vbuf.writeFloatLE(0, off + 12);
+    vbuf.writeFloatLE(0, off + 16);
+    vbuf.writeFloatLE(1, off + 20);
+    vbuf.writeFloatLE(i * 0.5, off + 24);
+    vbuf.writeFloatLE(0.25, off + 28);
+  });
+  const ibuf = Buffer.from([0, 0, 1, 0, 2, 0]);
+  const uv2buf = Buffer.alloc(3 * 8);
+  for (let i = 0; i < 3; i++) {
+    uv2buf.writeFloatLE(0.2 * i, i * 8);
+    uv2buf.writeFloatLE(0.75, i * 8 + 4);
+  }
+  const sbuf = Buffer.alloc(3 * 6);
+  for (let i = 0; i < 3; i++) {
+    sbuf.writeUInt8(0, i * 6);
+    sbuf.writeUInt16LE(49152, i * 6 + 1);
+    sbuf.writeUInt8(1, i * 6 + 3);
+    sbuf.writeUInt16LE(16383, i * 6 + 4);
+  }
+  const built = buildPartGeometry(
+    {
+      vertices: vbuf.toString("base64"),
+      indices: ibuf.toString("base64"),
+      uv2: uv2buf.toString("base64"),
+      bones: ["Bip01", "Bip01 Head"],
+      skin: sbuf.toString("base64"),
+    },
+    skel.boneIndexByName,
+  );
+  assert.ok(built);
+  assert.equal(built.skinned, true);
+  assert.ok(built.geometry.getAttribute("uv1"));
+  assert.ok(Math.abs(built.geometry.getAttribute("uv1").getY(0) - 0.25) < 1e-5);
+  assert.ok(Math.abs(built.geometry.getAttribute("position").getZ(2) - -0.5) < 1e-5);
+  assert.deepEqual(Array.from(built.geometry.getIndex()!.array), [0, 2, 1]);
+  const sw = built.geometry.getAttribute("skinWeight");
+  assert.ok(Math.abs(sw.getX(0) + sw.getY(0) - 1) < 1e-5);
+
+  const kbuf = Buffer.alloc(2 * 28);
+  // Frame 0: identity, Frame 1: negated quaternion (tests shortest-arc continuity!)
+  kbuf.writeFloatLE(1, 12);
+  kbuf.writeFloatLE(10, 20);
+  kbuf.writeFloatLE(-1, 28 + 12);
+  kbuf.writeFloatLE(12, 28 + 20);
+  const clip = buildAnimationClip(
+    {
+      format: "sroster-world3d-anim",
+      version: 1,
+      name: "idle",
+      duration_ms: 1000,
+      fps: 30,
+      times: [0, 1000],
+      tracks: [{ bone: "Bip01", count: 2, keys: kbuf.toString("base64") }],
+    },
+    skel.boneByName,
+  );
+  assert.ok(clip);
+  assert.equal(clip.duration, 1);
+  assert.equal(clip.tracks.length, 2);
+  // Shortest-arc check: frame 1 quaternion W flipped from -1 to +1
+  assert.ok(clip.tracks[0].values[7] > 0.99);
+
+  // Asset key path encoding preserves slashes while encoding interior spaces (Donwhang Cave Floor 4)
+  assert.equal(
+    encodeAssetKeyPath("prim/mtrl/dun/floor_4/stone_room404_wall_corner .ddj"),
+    "prim/mtrl/dun/floor_4/stone_room404_wall_corner%20.ddj",
+  );
 });

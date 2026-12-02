@@ -6,6 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ActorSystem } from "./actors";
+import type { World3dAssetManager } from "./asset-manager";
 import { AtmosphereSystem } from "./atmosphere";
 import {
   backgroundSightDistance,
@@ -91,6 +92,7 @@ export class World3dEngine {
   private settings: Viewer3dSettings;
   private snapshot: Scene3dSnapshot | null = null;
   private regionBundle: Region3dBundle | null = null;
+  private neighborBundles = new Map<number, Region3dBundle>();
   private anchor = { x: 0, y: 0, z: 0 };
   private anchorInitialized = false;
   private selectedId: string | null = null;
@@ -183,6 +185,22 @@ export class World3dEngine {
     this.paused = paused;
   }
 
+  setAssetManager(manager: World3dAssetManager | null) {
+    this.atmosphere.setAssetManager(manager);
+    this.terrain.setAssetManager(manager);
+    this.actors.setAssetManager(manager);
+    this.effects.setAssetManager(manager);
+    if (this.snapshot) {
+      this.syncSceneObjects();
+    }
+  }
+
+  updateNeighborRegions(bundles: Map<number, Region3dBundle>) {
+    this.neighborBundles = bundles;
+    this.terrain.updateNeighborRegions(bundles, this.settings);
+    this.objects.updateNeighborRegions(bundles, this.anchor, this.settings);
+  }
+
   setSelectedId(id: string | null) {
     this.selectedId = id;
   }
@@ -241,7 +259,9 @@ export class World3dEngine {
     if (!this.snapshot) return;
     const maxAniso = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
     this.terrain.sync(this.snapshot, this.regionBundle, this.anchor, this.settings, maxAniso);
+    this.terrain.updateNeighborRegions(this.neighborBundles, this.settings);
     this.objects.sync(this.snapshot, this.regionBundle, this.anchor, this.terrain, this.settings);
+    this.objects.updateNeighborRegions(this.neighborBundles, this.anchor, this.settings);
     this.actors.sync(this.snapshot, this.anchor, this.terrain, this.settings);
     this.effects.syncBuffAuras(this.actors.collectBuffActors(), this.settings);
     this.effects.ingestSkillEvents(
@@ -250,6 +270,7 @@ export class World3dEngine {
       (wx, wy) => this.terrain.sampleSceneHeight(wx, wy),
       this.settings,
       this.elapsed,
+      (sourceUid) => this.actors.triggerCastAnimation(sourceUid, this.elapsed),
     );
   }
 
@@ -485,7 +506,7 @@ export class World3dEngine {
       this.fpsFrames = 0;
     }
 
-    this.terrain.tick(dt, this.settings);
+    this.terrain.tick(dt, this.elapsed, this.settings);
     this.objects.tick(this.elapsed, this.settings);
     this.actors.tick(dt, this.elapsed, this.settings);
     this.effects.tick(dt, this.elapsed, this.settings);
@@ -513,12 +534,22 @@ export class World3dEngine {
     if (camY < minCamY) {
       camY = this.settings.steadier_camera ? THREE.MathUtils.lerp(this.camera.position.y, minCamY, Math.min(1, dt * 6)) : minCamY;
     }
-    this.camera.position.set(camX, camY, camZ);
+    const clampedCam = this.terrain.clampCameraPosition(this.smoothedTarget, new THREE.Vector3(camX, camY, camZ));
+    this.camera.position.copy(clampedCam);
     this.camera.lookAt(this.smoothedTarget);
 
     const isCave = isCaveRegion(this.snapshot?.character.region ?? 0);
     const worldTime = this.snapshot?.world_time_seconds ?? 36000;
-    this.atmosphere.update(this.camera, this.smoothedTarget, this.settings, worldTime, isCave, dt);
+    this.atmosphere.update(
+      this.camera,
+      this.smoothedTarget,
+      this.settings,
+      worldTime,
+      isCave,
+      dt,
+      isCave ? this.terrain.caveFog : null,
+      isCave ? this.terrain.hasCaveLights : false,
+    );
 
     if (this.renderer) {
       if (this.composer) {

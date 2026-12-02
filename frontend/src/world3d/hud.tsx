@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -11,14 +11,17 @@ import {
   Shrink,
   SlidersHorizontal,
   Sparkles,
+  User,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useCopy, useLocale, type Locale } from "../lib/locale";
+import type { World3dAssetManager } from "./asset-manager";
 import { hudCopy, monsterRankCopy } from "./hud-copy";
 import type {
+  CatalogDefaults3d,
   Scene3dSnapshot,
   SelectedEntity3d,
   Teleport3d,
@@ -42,6 +45,7 @@ function formatDuration(seconds: number | null | undefined, locale: Locale): str
 export function World3dHud({
   snapshot,
   settings,
+  assetManager,
   fps,
   selected,
   inventoryOpen,
@@ -68,6 +72,7 @@ export function World3dHud({
 }: {
   snapshot: Scene3dSnapshot;
   settings: Viewer3dSettings;
+  assetManager?: World3dAssetManager | null;
   fps: number;
   selected: SelectedEntity3d | null;
   inventoryOpen: boolean;
@@ -99,6 +104,64 @@ export function World3dHud({
     typeof value === "number" && Number.isFinite(value) ? Math.round(value).toLocaleString(locale) : "—";
   const ch = snapshot.character;
   const buffs = ch.buffs ?? [];
+  const [uiDefaults, setUiDefaults] = useState<CatalogDefaults3d["ui"] | null>(null);
+  const [portraitUrl, setPortraitUrl] = useState<string | null>(null);
+  const [rankUrls, setRankUrls] = useState<Record<string, string>>({});
+  const [buffIconUrls, setBuffIconUrls] = useState<Record<number, string>>({});
+
+  // Resolve native Silkroad character portrait & target window rank/gem icons
+  useEffect(() => {
+    let alive = true;
+    setUiDefaults(null);
+    setPortraitUrl(null);
+    setRankUrls({});
+    setBuffIconUrls({});
+    if (!assetManager || assetManager.source === "procedural") return;
+    void assetManager.loadDefaults().then((defs) => {
+      if (!alive || !defs?.ui) return;
+      setUiDefaults(defs.ui);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assetManager]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!assetManager || !uiDefaults?.portraits) return;
+    const race = ch.race === "european" ? "european" : "chinese";
+    const gender = ch.gender === "female" ? "female" : "male";
+    const key = uiDefaults.portraits[`${race}_${gender}`] ?? uiDefaults.portraits.chinese_male;
+    if (!key) return;
+    void assetManager.ensureTextureAvailable(key).then((url) => {
+      if (alive && url) setPortraitUrl(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assetManager, uiDefaults, ch.race, ch.gender]);
+
+  // Lazily resolve native 28x28 Silkroad skill icons for active buffs
+  const buffIdsKey = buffs.map((b) => b.id ?? 0).filter((id) => id > 0).join(",");
+  useEffect(() => {
+    let alive = true;
+    if (!assetManager || assetManager.source === "procedural" || !buffIdsKey) return;
+    const ids = buffIdsKey.split(",").map(Number);
+    for (const sid of ids) {
+      if (buffIconUrls[sid]) continue;
+      void assetManager.loadSkillCatalog(sid).then((skill) => {
+        if (!alive || !skill?.icon) return;
+        void assetManager.ensureTextureAvailable(skill.icon).then((url) => {
+          if (!alive || !url) return;
+          setBuffIconUrls((prev) => (prev[sid] === url ? prev : { ...prev, [sid]: url }));
+        });
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [assetManager, buffIdsKey, buffIconUrls]);
+
   const hpPct = pct(ch.hp, ch.hp_max);
   const mpPct = pct(ch.mp, ch.mp_max);
   const xpPct =
@@ -113,13 +176,48 @@ export function World3dHud({
     (snapshot.target
       ? {
           id: `live-target:${snapshot.target.uid ?? snapshot.target.name}`,
-          kind: snapshot.target.kind === "monster" ? "monster" : "player",
+          kind: snapshot.target.kind === "npc" ? "npc" : snapshot.target.kind === "player" ? "player" : "monster",
+          monster_rank: snapshot.target.kind !== "npc" && snapshot.target.kind !== "player" ? snapshot.target.kind : null,
           name: snapshot.target.name,
           level: snapshot.target.level,
           hp: snapshot.target.hp,
           hp_max: snapshot.target.hp_max,
         }
       : null);
+
+  // Resolve target window native rank/gem icon when a target is active
+  const targetIconKey = (() => {
+    if (!activeTarget || !uiDefaults) return null;
+    if (activeTarget.kind === "monster") {
+      const r = (activeTarget.monster_rank ?? "normal").toLowerCase();
+      if (r.includes("unique")) return uiDefaults.ranks?.unique ?? null;
+      if (r.includes("titan")) return uiDefaults.ranks?.titan ?? null;
+      if (r.includes("elite")) return uiDefaults.ranks?.elite ?? null;
+      if (r.includes("giant")) return uiDefaults.ranks?.giant ?? null;
+      if (r.includes("champion")) return uiDefaults.ranks?.champion ?? null;
+      return uiDefaults.ranks?.normal ?? null;
+    }
+    if (activeTarget.kind === "npc") return uiDefaults.gems?.npc ?? null;
+    if (activeTarget.kind === "pet") return uiDefaults.gems?.animal ?? null;
+    if (activeTarget.kind === "player" || activeTarget.kind === "party" || activeTarget.kind === "character") {
+      return uiDefaults.gems?.player ?? null;
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    let alive = true;
+    if (!assetManager || !targetIconKey || rankUrls[targetIconKey]) return;
+    void assetManager.ensureTextureAvailable(targetIconKey).then((url) => {
+      if (!alive || !url) return;
+      setRankUrls((prev) => (prev[targetIconKey] === url ? prev : { ...prev, [targetIconKey]: url }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assetManager, targetIconKey, rankUrls]);
+
+  const targetIconUrl = targetIconKey ? rankUrls[targetIconKey] ?? null : null;
 
   const showControlsTip = !settings.dismissed_tips.controls && !sessionDismissedTips.controls;
   const showAppearanceTip = !settings.dismissed_tips.appearance && !sessionDismissedTips.appearance;
@@ -154,32 +252,46 @@ export function World3dHud({
       <div className="world3d-hud-tl">
         {settings.show_character_hud && (
           <section className="world3d-char-hud" aria-label={t("characterStatus")}>
-            <div className="world3d-char-head">
-              <div className="world3d-char-identity">
-                <strong className="world3d-char-name">{ch.name}</strong>
-                {typeof ch.level === "number" && <span className="world3d-char-level">{t("level", { level: formatNum(ch.level) })}</span>}
+            <div className="world3d-char-layout">
+              <div className="world3d-char-portrait" aria-hidden="true">
+                {portraitUrl ? (
+                  <img src={portraitUrl} alt="" className="world3d-portrait-img" />
+                ) : (
+                  <User size={22} className="world3d-portrait-fallback" />
+                )}
+                {typeof ch.level === "number" && (
+                  <span className="world3d-portrait-level">{formatNum(ch.level)}</span>
+                )}
               </div>
-              <span className="badge" data-tone={statusTone} data-dot>
-                {statusLabel}
-              </span>
-            </div>
-            <div className="world3d-vital-bars">
-              <div className="world3d-vital-row">
-                <span className="world3d-vital-tag">{t("hp")}</span>
-                <div className="world3d-bar" data-kind="hp">
-                  <span className="world3d-bar-fill" style={{ width: `${hpPct}%` }} aria-hidden="true" />
-                  <span className="world3d-bar-text">
-                    {formatNum(ch.hp)} / {formatNum(ch.hp_max)}
+              <div className="world3d-char-main">
+                <div className="world3d-char-head">
+                  <div className="world3d-char-identity">
+                    <strong className="world3d-char-name">{ch.name}</strong>
+                    {typeof ch.level === "number" && <span className="world3d-char-level">{t("level", { level: formatNum(ch.level) })}</span>}
+                  </div>
+                  <span className="badge" data-tone={statusTone} data-dot>
+                    {statusLabel}
                   </span>
                 </div>
-              </div>
-              <div className="world3d-vital-row">
-                <span className="world3d-vital-tag">{t("mp")}</span>
-                <div className="world3d-bar" data-kind="mp">
-                  <span className="world3d-bar-fill" style={{ width: `${mpPct}%` }} aria-hidden="true" />
-                  <span className="world3d-bar-text">
-                    {formatNum(ch.mp)} / {formatNum(ch.mp_max)}
-                  </span>
+                <div className="world3d-vital-bars">
+                  <div className="world3d-vital-row">
+                    <span className="world3d-vital-tag">{t("hp")}</span>
+                    <div className="world3d-bar" data-kind="hp">
+                      <span className="world3d-bar-fill" style={{ width: `${hpPct}%` }} aria-hidden="true" />
+                      <span className="world3d-bar-text">
+                        {formatNum(ch.hp)} / {formatNum(ch.hp_max)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="world3d-vital-row">
+                    <span className="world3d-vital-tag">{t("mp")}</span>
+                    <div className="world3d-bar" data-kind="mp">
+                      <span className="world3d-bar-fill" style={{ width: `${mpPct}%` }} aria-hidden="true" />
+                      <span className="world3d-bar-text">
+                        {formatNum(ch.mp)} / {formatNum(ch.mp_max)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -190,12 +302,25 @@ export function World3dHud({
           <ul className="world3d-buffs" aria-label={t("buffs")}>
             {buffs.map((buff, idx) => {
               const rem = formatDuration(buff.remaining_seconds, locale);
-              return (
+              const iconUrl = typeof buff.id === "number" ? buffIconUrls[buff.id] ?? null : null;
+              const titleText = rem ? `${buff.name} (${rem})` : buff.name;
+              return iconUrl ? (
+                <li
+                  key={`${buff.id ?? buff.name}-${idx}`}
+                  className="world3d-buff-icon-slot"
+                  data-element={buff.element ?? "generic"}
+                  title={titleText}
+                  aria-label={titleText}
+                >
+                  <img src={iconUrl} alt={buff.name} className="world3d-buff-img" />
+                  {rem && <small className="world3d-buff-timer">{rem}</small>}
+                </li>
+              ) : (
                 <li
                   key={`${buff.id ?? buff.name}-${idx}`}
                   className="world3d-buff-chip"
                   data-element={buff.element ?? "generic"}
-                  title={rem ? `${buff.name} (${rem})` : buff.name}
+                  title={titleText}
                 >
                   <Sparkles size={11} aria-hidden="true" />
                   <span>{buff.name}</span>
@@ -217,7 +342,10 @@ export function World3dHud({
       {settings.show_selected_target && activeTarget && (
         <section className="world3d-target-hud" aria-label={t("selectedTarget")}>
           <div className="world3d-target-head">
-            <div>
+            <div className="world3d-target-title">
+              {targetIconUrl && (
+                <img src={targetIconUrl} alt="" className="world3d-target-icon" aria-hidden="true" />
+              )}
               <strong>{activeTarget.name}</strong>
               <span className="world3d-target-sub">
                 {targetCaption(activeTarget)}

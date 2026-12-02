@@ -42,8 +42,26 @@ export class CaveFloor {
   private readonly ray = new THREE.Raycaster(undefined, new THREE.Vector3(0, -1, 0), 0, STANDING_RANGE * 2);
   private active: THREE.Mesh[] = [];
   private standingY: number | null = null;
+  private _standingRoomIndex: number | null = null;
+  private readonly anchor: Vec3;
 
-  constructor(bundle: Region3dBundle, private readonly anchor: Vec3) {
+  get standingRoomIndex(): number | null {
+    return this._standingRoomIndex;
+  }
+
+  /** Hide grey fallback triangles once native textured room meshes load while keeping raycast picking intact. */
+  setFallbackVisible(visible: boolean) {
+    const transparent = !visible;
+    if (this.material.colorWrite === visible && this.material.transparent === transparent) return;
+    this.material.colorWrite = visible;
+    this.material.depthWrite = visible;
+    this.material.transparent = transparent;
+    this.material.opacity = visible ? 1 : 0;
+    this.material.needsUpdate = true;
+  }
+
+  constructor(bundle: Region3dBundle, anchor: Vec3) {
+    this.anchor = anchor;
     const walkMeshes = bundle.walk_meshes;
     if (!walkMeshes) return;
     const unavailable = new Set<string>();
@@ -71,10 +89,12 @@ export class CaveFloor {
   select(x: number | null, y: number | null, z: number | null | undefined): THREE.Mesh[] {
     this.active = [];
     this.standingY = null;
+    this._standingRoomIndex = null;
     if (x == null || y == null || z == null || ![x, y, z].every(Number.isFinite)) return this.active;
     const hit = this.supportAt(x, y, z - this.anchor.z, [...this.floors.values()].map(({ mesh }) => mesh));
     const floor = hit && this.floors.get(hit.object.userData.roomIndex);
     if (!floor) return this.active;
+    this._standingRoomIndex = floor.room.index;
     this.standingY = z - this.anchor.z;
     this.active = [floor.mesh];
     for (const index of new Set(floor.room.connected)) {

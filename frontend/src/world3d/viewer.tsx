@@ -14,7 +14,9 @@ import { mapPreferencesKey, MapViewerSettings, useMapViewer } from "../map-viewe
 import { RequestErrorText } from "../request-error-text";
 import { useDashboardTheme } from "../theme";
 import { assetCategory, assetCopy } from "./asset-copy";
+import { World3dAssetManager } from "./asset-manager";
 import { regionAssetRequest, type AssetRequestResponse } from "./asset-request";
+import { isCaveRegion, neighborRegions } from "./coordinates";
 import { World3dEngine } from "./engine";
 import { World3dHud } from "./hud";
 import { hudCopy } from "./hud-copy";
@@ -124,6 +126,7 @@ export function World3dViewer({
   const [draftPause, setDraftPause] = useState<number | null>(null);
   const [sessionDismissedTips, setSessionDismissedTips] = useState({ controls: false, appearance: false });
   const [statusMessage, setStatusMessage] = useState<ViewerToast | null>(null);
+  const [assetManager, setAssetManager] = useState<World3dAssetManager | null>(null);
   const requestedScope = useRef<string | null>(null);
 
   const showToast = useCallback((tone: ViewerToast["tone"], message: ViewerToast["message"], values?: ViewerToast["values"]) => {
@@ -429,6 +432,51 @@ export function World3dViewer({
 
   const canvasReady = consented && !sceneQuery.isPending && !consentQuery.isPending && !sceneQuery.isError;
 
+  const assetSource = assetStatusQuery.data?.source ?? sceneQuery.data?.assets.source ?? "procedural";
+
+  // Manage authorized native asset manager for the consented region
+  useEffect(() => {
+    if (!consented || paused || currentRegion == null || assetSource === "procedural") {
+      setAssetManager(null);
+      engineRef.current?.setAssetManager(null);
+      return;
+    }
+    const manager = new World3dAssetManager(characterId, currentRegion, assetSource, csrf);
+    setAssetManager(manager);
+    engineRef.current?.setAssetManager(manager);
+    return () => {
+      engineRef.current?.setAssetManager(null);
+      manager.dispose();
+    };
+  }, [assetSource, characterId, consented, csrf, currentRegion, paused]);
+
+  // Stream adjacent outdoor sectors when background sight range expands beyond the current sector
+  useEffect(() => {
+    if (!assetManager || !regionReady || currentRegion == null || isCaveRegion(currentRegion)) {
+      engineRef.current?.updateNeighborRegions(new Map());
+      return;
+    }
+    const wanted = neighborRegions(currentRegion, activeSettings.background_sight_range).filter(
+      (id) => id !== currentRegion,
+    );
+    if (wanted.length === 0) {
+      engineRef.current?.updateNeighborRegions(new Map());
+      return;
+    }
+    let cancelled = false;
+    const loaded = new Map<number, Region3dBundle>();
+    for (const neighborId of wanted) {
+      void assetManager.loadRegion(neighborId).then((bundle) => {
+        if (cancelled || !bundle) return;
+        loaded.set(neighborId, bundle);
+        engineRef.current?.updateNeighborRegions(new Map(loaded));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSettings.background_sight_range, assetManager, currentRegion, regionReady]);
+
   // Mount & dispose World3dEngine
   useEffect(() => {
     if (!canvasReady) return;
@@ -448,6 +496,7 @@ export function World3dViewer({
       onHoverKind: (kind) => setHoverKind(kind),
     });
     engineRef.current = engine;
+    engine.setAssetManager(assetManager);
     if (latestSceneRef.current) {
       engine.updateSnapshot(latestSceneRef.current, regionBundleQuery.data ?? null);
     }
@@ -694,7 +743,7 @@ export function World3dViewer({
   const assetStalled = assetStatus?.state === "stalled" || (!assetRequestPending && receipt === "pending"
     && assetStatus?.state === "loading" && assetStatus.pending === 0);
   const canRetryAssets = assetTrouble || assetMissing || assetBusy || assetStalled;
-  const showAssetOverlay = canRetryAssets || assetStatus?.state === "loading" || regionBundleQuery.fetchStatus === "fetching";
+  const showAssetOverlay = canRetryAssets || (!regionReady && (assetStatus?.state === "loading" || regionBundleQuery.fetchStatus === "fetching"));
 
   function retryAssets() {
     if (assetStatusQuery.isError) {
@@ -723,6 +772,7 @@ export function World3dViewer({
         <World3dHud
           snapshot={snapshot}
           settings={activeSettings}
+          assetManager={assetManager}
           fps={fps}
           selected={selected}
           inventoryOpen={inventoryOpen}

@@ -1,5 +1,7 @@
 import * as THREE from "three";
+import type { World3dAssetManager } from "./asset-manager";
 import { CaveFloor } from "./cave-floor";
+import { CaveVisualRenderer } from "./cave-renderer";
 import {
   NATIVE_TO_WORLD,
   SECTOR_WORLD_UNITS,
@@ -11,7 +13,7 @@ import {
   terrainPlaneAt,
 } from "./coordinates";
 import { terrainSurfaceUrl } from "./terrain-surface";
-import type { Region3dBundle, Scene3dSnapshot, Viewer3dSettings } from "./types";
+import type { CaveFog3d, Region3dBundle, Scene3dSnapshot, Viewer3dSettings } from "./types";
 
 function createGroundDetailTexture(detail: "low" | "middle" | "high"): THREE.CanvasTexture {
   const size = detail === "low" ? 128 : detail === "middle" ? 256 : 512;
@@ -83,32 +85,104 @@ export class TerrainSystem {
   private surfaceColors: ImageData | null = null;
   private textureFiltering = true;
   private textureAnisotropy = 1;
+  private neighborGroup = new THREE.Group();
+  private neighborMeshes = new Map<number, { mesh: THREE.Mesh; texture: THREE.Texture | null; bundle: Region3dBundle }>();
   private waterGroup = new THREE.Group();
   private waterUniforms = {
     uTime: { value: 0 },
     uDetail: { value: 1.0 },
     uReflect: { value: 0.0 },
+    uWaterMap: { value: null as THREE.Texture | null },
+    uHasWaterMap: { value: 0.0 },
   };
   private caveGroup = new THREE.Group();
   private caveFloor: CaveFloor | null = null;
+  private caveVisuals: CaveVisualRenderer | null = null;
+  private assetManager: World3dAssetManager | null = null;
   private campGroup = new THREE.Group();
   private activeRegion: number | null = null;
   private activeBundle: Region3dBundle | null = null;
+  private neighborBundles = new Map<number, Region3dBundle>();
   private activeTextureDetail: "low" | "middle" | "high" = "high";
   private anchor = { x: 0, y: 0, z: 0 };
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "terrain";
-    this.group.add(this.waterGroup, this.caveGroup, this.campGroup);
+    this.group.add(this.neighborGroup, this.waterGroup, this.caveGroup, this.campGroup);
     scene.add(this.group);
+  }
+
+  setAssetManager(manager: World3dAssetManager | null) {
+    if (this.assetManager === manager) return;
+    this.assetManager = manager;
+    this.waterUniforms.uWaterMap.value = null;
+    this.waterUniforms.uHasWaterMap.value = 0.0;
+    if (manager && manager.source !== "procedural") {
+      void manager.loadDefaults().then((defs) => {
+        const waterKey = defs?.ui?.sky?.water ?? "water/water101.ddj";
+        if (this.assetManager !== manager) return;
+        void manager.loadTexture(waterKey, { srgb: true, repeat: true }).then((tex) => {
+          if (!tex || this.assetManager !== manager) return;
+          this.waterUniforms.uWaterMap.value = tex;
+          this.waterUniforms.uHasWaterMap.value = 1.0;
+        });
+      });
+    }
+    if (this.activeBundle?.area === "cave" && this.activeRegion !== null) {
+      this.caveVisuals?.dispose();
+      this.caveVisuals = null;
+      if (manager && this.activeBundle.visual_rooms && this.activeBundle.rooms?.length) {
+        this.caveVisuals = new CaveVisualRenderer(this.activeBundle, this.anchor, manager);
+        this.caveGroup.add(this.caveVisuals.group);
+      }
+    }
+  }
+
+  get caveFog(): CaveFog3d | null {
+    return this.caveVisuals?.currentFog ?? null;
+  }
+
+  get hasCaveLights(): boolean {
+    return this.caveVisuals?.hasActivePointLights ?? false;
+  }
+
+  clampCameraPosition(targetPos: THREE.Vector3, desiredCamPos: THREE.Vector3): THREE.Vector3 {
+    if (this.caveVisuals) {
+      return this.caveVisuals.clampCameraPosition(targetPos, desiredCamPos);
+    }
+    return desiredCamPos;
+  }
+
+  updateNeighborRegions(bundles: Map<number, Region3dBundle>, settings: Viewer3dSettings) {
+    this.neighborBundles = bundles;
+    if (this.isCave || this.activeRegion === null) return;
+    this.syncNeighborMeshes(settings);
   }
 
   sampleSceneHeight(worldX: number, worldY: number): number {
     if (this.isCave) return this.caveFloor?.heightAt(worldX, worldY) ?? 0;
-    let worldH = sampleRegionHeight(this.activeBundle, worldX, worldY, this.anchor.z);
-    const plane = terrainPlaneAt(this.activeBundle, worldX, worldY);
+    const bundle = this.findOutdoorBundleAt(worldX, worldY) ?? this.activeBundle;
+    let worldH = sampleRegionHeight(bundle, worldX, worldY, this.anchor.z);
+    const plane = terrainPlaneAt(bundle, worldX, worldY);
     if (plane?.water_type === 1) worldH = Math.max(worldH, plane.height * NATIVE_TO_WORLD);
     return worldH - this.anchor.z;
+  }
+
+  private findOutdoorBundleAt(worldX: number, worldY: number): Region3dBundle | null {
+    if (this.activeBundle?.area === "outdoor") {
+      const o = sectorOrigin(this.activeBundle.region);
+      if (worldX >= o.x && worldX < o.x + SECTOR_WORLD_UNITS && worldY >= o.y && worldY < o.y + SECTOR_WORLD_UNITS) {
+        return this.activeBundle;
+      }
+    }
+    for (const bundle of this.neighborBundles.values()) {
+      if (bundle.area !== "outdoor") continue;
+      const o = sectorOrigin(bundle.region);
+      if (worldX >= o.x && worldX < o.x + SECTOR_WORLD_UNITS && worldY >= o.y && worldY < o.y + SECTOR_WORLD_UNITS) {
+        return bundle;
+      }
+    }
+    return null;
   }
 
   get isCave() {
@@ -151,7 +225,22 @@ export class TerrainSystem {
     if (this.isCave) {
       this.walkables.length = 0;
       const { x, y, z } = snapshot.character;
-      if (this.caveFloor) this.walkables.push(...this.caveFloor.select(x, y, z));
+      if (this.caveFloor) {
+        this.walkables.push(...this.caveFloor.select(x, y, z));
+        const standingIdx = this.caveFloor.standingRoomIndex;
+        if (this.caveVisuals) {
+          const focusPos = new THREE.Vector3(
+            (x ?? this.anchor.x) - this.anchor.x,
+            (typeof z === "number" ? z : this.anchor.z) - this.anchor.z,
+            -((y ?? this.anchor.y) - this.anchor.y),
+          );
+          this.caveVisuals.syncVisibleRooms(standingIdx, focusPos, settings);
+          const hideFallback = standingIdx != null && this.caveVisuals.hasLoadedVisual(standingIdx);
+          this.caveFloor.setFallbackVisible(!hideFallback);
+        }
+      }
+    } else {
+      this.syncNeighborMeshes(settings);
     }
 
     this.applyTextureSettings(settings, maxAnisotropy);
@@ -266,6 +355,8 @@ export class TerrainSystem {
         uTime: this.waterUniforms.uTime,
         uDetail: this.waterUniforms.uDetail,
         uReflect: this.waterUniforms.uReflect,
+        uWaterMap: this.waterUniforms.uWaterMap,
+        uHasWaterMap: this.waterUniforms.uHasWaterMap,
         uDeepColor: { value: new THREE.Color(0x1b5c7a) },
         uShallowColor: { value: new THREE.Color(0x499ab8) },
       },
@@ -274,29 +365,45 @@ export class TerrainSystem {
         uniform float uDetail;
         varying vec2 vUv;
         varying float vWave;
+        varying vec3 vWorldPos;
         void main() {
           vUv = uv;
           vec3 p = position;
           float wave = sin(p.x * 0.45 + uTime * 1.9) * cos(p.z * 0.42 + uTime * 1.4) * 0.08 * uDetail;
           p.y += wave;
           vWave = wave;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: `
         uniform float uTime;
         uniform float uDetail;
         uniform float uReflect;
+        uniform sampler2D uWaterMap;
+        uniform float uHasWaterMap;
         uniform vec3 uDeepColor;
         uniform vec3 uShallowColor;
         varying vec2 vUv;
         varying float vWave;
+        varying vec3 vWorldPos;
         void main() {
+          vec2 uvA = vUv * 4.0 + vec2(uTime * 0.035, uTime * 0.022);
+          vec2 uvB = vUv * 6.0 + vec2(-uTime * 0.025, uTime * 0.03);
           float ripple = sin(vUv.x * 36.0 + uTime * 2.2) * cos(vUv.y * 36.0 - uTime * 1.7) * 0.5 + 0.5;
-          vec3 col = mix(uDeepColor, uShallowColor, 0.35 + ripple * 0.25 * uDetail);
+          vec3 baseCol = mix(uDeepColor, uShallowColor, 0.35 + ripple * 0.25 * uDetail);
+          if (uHasWaterMap > 0.5) {
+            vec3 texA = texture2D(uWaterMap, uvA).rgb;
+            vec3 texB = texture2D(uWaterMap, uvB).rgb;
+            vec3 texMix = mix(texA, texB, 0.45);
+            baseCol = mix(baseCol, texMix * vec3(0.75, 0.92, 1.05), 0.65);
+          }
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float fresnel = pow(1.0 - max(viewDir.y, 0.0), 3.0) * (0.2 + 0.55 * uReflect);
           float spec = pow(clamp(ripple + vWave * 3.0, 0.0, 1.0), 6.0) * (0.18 + 0.52 * uReflect);
-          col += vec3(0.75, 0.9, 1.0) * spec;
-          gl_FragColor = vec4(col, 0.78);
+          vec3 col = mix(baseCol, vec3(0.68, 0.85, 0.98), clamp(fresnel, 0.0, 0.65)) + vec3(0.78, 0.92, 1.0) * spec;
+          gl_FragColor = vec4(col, 0.82);
         }
       `,
     }) : null;
@@ -339,6 +446,10 @@ export class TerrainSystem {
     if (bundle?.walk_meshes) {
       this.caveFloor = new CaveFloor(bundle, this.anchor);
       this.caveGroup.add(this.caveFloor.group);
+      if (this.assetManager && bundle.visual_rooms && bundle.rooms?.length) {
+        this.caveVisuals = new CaveVisualRenderer(bundle, this.anchor, this.assetManager);
+        this.caveGroup.add(this.caveVisuals.group);
+      }
       return;
     }
 
@@ -442,16 +553,105 @@ export class TerrainSystem {
     }
   }
 
-  tick(dt: number, settings: Viewer3dSettings) {
+  private syncNeighborMeshes(settings: Viewer3dSettings) {
+    const activeSet = new Set<number>();
+    for (const [regId, bundle] of this.neighborBundles) {
+      if (regId === this.activeRegion || bundle.area !== "outdoor") continue;
+      activeSet.add(regId);
+      const existing = this.neighborMeshes.get(regId);
+      if (existing && existing.bundle === bundle) continue;
+      if (existing) {
+        this.neighborGroup.remove(existing.mesh);
+        existing.mesh.geometry.dispose();
+        (existing.mesh.material as THREE.Material).dispose();
+        existing.texture?.dispose();
+        this.neighborMeshes.delete(regId);
+      }
+      const segments = bundle.grid_size ? Math.min(96, bundle.grid_size - 1) : 64;
+      const geo = new THREE.PlaneGeometry(SECTOR_WORLD_UNITS, SECTOR_WORLD_UNITS, segments, segments);
+      geo.rotateX(-Math.PI / 2);
+      const origin = sectorOrigin(bundle.region);
+      const offsetX = origin.x + SECTOR_WORLD_UNITS / 2 - this.anchor.x;
+      const offsetZ = -(origin.y + SECTOR_WORLD_UNITS / 2 - this.anchor.y);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const wx = this.anchor.x + offsetX + pos.getX(i);
+        const wy = this.anchor.y - (offsetZ + pos.getZ(i));
+        pos.setY(i, sampleRegionHeight(bundle, wx, wy, this.anchor.z) - this.anchor.z);
+      }
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({ color: 0x9f9f9f, roughness: 0.92, metalness: 0.02 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(offsetX, 0, offsetZ);
+      mesh.receiveShadow = true;
+      mesh.userData.pick = { kind: "ground" };
+      this.neighborGroup.add(mesh);
+      const record = { mesh, texture: null as THREE.Texture | null, bundle };
+      this.neighborMeshes.set(regId, record);
+
+      const surface = bundle.terrain?.surface;
+      const surfaceUrl = surface ? terrainSurfaceUrl(surface) : null;
+      if (surface && surfaceUrl) {
+        const img = new Image();
+        const limit = settings.texture_detail === "low" ? 256 : settings.texture_detail === "middle" ? 512 : 1024;
+        img.onload = () => {
+          if (this.neighborMeshes.get(regId) !== record || img.naturalWidth !== surface.edge) return;
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = Math.min(limit, surface.edge);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.flipY = false;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.anisotropy = this.textureAnisotropy;
+          record.texture = tex;
+          mat.color.setHex(0xffffff);
+          mat.map = tex;
+          mat.needsUpdate = true;
+        };
+        img.src = surfaceUrl;
+      }
+    }
+    for (const [regId, entry] of this.neighborMeshes) {
+      if (!activeSet.has(regId)) {
+        this.neighborGroup.remove(entry.mesh);
+        entry.mesh.geometry.dispose();
+        (entry.mesh.material as THREE.Material).dispose();
+        entry.texture?.dispose();
+        this.neighborMeshes.delete(regId);
+      }
+    }
+  }
+
+  tick(dt: number, elapsed: number, settings: Viewer3dSettings) {
     if (settings.dynamic_animation) {
       this.waterUniforms.uTime.value += dt;
+    }
+    if (this.caveVisuals) {
+      this.caveVisuals.tick(elapsed, settings);
+      if (this.caveFloor) {
+        const idx = this.caveFloor.standingRoomIndex;
+        if (idx != null && this.caveVisuals.hasLoadedVisual(idx)) {
+          this.caveFloor.setFallbackVisible(false);
+        }
+      }
     }
   }
 
   private clearGeometry() {
     this.walkables.length = 0;
+    this.caveVisuals?.dispose();
+    this.caveVisuals = null;
     this.caveFloor?.dispose();
     this.caveFloor = null;
+    for (const entry of this.neighborMeshes.values()) {
+      this.neighborGroup.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      (entry.mesh.material as THREE.Material).dispose();
+      entry.texture?.dispose();
+    }
+    this.neighborMeshes.clear();
     this.surfaceColors = null;
     if (this.groundMesh) {
       this.group.remove(this.groundMesh);

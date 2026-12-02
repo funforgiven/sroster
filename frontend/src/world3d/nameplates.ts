@@ -23,6 +23,22 @@ export function shouldShowNameplate(target: NameplateTarget, settings: Viewer3dS
   }
 }
 
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fillColor: string,
+  strokeColor = "rgba(6, 9, 14, 0.94)",
+) {
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = strokeColor;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fillColor;
+  ctx.fillText(text, x, y);
+}
+
 export function renderNameplates(
   canvas: HTMLCanvasElement,
   camera: THREE.Camera,
@@ -54,19 +70,19 @@ export function renderNameplates(
     projected.copy(target.worldPos).project(camera);
     if (projected.z < -1 || projected.z > 1) continue;
 
-    const sx = (projected.x * 0.5 + 0.5) * width;
-    const sy = (-projected.y * 0.5 + 0.5) * height;
-    if (sx < -80 || sx > width + 80 || sy < -30 || sy > height + 30) continue;
+    const sx = Math.round((projected.x * 0.5 + 0.5) * width);
+    const sy = Math.round((-projected.y * 0.5 + 0.5) * height);
+    if (sx < -90 || sx > width + 90 || sy < -32 || sy > height + 32) continue;
 
     const isSelected = selectedId === target.id;
-    let nameColor = "#f8fafc";
-    if (target.kind === "own") nameColor = "#7ef5cb";
-    else if (target.kind === "other") nameColor = target.isParty ? "#8fd3ff" : "#f1f5f9";
-    else if (target.kind === "monster") nameColor = target.isUnique ? "#ffd859" : "#ff9b7a";
-    else if (target.kind === "npc") nameColor = "#f7d774";
-    else if (target.kind === "teleport") nameColor = "#6ef5e8";
-    else if (target.kind === "drop") nameColor = target.isRare ? "#ffe066" : "#e2c8a0";
-    else if (target.kind === "pet") nameColor = "#c8f0a8";
+    let nameColor = "#f6f8fc";
+    if (target.kind === "own") nameColor = "#fff6cf";
+    else if (target.kind === "other") nameColor = target.isParty ? "#9cd8ff" : "#f4f6fa";
+    else if (target.kind === "monster") nameColor = target.isUnique ? "#ffd64f" : "#ff9b7a";
+    else if (target.kind === "npc") nameColor = "#f5d76e";
+    else if (target.kind === "teleport") nameColor = "#74f2e3";
+    else if (target.kind === "drop") nameColor = target.isRare ? "#ffe066" : "#ead6b5";
+    else if (target.kind === "pet") nameColor = "#b9f09c";
 
     const label =
       target.kind === "monster" && target.level
@@ -75,35 +91,30 @@ export function renderNameplates(
           ? `[Stall] ${target.name}`
           : target.name;
 
-    ctx.font = isSelected ? "700 12.5px system-ui, -apple-system, sans-serif" : "600 11.5px system-ui, -apple-system, sans-serif";
-    const textW = ctx.measureText(label).width;
-    const padX = 6;
-    const boxH = 18;
+    ctx.font = isSelected
+      ? "700 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif"
+      : "600 11.5px 'Segoe UI', system-ui, -apple-system, sans-serif";
 
-    ctx.fillStyle = isSelected ? "rgba(16, 48, 38, 0.86)" : "rgba(10, 14, 20, 0.62)";
-    ctx.beginPath();
-    ctx.roundRect(sx - textW / 2 - padX, sy - boxH, textW + padX * 2, boxH, 4);
-    ctx.fill();
-    if (isSelected) {
-      ctx.strokeStyle = "#48e3ae";
-      ctx.lineWidth = 1.2;
+    if (isSelected || target.isStall) {
+      const textW = ctx.measureText(label).width;
+      const padX = 6;
+      const boxH = 18;
+      ctx.fillStyle = isSelected ? "rgba(18, 48, 38, 0.84)" : "rgba(38, 28, 16, 0.78)";
+      ctx.beginPath();
+      ctx.roundRect(sx - textW / 2 - padX, sy - boxH, textW + padX * 2, boxH, 4);
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? "#5be2b3" : "#d9b061";
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
 
-    ctx.fillStyle = nameColor;
-    ctx.fillText(label, sx, sy - 3);
+    drawOutlinedText(ctx, label, sx, sy - 3, nameColor);
 
     // Guild line toggles independently while preserving character name (3D-NAMES-GUILD-NAME)
     if (settings.show_guild_name && target.guild) {
       const guildLabel = `<${target.guild}>`;
-      ctx.font = "600 10.5px system-ui, -apple-system, sans-serif";
-      const gw = ctx.measureText(guildLabel).width;
-      ctx.fillStyle = "rgba(10, 14, 20, 0.55)";
-      ctx.beginPath();
-      ctx.roundRect(sx - gw / 2 - 5, sy - boxH - 16, gw + 10, 15, 3);
-      ctx.fill();
-      ctx.fillStyle = "#c9d6e8";
-      ctx.fillText(guildLabel, sx, sy - boxH - 3);
+      ctx.font = "600 10.5px 'Segoe UI', system-ui, -apple-system, sans-serif";
+      drawOutlinedText(ctx, guildLabel, sx, sy - 18, "#d4e4f7");
     }
   }
 }

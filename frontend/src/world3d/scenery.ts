@@ -93,13 +93,20 @@ export function addNativeScenery(group: THREE.Group, bundle: Region3dBundle): TH
         map.wrapS = map.wrapT = THREE.RepeatWrapping;
         textures.set(key, map);
       }
+      const alphaBlend = Boolean(part.alpha_blend);
+      const doubleSided = part.double_sided ?? true;
       const material = new THREE.MeshStandardMaterial({
-        color: Array.isArray(part.diffuse) && part.diffuse.length === 3 && part.diffuse.every(Number.isFinite)
-          ? new THREE.Color(part.diffuse[0], part.diffuse[1], part.diffuse[2]) : 0xa6a6a6,
+        color: map
+          ? 0xffffff
+          : Array.isArray(part.diffuse) && part.diffuse.length === 3 && part.diffuse.every(Number.isFinite)
+            ? new THREE.Color(part.diffuse[0], part.diffuse[1], part.diffuse[2])
+            : 0xa6a6a6,
         map,
-        alphaTest: map ? 0.5 : 0,
+        transparent: alphaBlend,
+        depthWrite: !alphaBlend,
+        alphaTest: !alphaBlend && (part.alpha_test || map) ? 0.45 : 0,
         roughness: 0.9,
-        side: THREE.DoubleSide,
+        side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       });
       const instances = new THREE.InstancedMesh(geometry, material, transforms.length);
       transforms.forEach((transform, index) => instances.setMatrixAt(index, transform));

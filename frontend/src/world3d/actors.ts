@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { NativeActorRig, type ActorRigSpec } from "./actor-rig";
+import type { World3dAssetManager } from "./asset-manager";
 import { characterSightDistance } from "./coordinates";
 import type { TerrainSystem } from "./terrain";
 import type {
@@ -29,8 +31,12 @@ export interface NameplateTarget {
 
 interface ActorNode {
   id: string;
+  uid?: number | null;
   root: THREE.Group;
   body: THREE.Group;
+  fallbackBody: THREE.Group;
+  nativeRig?: NativeActorRig;
+  rigScale?: number;
   leftArm?: THREE.Object3D;
   rightArm?: THREE.Object3D;
   leftLeg?: THREE.Object3D;
@@ -41,6 +47,7 @@ interface ActorNode {
   targetPos: THREE.Vector3;
   targetYaw: number;
   moving: boolean;
+  dead: boolean;
   labelHeight: number;
   nameplate: Omit<NameplateTarget, "worldPos">;
   selection: SelectedEntity3d;
@@ -113,10 +120,51 @@ export class ActorSystem {
   readonly focusWorldPos = new THREE.Vector3(0, 0, 0);
 
   private nodes = new Map<string, ActorNode>();
+  private assetManager: World3dAssetManager | null = null;
+  private lastSettings: Viewer3dSettings | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "actors";
     scene.add(this.group);
+  }
+
+  setAssetManager(manager: World3dAssetManager | null) {
+    if (this.assetManager === manager) return;
+    this.assetManager = manager;
+    for (const node of this.nodes.values()) {
+      node.nativeRig?.dispose();
+      node.nativeRig = undefined;
+      node.fallbackBody.visible = true;
+      node.root.userData.visualSig = "";
+    }
+  }
+
+  triggerCastAnimation(sourceUid: number | null | undefined, elapsed: number) {
+    if (typeof sourceUid !== "number" || sourceUid <= 0) return;
+    for (const node of this.nodes.values()) {
+      if (node.uid === sourceUid) {
+        node.nativeRig?.triggerAttack(elapsed);
+        return;
+      }
+    }
+  }
+
+  private attachNativeRig(node: ActorNode, spec: ActorRigSpec, scale = 1.0) {
+    if (!this.assetManager || this.assetManager.source === "procedural") return;
+    node.rigScale = scale;
+    const rig = new NativeActorRig(spec, this.assetManager, () => {
+      if (node.nativeRig !== rig) return;
+      rig.group.scale.setScalar(scale);
+      rig.group.visible = true;
+      node.fallbackBody.visible = false;
+      node.labelHeight = Math.max(1.15, rig.height * scale);
+      if (this.lastSettings) {
+        rig.applySettings(this.lastSettings);
+      }
+    });
+    rig.group.visible = false;
+    node.body.add(rig.group);
+    node.nativeRig = rig;
   }
 
   sync(
@@ -125,6 +173,7 @@ export class ActorSystem {
     terrain: TerrainSystem,
     settings: Viewer3dSettings,
   ) {
+    this.lastSettings = settings;
     const seen = new Set<string>();
     const char = snapshot.character;
     const charX = (char.x ?? anchor.x) - anchor.x;
@@ -134,7 +183,7 @@ export class ActorSystem {
     // 1. Focused character
     const selfId = `char:${char.id}`;
     seen.add(selfId);
-    this.upsertHumanoid(selfId, char, charX, charY, charZ, true, false, settings);
+    this.upsertHumanoid(selfId, char, charX, charY, charZ, true, false, settings, char.dead);
     const selfNode = this.nodes.get(selfId);
     if (selfNode) {
       this.focusWorldPos.copy(selfNode.root.position);
@@ -222,15 +271,19 @@ export class ActorSystem {
       node.root.visible = node.isSelf || dist <= maxDist;
       node.blobShadow.visible = settings.shadow_detail === "circle" && node.root.visible;
       const castShadow = settings.shadow_detail === "detail";
-      node.body.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = castShadow;
-          if (obj.material instanceof THREE.MeshStandardMaterial && obj.userData.metallicBase) {
-            obj.material.metalness = settings.metallic_sheen ? obj.userData.metallicBase : 0.05;
-            obj.material.roughness = settings.metallic_sheen ? 0.28 : 0.78;
+      if (node.nativeRig) {
+        node.nativeRig.applySettings(settings);
+      } else {
+        node.fallbackBody.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = castShadow;
+            if (obj.material instanceof THREE.MeshStandardMaterial && obj.userData.metallicBase) {
+              obj.material.metalness = settings.metallic_sheen ? obj.userData.metallicBase : 0.05;
+              obj.material.roughness = settings.metallic_sheen ? 0.28 : 0.78;
+            }
           }
-        }
-      });
+        });
+      }
       if (node.weaponGlow) {
         node.weaponGlow.visible =
           !settings.hide_weapon_effects &&
@@ -252,15 +305,21 @@ export class ActorSystem {
     isSelf: boolean,
     isParty: boolean,
     settings: Viewer3dSettings,
+    isDead = false,
   ) {
     const existing = this.nodes.get(id);
     const weapon = weaponInfoFromEquipment(actor.equipment, actor.weapon ?? actor.weapon_hint, actor.last_skill);
-    const visualSig = `${actor.appearance ?? "approximate"}:${actor.race ?? "chinese"}:${actor.hostility ?? ""}:${settings.display_friendly_enemy}:${weapon.kind}:${weapon.hasShield}:${weapon.plus}:${weapon.rare}:${actor.stall ? 1 : 0}`;
+    const equipSig = (actor.equipment ?? [])
+      .map((e) => `${e.container}:${e.slot ?? ""}:${e.model ?? ""}:${e.plus ?? 0}:${e.rare ? 1 : 0}`)
+      .join(",");
+    const visualSig = `${actor.appearance ?? "approximate"}:${actor.model ?? ""}:${actor.race ?? "chinese"}:${actor.gender ?? "male"}:${actor.hostility ?? ""}:${settings.display_friendly_enemy}:${weapon.kind}:${weapon.hasShield}:${weapon.plus}:${weapon.rare}:${actor.stall ? 1 : 0}:${equipSig}`;
 
     if (existing && existing.root.userData.visualSig === visualSig) {
+      existing.uid = actor.uid ?? existing.uid;
       existing.targetPos.set(x, y, z);
       existing.targetYaw = actor.heading ?? existing.targetYaw;
       existing.moving = Boolean(actor.moving);
+      existing.dead = isDead;
       existing.buffs = actor.buffs ?? [];
       existing.nameplate.guild = actor.guild;
       existing.nameplate.level = actor.level;
@@ -278,6 +337,8 @@ export class ActorSystem {
     root.position.set(x, y, z);
     root.userData.visualSig = visualSig;
     const body = new THREE.Group();
+    const fallbackBody = new THREE.Group();
+    body.add(fallbackBody);
     root.add(body);
 
     const isEuropean = actor.race === "european";
@@ -442,10 +503,18 @@ export class ActorSystem {
     root.add(blobShadow);
     this.group.add(root);
 
-    this.nodes.set(id, {
+    // Move procedural children into fallbackBody so NativeActorRig can hide them cleanly once loaded
+    while (body.children.length > 1) {
+      const child = body.children[body.children.length - 1];
+      if (child !== fallbackBody) fallbackBody.add(child);
+    }
+
+    const node: ActorNode = {
       id,
+      uid: actor.uid,
       root,
       body,
+      fallbackBody,
       leftArm,
       rightArm,
       leftLeg,
@@ -455,6 +524,7 @@ export class ActorSystem {
       targetPos: new THREE.Vector3(x, y, z),
       targetYaw: actor.heading ?? 0,
       moving: Boolean(actor.moving),
+      dead: isDead,
       labelHeight: actor.stall ? 3.3 : 2.45,
       nameplate: {
         id,
@@ -470,6 +540,24 @@ export class ActorSystem {
       buffs: actor.buffs ?? [],
       hasRareWeapon: weapon.rare,
       weaponPlus: weapon.plus,
+    };
+    this.nodes.set(id, node);
+    const teamTintHex = isDressMode
+      ? (isSelf ? 0x2fd199 : isParty || actor.hostility === "party" || actor.hostility === "friendly" ? 0x4ca8ff : actor.hostility === "enemy" ? 0xff4c4c : null)
+      : null;
+    this.attachNativeRig(node, {
+      role: "humanoid",
+      model: actor.model,
+      race: actor.race,
+      gender: actor.gender,
+      appearance: isReal ? "real" : "approximate",
+      equipment: isReal ? actor.equipment : null,
+      weaponKind: weapon.kind,
+      weaponPlus: weapon.plus,
+      weaponRare: weapon.rare,
+      hasShield: weapon.hasShield,
+      teamTintHex,
+      pickUserData: { kind: "entity", entity: selection },
     });
   }
 
@@ -482,11 +570,15 @@ export class ActorSystem {
     _settings: Viewer3dSettings,
   ) {
     const existing = this.nodes.get(id);
-    if (existing) {
+    if (existing && existing.root.userData.visualSig === `mob:${monster.model ?? ""}:${monster.kind ?? ""}`) {
+      existing.uid = monster.uid ?? existing.uid;
       existing.targetPos.set(x, y, z);
       existing.selection.hp = monster.hp;
       existing.selection.hp_max = monster.hp_max;
       return;
+    }
+    if (existing) {
+      this.disposeNode(existing);
     }
 
     const kind = (monster.kind ?? "normal").toLowerCase();
@@ -497,7 +589,10 @@ export class ActorSystem {
 
     const root = new THREE.Group();
     root.position.set(x, y, z);
+    root.userData.visualSig = `mob:${monster.model ?? ""}:${monster.kind ?? ""}`;
     const body = new THREE.Group();
+    const fallbackBody = new THREE.Group();
+    body.add(fallbackBody);
     root.add(body);
 
     const primaryHex = isUnique ? 0xd49b27 : isGiant ? 0x8f332c : isChamp ? 0x4b5ca8 : 0x6f5a44;
@@ -552,14 +647,22 @@ export class ActorSystem {
     root.add(blobShadow);
     this.group.add(root);
 
-    this.nodes.set(id, {
+    while (body.children.length > 1) {
+      const child = body.children[body.children.length - 1];
+      if (child !== fallbackBody) fallbackBody.add(child);
+    }
+
+    const node: ActorNode = {
       id,
+      uid: monster.uid,
       root,
       body,
+      fallbackBody,
       blobShadow,
       targetPos: new THREE.Vector3(x, y, z),
       targetYaw: monster.heading ?? 0,
       moving: false,
+      dead: false,
       labelHeight: 2.0 * scale,
       nameplate: {
         id,
@@ -573,18 +676,30 @@ export class ActorSystem {
       buffs: [],
       hasRareWeapon: false,
       weaponPlus: 0,
-    });
+    };
+    this.nodes.set(id, node);
+    const nativeScale = isGiant ? 1.45 : isChamp ? 1.18 : isUnique ? 1.25 : 1.0;
+    this.attachNativeRig(node, {
+      role: "monster",
+      model: monster.model,
+      pickUserData: { kind: "entity", entity: selection },
+    }, nativeScale);
   }
 
   private upsertNpc(id: string, npc: Npc3d, x: number, y: number, z: number, _settings: Viewer3dSettings) {
     const existing = this.nodes.get(id);
-    if (existing) {
+    if (existing && existing.root.userData.visualSig === `npc:${npc.model ?? ""}`) {
+      existing.uid = npc.uid ?? existing.uid;
       existing.targetPos.set(x, y, z);
       return;
     }
+    if (existing) this.disposeNode(existing);
     const root = new THREE.Group();
     root.position.set(x, y, z);
+    root.userData.visualSig = `npc:${npc.model ?? ""}`;
     const body = new THREE.Group();
+    const fallbackBody = new THREE.Group();
+    body.add(fallbackBody);
     root.add(body);
 
     const robeMat = new THREE.MeshStandardMaterial({ color: 0xb68d40, roughness: 0.72 });
@@ -612,14 +727,22 @@ export class ActorSystem {
     root.add(blobShadow);
     this.group.add(root);
 
-    this.nodes.set(id, {
+    while (body.children.length > 1) {
+      const child = body.children[body.children.length - 1];
+      if (child !== fallbackBody) fallbackBody.add(child);
+    }
+
+    const node: ActorNode = {
       id,
+      uid: npc.uid,
       root,
       body,
+      fallbackBody,
       blobShadow,
       targetPos: new THREE.Vector3(x, y, z),
       targetYaw: 0,
       moving: false,
+      dead: false,
       labelHeight: 2.35,
       nameplate: {
         id,
@@ -632,18 +755,29 @@ export class ActorSystem {
       buffs: [],
       hasRareWeapon: false,
       weaponPlus: 0,
+    };
+    this.nodes.set(id, node);
+    this.attachNativeRig(node, {
+      role: "npc",
+      model: npc.model,
+      pickUserData: { kind: "entity", entity: selection },
     });
   }
 
   private upsertPet(id: string, pet: Pet3d, x: number, y: number, z: number, _settings: Viewer3dSettings) {
     const existing = this.nodes.get(id);
-    if (existing) {
+    if (existing && existing.root.userData.visualSig === `pet:${pet.model ?? ""}`) {
+      existing.uid = pet.uid ?? existing.uid;
       existing.targetPos.set(x, y, z);
       return;
     }
+    if (existing) this.disposeNode(existing);
     const root = new THREE.Group();
     root.position.set(x, y, z);
+    root.userData.visualSig = `pet:${pet.model ?? ""}`;
     const body = new THREE.Group();
+    const fallbackBody = new THREE.Group();
+    body.add(fallbackBody);
     root.add(body);
 
     const furMat = new THREE.MeshStandardMaterial({ color: 0xd9a752, roughness: 0.65 });
@@ -670,14 +804,22 @@ export class ActorSystem {
     root.add(blobShadow);
     this.group.add(root);
 
-    this.nodes.set(id, {
+    while (body.children.length > 1) {
+      const child = body.children[body.children.length - 1];
+      if (child !== fallbackBody) fallbackBody.add(child);
+    }
+
+    const node: ActorNode = {
       id,
+      uid: pet.uid,
       root,
       body,
+      fallbackBody,
       blobShadow,
       targetPos: new THREE.Vector3(x, y, z),
       targetYaw: 0,
       moving: false,
+      dead: false,
       labelHeight: 1.25,
       nameplate: { id, kind: "pet", name: pet.name },
       selection,
@@ -685,18 +827,28 @@ export class ActorSystem {
       buffs: [],
       hasRareWeapon: false,
       weaponPlus: 0,
+    };
+    this.nodes.set(id, node);
+    this.attachNativeRig(node, {
+      role: "pet",
+      model: pet.model,
+      pickUserData: { kind: "entity", entity: selection },
     });
   }
 
   private upsertDrop(id: string, drop: Drop3d, x: number, y: number, z: number, _settings: Viewer3dSettings) {
     const existing = this.nodes.get(id);
-    if (existing) {
+    if (existing && existing.root.userData.visualSig === `drop:${drop.model ?? ""}:${drop.name}`) {
       existing.targetPos.set(x, y, z);
       return;
     }
+    if (existing) this.disposeNode(existing);
     const root = new THREE.Group();
     root.position.set(x, y, z);
+    root.userData.visualSig = `drop:${drop.model ?? ""}:${drop.name}`;
     const body = new THREE.Group();
+    const fallbackBody = new THREE.Group();
+    body.add(fallbackBody);
     root.add(body);
 
     const rare = Boolean(drop.blue || (drop.plus ?? 0) >= 3);
@@ -727,14 +879,21 @@ export class ActorSystem {
     root.add(blobShadow);
     this.group.add(root);
 
-    this.nodes.set(id, {
+    while (body.children.length > 1) {
+      const child = body.children[body.children.length - 1];
+      if (child !== fallbackBody) fallbackBody.add(child);
+    }
+
+    const node: ActorNode = {
       id,
       root,
       body,
+      fallbackBody,
       blobShadow,
       targetPos: new THREE.Vector3(x, y, z),
       targetYaw: 0,
       moving: false,
+      dead: false,
       labelHeight: 1.15,
       nameplate: {
         id,
@@ -747,6 +906,14 @@ export class ActorSystem {
       buffs: [],
       hasRareWeapon: false,
       weaponPlus: 0,
+    };
+    this.nodes.set(id, node);
+    this.attachNativeRig(node, {
+      role: "drop",
+      model: drop.model,
+      dropRare: rare,
+      dropGold: drop.name.toLowerCase().includes("gold"),
+      pickUserData: { kind: "entity", entity: selection },
     });
   }
 
@@ -773,9 +940,17 @@ export class ActorSystem {
         this.focusWorldPos.copy(node.root.position);
       }
 
+      const walking = node.moving || prevDist > 0.15;
+      if (node.nativeRig?.ready) {
+        node.nativeRig.tick(dt, elapsed, walking, node.dead, settings);
+        if (settings.dynamic_animation && node.nameplate.kind === "drop") {
+          node.body.rotation.y = elapsed * 1.6;
+        }
+        continue;
+      }
+
       if (!settings.dynamic_animation) continue;
 
-      const walking = node.moving || prevDist > 0.15;
       if (node.leftLeg && node.rightLeg && node.leftArm && node.rightArm) {
         const stride = walking ? Math.sin(elapsed * 9.5) * 0.65 : Math.sin(elapsed * 2.1) * 0.05;
         node.leftLeg.rotation.x = stride;
@@ -827,6 +1002,8 @@ export class ActorSystem {
   }
 
   private disposeNode(node: ActorNode) {
+    node.nativeRig?.dispose();
+    node.nativeRig = undefined;
     this.group.remove(node.root);
     node.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

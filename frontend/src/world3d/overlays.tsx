@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { EquipmentPaperdoll, SlotGrid } from "../inventory-grid";
 import { api, type CharacterDetails, type Item } from "../lib/api";
-import { equipmentSlotCopy } from "../lib/equipment-slot-copy";
 import { containerCopy, inventoryCopy } from "../lib/inventory-copy";
 import { useCopy, useLocale } from "../lib/locale";
 import { RequestErrorText } from "../request-error-text";
@@ -25,21 +25,6 @@ interface ContainersResponse {
   containers: Record<string, ContainerEntry | null | undefined>;
 }
 
-const EQUIP_SLOT_LABELS: Partial<Record<number, keyof typeof equipmentSlotCopy>> = {
-  0: "head",
-  1: "chest",
-  2: "shoulders",
-  3: "hands",
-  4: "legs",
-  5: "feet",
-  6: "weapon",
-  7: "shield",
-  9: "earrings",
-  10: "necklace",
-  11: "leftRing",
-  12: "rightRing",
-};
-
 export function CharacterInventoryOverlay({
   characterId,
   characterName,
@@ -51,9 +36,9 @@ export function CharacterInventoryOverlay({
 }) {
   const t = useCopy(viewerInventoryCopy);
   const inventory = useCopy(inventoryCopy);
-  const slots = useCopy(equipmentSlotCopy);
   const locale = useLocale();
-  const [page, setPage] = useState(0);
+  const [tab, setTab] = useState<"bag" | "equipment">("bag");
+
   const charQuery = useQuery({
     meta: { characterAccess: true },
     queryKey: ["character", String(characterId)],
@@ -75,24 +60,46 @@ export function CharacterInventoryOverlay({
     typeof rawInvSize === "number" && rawInvSize > 0 ? rawInvSize : 32,
     maxSlot,
   );
-  const pages = Math.max(1, Math.ceil(bagCapacity / 32));
-  const safePage = Math.min(page, pages - 1);
-  const startSlot = 13 + safePage * 32;
-  const bagBySlot = new Map<number, Item>(bagItems.map((item) => [item.slot, item]));
   const wornItems = containersQuery.data?.containers?.equipment?.contents?.items ?? [];
+  const jobEquipment = containersQuery.data?.containers?.job_equipment?.contents?.items ?? null;
+  const avatarItems = containersQuery.data?.containers?.avatar?.contents?.items ?? null;
+  const gold = charQuery.data?.character.gold;
 
   const isPending = charQuery.isPending && containersQuery.isPending;
   const error = charQuery.error ?? containersQuery.error;
 
   return (
-    <aside className="world3d-overlay-panel" aria-label={t("characterInventory")}>
+    <aside className="world3d-overlay-panel world3d-overlay-sro" aria-label={t("characterInventory")}>
       <div className="world3d-overlay-head">
         <div>
           <strong>{t("inventoryTitle", { name: characterName })}</strong>
-          <small>{t("shortcut")}</small>
+          <small>
+            {t("shortcut")}
+            {typeof gold === "number" ? ` · ${gold.toLocaleString(locale)} G` : ""}
+          </small>
         </div>
         <button type="button" className="world3d-icon-btn" aria-label={t("closeInventory")} onClick={onClose}>
           <X size={15} />
+        </button>
+      </div>
+      <div className="world3d-overlay-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "bag"}
+          data-selected={tab === "bag" || undefined}
+          onClick={() => setTab("bag")}
+        >
+          {t("bagCount", { count: bagItems.length.toLocaleString(locale) })}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "equipment"}
+          data-selected={tab === "equipment" || undefined}
+          onClick={() => setTab("equipment")}
+        >
+          {t("equipped", { count: wornItems.length.toLocaleString(locale) })}
         </button>
       </div>
       <div className="world3d-overlay-body">
@@ -100,83 +107,24 @@ export function CharacterInventoryOverlay({
           <p role="status">{inventory("loadingInventory")}</p>
         ) : error ? (
           <p role="alert"><RequestErrorText error={error} /></p>
+        ) : tab === "equipment" ? (
+          <div className="world3d-overlay-section">
+            <EquipmentPaperdoll
+              characterId={characterId}
+              equipment={wornItems}
+              jobEquipment={jobEquipment}
+              avatar={avatarItems}
+            />
+          </div>
         ) : (
-          <>
-            <div className="world3d-overlay-section">
-              <div className="world3d-settings-heading">{t("equipped", { count: wornItems.length.toLocaleString(locale) })}</div>
-              {wornItems.length > 0 ? (
-                <ul className="world3d-equip-list">
-                  {wornItems.map((item) => {
-                    const label = EQUIP_SLOT_LABELS[item.slot];
-                    return (
-                      <li key={item.slot}>
-                        <span className="world3d-slot-tag">{label ? slots(label) : `#${item.slot}`}</span>
-                        <span className={item.facts?.rare ? "world3d-item-rare" : undefined}>
-                          {item.name}
-                          {typeof item.plus === "number" && item.plus > 0 ? ` +${item.plus}` : ""}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="muted">{inventory("noEquipment")}</p>
-              )}
-            </div>
-
-            <div className="world3d-overlay-section">
-              <div className="world3d-overlay-bag-head">
-                <span className="world3d-settings-heading">{t("bagCount", { count: bagItems.length.toLocaleString(locale) })}</span>
-                {pages > 1 && (
-                  <div className="world3d-bag-pages" role="group" aria-label={slots("containerPages")}>
-                    {Array.from({ length: pages }, (_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        data-selected={safePage === idx || undefined}
-                        aria-label={slots("page", { number: (idx + 1).toLocaleString(locale) })}
-                        aria-pressed={safePage === idx}
-                        onClick={() => setPage(idx)}
-                      >
-                        {(idx + 1).toLocaleString(locale)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="world3d-slot-grid">
-                {Array.from({ length: 32 }, (_, idx) => {
-                  const slot = startSlot + idx;
-                  const item = bagBySlot.get(slot);
-                  return (
-                    <div
-                      key={slot}
-                      className="world3d-slot-cell"
-                      data-filled={Boolean(item) || undefined}
-                      data-rare={Boolean(item?.facts?.rare) || undefined}
-                      title={
-                        item
-                          ? `${item.name}${item.plus ? ` +${item.plus}` : ""}${item.quantity && item.quantity > 1 ? ` ×${item.quantity.toLocaleString(locale)}` : ""}`
-                          : slots("emptySlot", { slot: slots("slot", { number: String(slot) }) })
-                      }
-                    >
-                      {item ? (
-                        <>
-                          <span className="world3d-slot-name">{item.name}</span>
-                          {typeof item.plus === "number" && item.plus > 0 && (
-                            <span className="world3d-slot-plus">+{item.plus}</span>
-                          )}
-                          {typeof item.quantity === "number" && item.quantity > 1 && (
-                            <span className="world3d-slot-qty">{item.quantity.toLocaleString(locale)}</span>
-                          )}
-                        </>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
+          <div className="world3d-overlay-section">
+            <SlotGrid
+              kind="carried"
+              items={bagItems}
+              size={bagCapacity}
+              characterId={characterId}
+            />
+          </div>
         )}
       </div>
     </aside>
@@ -194,8 +142,6 @@ export function PetInventoryOverlay({
 }) {
   const t = useCopy(viewerInventoryCopy);
   const container = useCopy(containerCopy);
-  const slots = useCopy(equipmentSlotCopy);
-  const locale = useLocale();
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey: ["containers", String(characterId)],
@@ -206,12 +152,12 @@ export function PetInventoryOverlay({
   const petContents = query.data?.containers?.pickup_pet?.contents ?? null;
   const transportContents = query.data?.containers?.transport?.contents ?? null;
   const activeBag = petContents ?? transportContents;
+  const activeKind = petContents ? "pickup_pet" : "transport";
   const items = activeBag?.items ?? [];
   const capacity = Math.max(28, activeBag?.size ?? 28);
-  const bySlot = new Map<number, Item>(items.map((item) => [item.slot, item]));
 
   return (
-    <aside className="world3d-overlay-panel" aria-label={t("petInventory")}>
+    <aside className="world3d-overlay-panel world3d-overlay-sro world3d-overlay-pet" aria-label={t("petInventory")}>
       <div className="world3d-overlay-head">
         <div>
           <strong>{t("petTitle", { name: characterName })}</strong>
@@ -229,30 +175,12 @@ export function PetInventoryOverlay({
         ) : !activeBag ? (
           <p className="muted">{t("noPet")}</p>
         ) : (
-          <div className="world3d-slot-grid">
-            {Array.from({ length: Math.min(32, capacity) }, (_, slot) => {
-              const item = bySlot.get(slot);
-              return (
-                <div
-                  key={slot}
-                  className="world3d-slot-cell"
-                  data-filled={Boolean(item) || undefined}
-                  data-rare={Boolean(item?.facts?.rare) || undefined}
-                  title={item ? `${item.name}${item.quantity && item.quantity > 1 ? ` ×${item.quantity.toLocaleString(locale)}` : ""}`
-                    : slots("emptySlot", { slot: slots("slot", { number: String(slot) }) })}
-                >
-                  {item ? (
-                    <>
-                      <span className="world3d-slot-name">{item.name}</span>
-                      {typeof item.quantity === "number" && item.quantity > 1 && (
-                        <span className="world3d-slot-qty">{item.quantity.toLocaleString(locale)}</span>
-                      )}
-                    </>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
+          <SlotGrid
+            kind={activeKind}
+            items={items}
+            size={capacity}
+            characterId={characterId}
+          />
         )}
       </div>
     </aside>

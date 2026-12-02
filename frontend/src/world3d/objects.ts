@@ -16,6 +16,8 @@ export class WorldObjectsSystem {
   readonly interactivePortals: THREE.Object3D[] = [];
 
   private sceneryGroup = new THREE.Group();
+  private neighborSceneryGroup = new THREE.Group();
+  private neighborScenery = new Map<number, { group: THREE.Group; bundle: Region3dBundle; textures: THREE.Texture[] }>();
   private portalsGroup = new THREE.Group();
   private foliageNodes: { mesh: THREE.Object3D; baseRotZ: number; phase: number }[] = [];
   private portalVisuals: PortalVisual[] = [];
@@ -26,8 +28,56 @@ export class WorldObjectsSystem {
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "world-objects";
-    this.group.add(this.sceneryGroup, this.portalsGroup);
+    this.group.add(this.sceneryGroup, this.neighborSceneryGroup, this.portalsGroup);
     scene.add(this.group);
+  }
+
+  updateNeighborRegions(bundles: Map<number, Region3dBundle>, anchor: Vec3, settings: Viewer3dSettings) {
+    if (this.builtRegion !== null && isCaveRegion(this.builtRegion)) {
+      this.clearNeighborScenery();
+      return;
+    }
+    const activeSet = new Set<number>();
+    for (const [regId, bundle] of bundles) {
+      if (regId === this.builtRegion || bundle.area !== "outdoor" || !bundle.scenery) continue;
+      activeSet.add(regId);
+      const existing = this.neighborScenery.get(regId);
+      if (existing && existing.bundle === bundle) {
+        const origin = sectorOrigin(bundle.region);
+        existing.group.position.set(origin.x - anchor.x, -anchor.z, anchor.y - origin.y);
+        continue;
+      }
+      if (existing) {
+        this.disposeNeighborEntry(existing);
+        this.neighborScenery.delete(regId);
+      }
+      const grp = new THREE.Group();
+      const textures = addNativeScenery(grp, bundle);
+      const origin = sectorOrigin(bundle.region);
+      grp.position.set(origin.x - anchor.x, -anchor.z, anchor.y - origin.y);
+      this.neighborSceneryGroup.add(grp);
+      this.neighborScenery.set(regId, { group: grp, bundle, textures });
+    }
+    for (const [regId, entry] of this.neighborScenery) {
+      if (!activeSet.has(regId)) {
+        this.disposeNeighborEntry(entry);
+        this.neighborScenery.delete(regId);
+      }
+    }
+    this.applyShadows(settings);
+  }
+
+  private disposeNeighborEntry(entry: { group: THREE.Group; textures: THREE.Texture[] }) {
+    this.neighborSceneryGroup.remove(entry.group);
+    this.clearGroup(entry.group);
+    entry.textures.forEach((t) => t.dispose());
+  }
+
+  private clearNeighborScenery() {
+    for (const entry of this.neighborScenery.values()) {
+      this.disposeNeighborEntry(entry);
+    }
+    this.neighborScenery.clear();
   }
 
   sync(
@@ -239,11 +289,13 @@ export class WorldObjectsSystem {
 
   private applyShadows(settings: Viewer3dSettings) {
     const cast = settings.shadow_detail === "detail";
-    this.sceneryGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.castShadow = cast;
-      }
-    });
+    for (const grp of [this.sceneryGroup, this.neighborSceneryGroup]) {
+      grp.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = cast;
+        }
+      });
+    }
   }
 
   tick(elapsed: number, settings: Viewer3dSettings) {
@@ -282,6 +334,7 @@ export class WorldObjectsSystem {
 
   dispose() {
     this.clearScenery();
+    this.clearNeighborScenery();
     this.clearGroup(this.portalsGroup);
     this.scene.remove(this.group);
   }

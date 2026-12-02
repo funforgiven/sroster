@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { Buff3d, EffectEvent3d, Viewer3dSettings } from "./types";
+import type { World3dAssetManager } from "./asset-manager";
+import type { Buff3d, EffectEvent3d, EffectProgram3d, Viewer3dSettings } from "./types";
 
 interface ActiveSkillBurst {
   id: string;
@@ -9,6 +10,9 @@ interface ActiveSkillBurst {
   start: THREE.Vector3;
   end: THREE.Vector3;
   isHitOnly: boolean;
+  scaleStart: number;
+  scaleEnd: number;
+  sprites: { sprite: THREE.Sprite; velocity: THREE.Vector3; baseOpacity: number }[];
 }
 
 function elementColor(name: string, element?: string | null): number {
@@ -29,6 +33,7 @@ export class EffectsSystem {
   private activeBursts: ActiveSkillBurst[] = [];
   private walkMarker: THREE.Group;
   private walkMarkerRemaining = 0;
+  private assetManager: World3dAssetManager | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "effects";
@@ -63,6 +68,10 @@ export class EffectsSystem {
     this.walkMarker.add(outer, inner);
     this.walkMarker.visible = false;
     this.group.add(this.walkMarker);
+  }
+
+  setAssetManager(manager: World3dAssetManager | null) {
+    this.assetManager = manager;
   }
 
   triggerWalkMarker(pos: THREE.Vector3) {
@@ -140,8 +149,9 @@ export class EffectsSystem {
     sampleY: (wx: number, wy: number) => number,
     settings: Viewer3dSettings,
     elapsed: number,
+    onCasterAction?: (sourceUid: number | null | undefined) => void,
   ) {
-    if (settings.hide_skill_effects || settings.effect_quality === "off") return;
+    const hideParticles = settings.hide_skill_effects || settings.effect_quality === "off";
     const hitOnly = settings.effect_quality === "hit";
 
     for (const ev of events) {
@@ -151,6 +161,12 @@ export class EffectsSystem {
         const first = this.seenSkillIds.values().next().value;
         if (first) this.seenSkillIds.delete(first);
       }
+      // Keep character cast animation even when Hide Skill Effects is enabled (3D-SETTINGS-HIDE-SKILL-EFFECTS).
+      if (ev.kind !== "buff" && onCasterAction) {
+        onCasterAction(ev.source_uid);
+      }
+      if (hideParticles) continue;
+
       const hex = elementColor(ev.name, ev.element);
       const sx = ev.source_x - anchor.x;
       const sz = -(ev.source_y - anchor.y);
@@ -169,7 +185,7 @@ export class EffectsSystem {
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.72,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
@@ -181,7 +197,7 @@ export class EffectsSystem {
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
-          opacity: 0.7,
+          opacity: 0.62,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
@@ -195,14 +211,68 @@ export class EffectsSystem {
       grp.position.copy(hitOnly ? end : start);
       this.group.add(grp);
 
-      this.activeBursts.push({
+      const burst: ActiveSkillBurst = {
         id: ev.id,
         mesh: grp,
         bornAt: elapsed,
-        duration: 0.9,
+        duration: 1.05,
         start,
         end,
         isHitOnly: hitOnly,
+        scaleStart: 0.65,
+        scaleEnd: 2.3,
+        sprites: [],
+      };
+      this.activeBursts.push(burst);
+
+      if (ev.skill_id && this.assetManager && this.assetManager.source !== "procedural") {
+        void this.attachNativeEfpSprites(burst, ev.skill_id, hitOnly, hex);
+      }
+    }
+  }
+
+  private async attachNativeEfpSprites(
+    burst: ActiveSkillBurst,
+    skillId: number,
+    hitOnly: boolean,
+    fallbackHex: number,
+  ) {
+    const manager = this.assetManager;
+    if (!manager) return;
+    const skill = await manager.loadSkillCatalog(skillId);
+    if (!skill || !this.activeBursts.includes(burst)) return;
+    const efpPath = hitOnly ? (skill.efp_hit ?? skill.efp_cast) : (skill.efp_cast ?? skill.efp_hit ?? skill.efp_keep);
+    if (!efpPath) return;
+    const prog: EffectProgram3d | null = await manager.loadEffect(efpPath);
+    if (!prog?.emitters?.length || !this.activeBursts.includes(burst)) return;
+
+    const emitter = prog.emitters.find((e) => e.textures.length > 0) ?? prog.emitters[0];
+    const texKey = emitter.textures[0] ?? prog.textures[0];
+    if (!texKey) return;
+    const tex = await manager.loadTexture(texKey, { srgb: true, repeat: false });
+    if (!tex || !this.activeBursts.includes(burst)) return;
+
+    const tint = emitter.colors?.[0]
+      ? new THREE.Color(emitter.colors[0][0], emitter.colors[0][1], emitter.colors[0][2])
+      : new THREE.Color(fallbackHex);
+    const count = Math.min(8, Math.max(2, Math.round(emitter.emit_count / 3)));
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        color: tint,
+        transparent: true,
+        opacity: 0.88,
+        blending: emitter.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      const angle = (i / count) * Math.PI * 2;
+      sprite.scale.set(0.9, 0.9, 1);
+      burst.mesh.add(sprite);
+      burst.sprites.push({
+        sprite,
+        velocity: new THREE.Vector3(Math.cos(angle) * 0.9, 0.55 + (i % 3) * 0.25, Math.sin(angle) * 0.9),
+        baseOpacity: 0.88,
       });
     }
   }
@@ -240,11 +310,15 @@ export class EffectsSystem {
       if (!burst.isHitOnly) {
         burst.mesh.position.lerpVectors(burst.start, burst.end, Math.min(1, progress * 1.4));
       }
-      const scale = 0.65 + progress * 1.85;
+      const scale = burst.scaleStart + progress * (burst.scaleEnd - burst.scaleStart);
       burst.mesh.scale.setScalar(scale);
+      for (const sp of burst.sprites) {
+        sp.sprite.position.addScaledVector(sp.velocity, dt);
+        (sp.sprite.material as THREE.SpriteMaterial).opacity = Math.max(0, (1 - progress) * sp.baseOpacity);
+      }
       burst.mesh.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshBasicMaterial) {
-          obj.material.opacity = Math.max(0, (1 - progress) * 0.85);
+          obj.material.opacity = Math.max(0, (1 - progress) * 0.75);
         }
       });
     }
@@ -257,6 +331,8 @@ export class EffectsSystem {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
         else obj.material.dispose();
+      } else if (obj instanceof THREE.Sprite) {
+        obj.material.dispose();
       }
     });
   }
