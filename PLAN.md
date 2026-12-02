@@ -592,7 +592,11 @@ During final verification, keep a nonparty visitor in view and compare a chest r
 
 World map, the character map and the roster Live panel share a saved 5, 15, 30 or 60-minute inactivity setting. Schema v84 initializes absent settings to 15 minutes and keeps existing layer and event preferences. A paused map hides its scene and stops polling the map views and issuing radar demand. **Continue** resumes the same view. Authenticated roster access updates still apply while paused. A paused map can retain its authored route draft and account settings. [Map preferences API](docs/api.md#private-2d-map)
 
-In the final pass, change the interval in one signed-in browser and reload the second. Verify the v83 upgrade, CSRF and lock rules, a foreground deadline, a browser returning after the deadline, and tabbing to Continue. Compare map requests and native radar demand across pause and resume, and revoke a friend grant while paused. Reuse the saved preference for the 3D viewer when that phase begins.
+In the final pass, change the interval in one signed-in browser and check the [open second session](#live-map-preferences--2026-12-02). Verify the v83 upgrade, CSRF and lock rules, a foreground deadline, a browser returning after the deadline, and tabbing to Continue. Compare map requests and native radar demand across pause and resume, and revoke a friend grant while paused. Reuse the saved preference for the 3D viewer when that phase begins.
+
+#### Live map preferences — 2026-12-02
+
+The 2D maps receive account-private layer, event and idle settings on the dashboard socket and fall back to the HTTP snapshot. An interval change uses each map’s own elapsed activity. A paused map still requires Continue. Written cases cover layer, event and interval writes, independent accounts, reconnect, unchanged snapshots and recalculating the deadline. In the final browser pass, keep World Map and the character map or roster Live panel open across two sessions. Toggle a layer and an event category, change the idle interval after elapsed time, and compare behavior through a disconnected and restored socket. Confirm the selected character, authored route and local visibility choices survive the update. [Map preferences API](docs/api.md#private-2d-map)
 
 #### Continuous character telemetry — 2026-12-02
 

@@ -76,6 +76,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `roster_organization` | Uses the current signed-in viewer | `/api/roster/organization` |
 | `roster_columns` | Uses the current signed-in viewer | `/api/roster/columns` |
 | `appearance` | Uses the current signed-in viewer | `/api/preferences/appearance` |
+| `map_preferences` | Uses the current signed-in viewer | `/api/map/preferences` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
 | `admissions` | | `/api/admissions` for the signed-in owner |
@@ -851,6 +852,8 @@ Supply `fare_source: {calculation: uuid}` from a ready calculation on the select
 ### Map preferences
 
 `GET /api/map/preferences` returns the current player's supported `layers`, their `hidden` subset, and the World map's `events` settings. The basic layers initially show. Use `PUT /api/map/preferences/{layer}` with CSRF and `{"visible":false}` or `{"visible":true}` to change one basic layer. The response gives the updated preferences. Independent layer edits can run concurrently and duplicate requests are idempotent. Layer IDs are `characters`, `names`, `training_radius`, `party`, `players`, `monsters`, `npcs` and `drops`. The world map, character map and embedded live panel share these presentation settings. They draw sightings within the focus character’s map area and avoid duplicating roster pins. Server-side character access determines which sightings can be read.
+
+Subscribe to `{"topic":"map_preferences"}` on `/api/live` for the same account-private projection. Layer, event and idle updates publish after the save commits. Duplicate snapshots are suppressed. A new subscription returns the current saved state. While the subscription is unavailable, the browser reads GET on focus and polls about every ten seconds in the foreground. The browser refreshes through GET after a fallback save, so a delayed write response cannot replace a later saved projection.
 
 The same response contains `idle: {minutes,choices}`. It defaults to 15 minutes with choices 5, 15, 30 and 60. Use `PUT /api/map/preferences/idle` with an unlocked session, CSRF and `{minutes}` to save the account preference. Each open map tracks its own activity. At the deadline it hides the scene, pauses its roster, event, and nearby reads, and stops issuing radar demand. The existing demand can expire on its normal schedule. **Continue** restarts the timer and map observation in the existing view. Authenticated roster updates still carry access changes. The account export includes a saved idle preference.
 

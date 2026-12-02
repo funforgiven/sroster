@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Layers as LayersIcon, Route as RouteIcon } from "lucide-react";
@@ -29,7 +29,7 @@ import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import { useRosterOrganization, type Organization } from "./lib/roster-organization";
-import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
+import { MapViewerSettings, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
 
 type Point = { x: number; y: number };
@@ -219,7 +219,6 @@ function Scene({
     setPreview((current) => current?.source ? null : current);
   }
   const [hidden, setHidden] = useState<number[]>([]);
-  const cache = useQueryClient();
   const updateLayer = useMutation({
     mutationFn: ({ layer, visible }: { layer: MapLayer; visible: boolean }) =>
       api<MapPreferences>("/api/map/preferences/" + layer, {
@@ -230,10 +229,7 @@ function Scene({
         },
         body: JSON.stringify({ visible }),
       }),
-    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
-    onSettled: () => {
-      void cache.invalidateQueries({ queryKey: mapPreferencesKey });
-    },
+    onSettled: viewer.refreshPreferences,
   });
   const eventSettings = worldEvents ? preferences.data?.events : undefined;
   const updateEvents = useMutation({
@@ -242,8 +238,7 @@ function Scene({
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
       body: JSON.stringify(change),
     }),
-    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
-    onSettled: () => { void cache.invalidateQueries({ queryKey: mapPreferencesKey }); },
+    onSettled: viewer.refreshPreferences,
   });
   const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;

@@ -158,17 +158,19 @@ pub async fn set_preferences(
     {
         return Err(invalid());
     }
-    app.db(move |db| {
+    let view = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO map_event_preferences(player,visible,hours,deaths,rares,equipment)
             VALUES(?1,coalesce(?2,0),coalesce(?3,1),coalesce(?4,1),coalesce(?5,1),coalesce(?6,1))
             ON CONFLICT(player) DO UPDATE SET visible=coalesce(?2,visible),hours=coalesce(?3,hours),
                 deaths=coalesce(?4,deaths),rares=coalesce(?5,rares),equipment=coalesce(?6,equipment)",
             params![user,change.visible,change.hours,change.deaths,change.rares,change.equipment])?;
-        let response = super::preferences::selection(&tx,user)?;
+        let response = super::preferences::snapshot(&tx, user)?;
         tx.commit()?;
         Ok(response)
-    }).await
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::MapPreferences(user));
+    Ok(Json(view))
 }
 
 #[cfg(test)]

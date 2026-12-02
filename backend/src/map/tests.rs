@@ -763,3 +763,98 @@ async fn personal_map_layers_merge_independent_changes_and_require_an_unlocked_w
     assert_eq!(get(&friend).await.0, 200);
     assert_eq!(set("names", true, "fixture-csrf").await, 423);
 }
+
+#[tokio::test]
+async fn open_map_preferences_follow_committed_writes_for_the_same_player() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
+
+    type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+    async fn next_preferences(socket: &mut Socket) -> Value {
+        while let Some(message) = socket.next().await {
+            if let Message::Text(message) = message.unwrap() {
+                let frame: Value = serde_json::from_str(message.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"], json!({"topic":"map_preferences"}));
+                    return frame["data"].clone();
+                }
+            }
+        }
+        panic!("map preference subscription ended before an update");
+    }
+
+    let (_tmp, app, reader) = fixture().await;
+    let writer = auth::random();
+    let other = auth::random();
+    let digests = [auth::digest(&writer), auth::digest(&other)];
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600),
+            (?2,1,'fixture-csrf',unixepoch()+600)", digests)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"map_preferences"}]})
+            .to_string().into())).await.unwrap();
+        socket
+    };
+    let call = async |session: &str, change: Option<(&str, Value)>| {
+        let (method, path, body) = match change {
+            Some((field, value)) => ("PUT", format!("/api/map/preferences/{field}"), Body::from(value.to_string())),
+            None => ("GET", "/api/map/preferences".into(), Body::empty()),
+        };
+        let response = api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("content-type", "application/json").header("x-csrf-token", "fixture-csrf")
+            .body(body).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let data = to_bytes(response.into_body(), 4096).await.unwrap();
+        serde_json::from_slice::<Value>(&data).unwrap()
+    };
+    let expect = async |socket: &mut Socket, session: &str| {
+        let projection = tokio::time::timeout(Duration::from_secs(2), next_preferences(socket)).await.unwrap();
+        assert_eq!(projection, call(session, None).await);
+        projection
+    };
+
+    let mut watch = open(&reader).await;
+    let mut unrelated = open(&other).await;
+    let defaults = expect(&mut unrelated, &other).await;
+    assert_eq!(expect(&mut watch, &reader).await, defaults);
+
+    let layers = call(&writer, Some(("monsters", json!({"visible":false})))).await;
+    assert_eq!(layers["hidden"], json!(["monsters"]));
+    assert_eq!(expect(&mut watch, &reader).await, layers);
+    let events = call(&writer, Some(("events", json!({"visible":true,"hours":6})))).await;
+    assert_eq!(events["events"]["hours"], 6);
+    assert_eq!(events["events"]["visible"], true);
+    assert_eq!(events["hidden"], layers["hidden"]);
+    assert_eq!(expect(&mut watch, &reader).await, events);
+    let idle = call(&writer, Some(("idle", json!({"minutes":5})))).await;
+    assert_eq!(idle["idle"]["minutes"], 5);
+    assert_eq!(idle["events"], events["events"]);
+    assert_eq!(expect(&mut watch, &reader).await, idle);
+
+    assert_eq!(call(&writer, Some(("idle", json!({"minutes":5})))).await, idle);
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_preferences(&mut watch)).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_preferences(&mut unrelated)).await.is_err());
+    assert_eq!(call(&other, None).await, defaults);
+
+    drop(watch);
+    let latest = call(&writer, Some(("monsters", json!({"visible":true})))).await;
+    assert_eq!(latest["hidden"], json!([]));
+    let mut resumed = open(&reader).await;
+    assert_eq!(expect(&mut resumed, &reader).await, latest);
+    server.abort();
+}

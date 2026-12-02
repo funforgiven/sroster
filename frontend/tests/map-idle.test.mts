@@ -20,3 +20,11 @@ test("activity renews the deadline and a background gap counts as idle time", ()
   assert.equal(remainingMapActivity(shownAgain, shownAgain, 5), 300_000);
   assert.equal(remainingMapActivity(shownAgain, shownAgain - 10_000, 5), 300_000);
 });
+
+test("a saved interval change uses the activity already elapsed on this map", () => {
+  const lastActivity = 1_000_000;
+  const changedAt = lastActivity + 8 * 60_000;
+  assert.equal(remainingMapActivity(lastActivity, changedAt, 15), 7 * 60_000);
+  assert.equal(remainingMapActivity(lastActivity, changedAt, 5), 0);
+  assert.equal(remainingMapActivity(lastActivity, changedAt, 30), 22 * 60_000);
+});
