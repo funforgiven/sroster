@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
-  walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
+import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
+  walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+
+test("cave pins and captures use unique native bands for their own heights", () => {
+  const focus = { server: "Legion", region: 32769, z: -10 };
+  const scope: CaveMapScope = {
+    server: "Legion", region: 32769, floor: {
+      bounds: [-10.17, 10], overlaps: [[8, 20]], reusable_heights: [-10.17, 8],
+    },
+  };
+  const floor = currentMapFloor(scope, focus);
+  assert.equal(floor, scope.floor);
+  assert.equal(onMapFloor(floor, -10), true);
+  assert.equal(onMapFloor(floor, 8), false);
+  assert.equal(onMapFloor(floor, 12), false);
+  assert.equal(onMapFloor(floor, undefined), false);
+  assert.equal(currentMapFloor(scope, { ...focus, z: 12 }), undefined);
+  assert.equal(currentMapFloor(scope, { ...focus, server: "Other" }), undefined);
+  assert.equal(currentMapFloor(scope, { ...focus, region: 32770 }), undefined);
+  assert.equal(onMapFloor(currentMapFloor({ ...scope, floor: null }, focus), undefined), true);
+  assert.equal(onMapFloor(currentMapFloor(undefined, { ...focus, region: 25000 }), undefined), true);
+});
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
   const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };

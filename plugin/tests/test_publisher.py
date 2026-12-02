@@ -329,6 +329,31 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 7)
             self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
 
+    def test_cave_layers_keep_the_observers_sampled_height_until_recaptured(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        position = {"region": 32769, "x": 20, "y": 30, "z": -10}
+        plugin.get_party.return_value = {1: {"name": "Scout", "player_id": 22, "x": 21, "y": 31}}
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=position), \
+             patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["map_observer"], position)
+            self.assertEqual(body["party"][0]["region"], 32769)
+            position["z"] = 12
+            publisher.tick(self.config, 1.5)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["position"]["z"], 12)
+            self.assertEqual(body["map_observer"]["z"], -10)
+            publisher.tick(self.config, 2)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["map_observer"], position)
+
     def test_focused_live_actors_follow_native_movement_and_independent_availability(self):
         plugin = self.plugin
         me = plugin.get_character_data()

@@ -169,6 +169,11 @@ pub(crate) enum Change {
     ReminderInbox(Option<i64>),
 }
 
+fn outside_height_range(range: &Value, height: f64) -> bool {
+    let bounds = range.get(0).and_then(Value::as_f64).zip(range.get(1).and_then(Value::as_f64));
+    !bounds.is_some_and(|(low, high)| (low..high).contains(&height))
+}
+
 impl View {
     pub(super) fn valid(&self) -> bool {
         match *self {
@@ -243,16 +248,19 @@ impl View {
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
             | (Self::AlchemySummary { character }, Change::Alchemy(id) | Change::Containers(id))
             | (Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
-            | (Self::MapEvents { character, .. } | Self::Radar { character, .. }, Change::MapFocus(id))
+            | (Self::MapEvents { character, .. } | Self::Radar { character, .. } | Self::Nearby { character }, Change::MapFocus(id))
             | (Self::TrainingAreaMap { character, .. }, Change::Overview(id) | Change::Map(id) | Change::TrainingAreas(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => *character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
             (Self::MapEvents { character, .. } | Self::Radar { character, .. }, Change::MapHeight(id, height)) => {
                 *character == id && previous.is_none_or(|data| {
-                    data["floor_calibrated"] == true && !data["height_range"].as_array().is_some_and(|range| {
-                        range.first().and_then(Value::as_f64).zip(range.get(1).and_then(Value::as_f64))
-                            .is_some_and(|(low, high)| (low..high).contains(&height))
-                    })
+                    data["floor_calibrated"] == true && outside_height_range(&data["height_range"], height)
+                })
+            }
+            (Self::Nearby { character }, Change::MapHeight(id, height)) => {
+                *character == id && previous.is_none_or(|data| {
+                    let floor = &data["cave"]["floor"];
+                    floor.is_object() && outside_height_range(&floor["reusable_heights"], height)
                 })
             }
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
@@ -362,7 +370,7 @@ impl View {
                 progress::snapshot(db, live_data, viewer, character, live)
             }
             Self::Social { character } => social::snapshot(db, viewer, character),
-            Self::Nearby { character } => map::nearby_snapshot(db, viewer, character),
+            Self::Nearby { character } => map::nearby_snapshot(db, app, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),
             Self::TrainingAreaMap { character, ref selection } => {
                 area_map::snapshot(db, app, viewer, character, selection, false)

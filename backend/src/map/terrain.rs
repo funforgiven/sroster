@@ -86,6 +86,7 @@ pub(crate) struct CaveFloor<'a> {
     selected: Option<Altitude>,
 }
 
+#[derive(Serialize)]
 pub(crate) struct StandingFloor {
     pub(crate) bounds: Option<[f64; 2]>,
     pub(crate) overlaps: Vec<[f64; 2]>,

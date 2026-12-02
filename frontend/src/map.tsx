@@ -15,8 +15,9 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { heightInRange, inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, screenToSvg,
-  wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
+import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, outdoorRegion,
+  panOffset, routePointArea, routeTerrainAnchor, screenToSvg, wheelDeltaY, wheelZoom,
+  type CaveMapScope } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
@@ -32,7 +33,7 @@ import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer 
 import { RequestErrorText } from "./request-error-text";
 
 type Point = { x: number; y: number };
-type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
+type Marker = Point & { name: string; region: number; z?: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
 type RouteCapabilities = {
   job_ferries: boolean;
@@ -47,6 +48,7 @@ type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
 type Frame = {
   at: number | null;
   layers: Layers | null;
+  cave?: CaveMapScope;
 };
 type GroupRadar = {
   server: string;
@@ -292,7 +294,7 @@ function Scene({
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const nearbyKey = ["nearby", focus.id];
   const radarKey = ["map-radar", focus.id, group];
-  const showNearby = !paused && showLive && !group && focus.online;
+  const showNearby = !paused && showLive && ((!group && focus.online) || focus.region >= 0x8000);
   const showRadar = !paused && showLive && Boolean(group);
   const nearbyLive = useLiveView({ topic: "nearby", character: focus.id }, nearbyKey, showNearby);
   const radarLive = useLiveView({ topic: "radar", character: focus.id, group }, radarKey, showRadar);
@@ -315,10 +317,12 @@ function Scene({
     gcTime: 15000,
     retry: false,
   });
-  const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member));
+  const mapFloor = currentMapFloor(frame.isError ? undefined : frame.data?.cave, focus);
+  const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member)
+    && (member.id === focus.id || onMapFloor(mapFloor, member.z)));
   const areas = visible.flatMap((m) => {
     const a = camp(m, focus);
-    return a ? [{ ...a, id: m.id, name: m.name }] : [];
+    return a && onMapFloor(mapFloor, m.camp_z) ? [{ ...a, id: m.id, name: m.name }] : [];
   });
   const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
   const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
@@ -510,11 +514,16 @@ function Scene({
       { length: Math.ceil((end - start) / tick) + 1 },
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
-  const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
+  const plotLayers = focus.online && !frame.isError && mapFloor !== undefined ? frame.data?.layers : null;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
-  const liveParty = layerAccessLost ? undefined : positions.party(focus.id);
+  function capturedOnFloor(observer?: { region: number; z: number }) {
+    return mapFloor === null || observer?.region === focus.region && onMapFloor(mapFloor, observer.z);
+  }
+  const partyFrame = positions.frame(focus.id);
+  const liveParty = !layerAccessLost && capturedOnFloor(partyFrame?.map_observer) ? partyFrame?.party : undefined;
   const actorMotion = actorFrame?.position?.motion;
-  const liveLayerAccess = !layerAccessLost && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
+  const liveLayerAccess = !layerAccessLost && capturedOnFloor(actorFrame?.map_observer)
+    && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
   const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;
   const liveObjects = liveLayerAccess && actorFrame?.position && inMapArea(focus, actorFrame.position)
     ? actorFrame.nearby_objects : undefined;
@@ -537,6 +546,7 @@ function Scene({
     const focused = live ?? plotLayers?.[kind];
     const markers = reports ? (reports.length ? reports.flat() : null) : focused;
     return markers?.filter((marker) => inMapArea(focus, marker) &&
+      (group || marker.z == null || onMapFloor(mapFloor, marker.z)) &&
       ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
   }
   function markerTitle(kind: Layer, marker: Marker) {

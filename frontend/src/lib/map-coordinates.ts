@@ -57,6 +57,28 @@ export function heightInRange(height: unknown, range?: readonly [number, number]
   return typeof height === "number" && !!range && range[0] <= height && height < range[1];
 }
 
+type StandingFloor = {
+  bounds: [number, number] | null;
+  overlaps: [number, number][];
+  reusable_heights: [number, number] | null;
+};
+
+export type CaveMapScope = { server: string; region: number; floor: StandingFloor | null };
+
+export function currentMapFloor(
+  scope: CaveMapScope | undefined,
+  focus: { server: string; region: number; z?: unknown },
+): StandingFloor | null | undefined {
+  if (focus.region < 0x8000) return null;
+  if (scope?.server !== focus.server || scope.region !== focus.region) return;
+  return scope.floor === null || heightInRange(focus.z, scope.floor.reusable_heights) ? scope.floor : undefined;
+}
+
+export function onMapFloor(floor: ReturnType<typeof currentMapFloor>, height: unknown): boolean {
+  return floor === null || !!floor && heightInRange(height, floor.bounds)
+    && !floor.overlaps.some((range) => heightInRange(height, range));
+}
+
 export function terrainMatches(
   terrain: (TerrainSpace & { reusable_heights?: readonly [number, number] }) | undefined,
   focus: TerrainSpace,

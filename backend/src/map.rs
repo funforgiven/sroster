@@ -92,6 +92,21 @@ pub(crate) struct Layers {
     monster_models: Option<bool>,
 }
 
+impl Layers {
+    fn retain_in_area(&mut self, area: &coordinates::MapArea, floor: Option<&terrain::StandingFloor>) {
+        for layer in [&mut self.npcs, &mut self.party, &mut self.players].into_iter().flatten() {
+            layer.retain(|marker| area.contains(marker.region, marker.x, marker.y));
+        }
+        if let Some(layer) = &mut self.monsters {
+            layer.retain(|marker| area.contains(marker.position.region, marker.position.x, marker.position.y)
+                && floor.is_none_or(|floor| marker.z.is_none_or(|z| floor.contains(z))));
+        }
+        if let Some(layer) = &mut self.drops {
+            layer.retain(|drop| area.contains(drop.position.region, drop.position.x, drop.position.y));
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Frame {
     #[serde(flatten)]
@@ -161,13 +176,19 @@ pub async fn nearby(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?;
-    app.db(move |db| nearby_snapshot(db, viewer.id, id).map(Json)).await
+    let state = app.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        nearby_snapshot(&tx, &state, viewer.id, id).map(Json)
+    }).await
 }
 
-pub(crate) fn nearby_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
-            let (at, raw): (Option<i64>, Option<String>) = db.query_row(
-                &format!(
-                    "SELECT coalesce(r.at,f.at),coalesce(r.layers,f.layers)
+pub(crate) fn nearby_snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Result<Value> {
+    type Observation = (Option<i64>, Option<String>);
+    let (server, region, height, regular, sampled, sample_region, sample_height):
+        (String, Option<u16>, Option<f64>, Observation, Observation, Option<u16>, Option<f64>) =
+        db.query_row(&format!(
+                    "SELECT c.server,c.latest->>'region',c.latest->>'z',f.at,f.layers,r.at,r.layers,r.observer_region,r.observer_z
                        FROM sroster_character c LEFT JOIN map_frames f
                       ON f.character=c.id AND f.at=c.reported_at
                       AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
@@ -182,10 +203,35 @@ pub(crate) fn nearby_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<V
                       WHERE c.id=?2 AND {VISIBLE}"
                 ),
                 params![viewer, id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            let layers = raw.as_deref().map(decode_layers).transpose()?;
-            Ok(json!({"at":at,"layers":layers}))
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,
+                    (row.get(3)?, row.get(4)?), (row.get(5)?, row.get(6)?), row.get(7)?, row.get(8)?)),
+        )?;
+    let current = app.live_measurements.current_position(db, id)?;
+    let (current_region, current_height) = current.map_or((region, height), |point| (Some(point.region), Some(point.z)));
+    let cave = current_region.filter(|region| *region >= 0x8000);
+    let floor = cave.zip(app.terrain.as_deref())
+        .and_then(|(region, terrain)| terrain.standing_floor(&server, region, current_height));
+    let matches = |source_region, source_height: Option<f64>| floor.as_ref().is_none_or(|floor| {
+        source_region == current_region && source_height.is_some_and(|height| floor.contains(height))
+    });
+    let (at, raw) = if sampled.0.is_some() && matches(sample_region, sample_height) {
+        sampled
+    } else if matches(region, height) {
+        regular
+    } else {
+        (None, None)
+    };
+    let mut layers = raw.as_deref().map(decode_layers).transpose()?;
+    if let Some((region, floor)) = cave.zip(floor.as_ref())
+        && let Some(layers) = &mut layers
+    {
+        layers.retain_in_area(&coordinates::MapArea::new(region, None, None), Some(floor));
+    }
+    let mut response = json!({"at":at,"layers":layers});
+    if let Some(region) = cave {
+        response["cave"] = json!({"server":server,"region":region,"floor":floor});
+    }
+    Ok(response)
 }
 
 #[cfg(test)]

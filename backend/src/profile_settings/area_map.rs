@@ -230,7 +230,11 @@ pub(crate) fn snapshot(
     let live_on_map = live.is_some_and(on_map);
     let radius = saved.radius.filter(|radius| *radius > 0.0 && saved.radius_based == Some(true));
     let monsters = if let Some(center) = center.filter(|_| live_on_map) {
-        let observation = fast.and_then(|observation| observation.monsters);
+        let observation = fast.and_then(|observation| {
+            let observer_matches = observation.observer
+                .map_or_else(|| floor.compare(None) == FloorRelation::Same, |observer| on_map(observer.into()));
+            observer_matches.then_some(observation.monsters).flatten()
+        });
         let observation = match observation {
             Some(observation) => Some(observation),
             None if reported.is_some_and(on_map) => map_at.zip(map.as_deref()).map(|(at, raw)| {

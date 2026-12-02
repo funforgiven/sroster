@@ -190,7 +190,7 @@ fn clean_with_instances(
             out.insert(key.into(), json!(region.rem_euclid(65536)));
         }
     }
-    for key in ["camp_x", "camp_y", "z"] {
+    for key in ["camp_x", "camp_y", "camp_z", "z"] {
         if let Some(value) = input
             .get(key)
             .and_then(Value::as_f64)

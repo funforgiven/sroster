@@ -37,6 +37,7 @@ export type LiveFrame = {
   id: number;
   reported_at?: number;
   position: LivePosition | null;
+  map_observer?: Omit<LivePosition, "motion">;
   party?: { name: string; region: number; x: number; y: number }[];
   party_members?: PartyMember[];
   nearby?: LiveNearby;

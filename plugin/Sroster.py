@@ -3980,6 +3980,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         camp_region=area.get("region"),
         camp_x=area.get("x"),
         camp_y=area.get("y"),
+        camp_z=area.get("z"),
         radius=area.get("radius"),
         pick_radius=area.get("pick_radius"),
         zone=get_zone_name(me["region"]),
@@ -4299,6 +4300,9 @@ def post(config, data, route="report", expected_credential=None):
                 if len(candidate) <= 32 * 1024:
                     core[field] = data[field]
                     body = candidate
+        if "map_observer" in core and not core.keys() & {"party", "nearby", "nearby_objects"}:
+            del core["map_observer"]
+            body = payload_bytes(core)
     if route == "report" and len(body) > 65536 and "stall_item_details" in data:
         if data.get("stall_stock_revision"):
             # Let the standalone update carry a complete revision with its item details.
@@ -9454,6 +9458,7 @@ class LiveMeasurementPublisher:
         self.party_members = None
         self.nearby = None
         self.nearby_objects = None
+        self.map_observer = None
         self.pets = None
         self.taxi = None
         self.guild = None
@@ -9554,6 +9559,9 @@ class LiveMeasurementPublisher:
             )[:LIVE_PARTY_LIMIT]
             self.nearby = live_nearby_actors(observer, actors["players"], optional_read("get_monsters")) if region else None
             self.nearby_objects = live_nearby_objects(observer, npcs) if position is not None else None
+            self.map_observer = position if position is not None and region >= 0x8000 and any(
+                layer is not None for layer in (self.party, self.nearby, self.nearby_objects)
+            ) else None
             self.inventory = live_inventory_snapshot(config, target[0], bag)
             self.inventory_observed_at = inventory_observed_at
             if self.inventory is not None:
@@ -9598,7 +9606,7 @@ class LiveMeasurementPublisher:
         if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
-                    self.party, self.party_members, self.nearby, self.nearby_objects, self.pets, self.taxi)
+                    self.party, self.party_members, self.nearby, self.nearby_objects, self.map_observer, self.pets, self.taxi)
         guild_identity = confirmed, session, self.guild
         send_guild = (self.guild_frame == confirmed and self.guild is not None
                       and (self.sent_guild != guild_identity or now >= self.next_guild_refresh))
@@ -9645,6 +9653,8 @@ class LiveMeasurementPublisher:
             body["nearby"] = self.nearby
         if self.nearby_objects is not None:
             body["nearby_objects"] = self.nearby_objects
+        if self.map_observer is not None:
+            body["map_observer"] = dict(zip(("region", "x", "y", "z"), self.map_observer))
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 

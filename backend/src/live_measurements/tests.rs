@@ -30,6 +30,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let sample = |sequence, received| Sample {
         reporter: reporter(), at: 25, observed_at: Some(26), sequence, teleport: 0, received, received_at: 27,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        map_observer: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(Vec::new()),
         party_members: Some(Vec::new()),
         nearby: Some(serde_json::from_value(json!({"region":25000,"x":8,"y":9,"monsters":[]})).unwrap()),
@@ -65,6 +66,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert_eq!(latest[&1].sequence, 2);
         assert!(!latest[&1].current(&reporter(), 25));
         assert!(latest[&1].point.is_none() && latest[&1].values.is_empty());
+        assert!(latest[&1].map_observer.is_none());
         assert!(latest[&1].party.is_none());
         assert!(latest[&1].party_members.is_none());
         assert!(latest[&1].nearby.is_none());
@@ -326,6 +328,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
         at, observed_at: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        map_observer: None,
         party: Some(serde_json::from_value(party).unwrap()),
         party_members: Some(hp.into_iter().map(|hp| serde_json::from_value(json!({"name":"Scout","hp":hp,"mp":8})).unwrap()).collect()),
         nearby: None,

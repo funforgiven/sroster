@@ -47,6 +47,7 @@ pub struct Upload {
     teleport: u64,
     observed_at: Option<i64>,
     position: Option<Point>,
+    map_observer: Option<Point>,
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
@@ -85,6 +86,7 @@ impl Point {
 
 pub(crate) struct MapObservation {
     pub(crate) position: Point,
+    pub(crate) observer: Option<Point>,
     pub(crate) monsters: Option<(i64, Vec<MonsterMarker>)>,
 }
 
@@ -153,6 +155,7 @@ struct Sample {
     received: Instant,
     received_at: i64,
     point: Option<Point>,
+    map_observer: Option<Point>,
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
@@ -205,6 +208,7 @@ impl Sample {
         if age >= MAX_AGE {
             self.observed_at = None;
             self.point = None;
+            self.map_observer = None;
             self.party = None;
             self.party_members = None;
             self.nearby = None;
@@ -229,6 +233,8 @@ struct Frame {
     id: i64,
     reported_at: i64,
     position: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    map_observer: Option<Point>,
     #[serde(skip_serializing_if = "Option::is_none")]
     party: Option<Vec<Marker>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -287,7 +293,7 @@ impl Measurements {
             let position = sample.point?;
             let monsters = sample.nearby.as_ref().and_then(|nearby| nearby.monsters.as_ref())
                 .map(|markers| (sample.observed_at.unwrap_or(sample.received_at), markers.clone()));
-            Some(MapObservation { position, monsters })
+            Some(MapObservation { position, observer: sample.map_observer, monsters })
         })
     }
 
@@ -365,6 +371,7 @@ impl Measurements {
         let changed = previous.is_none_or(|previous| {
             previous.teleport != sample.teleport
                 || previous.point != sample.point
+                || previous.map_observer != sample.map_observer
                 || previous.party != sample.party
                 || previous.party_members != sample.party_members
                 || previous.nearby != sample.nearby
@@ -407,6 +414,7 @@ impl Measurements {
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
         self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| Some(Frame {
             id, reported_at: sample.at, values: sample.values.clone(), party: sample.party.clone(),
+            map_observer: sample.map_observer.filter(|_| scope.focus.is_some() || sample.party.is_some()),
             party_members: sample.party_members.clone(),
             nearby: scope.focus.and_then(|_| sample.nearby.clone()),
             nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
@@ -485,6 +493,9 @@ pub async fn ingest(
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
             && upload.players.is_none())
         || point.is_some_and(|point| !point.valid())
+        || upload.map_observer.is_some_and(|observer| !observer.valid()
+            || point.is_none_or(|point| point.region != observer.region)
+            || (upload.party.is_none() && upload.nearby.is_none() && upload.nearby_objects.is_none()))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
         || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
@@ -530,7 +541,8 @@ pub async fn ingest(
         let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
-            received, received_at, point, party: upload.party, party_members: upload.party_members,
+            received, received_at, point, map_observer: upload.map_observer,
+            party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
             guild, academy, quests, players, values,
         });

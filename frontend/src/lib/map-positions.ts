@@ -99,9 +99,9 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
   const animation = display.key === key ? display.positions : empty;
   return {
     targets,
-    party(id: number) {
+    frame(id: number) {
       const report = key ? reports.find((candidate) => candidate.id === id && candidate.server === server) : undefined;
-      return report ? matchingLiveFrame(report, frames.get(id))?.party : undefined;
+      return report ? matchingLiveFrame(report, frames.get(id)) : undefined;
     },
     visual(id: number) {
       const target = targets.get(id);

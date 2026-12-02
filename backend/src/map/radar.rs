@@ -90,20 +90,6 @@ struct Reporter {
     layers: Layers,
 }
 
-fn in_area(mut layers: Layers, area: &MapArea, floor: Option<&StandingFloor>) -> Layers {
-    for layer in [&mut layers.npcs, &mut layers.party, &mut layers.players].into_iter().flatten() {
-        layer.retain(|marker| area.contains(marker.region, marker.x, marker.y));
-    }
-    if let Some(layer) = &mut layers.monsters {
-        layer.retain(|marker| area.contains(marker.position.region, marker.position.x, marker.position.y)
-            && floor.is_none_or(|floor| marker.z.is_none_or(|z| floor.contains(z))));
-    }
-    if let Some(layer) = &mut layers.drops {
-        layer.retain(|marker| area.contains(marker.position.region, marker.position.x, marker.position.y));
-    }
-    layers
-}
-
 pub async fn group(
     State(app): State<App>,
     Path((focus, group)): Path<(i64, Uuid)>,
@@ -149,8 +135,10 @@ pub(crate) fn group_snapshot(tx: &Connection, app: &App, viewer: i64, focus: i64
                     break;
                 }
                 let raw: String = row.get(3)?;
+                let mut layers = decode_layers(&raw)?;
+                layers.retain_in_area(area, scope.floor.as_ref());
                 reporters.push(Reporter { id: row.get(0)?, name: row.get(1)?, at: row.get(2)?,
-                    layers: in_area(decode_layers(&raw)?, area, scope.floor.as_ref()) });
+                    layers });
             }
         }
         let height_range = scope.floor.and_then(|floor| floor.reusable_heights);
