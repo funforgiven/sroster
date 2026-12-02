@@ -38,6 +38,13 @@ export const alertKindCopy = {
 } satisfies Record<string, Translation>;
 
 export const alertCopy = {
+  deathSummary: [
+    "The fatal hit from {killer} dealt {damage} damage.",
+    "{killer} ölümcül darbede {damage} hasar verdi.",
+    "Der tödliche Treffer von {killer} verursachte {damage} Schaden.",
+    "El golpe mortal de {killer} infligió {damage} de daño.",
+    "O golpe fatal de {killer} causou {damage} de dano.",
+  ],
   consignmentHelp: [
     "A confirmed consignment sale includes the item and listed price when available.",
     "Doğrulanan konsinye satışı, mevcutsa eşya adını ve liste fiyatını içerir.",
@@ -152,6 +159,12 @@ export function disconnectAlertContent(characters: AlertCharacter[] | null | und
       text: part.value, character: part.type === "element" ? characters[index++].character : null,
     })),
   };
+}
+
+export type DeathAlert = { killer: string; damage: number };
+
+export function describeDeathAlert({ killer, damage }: DeathAlert, locale: Locale) {
+  return copyFor(alertCopy, locale)("deathSummary", { killer, damage: damage.toLocaleString(locale) });
 }
 
 export function alertKindLabel(kind: string, locale: Locale) {

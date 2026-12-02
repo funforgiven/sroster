@@ -29,10 +29,10 @@ fn payload(content: &Content, locale: Locale) -> Value {
             "body":disconnect_heading(locale),
             "path":"/alerts",
         }),
-        Content::Event { character, kind, .. } => json!({
+        Content::Event { character, kind, death_summary, .. } => json!({
             "title":locale.text(["Sroster alert","Sroster uyarısı","Sroster-Warnung","Alerta de Sroster","Alerta do Sroster"]),
             "body":label(kind, locale),
-            "path":if matches!(kind.as_str(), "stall_sale" | "consignment_sale" | ITEM_WATCH) {
+            "path":if death_summary.is_some() || matches!(kind.as_str(), "stall_sale" | "consignment_sale" | ITEM_WATCH) {
                 "/alerts".to_owned()
             } else { format!("/characters/{character}") },
         }),
@@ -128,14 +128,19 @@ mod tests {
 
     #[test]
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {
-        let notification = payload(&Content::Event {
+        use crate::history::death_recap::Summary;
+
+        let event = |death_summary| Content::Event {
             character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,stall_sale:None,
-            consignment_sale:None,
-        }, Locale::Tr);
+            consignment_sale:None, death_summary,
+        };
+        assert_eq!(payload(&event(None), Locale::Tr)["path"],"/characters/19");
+        let notification = payload(&event(Some(Summary { killer: "Private killer".into(), damage: 25_000 })), Locale::Tr);
         assert_eq!(notification["body"],"Öldü");
         assert_eq!(notification["lang"],"tr");
-        assert_eq!(notification["path"],"/characters/19");
+        assert_eq!(notification["path"],"/alerts");
         assert!(!notification.to_string().contains("Private"));
+        assert!(!notification.to_string().contains("25000"));
         let mut headers = HeaderMap::new();
         headers.insert("retry-after","45".parse().unwrap());
         assert!(matches!(classify(StatusCode::TOO_MANY_REQUESTS,&headers),Outcome::Throttled(45)));

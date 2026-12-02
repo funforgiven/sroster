@@ -17,6 +17,8 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES
+            (1,1,1,0,'["death"]'),(2,1,1,1,'["death"]');"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -54,26 +56,38 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
     let mut transport = event(&current);
     transport["kind"] = json!("transport_death");
     assert_eq!(post("/v1/events", batch(json!([transport]))).await, 400);
-    let accepted = batch(json!([event(&previous), event(&current),
+    let mut unnamed = event(&current);
+    unnamed["death_recap"]["context"]["hits"][0]["attacker"] = Value::Null;
+    let mut ambiguous = event(&current);
+    let hits = ambiguous["death_recap"]["context"]["hits"].as_array_mut().unwrap();
+    hits.push(context["hits"][0].clone());
+    let accepted = batch(json!([event(&previous), event(&current), unnamed, ambiguous,
         {"id":uuid::Uuid::new_v4(),"kind":"death","at":at+1}]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
     assert_eq!(post("/v1/events", accepted).await, 204);
 
     let (status, page) = read("/api/history?kind=death", &friend).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["total"], 3);
+    assert_eq!(page["total"], 5);
     let entries = page["events"].as_array().unwrap();
-    assert_eq!(entries[1]["has_death_recap"], true);
-    assert!(entries[0].get("has_death_recap").is_none() && entries[2].get("has_death_recap").is_none());
-    let path = format!("/api/history/deaths/{}/recap", entries[1]["id"]);
+    assert_eq!(entries[3]["has_death_recap"], true);
+    assert!(entries[0].get("has_death_recap").is_none() && entries[4].get("has_death_recap").is_none());
+    let path = format!("/api/history/deaths/{}/recap", entries[3]["id"]);
     assert_eq!(read(&path, &friend).await, (StatusCode::OK, context.clone()));
     assert_eq!(read(&path, &owner).await, (StatusCode::OK, context));
     assert_eq!(read(&path, "no_session").await.0, StatusCode::UNAUTHORIZED);
+    let (_, inbox) = read("/api/alerts", &friend).await;
+    let summaries = inbox["alerts"].as_array().unwrap().iter().filter_map(|row| row.get("death_summary")).collect::<Vec<_>>();
+    assert_eq!(summaries, vec![&json!({"killer":"Wolf","damage":84})]);
+    assert!(!inbox.to_string().contains("\"hits\""));
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
     assert_eq!(read(&path, &friend).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read("/api/alerts", &friend).await.1["alerts"], json!([]));
 
     assert_eq!(post("/v1/report", report(at+2, 18, &previous)).await, 204);
     assert_eq!(read(&path, &owner).await.0, StatusCode::NOT_FOUND);
+    let (_, inbox) = read("/api/alerts", &owner).await;
+    assert!(inbox["alerts"].as_array().unwrap().iter().all(|row| row.get("death_summary").is_none()));
 }
 
 #[tokio::test]

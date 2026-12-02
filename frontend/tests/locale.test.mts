@@ -8,7 +8,7 @@ import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
 import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle,
-  alertUnreadBadge, disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
+  alertUnreadBadge, describeDeathAlert, disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
@@ -869,6 +869,21 @@ test("death recap ages, health and unavailable states use all five locales", () 
     assert.equal(recapAge(0, locale), t("atDeath"));
     assert.notEqual(t("noBuffs"), t("buffsUnavailable"));
     assert.ok(t("recapFor", { name: "Rôôf {name}" }).includes("Rôôf {name}"));
+  }
+});
+
+test("death alerts keep native killer names and format damage in all five locales", () => {
+  const killer = "Kurt {damage}";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const damage = (25000).toLocaleString(locale);
+    const expected = {
+      en: `The fatal hit from ${killer} dealt ${damage} damage.`,
+      tr: `${killer} ölümcül darbede ${damage} hasar verdi.`,
+      de: `Der tödliche Treffer von ${killer} verursachte ${damage} Schaden.`,
+      es: `El golpe mortal de ${killer} infligió ${damage} de daño.`,
+      "pt-BR": `O golpe fatal de ${killer} causou ${damage} de dano.`,
+    } satisfies Record<Locale, string>;
+    assert.equal(describeDeathAlert({ killer, damage: 25000 }, locale), expected[locale]);
   }
 });
 

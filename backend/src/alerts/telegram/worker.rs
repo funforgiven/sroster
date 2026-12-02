@@ -50,9 +50,10 @@ fn message(content: &Content, origin: &str, locale: Locale) -> String {
             server,
             kind,
             consignment_sale,
+            death_summary,
             ..
         } => {
-            let path = if matches!(kind.as_str(), ITEM_WATCH | "stall_sale" | "consignment_sale") {
+            let path = if death_summary.is_some() || matches!(kind.as_str(), ITEM_WATCH | "stall_sale" | "consignment_sale") {
                 "/alerts".to_owned()
             } else {
                 format!("/characters/{character}")
@@ -65,6 +66,9 @@ fn message(content: &Content, origin: &str, locale: Locale) -> String {
             );
             if let Some(sale) = consignment_sale {
                 let detail = super::super::delivery::describe_consignment_sale(sale, locale, plain_name);
+                format!("{title}\n{detail}\n{origin}{path}")
+            } else if let Some(summary) = death_summary {
+                let detail = super::super::delivery::describe_death(summary, locale, plain_name);
                 format!("{title}\n{detail}\n{origin}{path}")
             } else {
                 format!("{title}\n{origin}{path}")

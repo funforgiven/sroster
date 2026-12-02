@@ -5,8 +5,8 @@ import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
 import { api, ApiError, post } from "./lib/api";
-import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, alertUnreadBadge, disconnectAlertContent,
-  type AlertCharacter, type AlertPosition } from "./lib/alert-copy";
+import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, alertUnreadBadge, describeDeathAlert,
+  disconnectAlertContent, type AlertCharacter, type AlertPosition, type DeathAlert } from "./lib/alert-copy";
 import { describeConsignmentSale, describeStallSale, type ConsignmentSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
@@ -42,6 +42,7 @@ type Alert = {
   position?: AlertPosition | null;
   stall_sale?: StallSale | null;
   consignment_sale?: ConsignmentSale | null;
+  death_summary?: DeathAlert;
 };
 const triggerGroups = [
   ["stopped", ["offline", "game_disconnect", "back_in_game", "login_queue", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
@@ -94,6 +95,7 @@ function AlertSummary({ alert, titleId, linked = false }: { alert: Alert; titleI
 function AlertDetails({ alert }: { alert: Alert }) {
   const locale = useLocale();
   if (alert.consignment_sale) return <p>{describeConsignmentSale(alert.consignment_sale, locale)}</p>;
+  if (alert.death_summary) return <p>{describeDeathAlert(alert.death_summary, locale)}</p>;
   return <>
     {alert.label && <p>{alert.label}</p>}
     {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}

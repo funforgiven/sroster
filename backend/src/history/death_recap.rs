@@ -6,7 +6,7 @@ use crate::{
     telemetry::label,
 };
 use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::num::NonZeroU32;
@@ -70,6 +70,27 @@ struct Health {
 struct Buff {
     id: NonZeroU32,
     name: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Summary {
+    pub(crate) killer: String,
+    pub(crate) damage: u32,
+}
+
+impl Summary {
+    pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Option<Self>> {
+        let column = row.as_ref().column_index("death_context")?;
+        let Some(raw) = row.get::<_, Option<String>>(column)? else { return Ok(None); };
+        let recap = serde_json::from_str::<Recap>(&raw)
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error)))?;
+        let mut fatal_hits = recap.hits.into_iter().filter(|hit| hit.fatal);
+        let Some(hit) = fatal_hits.next() else { return Ok(None); };
+        if fatal_hits.next().is_some() {
+            return Ok(None);
+        }
+        Ok(hit.attacker.and_then(|actor| actor.name).map(|killer| Self { killer, damage: hit.damage }))
+    }
 }
 
 fn ordered(ages: impl Iterator<Item = u16>) -> bool {

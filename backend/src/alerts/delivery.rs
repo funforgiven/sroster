@@ -1,5 +1,11 @@
 use super::{ITEM_WATCH, Preferences, matches_watch_words, preferences, quiet};
-use crate::{consignment::Sale as ConsignmentSale, db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
+use crate::{
+    consignment::Sale as ConsignmentSale,
+    db::Result,
+    history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale, death_recap::Summary as DeathSummary},
+    locale::Locale,
+    roster::VISIBLE,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
@@ -57,6 +63,7 @@ pub(super) enum Content {
         amount: Option<i64>,
         stall_sale: Option<StallSale>,
         consignment_sale: Option<ConsignmentSale>,
+        death_summary: Option<DeathSummary>,
     },
 }
 
@@ -190,10 +197,12 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             if kind != ITEM_WATCH && !rules.kinds.iter().any(|selected| selected == kind) {
                 return Ok(None);
             }
-            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{},{},e.game_locale AS watch_locale FROM character_events e
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{},{},e.game_locale AS watch_locale,
+                r.context AS death_context FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
                 LEFT JOIN stall_sales s ON s.event=e.id AND ?4='stall_sale'
                 LEFT JOIN consignment_sales cs ON cs.event=e.id AND ?4='consignment_sale'
+                LEFT JOIN death_recaps r ON r.event=e.id AND ?4='death' AND e.account=c.account_id
                 WHERE e.id=?2 AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
                 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=?1 AND m.kind=?4 AND m.character=c.id)
@@ -219,6 +228,7 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                         amount: if matches!(kind, "level_up" | "no_progress" | "entitlement_ending") { r.get(3)? } else { None },
                         stall_sale: StallSale::from_row(r, 5)?,
                         consignment_sale: ConsignmentSale::from_row(r, label.clone())?,
+                        death_summary: DeathSummary::from_row(r)?,
                     }, label, r.get::<_, Option<i64>>("watch_locale")?))
                 },
             ).optional()?;
@@ -288,6 +298,17 @@ pub(super) fn describe_consignment_sale(
         return template.replace("{gold}", &locale.grouped_unsigned(price.into())).replace("{item}", &item);
     }
     item
+}
+
+pub(super) fn describe_death(summary: &DeathSummary, locale: Locale, display: impl Fn(&str) -> String) -> String {
+    locale.text([
+        "The fatal hit from {killer} dealt {damage} damage.",
+        "{killer} ölümcül darbede {damage} hasar verdi.",
+        "Der tödliche Treffer von {killer} verursachte {damage} Schaden.",
+        "El golpe mortal de {killer} infligió {damage} de daño.",
+        "O golpe fatal de {killer} causou {damage} de dano.",
+    ]).replace("{damage}", &locale.grouped_integer(summary.damage.into()))
+        .replace("{killer}", &display(&summary.killer))
 }
 
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {

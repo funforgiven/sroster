@@ -388,9 +388,10 @@ pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
         SELECT a.id,a.kind,g.at,g.is_read,c.id,c.name,c.server,e.label,e.amount,p.region,p.x,p.y,p.zone,
             CASE WHEN g.members>1 THEN (SELECT json_group_array(json_object('character',member.character,'name',member.name,'server',member.server))
                 FROM (SELECT character,name,server FROM allowed WHERE batch=g.batch ORDER BY server,name,character) member) END,
-            {},{} {SOURCES} JOIN entries g ON g.id=a.id
+            {},{},r.context AS death_context {SOURCES} JOIN entries g ON g.id=a.id
             LEFT JOIN map_event_positions p ON p.event=e.id LEFT JOIN stall_sales s ON s.event=e.id AND a.kind='stall_sale'
             LEFT JOIN consignment_sales cs ON cs.event=e.id AND a.kind='consignment_sale'
+            LEFT JOIN death_recaps r ON r.event=e.id AND a.kind='death' AND e.account=c.account_id
             ORDER BY g.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS, ConsignmentSale::COLUMNS))?;
     let rows = query.query_map([viewer], |r| {
         let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
@@ -415,6 +416,9 @@ pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
             "stall_sale":stall_sale.as_ref().map(StallSale::view)});
         if let Some(sale) = consignment_sale {
             receipt["consignment_sale"] = json!(sale);
+        }
+        if let Some(summary) = crate::history::death_recap::Summary::from_row(r)? {
+            receipt["death_summary"] = json!(summary);
         }
         Ok(receipt)
     })?.collect::<rusqlite::Result<Vec<_>>>()?;

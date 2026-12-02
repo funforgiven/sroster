@@ -40,7 +40,7 @@ pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value 
             let summary = super::super::delivery::disconnect_message(members, locale, markdown_name, limit);
             format!("{summary}{link}")
         }
-        Content::Event { character, name, server, kind, amount, stall_sale, consignment_sale } => {
+        Content::Event { character, name, server, kind, amount, stall_sale, consignment_sale, death_summary } => {
             let measured = match (kind.as_str(), amount) {
                 ("no_progress", Some(minutes)) => locale.text([
                     " for at least {count} min", " · En az {count} dk.", " seit mindestens {count} Min.",
@@ -73,6 +73,9 @@ pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value 
                 format!("{title}\n{detail} · {buyer_label} {buyer}\n<{origin}/alerts>")
             } else if let Some(sale) = consignment_sale {
                 let detail = super::super::delivery::describe_consignment_sale(sale, locale, markdown_name);
+                format!("{title}\n{detail}\n<{origin}/alerts>")
+            } else if let Some(summary) = death_summary {
+                let detail = super::super::delivery::describe_death(summary, locale, markdown_name);
                 format!("{title}\n{detail}\n<{origin}/alerts>")
             } else if kind == ITEM_WATCH {
                 format!("{title}\n<{origin}/alerts>")
@@ -174,6 +177,7 @@ mod tests {
             server: "Fixture server".into(),
             kind: "stall_sale".into(),
             consignment_sale: None,
+            death_summary: None,
             amount: None,
             stall_sale: Some(StallSale {
                 slot: 2,
@@ -190,6 +194,26 @@ mod tests {
             "Fixture \\*item\\* × 3 · 9.007.199.254.740.993 ouro · Comprador @everyone"
         ));
         assert!(notification["content"].as_str().unwrap().ends_with("<https://local.example/alerts>"));
+        assert_eq!(notification["allowed_mentions"]["parse"], json!([]));
+    }
+
+    #[test]
+    fn death_alert_details_are_localized_and_do_not_trigger_mentions() {
+        use crate::history::death_recap::Summary;
+
+        let notification = payload(&Content::Event {
+            character: 19,
+            name: "Blade".into(),
+            server: "Legion".into(),
+            kind: "death".into(),
+            amount: None,
+            stall_sale: None,
+            consignment_sale: None,
+            death_summary: Some(Summary { killer: "@everyone *Wolf*".into(), damage: 25_000 }),
+        }, "https://local.example", Locale::De);
+        let content = notification["content"].as_str().unwrap();
+        assert!(content.contains("Der tödliche Treffer von @everyone \\*Wolf\\* verursachte 25.000 Schaden."));
+        assert!(content.ends_with("\n<https://local.example/alerts>"));
         assert_eq!(notification["allowed_mentions"]["parse"], json!([]));
     }
 
