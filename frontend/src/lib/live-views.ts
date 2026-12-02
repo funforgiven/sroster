@@ -161,7 +161,7 @@ export class LiveViews {
 
 export const LiveViewsContext = createContext<LiveViews | null>(null);
 
-export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
+export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean, { cacheNull = false } = {}) {
   const views = useContext(LiveViewsContext);
   const client = useQueryClient();
   const wire = JSON.stringify(view);
@@ -179,7 +179,7 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
       if (!connected) {
         setReady(null);
         void client.invalidateQueries(query);
-      } else if (data === null) {
+      } else if (data === null && !cacheNull) {
         setReady({ views, key });
         void client.resetQueries(query);
       } else {
@@ -188,7 +188,7 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
         setReady({ views, key });
       }
     });
-  }, [cache, client, enabled, key, views, wire]);
+  }, [cache, cacheNull, client, enabled, key, views, wire]);
   return enabled && ready?.views === views && ready?.key === key;
 }
 

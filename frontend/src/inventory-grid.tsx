@@ -321,8 +321,8 @@ export function ItemCountSummary({
             {groups.map(({ quantity_total, unknown_quantity_places, slots }) => {
               const item = bySlot.get(slots[0]);
               if (!item) return null;
-              const key = item.model == null ? item.slot : JSON.stringify([item.model, item.code, item.plus]);
               const target = slots.length === 1 ? { character: characterId, source, index: item.slot } : undefined;
+              const key = target || item.model == null ? `slot:${item.slot}` : JSON.stringify([item.model, item.code, item.plus]);
               const card: CardItem = target ? item : {
                 name: item.name, model: item.model, code: item.code, plus: item.plus, facts: item.facts,
               };

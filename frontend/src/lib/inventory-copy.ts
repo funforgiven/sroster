@@ -42,6 +42,7 @@ export const inventoryCopy = {
   no: ["No", "Hayır", "Nein", "No", "Não"],
   itemPicture: ["Item picture", "Eşya görseli", "Gegenstandsbild", "Imagen del objeto", "Imagem do item"],
   openingPicture: ["Opening picture…", "Görsel açılıyor…", "Bild wird geöffnet…", "Abriendo imagen…", "Abrindo imagem…"],
+  loadingItemDetails: ["Loading item details…", "Eşya bilgileri yükleniyor…", "Gegenstandsdetails werden geladen…", "Cargando detalles del objeto…", "Carregando detalhes do item…"],
   close: ["Close", "Kapat", "Schließen", "Cerrar", "Fechar"],
   loadingInventory: ["Loading inventory…", "Envanter yükleniyor…", "Inventar wird geladen…", "Cargando inventario…", "Carregando inventário…"],
   containerUnavailable: ["This container is unavailable in phBot.", "Bu envanter bölümü phBot’ta kullanılamıyor.", "Dieser Behälter ist in phBot nicht verfügbar.", "Este contenedor no está disponible en phBot.", "Este recipiente está indisponível no phBot."],

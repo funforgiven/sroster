@@ -84,12 +84,20 @@ async fn open_item_picture_details_follow_live_slots_expiry_and_access() {
     let expired_picture = format!("{path}/picture?theme=dark&show_name=false&expected={}", original["fingerprint"].as_str().unwrap());
     assert_eq!(read(&expired_picture).await.0, 409);
 
+    let replacement = json!({"slot":13,"model":21,"name":"Native blade","quantity":1,"plus":7});
+    send("/v1/telemetry/inventory", live(2, json!([replacement,second]))).await;
+    let changed = card_view(&mut socket, 13).await;
+    assert_eq!(changed, read(path).await.1);
+    assert_eq!(changed["item"]["name"], current["item"]["name"]);
+    assert_eq!(changed["item"]["model"], 21);
+    assert_ne!(changed["fingerprint"], current["fingerprint"]);
+
     app.db(|db| {
         db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7 WHERE character=1", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(card_view(&mut socket, 13).await, original);
-    send("/v1/telemetry/inventory", live(2, json!([second]))).await;
+    send("/v1/telemetry/inventory", live(3, json!([second]))).await;
     assert!(card_view(&mut socket, 13).await.is_null());
     assert_eq!(read(path).await.0, 404);
 

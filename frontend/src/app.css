@@ -2226,7 +2226,7 @@ body:has(.stream-page) {
   --control-line: var(--sro-tip-border);
   --mint: var(--sro-tip-blue);
 }
-.item-card[data-rare] {
+.item-card:has(.item-card-heading[data-tone="rare"]) {
   border-color: color-mix(in srgb, var(--sro-tip-rare) 55%, var(--sro-tip-border));
 }
 .item-tip-header {

@@ -36,10 +36,6 @@ export function equipmentRange(stat: EquipmentStat, [low, high]: Bounds, locale:
   return `${first === last ? first : `${first}–${last}`}${units[stat] ?? ""}`;
 }
 
-export function sameEquipmentStats(a?: EquipmentRanges, b?: EquipmentRanges) {
-  return equipmentStatKeys.every((key) => a?.[key]?.[0] === b?.[key]?.[0] && a?.[key]?.[1] === b?.[key]?.[1]);
-}
-
 export function formattedEquipmentRolls(rolls: EquipmentRolls | undefined, locale: Locale) {
   if (!rolls) return [];
   const format = new Intl.NumberFormat(locale, { style: "percent" });

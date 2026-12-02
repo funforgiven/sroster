@@ -1,7 +1,7 @@
 import type { Locale } from "./locale";
 
 type Quote = {
-  quantity?: number;
+  quantity?: number | null;
   unit_gold?: number | null;
   total_gold?: string | null;
 };
