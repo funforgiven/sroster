@@ -3698,6 +3698,12 @@ Pausing, saving or deleting a schedule withdraws its unexpired queued commands a
 
 Written API cases cover all three schedule changes with a queued action, a claim awaiting authorization, an authorized claim and a claim that expired before authorization. They check the old claim is rejected, the queued action cannot be claimed, the expired claim stays expired and the authorized action keeps its receipt and can acknowledge. During final verification, repeat on the Blade with a reversible action and compare the open schedule result and individual command receipt. Restore the Blade’s original state afterward.
 
+#### Stop attribution after dispatch authorization — 2026-12-02
+
+An uncommanded native stop now reaches History and the alert inbox while a newer publisher has only claimed a matching dashboard Stop. A Stop can account for the observation once the publisher obtains authorization and its receipt overlaps the observation window. Claims under the earlier publisher contract use their captured game login when available. This keeps a prior login’s receipt from hiding a stop after the same character reconnects. [Alert contract](docs/api.md#in-app-gameplay-alerts)
+
+Written regressions use the regular API to claim and authorize a Stop, hold a second claim without authorization, and claim a legacy dispatch before and after changing logins. The live sample and full report checks compare alert counts. In final verification, pause between claim and authorization in a disposable Blade session and use the native Stop. Confirm the History row and current in-app and opted-in outbound receipts. Repeat with an authorized dashboard Stop, then restart the Blade and restore its prior state.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

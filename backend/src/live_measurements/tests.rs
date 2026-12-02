@@ -766,23 +766,44 @@ async fn uncommanded_stops_reach_alerts_before_the_heartbeat_and_survive_replay(
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [anchor - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"run_bot\"]' WHERE character_id=1", [])?;
         db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
             VALUES(2,1,1,1,'[\"observed_bot_stop\"]')", [])?;
         Ok(())
     }).await.unwrap();
-    let send = async |app: &App, path: &str, body: Value| {
-        let response = router(app.clone()).oneshot(Request::post(path)
-            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
-            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
-        assert_eq!(response.status(), 204);
+    let post = async |app: &App, path: &str, body: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {token}"))
+        } else {
+            request.header("cookie", format!("sroster_session={friend}"))
+                .header("x-csrf-token", "fixture-csrf")
+        };
+        let response = router(app.clone()).oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    let claim_stop = async |app: &App, game_session: &str, authorize_dispatch: bool| {
+        let (status, queued) = post(app, "/api/characters/1/commands", json!({
+            "action":"stop_bot","request_id":uuid::Uuid::new_v4()
+        })).await;
+        assert_eq!(status, 202);
+        let (status, claimed) = post(app, "/v1/commands/next", json!({"server":"Legion","name":"Blade",
+            "game_session":game_session,"authorize_dispatch":authorize_dispatch})).await;
+        assert_eq!(status, 200);
+        assert_eq!(claimed["command"]["id"], queued["id"]);
+        queued["id"].as_str().unwrap().to_string()
     };
     let full = async |app: &App, at, botting, game_session: &str| {
-        send(app, "/v1/report", json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at,
-            "game_account_id":17,"game_session":game_session,"botting":botting})).await;
+        let (status, _) = post(app, "/v1/report", json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at,
+            "game_account_id":17,"game_session":game_session,"botting":botting,"bot_controls":true})).await;
+        assert_eq!(status, 204);
     };
     let live = async |app: &App, at, sequence, botting: bool| {
-        send(app, "/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        let (status, _) = post(app, "/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
             "observed_at":at+1,"sequence":sequence,"teleport":0,"values":{"botting":botting}})).await;
+        assert_eq!(status, 204);
     };
     let count = async |app: &App| {
         let response = router(app.clone()).oneshot(Request::get("/api/alerts")
@@ -815,22 +836,32 @@ async fn uncommanded_stops_reach_alerts_before_the_heartbeat_and_survive_replay(
     assert_eq!(count(&current).await, 2);
 
     full(&current, anchor + 3, true, &session).await;
-    let dispatch_session = session.clone();
-    current.db(move |db| {
-        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
-            VALUES('stop','stop',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+30)", [])?;
-        db.execute("INSERT INTO command_dispatch(command,game_session,authorized) VALUES('stop',?1,1)", [dispatch_session])?;
-        Ok(())
-    }).await.unwrap();
+    let pending = claim_stop(&current, &session, true).await;
     live(&current, anchor + 3, 6, false).await;
-    assert_eq!(count(&current).await, 2);
-    full(&current, anchor + 4, true, &session).await;
-    let next_session = "e".repeat(32);
-    full(&current, anchor + 5, false, &next_session).await;
-    assert_eq!(count(&current).await, 2);
-    full(&current, anchor + 6, true, &next_session).await;
-    full(&current, anchor + 7, false, &next_session).await;
     assert_eq!(count(&current).await, 3);
+    assert_eq!(post(&current, &format!("/v1/commands/{pending}/ack"),
+        json!({"server":"Legion","name":"Blade","success":false})).await.0, 204);
+
+    full(&current, anchor + 4, true, &session).await;
+    let authorized = claim_stop(&current, &session, true).await;
+    assert_eq!(post(&current, &format!("/v1/commands/{authorized}/authorize"),
+        json!({"server":"Legion","name":"Blade","game_session":session})).await.0, 204);
+    live(&current, anchor + 4, 7, false).await;
+    assert_eq!(count(&current).await, 3);
+
+    full(&current, anchor + 5, true, &session).await;
+    claim_stop(&current, &session, false).await;
+    let next_session = "e".repeat(32);
+    full(&current, anchor + 6, false, &next_session).await;
+    assert_eq!(count(&current).await, 3);
+    full(&current, anchor + 7, true, &next_session).await;
+    full(&current, anchor + 8, false, &next_session).await;
+    assert_eq!(count(&current).await, 4);
+
+    full(&current, anchor + 9, true, &next_session).await;
+    claim_stop(&current, &next_session, false).await;
+    full(&current, anchor + 10, false, &next_session).await;
+    assert_eq!(count(&current).await, 4);
 }
 
 #[tokio::test]

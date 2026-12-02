@@ -45,15 +45,15 @@ impl Stop<'_> {
     }
 
     fn record(&self, db: &Connection, event_key: &str) -> Result<bool> {
-        // An acknowledged or still-dispatched stop in this observation interval
-        // cannot be attributed to something outside Sroster.
+        // An authorized or legacy dispatch can account for a stop in this interval.
         let ours: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM gameplay_commands g
              LEFT JOIN command_accounts a ON a.command=g.id
              LEFT JOIN command_dispatch d ON d.command=g.id
              WHERE g.target=?1 AND g.installation=?2 AND g.action='stop_bot'
                AND (a.command IS NULL OR a.account IS ?5)
-               AND (?6 IS NULL OR d.game_session IS NULL OR d.game_session=?6)
+               AND (a.game_session IS NULL OR a.game_session=?6)
+               AND (d.command IS NULL OR (d.authorized=1 AND d.game_session=?6))
                AND ((g.status='done' AND g.completed BETWEEN ?3 AND ?4)
                     OR (g.status='dispatched' AND g.created<=?4 AND g.expires>=?3)))",
             params![self.character, self.installation, self.prior_received, self.received_at, self.account, self.session],
