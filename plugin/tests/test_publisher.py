@@ -4272,7 +4272,11 @@ class PublisherTests(unittest.TestCase):
         cfg = {**self.config, "command_characters": [{"name": "Blade", "server": "Legion"}]}
         self.plugin.CONFIG.write_text(json.dumps(cfg))
         me = {"name": "Blade", "server": "Legion"}
-        cmd = {**me, "id": str(uuid4()), "action": "stop_bot", "expires": int(time.time()) + 40}
+        scope = self.plugin.event_scope(cfg, me["server"], me["name"], self.plugin.get_character_data()["account_id"])
+        session = (scope, self.plugin.game_epoch)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        cmd = {**me, "id": str(uuid4()), "action": "stop_bot", "expires": int(time.time()) + 40,
+               "_local_session": session}
         with patch.object(self.plugin.threading, "Thread") as worker:
             self.plugin.pending.put((cfg, me, {**cmd, "name": "Bard"}))
             self.plugin.handle_command()
@@ -4285,10 +4289,59 @@ class PublisherTests(unittest.TestCase):
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
             self.assertTrue(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
             self.plugin.CONFIG.write_text(json.dumps(self.config))
             self.plugin.pending.put((cfg, me, cmd))
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
+
+    def test_claimed_start_and_stop_cannot_cross_game_login_or_account_changes(self):
+        from uuid import uuid4
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        target = {"name": me["name"], "server": me["server"]}
+        cfg = {**self.config, "command_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(cfg))
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        with patch.object(plugin, "post") as post, patch.object(plugin.threading, "Thread") as worker:
+            def claim(action):
+                cmd = {**target, "action": action, "id": str(uuid4()), "expires": int(time.time()) + 30}
+                post.return_value = {"command": cmd}
+                plugin.poll_command(cfg, target, session)
+                post.assert_called_with(cfg, {**target, "game_session": plugin.game_session_id(session[1])},
+                                        "commands/next", expected_credential=scope[-1])
+
+            claim("start_bot")
+            plugin.game_epoch += 1
+            plugin.handle_command()
+            plugin.start_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+
+            plugin.game_epoch = session[1]
+            claim("stop_bot")
+            plugin.get_character_data.return_value = {**me, "account_id": me["account_id"] + 1}
+            replacement = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"] + 1)
+            plugin.active_game_frame = (replacement, int(time.time()))
+            plugin.handle_command()
+            plugin.stop_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+
+            plugin.get_character_data.return_value = me
+            plugin.active_game_frame = (scope, int(time.time()))
+            claim("start_bot")
+            plugin.handle_command()
+            plugin.start_bot.assert_called_once_with()
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
+
+            claim("stop_bot")
+            (self.root / "credential").write_text("sroster_" + "b" * 43)
+            plugin.handle_command()
+            plugin.stop_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
 
     def test_radius_changes_only_for_the_opted_in_character_and_unchanged_camp(self):
         from uuid import uuid4
@@ -4298,7 +4351,9 @@ class PublisherTests(unittest.TestCase):
         def run(entry, command):
             cfg = {**self.config,"command_characters":[entry]}
             self.plugin.CONFIG.write_text(json.dumps(cfg))
-            self.plugin.pending.put((cfg,me,command))
+            scope = self.plugin.event_scope(cfg, me["server"], me["name"], self.plugin.get_character_data()["account_id"])
+            self.plugin.active_game_frame = (scope, int(time.time()))
+            self.plugin.pending.put((cfg, me, {"_local_session": (scope, self.plugin.game_epoch), **command}))
             self.plugin.handle_command()
         with patch.object(self.plugin.phBot, "set_training_radius",create=True,return_value=True) as native, patch.object(self.plugin.threading,"Thread") as worker:
             opt_in = {**me,"settings":["training_radius"]}
@@ -4306,6 +4361,7 @@ class PublisherTests(unittest.TestCase):
             run({**opt_in,"name":"Other"},cmd)
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"radius":34},"radius":36}})
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"Other"},"radius":36}})
+            run(opt_in, {**cmd, "_local_session": None})
             native.assert_not_called()
             run(opt_in,cmd)
             native.assert_called_once_with(36.0)

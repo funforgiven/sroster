@@ -660,6 +660,12 @@ The existing Console Log connection now refreshes after a game event, a native l
 
 A written regression opens event-only and command-only streams, publishes an event between reports, replays it, uploads an observation from an inaccessible reporter, and follows a batch command from queue through acknowledgement. It also checks the scheduler’s reported targets, cancellation on pause, HTTP equivalence and live revocation. In the final pass, compare an open Console against SROverseer on the Blade and verify all sources, clear and restore behavior, and the HTTP fallback on reconnect.
 
+#### Native game login binding for commands — 2026-12-02
+
+The publisher sends its current login ID when claiming a command. The receiver matches it to the report accepted for that character, installation and game account before checking the actor’s permission and selecting a queued command. The adapter rechecks the captured native scope on phBot’s event thread before every action, including Start, Stop and radius edits. Immediate acknowledgements use the credential from the claim. Older publishers may continue using the legacy claim format. [Command API](docs/api.md#gameplay-commands)
+
+Written regressions cover missing, malformed, retired and current login observations, a same-name game account change, a credential rotation after claim and a valid Start. In the final pass, compare an unconfirmed login followed by a fresh report and matching claim, a relog with the same account, and a mixed selection on two publishers. Verify the queue is preserved on a claim mismatch and an already claimed operation is never delivered a second time. Exercise a friend grant revoked before claim and record the behavior when it changes after claim. Use a disposable fixture for all nonreversible outcomes.
+
 #### Live Unique announcements in Console Chat — 2026-12-02
 
 Console Chat subscribes to the same scoped Unique announcement read as HTTP for All or the selected reporter. An accepted named sighting wakes subscribed views after it commits. The projection groups exact native names on the same server, and each visible reporter can contribute once to a group. Revocation recomputes the aggregate and empties a previously shared reporter’s feed. The phBot callback supplies only the monster name, so simultaneous same-name sightings can still be ambiguous. [Console API](docs/api.md#roster-dashboard-and-console) · [Native event callback](https://plugins.phbot.org/phbot-api/events)

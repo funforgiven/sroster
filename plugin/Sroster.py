@@ -9084,7 +9084,8 @@ def report_interval_seconds(config):
 
 def poll_command(config, target, session):
     try:
-        response = post(config, target, "commands/next", expected_credential=session[0][-1])
+        claim = dict(target, game_session=game_session_id(session[1]))
+        response = post(config, claim, "commands/next", expected_credential=session[0][-1])
         command = response.get("command")
         if command is not None and isinstance(command, dict):
             command["_local_session"] = session
@@ -11932,6 +11933,7 @@ def handle_command():
         action = actions.get(name)
         if (not game_loading and cfg == config and same_character and selected(cfg, me)
                 and type(cmd.get("expires")) is int and time.time() < cmd["expires"]
+                and same_game_session(cfg, me, cmd)
                 and (pick_rule_access(cfg, me) == "edit" if name == "edit_pick_rules"
                      else command_enabled(cfg, me))):
             # phBot's native API must run on the plugin's event thread.
@@ -11990,30 +11992,27 @@ def handle_command():
                 if action:
                     success = bool(action())
                 elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
-                    scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
-                    if active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch):
-                        if name == "sort_inventory":
-                            # phBot acknowledges the request before its sorting worker finishes.
-                            success = phBot.sort_inventory() is True
-                        elif name == "return_to_town":
-                            success = phBot.use_return_scroll() is True
-                        elif name == "disconnect" and disconnect_request is None:
-                            # The native call returns None. Only the scoped disconnect callback confirms it.
-                            disconnect_request = (cfg, target, command_id, cmd["expires"], scope, game_epoch)
-                            try:
-                                phBot.disconnect()
-                            except Exception:
-                                if disconnect_request is None:
-                                    return  # A synchronous callback already acknowledged the command.
-                                disconnect_request = None
-                                raise
-                            return
+                    if name == "sort_inventory":
+                        # phBot acknowledges the request before its sorting worker finishes.
+                        success = phBot.sort_inventory() is True
+                    elif name == "return_to_town":
+                        success = phBot.use_return_scroll() is True
+                    elif name == "disconnect" and disconnect_request is None:
+                        # The native call returns None. Only the scoped disconnect callback confirms it.
+                        scope, epoch = cmd["_local_session"]
+                        disconnect_request = (cfg, target, command_id, cmd["expires"], scope, epoch)
+                        try:
+                            phBot.disconnect()
+                        except Exception:
+                            if disconnect_request is None:
+                                return  # A synchronous callback already acknowledged the command.
+                            disconnect_request = None
+                            raise
+                        return
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
-                             "reverse_return", "start_trade", "stop_trade", "donate_guild_gp", "invite_guild_member",
-                             "walk_to", "use_teleport", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()

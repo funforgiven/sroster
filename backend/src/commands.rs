@@ -50,6 +50,14 @@ pub struct Target {
     pub(crate) server: String,
     pub(crate) name: String,
 }
+
+#[derive(Deserialize)]
+pub struct ClaimTarget {
+    #[serde(flatten)]
+    target: Target,
+    game_session: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct Ack {
     server: String,
@@ -269,13 +277,26 @@ pub(crate) fn target(db: &Connection, hash: &str, server: &str, name: &str) -> R
 pub async fn next(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(me): Json<Target>,
+    Json(ClaimTarget { target: me, game_session }): Json<ClaimTarget>,
 ) -> Result<Json<Value>> {
     let hash = crate::telemetry::installation_hash(&headers)?;
+    if game_session.as_deref().is_some_and(|session| !crate::social::valid_session(session)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid gameplay command session."));
+    }
     let secrets = app.matching_passwords.clone();
     let (id, updated, command)=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
+        if let Some(session) = game_session {
+            let current: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM social_frames f JOIN sroster_character c ON c.id=f.character
+                 WHERE c.id=?1 AND f.installation=?2 AND f.account IS c.account_id AND f.session=?3)",
+                params![id, installation, session], |row| row.get(0),
+            )?;
+            if !current {
+                return Err(ApiError(StatusCode::CONFLICT, "Gameplay command polling requires the accepted game session."));
+            }
+        }
         // Failed deliveries never re-run. A later request can explicitly queue a new command.
         let mut updated = false;
         loop{

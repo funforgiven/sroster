@@ -934,6 +934,13 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
             ))
             .unwrap()
     };
+    let poll_login = |game_session: &str| {
+        Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":"Blade","game_session":game_session}).to_string()))
+            .unwrap()
+    };
     async fn json_response(response: axum::response::Response) -> Value {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
     }
@@ -977,14 +984,19 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
         .await["command"]
             .is_null()
     );
-    let claim = json_response(
-        service
-            .clone()
-            .oneshot(plugin("/v1/commands/next", "Blade"))
-            .await
-            .unwrap(),
-    )
-    .await;
+    let old_login = "a".repeat(32);
+    let new_login = "b".repeat(32);
+    assert_eq!(service.clone().oneshot(poll_login(&new_login)).await.unwrap().status(), 409);
+    for session in [&old_login, &new_login] {
+        let session = session.to_string();
+        app.db(move |db| {
+            let account = db.query_row("SELECT account_id FROM sroster_character WHERE id=1", [], |row| row.get(0))?;
+            crate::social::bind_report(db, 1, 1, account, None, Some(&session))
+        }).await.unwrap();
+    }
+    assert_eq!(service.clone().oneshot(poll_login("invalid")).await.unwrap().status(), 400);
+    assert_eq!(service.clone().oneshot(poll_login(&old_login)).await.unwrap().status(), 409);
+    let claim = json_response(service.clone().oneshot(poll_login(&new_login)).await.unwrap()).await;
     assert_eq!(claim["command"]["id"], id);
     assert_eq!(claim["command"]["name"], "Blade");
     assert!(
