@@ -180,9 +180,16 @@ def compare(legacy, current, expected, max_capture_skew, max_report_skew):
     }
 
 
-def cadence(snapshots, source, expected):
+def index_cadence_captures(snapshots, source):
     if not isinstance(snapshots, list) or not snapshots:
         raise ValueError(f"Expected a nonempty array of {source} captures.")
+    captures = [index_roster(snapshot, source) for snapshot in snapshots]
+    if any(current[0] <= previous[0] for previous, current in zip(captures, captures[1:])):
+        raise ValueError(f"Expected strictly increasing {source} capture times.")
+    return captures
+
+
+def cadence(captures, source, expected, common_window):
     sroster = source == "Sroster"
     minimum, maximum = SROSTER_UPDATE_RANGE if sroster else PARTYSTATS_REPORT_RANGE
     max_capture_gap = 1 if sroster else MAX_CADENCE_CAPTURE_GAP
@@ -192,15 +199,16 @@ def cadence(snapshots, source, expected):
     }
     unexpected = set()
     capture_gaps = []
-    previous_capture = None
-    for snapshot in snapshots:
-        now, roster = index_roster(snapshot, source)
-        if previous_capture is not None:
-            if now <= previous_capture:
-                raise ValueError(f"Expected strictly increasing {source} capture times.")
-            if now - previous_capture > max_capture_gap:
-                capture_gaps.append({"from": previous_capture, "to": now})
-        previous_capture = now
+    covered = []
+    if common_window is not None:
+        start, end = common_window
+        covered = [(now, roster) for now, roster in captures if start <= now <= end]
+        times = [start, *(now for now, _ in covered), end]
+        capture_gaps = [
+            {"from": before, "to": after}
+            for before, after in zip(times, times[1:]) if after - before > max_capture_gap
+        ]
+    for now, roster in covered:
         unexpected.update(roster.keys() - expected)
         for key, member in members.items():
             row = roster.get(key)
@@ -229,19 +237,28 @@ def cadence(snapshots, source, expected):
         })
 
     return {
+        "capture_window": {"from": captures[0][0], "to": captures[-1][0]},
+        "captures_in_common_window": len(covered),
         "capture_gaps": capture_gaps, "unexpected": sorted(unexpected), "characters": characters,
         "interval_range_seconds": [minimum, maximum], "max_capture_gap_seconds": max_capture_gap,
-        "matches": not capture_gaps and not unexpected and all(row["within_report_cadence"] for row in characters),
+        "matches": bool(covered) and not capture_gaps and not unexpected
+            and all(row["within_report_cadence"] for row in characters),
     }
 
 
 def compare_cadence(legacy, current, expected):
     if not expected:
         raise ValueError("Supply the expected server and character pairs.")
-    before = cadence(legacy, "PartyStats", expected)
-    after = cadence(current, "Sroster", expected)
+    legacy_captures = index_cadence_captures(legacy, "PartyStats")
+    current_captures = index_cadence_captures(current, "Sroster")
+    start = max(legacy_captures[0][0], current_captures[0][0])
+    end = min(legacy_captures[-1][0], current_captures[-1][0])
+    common_window = (start, end) if start < end else None
+    before = cadence(legacy_captures, "PartyStats", expected, common_window)
+    after = cadence(current_captures, "Sroster", expected, common_window)
     return {
         "cadence_agrees": before["matches"] and after["matches"],
+        "common_capture_window": {"from": start, "to": end} if common_window else None,
         "minimum_intervals_per_character": MIN_CADENCE_INTERVALS,
         "partystats": before, "sroster": after,
     }
