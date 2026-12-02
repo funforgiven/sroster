@@ -514,7 +514,7 @@ async fn party_loot_has_one_retry_safe_receipt_and_uses_the_witness_grant() {
 
 #[tokio::test]
 async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_once() {
-    use crate::{auth, router, tests::fixture};
+    use crate::{auth, live::Change, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};
     use serde_json::Value;
     use tower::ServiceExt;
@@ -567,8 +567,12 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
     assert_eq!(post("/v1/events", batch(at + 1, json!([invalid_pickup]))).await, 400);
     let accepted = batch(at + 1, json!([item, picked_up, purchased, receipt("item_trade", &session, "Potion", 739),
         receipt("item_pickup", &"b".repeat(32), "Native elixir", 731)]));
+    let mut changes = app.view_changes.subscribe();
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert!(matches!(changes.try_recv(), Ok(Change::HistoryEvents(1))));
+    assert!(matches!(changes.try_recv(), Ok(Change::AlertInbox(None))));
     assert_eq!(post("/v1/events", accepted).await, 204);
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
     let history = read("/api/history?kind=item_trade").await;
     assert_eq!(history["events"].as_array().unwrap().len(), 2);
     let pickups = read("/api/history?kind=item_pickup").await;
@@ -584,7 +588,9 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
     assert!(alerts.iter().any(|row| row["label"] == "Native elixir"));
     assert!(alerts.iter().any(|row| row["label"] == "Native material"));
     assert!(alerts.iter().any(|row| row["label"] == "Native scroll"));
-    app.db(|db| {
+    app.db(move |db| {
+        assert_eq!(db.query_row("SELECT reported_at FROM sroster_character WHERE id=1", [],
+            |row| row.get::<_, i64>(0))?, at + 1);
         for table in ["discord_alert_deliveries", "push_alert_deliveries"] {
             let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table} WHERE kind='item_watch'"), [], |r| r.get(0))?;
             assert_eq!(count, 3);

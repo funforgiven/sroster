@@ -8930,6 +8930,78 @@ class PublisherTests(unittest.TestCase):
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
             self.assertEqual(post.call_args.args[1]["events"], [attempt])
 
+    def test_live_scoped_events_require_enabled_confirmed_report_and_current_login(self):
+        plugin = self.plugin
+        publisher = plugin.LiveGameEvents()
+        characters = self.config["characters"]
+        config = dict(self.config, item_watch_characters=characters, party_loot_characters=characters,
+                      message_alert_characters=characters)
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.get_character_data.return_value["locale"] = plugin.VSRO
+        report = plugin.collect(plugin.get_character_data())
+        report.update(item_watch_observation=True, party_loot_observation=True, message_alerts=True)
+        plugin.observe_game_frame(config, report)
+        frame = plugin.active_game_frame
+        scope, at = frame
+        login = report["game_session"]
+        session = scope, plugin.game_epoch
+        plugin.last_confirmed_game_frame = frame
+
+        plugin.record_item_acquisition(session, "item_pickup", 731, "Native elixir")
+        plugin.record_item_acquisition(session, "item_purchase", 738, "Native scroll")
+        plugin.record_item_acquisition(session, "item_trade", 737, "Native material")
+        party = dict(plugin.connection_event("party_loot"), party_loot_session=login,
+                     amount=731, label="Native elixir", party_loot={"recipient": "Bard"})
+        plugin.buffer_event(scope, party)
+        plugin.handle_chat(2, "Fixture sender", "Fixture private body")
+        plugin.handle_chat(3, "Fixture GM", "Fixture GM body")
+        expected = [event for _, event, _ in plugin.event_buffer]
+        self.assertEqual([event["kind"] for event in expected],
+                         ["item_pickup", "item_purchase", "item_trade", "party_loot", "private_message", "gm_message"])
+        for arrival in expected[-2:]:
+            self.assertEqual(set(arrival), {"id", "at", "kind", "message_session"})
+        plugin.record_item_acquisition((scope, plugin.game_epoch - 1), "item_purchase", 739, "Retired login")
+        expired = dict(plugin.connection_event("private_message"), at=at - 601, message_session=login)
+        plugin.buffer_event(scope, expired)
+        other = plugin.event_scope(config, "Other", "Blade", scope[2])
+        plugin.record_item_acquisition((other, plugin.game_epoch), "item_pickup", 731, "Different reporter")
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(config, 10)
+            publisher.accept_report(frame, dict(report, item_watch_observation=False, party_loot_observation=False,
+                                                message_alerts=False))
+            publisher.tick(config, 10)
+            publisher.accept_report(frame, report)
+            muted = dict(config, item_watch_characters=[], message_alert_characters=[])
+            muted.pop("party_loot_characters")  # The witness requires an explicit allowlist.
+            publisher.tick(muted, 10)
+            thread.assert_not_called()
+
+            publisher.tick(config, 10)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], expected)
+            post.side_effect = OSError
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at)
+            self.assertEqual(post.call_args.kwargs["expected_credential"], scope[-1])
+
+            newer = dict(report, at=at + 1)
+            plugin.observe_game_frame(config, newer)
+            publisher.tick(config, 11)
+            thread.assert_called_once()
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            publisher.accept_report(plugin.active_game_frame, newer)
+            publisher.tick(config, 11)
+            pending = thread.call_args.kwargs
+            post.side_effect = None
+            pending["target"](*pending["args"])
+            self.assertEqual(post.call_args.args[1]["at"], at + 1)
+            self.assertEqual(post.call_args.args[1]["events"], expected)
+            publisher.tick(config, 12)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual(post.call_count, 2)
+
     def test_live_level_up_requires_receiver_support_and_the_captured_login(self):
         plugin = self.plugin
         publisher = plugin.live_game_events

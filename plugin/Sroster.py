@@ -8667,11 +8667,15 @@ def sized_event_batch(scope, at, events):
     return batch
 
 
+def event_within_retention(event, now):
+    age = 600 if "message_session" in event else 86400
+    return now - age <= event["at"] <= now + 75
+
+
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
-        entries = [entry for entry in event_buffer
-                   if now - (600 if "message_session" in entry[1] else 86400) <= entry[1]["at"] <= now + 75]
+        entries = [entry for entry in event_buffer if event_within_retention(entry[1], now)]
         event_buffer.clear()
         event_buffer.extend(entries)
     if not entries:
@@ -8712,11 +8716,41 @@ class LiveGameEvents:
         self.next_attempt = 0
         self.stall_sale_frame = None
         self.level_frame = None
+        self.scoped_frame = None
+
+    def accept_report(self, frame, report):
+        fields = ("item_watch_observation", "party_loot_observation", "message_alerts")
+        self.scoped_frame = frame, report.get("game_session"), frozenset(key for key in fields if report.get(key) is True)
+
+    def scoped_event_fields(self, config, frame, session):
+        accepted = self.scoped_frame
+        if accepted is None or accepted[:2] != (frame, session):
+            return {}
+        (server, name, *_), _ = frame
+        reporter = {"server": server, "name": name}
+        enabled = accepted[2]
+        fields = {}
+        if "item_watch_observation" in enabled and reports_character(config, reporter, "item_watch_characters"):
+            fields.update(dict.fromkeys(("item_pickup", "item_purchase", "item_trade"), "acquisition_session"))
+        if "party_loot_observation" in enabled and matches(config.get("party_loot_characters"), reporter):
+            fields["party_loot"] = "party_loot_session"
+        if "message_alerts" in enabled and reports_character(config, reporter, "message_alert_characters"):
+            fields.update(dict.fromkeys(MESSAGE_ARRIVAL_TYPES.values(), "message_session"))
+        return fields
 
     def allows_callback(self, event, frame, session):
         if event["kind"] != "level_up":
             return True
         return frame is not None and self.level_frame == frame and session is not None and event.get("level_session") == session
+
+    def allows_live_event(self, event, frame, session, scoped_fields):
+        kind = event["kind"]
+        if kind in LIVE_CALLBACK_KINDS:
+            return self.allows_callback(event, frame, session)
+        if kind == "stall_sale":
+            return self.stall_sale_frame == frame and event.get("sale_session") == session
+        field = scoped_fields.get(kind)
+        return field is not None and event.get(field) == session
 
     def tick(self, config, now):
         if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
@@ -8729,13 +8763,11 @@ class LiveGameEvents:
             return
         wall_time = int(time.time())
         session = game_session_id(game_epoch)
-        sale_session = session if self.stall_sale_frame == frame else None
+        scoped_fields = self.scoped_event_fields(config, frame, session)
         with event_lock:
             events = [event for target, event, _ in event_buffer
-                      if target == scope and wall_time - 86400 <= event["at"] <= wall_time + 75
-                      and ((event["kind"] in LIVE_CALLBACK_KINDS and self.allows_callback(event, frame, session))
-                           or (event["kind"] == "stall_sale" and sale_session is not None
-                               and event.get("sale_session") == sale_session))]
+                      if target == scope and event_within_retention(event, wall_time)
+                      and self.allows_live_event(event, frame, session, scoped_fields)]
         if not events:
             return
         batch = sized_event_batch(scope, at, events)
@@ -9311,6 +9343,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
     live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
+    live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
     live_measurements.guild_name = social_label(data.get("guild"))
