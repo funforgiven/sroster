@@ -819,6 +819,13 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("botting_seconds".into(), json!(report.at - since));
     }
     let measurements = Value::Object(measurements);
+    if let Some((id, prior)) = previous_id.zip(previous.as_ref())
+        && now > prior.received + crate::roster::ONLINE_SECONDS
+    {
+        // The sweep may not have run since the deadline, including after a receiver restart.
+        presence::settle_timeouts(&tx, now, Some(id))?;
+        crate::reminders::settle_due(&tx, now, Some(id))?;
+    }
     let target:i64=tx.query_row("INSERT INTO sroster_character (owner_id,server,name,installation_id,account_id,reported_at,received_at,latest,xp_samples)
         VALUES (?1,?2,?3,?4,?5,?6,datetime(?7,'unixepoch'),?8,?9)
         ON CONFLICT(owner_id,server,name) DO UPDATE SET installation_id=excluded.installation_id,

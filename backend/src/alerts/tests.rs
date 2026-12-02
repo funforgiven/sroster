@@ -366,6 +366,75 @@ async fn event_alerts_require_enabled_rules_and_current_access() {
 }
 
 #[tokio::test]
+async fn a_reconnecting_report_settles_an_overdue_interval_before_rearming() {
+    use crate::telemetry::{Report, save};
+
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let start: i64 = db.query_row("SELECT reported_at+1 FROM sroster_character WHERE id=1", [], |row| row.get(0))?;
+        let report = |received: i64| Report {
+            version: 1, at: received + 20, name: "Blade".into(), server: "Legion".into(),
+            level: 114, game_account_id: Some(17), measurements: serde_json::Map::new(),
+        };
+        let count_timeouts = |db: &Connection| -> Result<i64> {
+            Ok(db.query_row("SELECT count(*) FROM character_events WHERE kind='offline' AND character=1",
+                [], |row| row.get(0))?)
+        };
+        assert!(save(db, "test".into(), report(start), start)?);
+        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+             VALUES(2,1,1,1,'["offline"]');
+            INSERT INTO notes(id,owner,title,body,done,todos,revision,updated) VALUES
+                ('owner',1,'Owner reminder','',0,'[]',1,unixepoch()),
+                ('friend',2,'Shared reminder','',0,'[]',1,unixepoch());
+            INSERT INTO note_characters(note,character) VALUES('owner',1),('friend',1);")?;
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after) VALUES
+            ('owner','offline','offline',1,NULL,1,?1),('friend','offline','offline',1,NULL,1,?1),
+            ('owner','clock','time',NULL,?1,0,NULL)", [start + 20])?;
+
+        let reconnected = start + 91;
+        assert!(!save(db, "test".into(), report(start), reconnected)?);
+        assert_eq!(save(db, "test".into(), report(start - 1), reconnected).unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(count_timeouts(db)?, 0);
+        assert!(save(db, "test".into(), report(reconnected), reconnected)?);
+        let (at, account): (i64, i64) = db.query_row(
+            "SELECT e.at,a.number FROM character_events e JOIN sroster_gameaccount a ON a.id=e.account
+             WHERE e.character=1 AND e.kind='offline'", [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        assert_eq!((at, account), (reconnected, 17));
+        for player in [1, 2] {
+            let inbox = inbox_snapshot(db, player)?;
+            assert_eq!(inbox["alerts"][0]["kind"], "offline");
+            assert_eq!(inbox["alerts"][0]["at"], reconnected);
+            let reminders = crate::reminders::inbox_snapshot(db, player)?;
+            assert_eq!(reminders["notifications"].as_array().unwrap().len(), 1);
+            assert_eq!(reminders["notifications"][0]["cause"], "report_timeout");
+        }
+        assert!(!presence::tick(db, reconnected + 1)?);
+        assert_eq!(crate::reminders::tick(db, reconnected + 1)?, 1); // The separate clock reminder.
+        assert_eq!(count_timeouts(db)?, 1);
+
+        let on_time = reconnected + 90;
+        assert!(save(db, "test".into(), report(on_time), on_time)?);
+        assert_eq!(count_timeouts(db)?, 1);
+        let next_timeout = on_time + 91;
+        assert!(presence::tick(db, next_timeout)?);
+        assert!(save(db, "test".into(), report(next_timeout), next_timeout)?);
+        assert_eq!(count_timeouts(db)?, 2);
+
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,armed,armed_after)
+            VALUES('owner','replacement','offline',1,1,?1)", [next_timeout + 20])?;
+        db.execute_batch("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1;
+            INSERT INTO sroster_installation(id,name,credential_digest,owner_id,created_at)
+                VALUES(2,'Replacement','other-digest',1,CURRENT_TIMESTAMP);")?;
+        let replacement = next_timeout + 91;
+        assert!(save(db, "other-digest".into(), report(replacement), replacement)?);
+        assert_eq!(count_timeouts(db)?, 2);
+        assert!(db.query_row("SELECT fired IS NULL FROM note_reminders WHERE note='owner' AND id='replacement'",
+            [], |row| row.get::<_, bool>(0))?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn presence_alerts_rearm_on_reports_and_exclude_sroster_stops_and_revoked_installations() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db|{

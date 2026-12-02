@@ -1,4 +1,4 @@
-use crate::db::Result;
+use crate::{db::Result, roster::ONLINE_SECONDS};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 /// Record the last accepted report. A reconnect re-arms one offline alert.
@@ -6,7 +6,7 @@ pub fn report(db: &Connection, character: i64, now: i64) -> Result<()> {
     db.execute(
         "INSERT INTO alert_presence(character,due) VALUES(?1,?2)
         ON CONFLICT(character) DO UPDATE SET due=excluded.due",
-        params![character, now + 91],
+        params![character, now + ONLINE_SECONDS + 1],
     )?;
     Ok(())
 }
@@ -85,15 +85,24 @@ fn record(
     Ok(added == 1)
 }
 
-pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let due=tx.prepare("SELECT c.id,c.account_id,p.due FROM alert_presence p JOIN sroster_character c ON c.id=p.character
-        JOIN sroster_installation i ON i.id=c.installation_id WHERE p.due<=?1 AND i.revoked_at IS NULL")?
-        .query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+/// Settle a due timeout while the previous report still identifies the source.
+pub(crate) fn settle_timeouts(db: &Connection, now: i64, target: Option<i64>) -> Result<bool> {
+    let due = db.prepare("SELECT c.id,c.account_id,p.due FROM alert_presence p
+         JOIN sroster_character c ON c.id=p.character JOIN sroster_installation i ON i.id=c.installation_id
+         WHERE p.due<=?1 AND (?2 IS NULL OR p.character=?2) AND i.revoked_at IS NULL")?
+        .query_map(params![now, target], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = false;
     for (character, account, at) in due {
-        record(&tx, character, account, at, "offline", &format!("presence:offline:{at}"))?;
+        changed |= record(db, character, account, at, "offline", &format!("presence:offline:{at}"))?;
     }
+    Ok(changed)
+}
+
+pub fn tick(db: &mut Connection, now: i64) -> Result<bool> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = settle_timeouts(&tx, now, None)?;
     tx.execute("DELETE FROM alert_presence WHERE due<=?1", [now])?;
     tx.commit()?;
-    Ok(())
+    Ok(changed)
 }

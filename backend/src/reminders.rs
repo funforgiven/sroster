@@ -202,15 +202,20 @@ pub fn native_event(db: &Connection, target: i64, kind: &str, event_at: i64, now
         params![now, target, event_at, reminder],
     )? > 0)
 }
-pub fn tick(db: &Connection, now: i64) -> Result<usize> {
+pub(crate) fn settle_due(db: &Connection, now: i64, target: Option<i64>) -> Result<usize> {
     deliver(
         db,
-        &format!("(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
-         (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {INSTALLATION_ACTIVE}
-           AND {GAME_DISCONNECTED_AT} IS NULL AND unixepoch(c.received_at)<?1-?2))"),
+        &format!("(?3 IS NULL AND r.kind='time' AND r.threshold<=?1)
+         OR (r.kind='offline' AND r.armed=1 AND (?3 IS NULL OR r.character=?3) AND EXISTS
+          (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {INSTALLATION_ACTIVE}
+            AND {GAME_DISCONNECTED_AT} IS NULL AND unixepoch(c.received_at)<?1-?2))"),
         "CASE WHEN r.kind='offline' THEN 'report_timeout' END",
-        params![now, ONLINE_SECONDS],
+        params![now, ONLINE_SECONDS, target],
     )
+}
+
+pub fn tick(db: &Connection, now: i64) -> Result<usize> {
+    settle_due(db, now, None)
 }
 pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;

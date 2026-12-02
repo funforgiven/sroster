@@ -182,12 +182,10 @@ async fn clock(app: db::App) {
                 eprintln!("Retention check unavailable.");
             }
         }
-        if app
-            .db(move |db| alerts::presence::tick(db, now))
-            .await
-            .is_err()
-        {
-            eprintln!("Character availability check unavailable.");
+        match app.db(move |db| alerts::presence::tick(db, now)).await {
+            Ok(true) => app.notify(),
+            Ok(false) => (),
+            Err(_) => eprintln!("Character availability check unavailable."),
         }
         match app.db(move |db| reminders::tick(db, now)).await {
             Ok(changed) if changed > 0 => {
