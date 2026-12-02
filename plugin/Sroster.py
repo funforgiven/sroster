@@ -11558,7 +11558,8 @@ REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
 REVERSE_SCROLL_TYPE = (3, 3, 3)
 REVERSE_WAIT = 90
 REVERSE_ARRIVAL_WAIT = 12
-ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch point scrolls")
+ReversePartyTarget = namedtuple("ReversePartyTarget", "member name player party_epoch")
+ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch origin point party scrolls")
 
 
 def reverse_destination_point(raw_region, raw_x, raw_y, raw_z):
@@ -11690,13 +11691,26 @@ def reverse_scroll_count(entry):
     return social_int(count, 0, 2**32 - 1)
 
 
+def reverse_party_members(me):
+    native = optional_read("get_party")
+    if not isinstance(native, dict):
+        return None
+    members = [(member, row) for key, row in native.items() if isinstance(row, dict)
+               and (member := social_int(key, 1, 2**32 - 1)) is not None
+               and valid_label(row.get("name"), 64) and row["name"].strip() == row["name"]]
+    names = Counter(row["name"].casefold() for _, row in members)
+    return dict(sorted((row["name"], (member, row)) for member, row in members
+                       if names[row["name"].casefold()] == 1 and row["name"] != me["name"]
+                       and row.get("hp_percent") != 0)[:128])
+
+
 def reverse_frame(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
-        return {}, {}
+        return {}, {}, {}
     count = reverse_scroll_count(entry)
     if count is None:
-        return {}, {}
+        return {}, {}, {}
     result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
     points = {}
     if "reverse_places" in entry:
@@ -11708,14 +11722,10 @@ def reverse_frame(config, me):
     elif (places := native_reverse_places(config, me)) is not None:
         result["reverse_places"] = list(places)
         points = places
-    if entry.get("reverse_party") is True:
-        party = optional_read("get_party")
-        if isinstance(party, dict):
-            names = [player.get("name") for player in party.values()
-                     if isinstance(player, dict) and player.get("hp_percent") != 0]
-            result["reverse_party_targets"] = sorted({name for name in names
-                if valid_label(name, 64) and name == name.strip() and name != me["name"]})[:128]
-    return result, points
+    members = reverse_party_members(me) if entry.get("reverse_party") is True else None
+    if members is not None:
+        result["reverse_party_targets"] = list(members)
+    return result, points, members or {}
 
 
 def reverse_options(config, me):
@@ -11736,6 +11746,30 @@ def near_travel_position(position, point):
             and abs(position[3] - point[3]) <= 3)
 
 
+def near_reverse_party_member(position, member):
+    if position is None or social_int(member.get("player_id"), 1, 2**32 - 1) is None:
+        return False
+    region, x, y, z = position
+    px, py, pz = member.get("x"), member.get("y"), member.get("z")
+    member_region = member.get("region")
+    return (outdoor_map_region(x, y) == region and outdoor_map_region(px, py) == region
+            and (px, py) != (0, 0) and (member_region is None or social_region(member_region) == region)
+            and math.hypot(x - px, y - py) <= 6
+            and (pz is None or type(pz) in (int, float) and abs(z - pz) <= 3))
+
+
+def arrived_at_reverse_party_member(me, position, waiting):
+    target = waiting.party
+    if (position is None or waiting.origin is None or party_observation.revision_epoch != target.party_epoch
+            or (position[0] == waiting.origin[0]
+                and math.hypot(position[1] - waiting.origin[1], position[2] - waiting.origin[2]) <= 6)):
+        return False
+    row = (reverse_party_members(me) or {}).get(target.name)
+    return (row is not None and row[0] == target.member
+            and (target.player is None or row[1].get("player_id") == target.player)
+            and near_reverse_party_member(position, row[1]))
+
+
 def use_reverse(config, me, cmd):
     global next_reverse, next_report, reverse_arrival
     parameters = cmd.get("parameters")
@@ -11751,7 +11785,7 @@ def use_reverse(config, me, cmd):
     expected = parameters.get("expected_scrolls")
     if set(parameters) != keys or type(expected) is not int or expected <= 0:
         return False
-    current, points = reverse_frame(config, me)
+    current, points, members = reverse_frame(config, me)
     if (current.get("reverse_busy") is not False or current.get("reverse_scrolls") != expected
             or not same_game_session(config, me, cmd)):
         return False
@@ -11759,7 +11793,14 @@ def use_reverse(config, me, cmd):
     if target_key is not None and target not in current.get(target_key, []):
         return False
     point = points.get(target) if mode == "place" else None
-    origin = native_position() if point is not None else None
+    party = None
+    observe_party = (mode == "party_member" and cmd.get("observe_party_reverse_arrival") is True
+                     and native_pick_locale(me) == VSRO)
+    party_member = members.get(target) if observe_party else None
+    origin = native_position() if point is not None or party_member is not None else None
+    if party_member is not None and origin is not None and not near_reverse_party_member(origin, party_member[1]):
+        member, row = party_member
+        party = ReversePartyTarget(member, target, social_int(row.get("player_id"), 1, 2**32 - 1), party_observation.revision_epoch)
     teleport_epoch = gold_location_epoch
     now = time.monotonic()
     # An accepted or uncertain native call can spend a scroll before inventory catches up.
@@ -11770,12 +11811,12 @@ def use_reverse(config, me, cmd):
         next_reverse = 0
     if result is not True:
         return False
-    if point is not None and origin is not None and not near_travel_position(origin, point):
+    if party is not None or (point is not None and origin is not None and not near_travel_position(origin, point)):
         wait = min(REVERSE_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
         if wait > 0:
             entry = action_entry(config, me, "reverse_return")
             reverse_arrival = ReverseArrival(config, entry, cmd["id"], cmd["_local_session"],
-                                             time.monotonic() + wait, teleport_epoch, point, expected)
+                                             time.monotonic() + wait, teleport_epoch, origin, point, party, expected)
             return None
     return True
 
@@ -11805,8 +11846,12 @@ def check_reverse_arrival():
     if scope != waiting.session[0]:
         reverse_arrival = None
         return
-    arrived = (not expired and teleports == 1 and near_travel_position(native_position(), waiting.point)
-               and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
+    arrived = False
+    if not expired and teleports == 1:
+        position = native_position()
+        matched = (arrived_at_reverse_party_member(me, position, waiting) if waiting.party is not None
+                   else near_travel_position(position, waiting.point))
+        arrived = matched and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1
     if arrived or expired or teleports > 1:
         reverse_arrival = None
         next_report = time.monotonic() + 1

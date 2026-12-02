@@ -5761,6 +5761,87 @@ class PublisherTests(unittest.TestCase):
                 self.assertIsNone(self.plugin.reverse_arrival)
                 thread.assert_not_called()
 
+    def test_party_reverse_confirms_only_the_same_member_at_a_changed_outdoor_position(self):
+        plugin = self.plugin
+        me = {**plugin.get_character_data(), "locale": plugin.VSRO}
+        plugin.get_character_data.return_value = me
+        entry = {"server": me["server"], "name": me["name"], "actions": ["reverse_return"], "reverse_party": True}
+        config = {**self.config, "command_characters": [entry]}
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, int(time.time()))
+        inventory = plugin.get_inventory.return_value["items"]
+        scroll = {"servername": plugin.REVERSE_SCROLL, "quantity": 1}
+        inventory[14] = scroll
+        member = {"name": "Bard", "player_id": 0, "hp_percent": 8, "x": 0, "y": 0}
+        party = {2: member}
+        plugin.get_party.return_value = party
+        origin = {"region": 25001, "x": 6600, "y": 965, "z": 5}
+        arrival = {"region": 25000, "x": 6340, "y": 965, "z": 5}
+        cmd = {"id": str(uuid4()), "expires": int(time.time()) + 60, "observe_party_reverse_arrival": True,
+               "_local_session": (scope, plugin.game_epoch),
+               "parameters": {"mode": "party_member", "target": "Bard", "expected_scrolls": 1}}
+
+        with patch.object(plugin.phBot, "reverse_return", create=True, return_value=True) as native, \
+             patch.object(plugin.phBot, "get_position", create=True, return_value=origin) as position, \
+             patch.object(plugin.threading, "Thread") as ack:
+            party[3] = {**member, "name": "bard"}
+            self.assertEqual(plugin.reverse_options(config, me)["reverse_party_targets"], [])
+            self.assertFalse(plugin.use_reverse(config, me, cmd))
+            native.assert_not_called()
+            del party[3]
+
+            self.assertTrue(plugin.use_reverse(config, me, {**cmd, "observe_party_reverse_arrival": False}))
+            self.assertIsNone(plugin.reverse_arrival)
+            plugin.next_reverse = 0
+            self.assertIsNone(plugin.use_reverse(config, me, cmd))
+            native.assert_called_with(2, "Bard")
+            inventory[14] = None
+            position.return_value = arrival
+            member.update(player_id=81, x=6342, y=965)
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+
+            plugin.teleported()
+            party[3] = party.pop(2)
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+            party[2] = party.pop(3)
+            position.return_value = {**arrival, "region": 32769}
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+            position.return_value = arrival
+            member["z"] = 30
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+            member.pop("z")
+            inventory[14] = scroll
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+            inventory[14] = None
+            plugin.check_reverse_arrival()
+            plugin.check_reverse_arrival()
+            ack.assert_called_once()
+            self.assertTrue(ack.call_args.kwargs["kwargs"]["arrival_observed"])
+
+            ack.reset_mock()
+            plugin.next_reverse = 0
+            inventory[14] = scroll
+            self.assertTrue(plugin.use_reverse(config, me, cmd))
+            self.assertIsNone(plugin.reverse_arrival)  # Already within range at dispatch.
+            plugin.next_reverse = 0
+            position.return_value = origin
+            self.assertIsNone(plugin.use_reverse(config, me, cmd))
+            plugin.party_observation.formed()
+            plugin.teleported()
+            position.return_value = arrival
+            inventory[14] = None
+            plugin.check_reverse_arrival()
+            ack.assert_not_called()
+            plugin.reverse_arrival = plugin.reverse_arrival._replace(deadline=0)
+            plugin.check_reverse_arrival()
+            ack.assert_called_once()
+            self.assertFalse(ack.call_args.kwargs["kwargs"]["arrival_observed"])
+
     def test_leave_party_waits_for_an_empty_native_roster_in_the_same_game(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}

@@ -3221,6 +3221,12 @@ The Legion `RefOptionalTeleport` source includes each destination's region and X
 
 In the final pass, rehearse the v109 upgrade. On the Blade, compare a named outdoor place and a cave floor against the served coordinates. Cover the prior position already at the destination, a missing or repeated callback, high latency or delayed inventory, a mismatched region or height, a refused call, reconnect during readback, an expired command, older publisher, revoked friend grant and acknowledgment retry. Verify the individual and bulk receipts, Console in all five languages, and owner export. Confirm the paired `Media` coordinates and readback tolerances against actual arrival on Gorgonzola.
 
+#### Reverse Return arrivals at party members — 2026-12-02
+
+The vSRO adapter now binds a party destination to its exact `get_party()` key and name. It also retains the world player ID when the member is already spawned. After a single same-login teleport, current outdoor coordinates near that member and one fewer eligible scroll can confirm arrival. The receiver offers the check only on a command using native dispatch authorization and requires the authorizing login to remain current for the first positive acknowledgment. The same receipt and five-language status appear in individual and selected-character results and Console. Unknown destinations and ambiguous floors keep the ordinary acknowledgment. [phBot Party](https://plugins.phbot.org/phbot-api/party) · [phBot Reverse Return](https://plugins.phbot.org/phbot-api/inventory#reverse_return-type-name) · [Receipt API](docs/api.md#gameplay-commands)
+
+Written cases cover an ambiguous or replaced member, a spawn after travel, a wrong region or height, no scroll debit, an already-near start, changed party, a legacy claim, repeat acknowledgment and a retired login. In final verification on the Blade, use a consenting party member outdoors, compare phBot and both private transports, and exercise a delayed spawn after arrival. Repeat with a party switch and a cave destination with an unknown floor. Verify the original profile and party state are restored after the comparison.
+
 ## Release verification — 2026-12-01
 
 | Gate | Evidence from this pass | Remaining acceptance |

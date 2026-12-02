@@ -479,6 +479,8 @@ pub async fn next(
                 result["authorize_dispatch"] = json!(true);
                 if action == "return_to_town" {
                     result["observe_return_arrival"] = json!(true);
+                } else if action == "reverse_return" && result["parameters"]["mode"] == "party_member" {
+                    result["observe_party_reverse_arrival"] = json!(true);
                 }
             }
             if let Some(script) = script {
@@ -561,7 +563,8 @@ pub async fn ack(
                 AND (?1='failed' OR NOT EXISTS(SELECT 1 FROM command_dispatch d WHERE d.command=?2 AND d.authorized=0))
                 AND (NOT ?7 OR (expires>unixepoch() AND (
                     (action='reverse_return' AND json_extract(parameters,'$.mode')='place')
-                    OR (action='return_to_town' AND EXISTS(
+                    OR ((action='return_to_town' OR (action='reverse_return' AND json_extract(parameters,'$.mode')='party_member'))
+                        AND EXISTS(
                         SELECT 1 FROM command_dispatch d
                         JOIN social_frames f ON f.character=?3 AND f.installation=?4 AND f.session=d.game_session
                         JOIN sroster_character c ON c.id=f.character AND c.account_id IS f.account
