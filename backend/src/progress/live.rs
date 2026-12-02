@@ -60,7 +60,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, day: Calend
                 change = changes.recv() => match change {
                     Ok(Change::Overview(id) | Change::HistoryEvents(id) | Change::GoldWallet(id))
                         if visible.contains(&id) => break,
-                    Ok(Change::GoldHistorySettings(id)) if id == viewer => break,
+                    Ok(Change::GoldHistorySettings(id) | Change::RosterOrganization(id)) if id == viewer => break,
                     Err(RecvError::Lagged(_)) => break,
                     Ok(_) => (),
                     Err(RecvError::Closed) => return,

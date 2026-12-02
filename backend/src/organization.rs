@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
     roster::VISIBLE,
 };
 
@@ -93,28 +94,24 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Orga
     Ok(Json(
         app.db(move |db| {
             let tx = db.transaction()?;
-            let saved: Option<String> = tx
-                .query_row(
-                    "SELECT organization FROM roster_organization WHERE player=?1",
-                    [user.id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(saved) = saved else {
-                return Ok(Organization::default());
-            };
-            let mut org: Organization = serde_json::from_str(&saved).map_err(|_| {
-                ApiError(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Roster organization unavailable.",
-                )
-            })?;
-            let visible = accessible(&tx, user.id)?;
-            org.retain_characters(&visible);
-            Ok(org)
+            snapshot(&tx, user.id)
         })
         .await?,
     ))
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Organization> {
+    let saved: Option<String> = db.query_row(
+        "SELECT organization FROM roster_organization WHERE player=?1",
+        [viewer], |row| row.get(0),
+    ).optional()?;
+    let Some(saved) = saved else {
+        return Ok(Organization::default());
+    };
+    let mut organization: Organization = serde_json::from_str(&saved).map_err(|_|
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Roster organization unavailable."))?;
+    organization.retain_characters(&accessible(db, viewer)?);
+    Ok(organization)
 }
 
 pub async fn save(
@@ -138,8 +135,7 @@ pub async fn save(
         tx.commit()?;
         Ok(org)
     }).await?;
-    let _ = app.view_changes.send(crate::live::Change::GoldHistorySettings(viewer));
-    let _ = app.view_changes.send(crate::live::Change::AlertGroups(viewer));
+    let _ = app.view_changes.send(Change::RosterOrganization(viewer));
     Ok(Json(saved))
 }
 

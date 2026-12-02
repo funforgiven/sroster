@@ -62,6 +62,13 @@ export const rosterTableCopy = {
   characters: rosterCopy.characters,
   moveHelp: ["Selected characters move here from their current group.", "Seçilen karakterler mevcut gruplarından buraya taşınır.", "Ausgewählte Charaktere wechseln aus ihrer aktuellen Gruppe hierher.", "Los personajes seleccionados pasan de su grupo actual a este.", "Os personagens selecionados saem do grupo atual e vêm para este."],
   saveGroup: ["Save group", "Grubu kaydet", "Gruppe speichern", "Guardar grupo", "Salvar grupo"],
+  groupReviewChanged: [
+    "The roster changed in another session. Cancel and review the current group.",
+    "Karakter listesi başka bir oturumda değişti. İptal edip grubun son halini incele.",
+    "Die Charakterliste wurde in einer anderen Sitzung geändert. Brich ab und prüfe die aktuelle Gruppe.",
+    "La lista de personajes cambió en otra sesión. Cancela y revisa el grupo actual.",
+    "A lista de personagens mudou em outra sessão. Cancele e revise o grupo atual.",
+  ],
   cancel: ["Cancel", "İptal", "Abbrechen", "Cancelar", "Cancelar"],
   pickEvery: ["Select every character", "Tüm karakterleri seç", "Alle Charaktere auswählen", "Seleccionar todos los personajes", "Selecionar todos os personagens"],
   pickAll: ["Select all", "Tümünü seç", "Alle auswählen", "Seleccionar todo", "Selecionar tudo"],

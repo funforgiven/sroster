@@ -73,6 +73,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
 | `gold_today` | IANA `timezone` and `character` ID or null for the viewer’s fleet | `/api/history/gold/today` with the same scope |
 | `gold_preferences` | Uses the current signed-in viewer | `/api/preferences/gold` |
+| `roster_organization` | Uses the current signed-in viewer | `/api/roster/organization` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
 | `admissions` | | `/api/admissions` for the signed-in owner |
@@ -86,6 +87,7 @@ The `training` summary is part of the HTTP and WebSocket roster snapshots. The r
 | `alert_inbox` | | `/api/alerts` |
 | `alert_settings` | | `/api/alerts/settings` |
 | `alert_groups` | | `/api/alerts/groups` |
+| `alert_quiet_hours` | | `/api/alerts/quiet-hours` |
 | `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
 | `alchemy_history` | `range` of `24h`, `7d` or `30d` | Change marker for `/api/history?character={id}&kind=alchemy_attempt&range=...` |
@@ -1181,6 +1183,8 @@ Pass `?live=true` to include one provisional interval from the last accepted rep
 `GET /api/roster/organization` returns the signed-in player’s `revision`, ordered character IDs in `order`, and an ordered array of `groups`. Each group has a UUID `id`, `name`, `members` (character IDs) and `collapsed`. A new user starts at revision 0 with empty arrays. Characters outside the saved order follow the roster's normal sort. A character may belong to one group. Empty groups are valid.
 
 `PUT /api/roster/organization` takes the same document and requires CSRF. The response contains the next revision. Move a character by removing its old membership and adding its new membership in the same request. Removing a group preserves all characters. Concurrent edits return 409. The API checks all referenced character IDs against the current grants and removes revoked IDs from reads. A read-only friend may organize their own roster.
+
+The signed-in `roster_organization` subscription uses the same projection and reflects committed changes and current grants. Roster, Gold History and World Map use it for group order and selection, with polling of the same GET during fallback. The current revision protects open edit and removal reviews. A revoked grant removes the character from the draft's selected members and the live projection. Gold returns to All included after the selected group is confirmed removed, and World Map clears the active group radar selection.
 
 ### Roster columns and progress estimates
 

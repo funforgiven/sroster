@@ -3872,6 +3872,12 @@ Each saved group has a menu with Return all to town, Change profile, Change trai
 
 Written cases cover a missing member, an offline publisher, unsupported return controls, specific friend permissions, a read-only mark, owner-only sharing and locked actions. During final browser verification, open every group action using a disposable group while other rows are selected, and compare exact HTTP payloads and reopen behavior. Check common native profile and camp choices, the group Alerts anchor, accessible names, Escape and returned focus. Use synthetic reporters for scroll and disconnect coverage, and restrict reversible native actions to the Blade.
 
+#### Live roster groups across views — 2026-12-02
+
+Roster, Gold History and World Map now consume the same private roster organization projection. A committed group edit or member move updates the open lists and related scoped data. A removed selection clears the Gold group scope or map radar, and a revoked character grant removes the member from current reads and the roster draft. A stale editor retains its name and other visible selections, while save and removal confirmation require the reviewed revision. [Roster organization API](docs/api.md#personal-roster-organization)
+
+Written cases compare HTTP and socket data across two sessions, a separate account, a rename and collapse, stale removal, grant revocation, reconnect and group deletion. In the final browser pass, edit from the second session with the roster editor and a removal review open in turn. Keep the selected Gold group and World Map radar open while moving a member and deleting the group. Confirm scope and focus after removal, localized review guidance on desktop and phone, and the same behavior with HTTP fallback.
+
 #### Live group command receipts — 2026-12-02
 
 Saved-group and selected-character command reviews now subscribe to their ordered receipt IDs. One scoped projection serves each socket and the HTTP read. Results refresh on claim, acknowledgement, cancellation, expiry and loss of access. The rows identify both character and server. The dashboard accepts a full 100-ID view and polls pending results over HTTP when that socket view is unavailable. [Receipts API](docs/api.md#selected-character-commands)

@@ -28,7 +28,7 @@ import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements"
 import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
-import type { Organization } from "./roster-organization";
+import { useRosterOrganization, type Organization } from "./lib/roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
 
@@ -1293,13 +1293,7 @@ function FleetMap({
   const [planningFor, setPlanningFor] = useState<number>();
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
-  const organization = useQuery({
-    queryKey: ["roster-organization"],
-    queryFn: ({ signal }) => api<Organization>("/api/roster/organization", { signal }),
-    meta: { characterAccess: true },
-    enabled: !embedded && !viewer.paused,
-    refetchInterval: embedded ? false : 10000,
-  });
+  const { query: organization } = useRosterOrganization(!embedded && !viewer.paused);
   if (roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
   if (!roster.data) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>

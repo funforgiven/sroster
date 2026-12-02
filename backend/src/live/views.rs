@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
-    organization::gallery::Surface,
+    organization::{self, gallery::Surface},
     schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
@@ -23,7 +23,7 @@ pub(super) const TOPICS: &[&str] = &[
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
-    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours",
+    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -49,6 +49,7 @@ pub(super) enum View {
     AlertSettings {},
     AlertGroups {},
     AlertQuietHours {},
+    RosterOrganization {},
     ReminderInbox {},
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
@@ -243,6 +244,7 @@ pub(crate) enum Change {
     AlertSettings(i64),
     AlertGroups(i64),
     AlertQuietHours(i64),
+    RosterOrganization(i64),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
@@ -260,7 +262,7 @@ impl View {
         match *self {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::Installations {} | Self::AlertInbox {} | Self::ReminderInbox {}
-            | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {}
+            | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {} | Self::RosterOrganization {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. }
@@ -329,6 +331,9 @@ impl View {
             (Self::AlertSettings {}, Change::AlertSettings(player))
             | (Self::AlertGroups {}, Change::AlertGroups(player))
             | (Self::AlertQuietHours {}, Change::AlertQuietHours(player)) => player == viewer,
+            (Self::RosterOrganization {} | Self::AlertGroups {} | Self::GoldToday { .. }
+                | Self::GoldHistory { .. } | Self::GoldPreferences {} | Self::Radar { .. },
+                Change::RosterOrganization(player)) => player == viewer,
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
@@ -553,6 +558,7 @@ impl View {
             Self::AlertSettings {} => alerts::settings_snapshot(db, viewer),
             Self::AlertGroups {} => alerts::groups::snapshot(db, viewer).map(|groups| serde_json::json!(groups)),
             Self::AlertQuietHours {} => alerts::quiet::snapshot(db, viewer, chrono::Utc::now().timestamp()),
+            Self::RosterOrganization {} => organization::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
