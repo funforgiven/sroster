@@ -297,7 +297,7 @@ mod tests {
         };
         let local_id = "c".repeat(64);
         let native_id = "d".repeat(64);
-        let choices = json!([{"id":local_id,"label":"North passage"}]);
+        let choices = json!([{"id":local_id,"label":"Walk scripts / Kuzey geçidi"}]);
         let native_choices = json!([{"id":native_id,"label":"Hill"}]);
         let mut from_pc = parameters("Field", None);
         from_pc["local_script_id"] = json!(local_id);
@@ -313,6 +313,9 @@ mod tests {
         }).await.unwrap();
         assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 409);
         assert_eq!(queue(ACTION, from_pc.clone()).await, 409);
+        let mut private_choice = choices.clone();
+        private_choice[0]["path"] = json!("C:/Local fixture/kuzey.txt");
+        assert_eq!(send("/v1/training", frame(at, private_choice)).await.status(), 422);
         assert_eq!(send("/v1/training", frame(at, choices.clone())).await.status(), 204);
         assert!(read_training().await["saved_area_scripts"].is_null());
         for invalid in [

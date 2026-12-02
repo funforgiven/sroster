@@ -91,11 +91,14 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(publish("/v1/quest-rules", rule_frame(rules.clone())).await, 204);
     assert_eq!(publish("/v1/quest-rules", rule_frame(json!([]))).await, 409);
     let script_id = "d".repeat(64);
-    let choices = json!([{ "id":script_id,"label":"Turn in quest" }]);
+    let choices = json!([{ "id":script_id,"label":"Quest return / Çoban" }]);
     let mut script_frame = rule_frame(rules.clone());
     script_frame["script_catalog"] = json!({"profile":"Other","choices":choices});
     assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 409);
     script_frame["script_catalog"]["profile"] = json!("Hunt");
+    let mut private_choice = script_frame.clone();
+    private_choice["script_catalog"]["choices"][0]["path"] = json!("C:/Local fixture/quest.txt");
+    assert_eq!(publish("/v1/quest-rules", private_choice).await, 422);
     assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 204);
     let saved = read("?sort=enabled&direction=desc").await.1;
     assert_eq!(saved["rows"][0]["id"], 44);

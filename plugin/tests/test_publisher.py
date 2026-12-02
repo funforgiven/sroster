@@ -4842,12 +4842,66 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, command, saved))
         self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Hunt"))[0][0], choice_id)
 
+    def test_training_script_directories_discover_only_approved_native_files(self):
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        directory = self.root / "Local native walks"
+        directory.mkdir()
+        outside = self.root / "unapproved.txt"
+        outside.write_text("walk,1,2,3\n")
+        route = directory / "Salıncak.TXT"
+        route.write_bytes(("walk,10,20,0\r\nteleport,İskele Görevlisi,Donwhang\r\n"
+                           "wait,500\r\nwalk,-32761,30,40,0\r\n").encode("utf-16"))
+        named = directory / "Already listed.txt"
+        named.write_text("walk,5,6,7\n")
+        (directory / "Quest only.txt").write_text("walk,10,20,0\nquest,Clerk,Fixture,safe\n")
+        (directory / "Uppercase command.txt").write_text("Walk,1,2,3\n")
+        (directory / ".Hidden.txt").write_text("walk,1,2,3\n")
+        (directory / "Wrong suffix.md").write_text("walk,1,2,3\n")
+        (directory / "Subfolder").mkdir()
+        (directory / "Subfolder" / "Unapproved inside.txt").write_text("walk,1,2,3\n")
+        try:
+            (directory / "Linked file.txt").symlink_to(outside)
+        except OSError:
+            pass
+        entry = {**target, "settings": ["training_script"],
+                 "training_script_files": {"My pinned route": str(named)},
+                 "training_script_directories": {"Hunting": directory.name, "Missing": "unavailable"}}
+        config = {**self.config, "command_characters": [entry]}
+        session = plugin.game_session_id(plugin.game_epoch)
+        choices = list(plugin.local_training_scripts(config, target, session, "Hunt"))
+        self.assertEqual([(label, path) for _, label, path in choices], [
+            ("My pinned route", named.resolve()), ("Hunting / Salıncak", route.resolve()),
+        ])
+        self.assertFalse(list(plugin.local_training_scripts(config, {**target, "server": "Other"}, session, "Hunt")))
+        self.assertFalse(list(plugin.local_quest_scripts(config, target, session, "Hunt")))
+        with patch.object(plugin, "SCRIPT_DIRECTORY_ENTRIES", 2):
+            self.assertEqual(list(plugin.local_training_scripts(config, target, session, "Hunt")), choices[:1])
+        no_scope = {**config, "command_characters": [{**entry, "settings": []}]}
+        self.assertFalse(list(plugin.local_training_scripts(no_scope, target, session, "Hunt")))
+
+        saved = {"Loop": {"Script": {"Hill": {"Enabled": False, "Path": "", "Data": [], "Radius": 32}}}}
+        choice_id = choices[1][0]
+        revision = plugin.training_area_edit_revision(session, "Hunt", plugin.editable_training_areas(saved))
+        command = {"action": "assign_training_script", "parameters": {"scope": "saved", "profile": "Hunt",
+                   "camp": "Hill", "script_id": None, "local_script_id": choice_id, "expected_revision": revision}}
+        _, updated = plugin.prepare_profile_edit(config, target, command, saved)
+        self.assertEqual(updated["Loop"]["Script"]["Hill"], {
+            "Enabled": False, "Path": str(route.resolve()), "Data": [], "Radius": 32,
+        })
+        no_directory = {**config, "command_characters": [{**entry, "training_script_directories": {}}]}
+        self.assertIsNone(plugin.prepare_profile_edit(no_directory, target, command, saved))
+        route.write_text("walk,12,30,0\n")
+        self.assertIsNone(plugin.prepare_profile_edit(config, target, command, saved))
+        route.unlink()
+        self.assertIsNone(plugin.prepare_profile_edit(config, target, command, saved))
+
     def test_saved_training_scripts_copy_native_inline_data_or_the_current_local_reference(self):
         target = {"server": "Legion", "name": "Blade"}
         config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
         source = self.root / "native private route.txt"
         source.write_text("walk,-20,30,0\nwait,400\n")
-        inline = ["walk,-32761,10,20,2.5", "wait,1500", "teleport,GATE_CH,GATE_WC"]
+        inline = ["walk,-32761,10,20,2.5", "wait,1500", "teleport,Ferry Ticket Seller Doji,Ferry Ticket Seller Tayun"]
         destination = {"Enabled": False, "X": 12, "Radius": 45, "Polygon": [], "Path": "", "Data": []}
         definitions = {
             "Destination": destination,
@@ -6694,21 +6748,23 @@ class PublisherTests(unittest.TestCase):
         with sqlite3.connect(source) as db:
             db.executescript("CREATE TABLE quest(id INTEGER PRIMARY KEY, quest_servername TEXT, enabled BOOLEAN,"
                              "return_scroll BOOLEAN, script TEXT); INSERT INTO quest VALUES(0,'Q_ZERO',0,1,'');")
-        route = self.root / "fixture-quest.txt"
+        scripts = self.root / "Native quest walks"
+        scripts.mkdir()
+        route = scripts / "fixture-quest.txt"
         route.write_text("walk,10,20,0\nquest,Çoban,Quest from phBot,safe\n", encoding="utf-8")
-        other = self.root / "unknown.txt"
+        other = scripts / "unknown.txt"
         other.write_text("walk,10,20,0\nDoScript\n", encoding="utf-8")
         me = self.plugin.get_character_data()
         config = {**self.config, "quest_rule_characters": [{"server": "Legion", "name": "Blade"}],
                   "command_characters": [{"server": "Legion", "name": "Blade", "settings": ["quest_rules"],
-                                          "quest_script_files": {"Turn in quest": route.name, "Unknown": other.name}}]}
+                                          "quest_script_directories": {"Quest return": scripts.name}}]}
         session = self.plugin.game_session_id(self.plugin.game_epoch)
         choices = list(self.plugin.local_quest_scripts(config, me, session, "Hunt"))
         self.assertEqual(len(choices), 1)
         token, label, path = choices[0]
-        self.assertEqual((label, path), ("Turn in quest", route))
+        self.assertEqual((label, path), ("Quest return / fixture-quest", route.resolve()))
         self.assertNotEqual(token, list(self.plugin.local_quest_scripts(config, me, session, "Camp"))[0][0])
-        self.assertIsNone(self.plugin.read_local_training_script(route.name))
+        self.assertIsNone(self.plugin.read_local_training_script(str(route)))
         rules = self.plugin.read_quest_rules("Legion", "Blade")
         params = {"profile": "Hunt", "catalog_revision": "a" * 64, "quests": [{"id": 0, "code": "Q_ZERO"}],
                   "expected_revision": self.plugin.character_rules_revision(session, "quest-rules", rules), "changes": {},

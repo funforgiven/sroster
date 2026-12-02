@@ -49,6 +49,7 @@ from functools import lru_cache, partial
 from html.parser import HTMLParser
 from http.client import HTTPSConnection
 from importlib import util
+from itertools import chain, islice
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -11450,8 +11451,9 @@ def valid_quest_script_step(operation, args):
     return operation == "dismount" and not args
 
 
-def training_script_bytes(script, quest=False):
-    if (not isinstance(script, str) or (not quest and not script.isascii())
+def training_script_bytes(script, quest=False, *, native_gate_names=False):
+    use_names = quest or native_gate_names
+    if (not isinstance(script, str) or (not use_names and not script.isascii())
             or len(script) > 65536 or not script.endswith("\n")):
         return None
     lines = script[:-1].split("\n")
@@ -11463,7 +11465,7 @@ def training_script_bytes(script, quest=False):
         if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
             continue
         if operation == "teleport" and len(args) == 2 and all(
-                valid_label(gate, 120) if quest else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
+                valid_label(gate, 120) if use_names else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
             continue
         if quest and valid_quest_script_step(operation, args):
             continue
@@ -11474,7 +11476,7 @@ def training_script_bytes(script, quest=False):
         if len(args) == 5 and not all(native_route_integer(value, 0, 255) for value in args[:2]):
             return None
         walked = True
-    return script.encode("utf-8" if quest else "ascii") if walked else None
+    return script.encode("utf-8" if use_names else "ascii") if walked else None
 
 
 def materialize_training_script(payload):
@@ -11502,39 +11504,54 @@ def materialize_training_script(payload):
     return path
 
 
-def configured_local_path(filename, suffix):
+def configured_pc_path(filename):
     if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
             or filename.startswith(("//", "\\\\"))):
         return None
     path = Path(filename)
-    if path.suffix.lower() != suffix or (path.drive and not path.is_absolute()):
+    if path.drive and not path.is_absolute():
         return None
-    path = CONFIG.parent / path
-    if not stat.S_ISREG(path.lstat().st_mode):
+    return CONFIG.parent / path
+
+
+def configured_local_path(filename, suffix):
+    path = configured_pc_path(filename)
+    if path is None or path.suffix.lower() != suffix or not stat.S_ISREG(path.lstat().st_mode):
         return None
     path = path.resolve(strict=True)
     return None if str(path).startswith(("//", "\\\\")) else path
 
 
-def read_local_training_script(filename, quest=False, lure=False):
+def is_reparse_point(info):
+    return getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT != 0
+
+
+def read_local_training_script(filename, quest=False, lure=False, *, directory=None):
     try:
         path = configured_local_path(filename, ".txt")
-        if path is None:
+        if path is None or (directory is not None and path.parent != directory):
             return None
         with path.open("rb") as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 65536:
                 return None
+            if directory is not None:
+                current = path.lstat()
+                if (not stat.S_ISREG(current.st_mode) or is_reparse_point(current)
+                        or not os.path.samestat(info, current) or directory.resolve(strict=True) != directory):
+                    return None
             raw = source.read(65537)
         if len(raw) > 65536:
             return None
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         text = raw.decode(encoding)
+        if (lure or directory is not None) and any(
+                (ord(ch) < 32 and ch not in "\t\r\n") or 127 <= ord(ch) <= 159 for ch in text):
+            return None
         if lure:
             # The operator approves these PC-local files. phBot interprets the original native commands.
             rows = text.splitlines()
-            if (len(rows) > 1024 or not any(row.strip() and not row.lstrip().startswith("#") for row in rows)
-                    or any((ord(ch) < 32 and ch not in "\t\r\n") or 127 <= ord(ch) <= 159 for ch in text)):
+            if len(rows) > 1024 or not any(row.strip() and not row.lstrip().startswith("#") for row in rows):
                 return None
             return path, hashlib.sha256(raw).hexdigest()
         lines = []
@@ -11542,8 +11559,8 @@ def read_local_training_script(filename, quest=False, lure=False):
             line = line.strip()
             if line and not line.startswith("#"):
                 operation, *args = (part.strip() for part in line.split(","))
-                lines.append(",".join([operation if quest else operation.lower(), *args]))
-        if training_script_bytes("\n".join(lines) + "\n", quest) is None:
+                lines.append(",".join([operation if quest or directory is not None else operation.lower(), *args]))
+        if training_script_bytes("\n".join(lines) + "\n", quest, native_gate_names=True) is None:
             return None
         return path, hashlib.sha256(raw).hexdigest()
     except (OSError, RuntimeError, ValueError):
@@ -11566,20 +11583,74 @@ def configured_local_choices(config, me, setting, files_key):
     return sorted(choices.items(), key=lambda item: item[0].casefold())
 
 
-def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False):
-    for label, filename in configured_local_choices(config, me, setting, files_key):
-        selected = read_local_training_script(filename, quest, lure)
-        if selected is not None:
-            path, digest = selected
-            if quest and len(str(path)) > 1024 or lure and not valid_label(str(path), 1024):
-                continue
-            purpose = "local-quest-script:" if quest else "local-" + setting.replace("_", "-") + ":"
-            token = mastery_revision(session, purpose + profile, [label, str(path), digest])
-            yield token, label, path
+SCRIPT_DIRECTORY_LIMIT = 8
+SCRIPT_DIRECTORY_ENTRIES = 256
+DISCOVERED_SCRIPT_CANDIDATES = 128
+
+
+def script_directory_members(path):
+    try:
+        root = configured_pc_path(path)
+        if root is None:
+            return ()
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
+            return ()
+        root = root.resolve(strict=True)
+        if str(root).startswith(("//", "\\\\")):
+            return ()
+        with os.scandir(root) as entries:
+            members = list(islice(entries, SCRIPT_DIRECTORY_ENTRIES + 1))
+        if len(members) > SCRIPT_DIRECTORY_ENTRIES:
+            return ()
+        return sorted(
+            (root / entry.name for entry in members if not entry.name.startswith(".")
+             and entry.name.lower().endswith(".txt") and entry.is_file(follow_symlinks=False)),
+            key=lambda file: (file.name.casefold(), file.name),
+        )
+    except (OSError, RuntimeError, ValueError):
+        return ()
+
+
+def discovered_script_files(config, me, setting, directories_key):
+    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT]
+    for label, directory in directories:
+        for file in script_directory_members(directory):
+            choice = f"{label} / {file.stem}"
+            if valid_label(choice) and choice.strip() == choice:
+                yield choice, str(file), file.parent
+
+
+def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False, *, directories_key=None):
+    configured = ((label, filename, None) for label, filename in configured_local_choices(config, me, setting, files_key))
+    discovered = islice(discovered_script_files(config, me, setting, directories_key),
+                         DISCOVERED_SCRIPT_CANDIDATES) if directories_key else ()
+    chosen_paths = set()
+    chosen_labels = set()
+    count = 0
+    purpose = "local-quest-script:" if quest else "local-" + setting.replace("_", "-") + ":"
+    for label, filename, directory in chain(configured, discovered):
+        selected = read_local_training_script(filename, quest, lure, directory=directory)
+        if selected is None:
+            continue
+        path, digest = selected
+        if (quest and len(str(path)) > 1024) or (lure and not valid_label(str(path), 1024)):
+            continue
+        key = label.casefold()
+        if directory is not None and (path in chosen_paths or key in chosen_labels):
+            continue
+        chosen_paths.add(path)
+        chosen_labels.add(key)
+        token = mastery_revision(session, purpose + profile, [label, str(path), digest])
+        yield token, label, path
+        count += 1
+        if count == 64:
+            return
 
 
 def local_training_scripts(config, me, session, profile):
-    return local_script_choices(config, me, session, profile, "training_script", "training_script_files")
+    return local_script_choices(config, me, session, profile, "training_script", "training_script_files",
+                                directories_key="training_script_directories")
 
 
 def native_training_script_choices(definitions, session, profile):
@@ -11599,7 +11670,7 @@ def native_training_script_choices(definitions, session, profile):
         else:
             if not lines or any("\r" in line or "\n" in line for line in lines):
                 continue
-            payload = training_script_bytes("\n".join(lines) + "\n")
+            payload = training_script_bytes("\n".join(lines) + "\n", native_gate_names=True)
             if payload is None:
                 continue
             path = ""
@@ -11609,7 +11680,8 @@ def native_training_script_choices(definitions, session, profile):
 
 
 def local_quest_scripts(config, me, session, profile):
-    return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True)
+    return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True,
+                                directories_key="quest_script_directories")
 
 
 def local_lure_scripts(config, me, session, profile):
