@@ -8230,6 +8230,12 @@ def handle_event(t, data):
             raw_region = me.get("region")
             region = social_region(raw_region)
             x, y = me.get("x"), me.get("y")
+            position = native_position()
+            if position is not None:
+                region, x, y, z = position
+                event["position_z"] = z
+                if social_region(raw_region) != region:
+                    raw_region = region
             if region is not None and all(type(n) in (float, int) and -1_000_000 <= n <= 1_000_000 for n in (x, y)):
                 event["position"] = {"region": region, "x": x, "y": y}
                 name = native_zone_name(raw_region, region)

@@ -77,6 +77,10 @@ impl Point {
     pub(crate) fn valid(self) -> bool {
         self.region != 0 && [self.x, self.y, self.z].into_iter().all(|value| value.abs() <= 1_000_000.0)
     }
+
+    fn cave_height(self) -> Option<f64> {
+        (self.region >= 0x8000).then_some(self.z)
+    }
 }
 
 pub(crate) struct MapObservation {
@@ -240,6 +244,7 @@ struct Frame {
 struct Changes {
     measurements: bool,
     map_area: bool,
+    map_height: Option<f64>,
     location: bool,
     pets: bool,
     taxi: bool,
@@ -348,6 +353,9 @@ impl Measurements {
             || (previous_players.is_some() && !same_teleport);
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
+        let old_height = previous.and_then(|previous| previous.point).and_then(Point::cave_height);
+        let map_height = sample.point.and_then(Point::cave_height)
+            .filter(|height| !area_changed && old_height != Some(*height));
         let horizontal = |point: Point| (point.region, point.x, point.y);
         let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
             || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
@@ -367,7 +375,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Changes { measurements: changed, map_area: area_changed, location: location_changed, pets: pets_changed, taxi: taxi_changed,
+        Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed, pets: pets_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels }
     }
 
@@ -533,6 +541,8 @@ pub async fn ingest(
     }
     if changes.map_area {
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
+    } else if let Some(height) = changes.map_height {
+        let _ = app.view_changes.send(crate::live::Change::MapHeight(id, height));
     }
     if changes.location {
         let _ = app.view_changes.send(crate::live::Change::Position(id));

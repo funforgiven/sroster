@@ -8735,7 +8735,9 @@ class PublisherTests(unittest.TestCase):
     def test_map_events_snapshot_the_reporter_at_the_callback(self):
         me = self.plugin.get_character_data.return_value
         names = {32775: "Native cave", 25000: "\n"}
-        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get) as find_zone:
+        positions = [{"region": -32761, "x": -540.25, "y": 13, "z": 0}, None, None, None]
+        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get) as find_zone, \
+                patch.object(self.plugin.phBot, "get_position", side_effect=positions, create=True):
             me.update(region=-32761, x=-542.5, y=14)
             self.plugin.handle_event(7, "")
             me.update(region=25000, x=10, y=20)
@@ -8751,9 +8753,11 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish_events(self.config, report)
             sent = post.call_args.args[1]["events"]
         self.assertEqual([event["kind"] for event in sent], ["death", "drop", "rare_drop", "attack", "death"])
-        self.assertEqual(sent[0]["position"], {"region": 32775, "x": -542.5, "y": 14})
+        self.assertEqual(sent[0]["position"], {"region": 32775, "x": -540.25, "y": 13})
+        self.assertEqual(sent[0]["position_z"], 0)
         self.assertEqual(sent[0]["position_zone"], "Native cave")
         self.assertTrue(all("position_zone" not in event for event in sent[1:]))
+        self.assertTrue(all("position_z" not in event for event in sent[1:]))
         self.assertEqual(sent[1]["position"], {"region": 25000, "x": 10, "y": 20})
         self.assertEqual(sent[2]["position"], sent[1]["position"])
         self.assertNotIn("position", sent[3])

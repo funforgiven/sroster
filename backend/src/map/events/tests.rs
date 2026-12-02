@@ -17,7 +17,7 @@ async fn read(app: &App, session: &str, path: &str) -> (u16, Value) {
 const MARKERS: &str = "/api/characters/1/map/events";
 
 #[tokio::test]
-async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
+async fn map_events_follow_the_current_cave_floor_and_recheck_reporter_grants() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;
     use tokio::net::{TcpListener, TcpStream};
@@ -37,7 +37,15 @@ async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
         }).await.unwrap()
     }
 
-    let (_tmp, app, friend) = fixture().await;
+    let (temp, mut app, friend) = fixture().await;
+    let terrain = json!({"version":1,"tiles":[
+        {"server":"Legion","id":"lower","region":32775,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":-7.17,"max":10}},
+        {"server":"Legion","id":"upper","region":32775,"bounds":{"left":0,"bottom":0,"right":192,"top":192},
+         "altitude":{"min":8,"max":20}}
+    ]});
+    std::fs::write(temp.path().join("manifest.json"), terrain.to_string()).unwrap();
+    app.terrain = Some(std::sync::Arc::new(super::super::terrain::Terrain::load(temp.path()).unwrap()));
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
     let at = chrono::Utc::now().timestamp() - 3;
@@ -45,7 +53,7 @@ async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
         db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
-            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{\"region\":13}','[]')", [at])?;
+            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{\"region\":32775}','[]')", [at])?;
         db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         Ok(())
     }).await.unwrap();
@@ -57,15 +65,21 @@ async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
             .body(Body::from(body.to_string())).unwrap()).await.unwrap();
         assert_eq!(response.status(), 204);
     };
-    let events = |name: &str, region: u16, label: &str| json!({
+    let events = |name: &str, z: Option<f64>, label: &str| json!({
         "server":"Legion","name":name,"at":at,
         "events":[{"id":Uuid::new_v4(),"kind":"rare_drop","at":at,"label":label,
-            "position":{"region":region,"x":25,"y":40},"position_zone":label}]
+            "position":{"region":32775,"x":25,"y":40},"position_zone":label,"position_z":z}]
     });
     let session = "a".repeat(32);
     publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
-        "game_session":session,"region":12,"x":20,"y":40})).await;
-    publish("/v1/events", events("Bard", 13, "Bard's floor")).await;
+        "game_session":session,"region":32775,"x":20,"y":40,"z":-10})).await;
+    let live = |sequence, height| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":1,
+        "position":{"region":32775,"x":20,"y":40,"z":height}});
+    publish("/v1/telemetry/live", live(1, -10.0)).await;
+    publish("/v1/events", events("Bard", Some(12.0), "Bard's floor")).await;
+    publish("/v1/events", events("Bard", Some(9.0), "Ambiguous floor")).await;
+    publish("/v1/events", events("Bard", None, "Unknown floor")).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let service = api.clone();
@@ -81,27 +95,35 @@ async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
     socket.send(Message::Text(json!({"type":"subscribe","views":[topic]}).to_string().into())).await.unwrap();
     let initial = next_view(&mut socket).await;
     assert_eq!(initial["view"], topic);
-    assert_eq!(initial["data"]["region"], 12);
+    assert_eq!(initial["data"]["region"], 32775);
+    assert!(initial["data"]["floor_calibrated"] == true);
     assert_eq!(initial["data"]["markers"], json!([]));
 
-    let drop = events("Blade", 12, "Blade's floor");
+    let drop = events("Blade", Some(-10.0), "Blade's floor");
     publish("/v1/events", drop.clone()).await;
     let pinned = next_view(&mut socket).await;
     assert_eq!(pinned["data"]["markers"][0]["zone"], "Blade's floor");
+    assert_eq!(pinned["data"]["markers"][0]["z"], -10.0);
     publish("/v1/events", drop).await;
+    publish("/v1/telemetry/live", live(2, -9.0)).await;
     assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
 
-    publish("/v1/telemetry/live", json!({"server":"Legion","name":"Blade","at":at,
-        "game_session":session,"sequence":1,"teleport":1,
-        "position":{"region":13,"x":50,"y":40,"z":1}})).await;
+    publish("/v1/telemetry/live", live(3, 12.0)).await;
     let moved = next_view(&mut socket).await;
     let (status, http) = read(&app,&friend,&format!("{MARKERS}?deaths=false&equipment=false")).await;
     assert_eq!(status, 200);
-    assert_eq!(http["region"], 13);
+    assert_eq!(http["region"], 32775);
+    assert_eq!(http["height_range"], json!([10.0, 20.0]));
     assert_eq!(moved["data"]["markers"], http["markers"]);
     assert_eq!(http["markers"].as_array().unwrap().len(), 1);
     assert_eq!(http["markers"][0]["zone"], "Bard's floor");
     assert_eq!(http["markers"][0]["x"].as_f64(), Some(25.0));
+    publish("/v1/telemetry/live", live(4, 9.0)).await;
+    let ambiguous = next_view(&mut socket).await;
+    assert!(ambiguous["data"]["height_range"].is_null());
+    assert_eq!(ambiguous["data"]["markers"], json!([]));
+    publish("/v1/telemetry/live", live(5, 12.0)).await;
+    assert_eq!(next_view(&mut socket).await["data"]["markers"].as_array().unwrap().len(), 1);
 
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2", [])?;
@@ -109,7 +131,7 @@ async fn map_events_follow_the_current_live_area_and_recheck_reporter_grants() {
     }).await.unwrap();
     app.notify();
     let revoked = next_view(&mut socket).await;
-    assert_eq!(revoked["data"]["region"], 13);
+    assert_eq!(revoked["data"]["region"], 32775);
     assert_eq!(revoked["data"]["markers"], json!([]));
     server.abort();
 }
@@ -143,9 +165,11 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     });
     let mut death = event("death",now-10,12,22.5);
     death["position_zone"] = json!("Original cave");
+    death["position_z"] = json!(-5.5);
     let mut retry = death.clone();
     retry["position"]["x"] = json!(999);
     retry["position_zone"] = json!("Wrong cave");
+    retry["position_z"] = json!(12.25);
     assert_eq!(publish("Blade","Legion",vec![death,event("drop",now-3610,12,32.0),
         event("drop",now-10,14,31.0)]).await,204);
     assert_eq!(publish("Blade","Legion",vec![retry]).await,204);
@@ -156,6 +180,12 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     assert_eq!(publish("Blade","Legion",vec![event("death",now-12,12,1_000_001.0)]).await,400);
     let legacy = json!({"id":Uuid::new_v4(),"kind":"death","at":now-12});
     assert_eq!(publish("Blade","Legion",vec![legacy.clone()]).await,204);
+    let mut unbound_height = legacy.clone();
+    unbound_height["position_z"] = json!(0);
+    assert_eq!(publish("Blade","Legion",vec![unbound_height]).await,400);
+    let mut bad_height = event("death",now-12,12,21.0);
+    bad_height["position_z"] = json!(1_000_001);
+    assert_eq!(publish("Blade","Legion",vec![bad_height]).await,400);
     let mut missing_position = legacy;
     missing_position["position_zone"] = json!("No point");
     assert_eq!(publish("Blade","Legion",vec![missing_position]).await,400);
@@ -177,9 +207,11 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     assert_eq!(initial["markers"][0]["x"],22.5);
     assert_eq!(initial["markers"][0]["region"],12);
     assert_eq!(initial["markers"][0]["zone"],"Original cave");
+    assert_eq!(initial["markers"][0]["z"],-5.5);
     assert_eq!(initial["markers"][1]["character"],"Bard");
     assert_eq!(initial["markers"][1]["x"],17.0);
     assert!(initial["markers"][1]["zone"].is_null());
+    assert!(initial["markers"][1]["z"].is_null());
     assert!(initial["markers"][1]["account"].is_null());
     let equipment = read(&app,&friend,&format!("{MARKERS}?hours=6&deaths=false&rares=false")).await.1;
     assert_eq!(equipment["markers"].as_array().unwrap().len(),1);

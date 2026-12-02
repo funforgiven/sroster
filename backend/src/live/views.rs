@@ -146,6 +146,7 @@ pub(crate) enum Change {
     Social(i64),
     Map(i64),
     MapFocus(i64),
+    MapHeight(i64, f64),
     TrainingAreas(i64),
     Position(i64),
     NewMapEvent,
@@ -246,6 +247,14 @@ impl View {
             | (Self::TrainingAreaMap { character, .. }, Change::Overview(id) | Change::Map(id) | Change::TrainingAreas(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => *character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
+            (Self::MapEvents { character, .. }, Change::MapHeight(id, height)) => {
+                *character == id && previous.is_none_or(|data| {
+                    data["floor_calibrated"] == true && !data["height_range"].as_array().is_some_and(|range| {
+                        range.first().and_then(Value::as_f64).zip(range.get(1).and_then(Value::as_f64))
+                            .is_some_and(|(low, high)| (low..high).contains(&height))
+                    })
+                })
+            }
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
             (Self::HistoryHead { character }, Change::HistoryEvents(id) | Change::Commands(id)) => {
                 character.is_none_or(|target| target == id)
@@ -354,7 +363,7 @@ impl View {
             }
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, viewer, character),
-            Self::MapEvents { character, filter } => map::events::snapshot(db, live_data, viewer, character, filter),
+            Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),
             Self::TrainingAreaMap { character, ref selection } => {
                 area_map::snapshot(db, app, viewer, character, selection, false)
                     .map(|data| serde_json::json!(data))
@@ -420,7 +429,7 @@ impl View {
             return stable && (next["academy_live"] == true || prior["at"] == next["at"]);
         }
         if matches!(self, Self::MapEvents { .. }) {
-            return ["server", "region", "markers", "truncated"].into_iter()
+            return ["server", "region", "height_range", "floor_calibrated", "markers", "truncated"].into_iter()
                 .all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::Social { .. } | Self::Taxi { .. }) && prior.is_object() && next.is_object() {

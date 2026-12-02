@@ -311,7 +311,8 @@ CREATE TABLE IF NOT EXISTS map_event_positions (
     region INTEGER NOT NULL CHECK(region BETWEEN 0 AND 65535),
     x REAL NOT NULL CHECK(x BETWEEN -1000000 AND 1000000),
     y REAL NOT NULL CHECK(y BETWEEN -1000000 AND 1000000),
-    zone TEXT CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120)
+    zone TEXT CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120),
+    z REAL CHECK(z IS NULL OR z BETWEEN -1000000 AND 1000000)
 );
 CREATE INDEX IF NOT EXISTS map_event_positions_by_region ON map_event_positions(region,event);
 

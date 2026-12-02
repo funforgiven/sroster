@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 125;
+const SCHEMA_VERSION: i64 = 126;
 
 #[derive(Clone)]
 pub struct App {
@@ -384,6 +384,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE map_event_positions ADD COLUMN zone TEXT
             CHECK(zone IS NULL OR length(zone) BETWEEN 1 AND 120)")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('map_event_positions') WHERE name='z'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE map_event_positions ADD COLUMN z REAL
+            CHECK(z IS NULL OR z BETWEEN -1000000 AND 1000000)")?;
     }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
@@ -875,6 +879,25 @@ mod tests {
         initialize(&mut db).unwrap();
         assert!(db.prepare("SELECT 1 FROM map_event_positions WHERE event=5 AND installation=1
             AND region=32775 AND x=-542.5 AND y=14 AND zone IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_125_keeps_the_original_event_location_with_unknown_height() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE map_event_positions DROP COLUMN z;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(5,1,'legacy-death',12,'death');
+            INSERT INTO map_event_positions(event,installation,region,x,y,zone) VALUES(5,1,32775,-542.5,14,'Cave');
+            PRAGMA user_version=125;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM map_event_positions WHERE event=5 AND installation=1
+            AND region=32775 AND x=-542.5 AND y=14 AND zone='Cave' AND z IS NULL")
             .unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }

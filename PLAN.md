@@ -736,7 +736,7 @@ The written socket regression compares accepted balances with the HTTP results, 
 
 World Map event pins now use the same scoped fast position as the selected reporter. A new positioned event or a change to the focus area refreshes the filtered layer on the dashboard socket. The HTTP read uses the same projection and falls back to the full report when a fast observation is unavailable. Pins retain the location and native zone name captured at the event. Windows, category choices and current reporter access apply on every refresh. [Map event API](docs/api.md#world-map-events) · [phBot position API](https://plugins.phbot.org/phbot-api/character#get_position)
 
-Written regressions cover a new pin, a replayed event, an exact floor transition between reports, filter isolation and revocation of another reporter on an open map. In the final pass, time a qualifying live pin and compare its native point with the reference. Exercise outdoor boundaries, cave floors, all four windows, an expired fast sample, reconnect fallback, pause and resuming the layer.
+Written regressions cover a new pin, a replayed event, a native region transition between reports, filter isolation and revocation of another reporter on an open map. In the final pass, time a qualifying live pin and compare its native point with the reference. Exercise outdoor boundaries, cave floors, all four windows, an expired fast sample, reconnect fallback, pause and resuming the layer.
 
 #### Live History journal — 2026-12-02
 
@@ -3095,6 +3095,12 @@ Written API cases cover a current move between full reports, zero height, exact 
 The focused live 2D map and its private terrain endpoints now use the same scoped phBot region and height between full reports. The receiver selects the prepared floor and uses cached native image band boundaries to describe when the listing remains valid. A banded tile ID is tied to its selected image interval, so an in-flight request for the previous floor returns 404 after a floor change. An ambiguous configured height leaves altitude-restricted tiles unresolved. [Terrain API](docs/api.md#private-2d-terrain) · [phBot position](https://plugins.phbot.org/phbot-api/character#get_position)
 
 Written regressions cover same-region live floor changes, a second cave region, full-report handoff, ambiguous floors, native image bytes and reusable height bounds. During final verification, hold full reports while crossing stacked floors in an authorized 2D scene. Compare the character marker and floor tiles, including the lowest-floor standing allowance. Check that ordinary height changes within the same band reuse the existing listing, then verify cold native loading, the wrong-floor URL, a paused or revoked view and browser fallback when the live reading expires.
+
+#### Keep cave event pins on their original floor — 2026-12-02
+
+The phBot publisher captures native height at the death or drop callback. Schema v126 keeps that height with the event's original map position and migrates legacy positions with unknown height. HTTP and WebSocket apply the same configured floor bands before limiting the result. Older rows with unknown height remain in History and in uncalibrated region views. The browser clears the previous floor's pins while waiting for a fresh projection. [World map events API](docs/api.md#world-map-events) · [phBot position](https://plugins.phbot.org/phbot-api/character#get_position)
+
+Written checks cover an event replay, zero and missing height, legacy publisher payloads and the v125 upgrade. The live subscription case keeps X, Y and native region fixed across a floor change, tests the lowest-floor margin and an ambiguous overlap, and revokes a reporter’s grant while the map is open. In the final pass, compare a natural death or equipment drop with the native location, repeat on a second calibrated floor, and verify that History and uncalibrated maps still show eligible legacy events.
 
 ## Non-3D gate and 3D visual reference — 2026-12-02
 

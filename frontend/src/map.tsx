@@ -15,7 +15,7 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, screenToSvg,
+import { heightInRange, inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, screenToSvg,
   wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
@@ -236,6 +236,7 @@ function Scene({
   const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
   const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
+    && (eventFrame.floor_calibrated !== true || heightInRange(focus.z, eventFrame.height_range))
     ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
       && marker.at >= Math.max(eventFrame.now, at) - (eventSettings?.hours ?? 1) * 3600)
     : [];

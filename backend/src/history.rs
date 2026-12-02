@@ -144,6 +144,7 @@ struct Event {
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
     position_zone: Option<String>,
+    position_z: Option<f64>,
     message_session: Option<String>,
     sale_session: Option<String>,
     stall_sale: Option<StallSale>,
@@ -429,6 +430,7 @@ pub async fn ingest(
                 || e.position_zone.as_deref().is_some_and(|zone| {
                     e.position.is_none() || !label(zone, 120)
                 })
+                || e.position_z.is_some_and(|z| e.position.is_none() || z.abs() > 1_000_000.)
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
                     attempt.slot < 13 || attempt.model == Some(0)
                         || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
@@ -534,7 +536,7 @@ pub async fn ingest(
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
                 if let Some(position) = e.position {
-                    position.save(&tx, id, installation, e.position_zone.as_deref())?;
+                    position.save(&tx, id, installation, e.position_zone.as_deref(), e.position_z)?;
                     map_events_changed = true;
                 }
                 if let Some(item) = e.drop_item {

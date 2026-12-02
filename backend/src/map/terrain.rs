@@ -85,9 +85,23 @@ pub(crate) struct CaveFloor<'a> {
     selected: Option<Altitude>,
 }
 
+pub(crate) struct StandingFloor {
+    pub(crate) bounds: Option<[f64; 2]>,
+    pub(crate) overlaps: Vec<[f64; 2]>,
+    pub(crate) reusable_heights: Option<[f64; 2]>,
+}
+
 impl CaveFloor<'_> {
     pub(crate) fn bounds(&self) -> Option<[f64; 2]> {
         self.selected.map(|altitude| [altitude.min, altitude.max])
+    }
+
+    fn standing_bounds(&self) -> Option<[f64; 2]> {
+        let [mut low, high] = self.bounds()?;
+        if self.lowest_unique_band() == self.selected {
+            low -= LOWEST_FLOOR_STANDING_MARGIN;
+        }
+        Some([low, high])
     }
 
     fn band_at(bands: &[Altitude], height: Option<f64>) -> Option<Altitude> {
@@ -123,11 +137,7 @@ impl CaveFloor<'_> {
     fn reusable_heights(&self, height: Option<f64>, live: bool) -> Option<[f64; 2]> {
         let selected = self.selected?;
         let current = self.discovery_height(height)?;
-        let mut low = selected.min;
-        let mut high = selected.max;
-        if live && self.lowest_unique_band() == Some(selected) {
-            low -= LOWEST_FLOOR_STANDING_MARGIN;
-        }
+        let [mut low, mut high] = if live { self.standing_bounds()? } else { self.bounds()? };
         for other in self.bands.iter().filter(|band| **band != selected) {
             if other.max <= current {
                 low = low.max(other.max);
@@ -235,6 +245,18 @@ impl Terrain {
         let bands = self.altitude_bands.get(server).and_then(|regions| regions.get(&region))
             .map(Vec::as_slice).unwrap_or_default();
         CaveFloor { bands, selected: CaveFloor::band_at(bands, height) }
+    }
+
+    pub(crate) fn standing_floor(&self, server: &str, region: u16, height: Option<f64>) -> Option<StandingFloor> {
+        let floor = self.cave_floor(server, region, height).with_live_standing_height(height);
+        if floor.bands.is_empty() {
+            return None;
+        }
+        let bounds = floor.standing_bounds();
+        let overlaps = bounds.map(|[low, high]| floor.bands.iter()
+            .filter(|band| Some(**band) != floor.selected && band.min < high && band.max > low)
+            .map(|band| [band.min, band.max]).collect()).unwrap_or_default();
+        Some(StandingFloor { bounds, overlaps, reusable_heights: floor.reusable_heights(height, true) })
     }
 
     async fn png(&self, id: &str) -> Result<Vec<u8>> {

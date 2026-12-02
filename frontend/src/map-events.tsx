@@ -21,7 +21,10 @@ export type EventMarker = {
   x: number;
   y: number;
 };
-type EventFrame = { region: number | null; server: string; now: number; markers: EventMarker[]; truncated: boolean };
+type EventFrame = {
+  region: number | null; server: string; now: number; markers: EventMarker[]; truncated: boolean;
+  floor_calibrated?: boolean; height_range?: [number, number] | null;
+};
 function eventTitle(marker: EventMarker, locale: Locale) {
   const kind = copyFor(mapEventCopy, locale)(marker.kind);
   return marker.label ? `${kind} · ${marker.label}` : kind;

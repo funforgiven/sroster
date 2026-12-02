@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
+import { heightInRange, inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
 import { matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
@@ -42,6 +42,15 @@ test("terrain stays visible for the same qualified floor and changes on a differ
   assert.ok(!terrainMatches({ ...cave, reusable_heights: undefined }, { ...cave, z: -10 }));
   const outdoors = { server: "Legion", region: 25000, outdoor: true, z: null };
   assert.equal(terrainMatches(outdoors, { ...outdoors, region: 25001 }), true);
+});
+
+test("a cached floor query is compatible only with a known height inside its interval", () => {
+  const range = [0, 8] as const;
+  assert.equal(heightInRange(0, range), true);
+  assert.equal(heightInRange(7.99, range), true);
+  assert.equal(heightInRange(8, range), false);
+  assert.equal(heightInRange(null, range), false);
+  assert.equal(heightInRange(4, null), false);
 });
 
 test("live measurements update zero HP and EXP without changing report freshness or reusing the old level's pace", () => {
