@@ -176,13 +176,20 @@ export function useCharacterPosition(character: Character) {
 
 export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {
   const frame = matchingLiveFrame(character, candidate);
-  if (!frame && character.trace_targets_live !== true) return character;
+  if (!frame && character.trace_targets_live !== true && character.job_suit_live !== true) return character;
   const snapshot: LiveFrame["values"] = frame?.values ?? {};
-  const { trace_targets, trace_targets_source, ...live } = snapshot;
+  const { trace_targets, trace_targets_source,
+    job_suit_worn, job_suit_name, job_suit_on_revision, job_suit_off_revision, ...live } = snapshot;
   const values: Character = { ...character, ...live };
   if (character.trace_targets_live === true) {
     values.trace_targets = trace_targets ?? undefined;
     values.trace_targets_source = values.trace_targets ? trace_targets_source : undefined;
+  }
+  if (character.job_suit_live === true) {
+    values.job_suit_worn = job_suit_worn;
+    values.job_suit_name = job_suit_name;
+    values.job_suit_on_revision = job_suit_on_revision;
+    values.job_suit_off_revision = job_suit_off_revision;
   }
   const levelChanged = values.level !== character.level;
   if (levelChanged || live.xp !== undefined || live.max_xp !== undefined || live.xp_percent !== undefined) {

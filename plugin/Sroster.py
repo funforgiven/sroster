@@ -10612,7 +10612,9 @@ class LiveMeasurementPublisher:
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
         trace_allowed = action_enabled(config, me, "start_trace")
-        detail_scope = confirmed, session, gold_location_epoch, region, position is not None, trace_allowed
+        suit_actions = enabled_job_suit_actions(config, me)
+        detail_scope = (confirmed, session, gold_location_epoch, region, position is not None, trace_allowed,
+                        suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
@@ -10635,6 +10637,9 @@ class LiveMeasurementPublisher:
             if self.academy_frame == confirmed:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party, locale)
+            if suit_actions and locale == VSRO:
+                suit, _ = job_suit_options(me, (scope, game_epoch), complete_inventory_slots(bag), suit_actions)
+                self.details.update(suit)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
             if self.town_shops_frame == confirmed:
                 shops = town_shops(npcs, observer, cached_npc_goods()) if position is not None else None
@@ -11432,14 +11437,17 @@ def party_revision(me, session):
     return revision
 
 
-def inventory_slots():
-    bag = optional_read("get_inventory")
+def complete_inventory_slots(bag):
     if isinstance(bag, dict) and isinstance(bag.get("items"), list):
         size = social_int(bag.get("size"), BAG_START, 256)
         slots = bag["items"]
         if size is not None and len(slots) >= size:
             return slots[:size]
     return []
+
+
+def inventory_slots():
+    return complete_inventory_slots(optional_read("get_inventory"))
 
 
 def item_identity(item):
@@ -11459,14 +11467,15 @@ def job_suit_item(item):
         model = read_model(identity[0])
     except Exception:
         return None
-    if isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") == 7:
+    if (isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") == 7
+            and model.get("servername", identity[1]) == identity[1]):
         return identity
     return None
 
 
 def suit_in_slot(move, occupied, empty):
     slots = inventory_slots()
-    return (len(slots) > max(occupied, empty) and slots[empty] is None
+    return (len(slots) > max(occupied, empty) and empty_inventory_slot(slots[empty])
             and item_identity(slots[occupied]) == (move.model, move.code))
 
 
@@ -11749,18 +11758,19 @@ class RemoteAlchemy:
 remote_alchemy = RemoteAlchemy()
 
 
-def job_suit_state(config, me):
-    if not any(action_enabled(config, me, action) for action in JOB_ACTIONS):
-        return {}, None
-    slots = inventory_slots()
+def enabled_job_suit_actions(config, me):
+    return tuple(action for action in JOB_ACTIONS if action_enabled(config, me, action))
+
+
+def job_suit_state(slots):
     if not slots:
         return {}, None
     worn = slots[JOB_SLOT]
-    if worn is not None:
+    if not empty_inventory_slot(worn):
         suit = job_suit_item(worn)
         if suit is None:
             return {}, None
-        empty = next((i for i in range(BAG_START, len(slots)) if slots[i] is None), None)
+        empty = next((i for i in range(BAG_START, len(slots)) if empty_inventory_slot(slots[i])), None)
         move = None if empty is None else SuitMove(JOB_SLOT, empty, *suit)
         return {"job_suit_worn": True, "job_suit_name": social_label(worn.get("name"))}, move
     for slot in range(BAG_START, len(slots)):
@@ -11771,23 +11781,29 @@ def job_suit_state(config, me):
     return {"job_suit_worn": False}, None
 
 
+def job_suit_options(me, session, slots, actions):
+    fields, move = job_suit_state(slots)
+    if move is not None and "suit" not in native_transitions and me.get("dead") is not True:
+        action = "job_suit_off" if fields["job_suit_worn"] else "job_suit_on"
+        if action in actions:
+            revision = json.dumps((game_session_id(session[1]), action, move), separators=(",", ":"))
+            fields[action + "_revision"] = hashlib.sha256(revision.encode("ascii")).hexdigest()
+    return fields, move
+
+
 def transition_options(config, me, session):
     leave = action_enabled(config, me, "leave_party")
-    if not (leave or any(action_enabled(config, me, action) for action in JOB_ACTIONS)):
+    suit_actions = enabled_job_suit_actions(config, me)
+    if not (leave or suit_actions):
         return {}, None
-    if optional_read("get_locale") != VSRO:
+    if native_pick_locale(me) != VSRO:
         return {}, None
     party = party_revision(me, session) if leave else None
-    fields, move = job_suit_state(config, me)
+    fields, move = job_suit_options(me, session, inventory_slots(), suit_actions) if suit_actions else ({}, None)
     if party is not None:
         fields["party_joined"] = bool(party)
     if party and "party" not in native_transitions:
         fields["leave_party_revision"] = party
-    if move is not None and "suit" not in native_transitions and me.get("dead") is not True:
-        action = "job_suit_off" if fields["job_suit_worn"] else "job_suit_on"
-        if action_enabled(config, me, action):
-            revision = json.dumps((game_session_id(session[1]), action, move), separators=(",", ":"))
-            fields[action + "_revision"] = hashlib.sha256(revision.encode("ascii")).hexdigest()
     return fields, move
 
 
@@ -13531,6 +13547,9 @@ def event_loop():
                     payload.update(remote_alchemy.report(active_config, me, session))
                     transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)
+                    if (locale == VSRO and enabled_job_suit_actions(active_config, me)
+                            and reports_character(active_config, me, "live_measurement_characters")):
+                        payload["job_suit_live"] = True
                     donation = guild_donation.observation(active_config, me, session)
                     if donation is not None:
                         payload["guild_donation"] = donation

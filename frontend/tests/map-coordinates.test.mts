@@ -224,6 +224,29 @@ test("live Trace choices never fall back to names from a replaced or expired obs
   assert.equal(legacy.trace_targets_source, "party");
 });
 
+test("job suit controls use one current observation for the worn state, label and action", () => {
+  const reporter = { id: 1, name: "Blade", server: "Legion", level: 114, online: true, received_at: 21,
+    reported_at: 20, job_suit_live: true, job_suit_worn: false, job_suit_name: "Earlier suit",
+    job_suit_on_revision: "a".repeat(64) };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { job_suit_worn: true, job_suit_name: "Worn suit", job_suit_off_revision: "b".repeat(64) } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.job_suit_worn, true);
+  assert.equal(current.job_suit_name, "Worn suit");
+  assert.equal(current.job_suit_on_revision, undefined);
+  assert.equal(current.job_suit_off_revision, "b".repeat(64));
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 }, { ...sample, values: {} }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.job_suit_worn, undefined);
+    assert.equal(unavailable.job_suit_name, undefined);
+    assert.equal(unavailable.job_suit_on_revision, undefined);
+    assert.equal(unavailable.job_suit_off_revision, undefined);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, job_suit_live: undefined }, sample);
+  assert.equal(legacy.job_suit_name, "Earlier suit");
+  assert.equal(legacy.job_suit_on_revision, "a".repeat(64));
+});
+
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {
   const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
     reported_at: 15, xp_percent: 99 };

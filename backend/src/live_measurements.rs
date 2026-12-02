@@ -608,6 +608,23 @@ fn live_trace_choices(values: &Map<String, Value>, reporter: &str) -> Option<(Va
         .then(|| (targets.clone(), Some(source.to_owned())))
 }
 
+pub(crate) const JOB_SUIT_FIELDS: [&str; 4] = [
+    "job_suit_worn", "job_suit_name", "job_suit_on_revision", "job_suit_off_revision",
+];
+
+fn live_job_suit(values: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let worn = values.get("job_suit_worn")?.as_bool()?;
+    let mut suit = Map::from_iter([("job_suit_worn".to_owned(), json!(worn))]);
+    if let Some(name) = values.get("job_suit_name").and_then(Value::as_str).filter(|name| label(name, 120)) {
+        suit.insert("job_suit_name".into(), json!(name));
+    }
+    let revision = if worn { "job_suit_off_revision" } else { "job_suit_on_revision" };
+    if let Some(value) = values.get(revision).and_then(Value::as_str).filter(|value| crate::telemetry::hex_revision(value)) {
+        suit.insert(revision.into(), json!(value));
+    }
+    Some(suit)
+}
+
 #[derive(PartialEq, Eq)]
 struct ReportObservation {
     character: i64,
@@ -618,6 +635,7 @@ struct ReportObservation {
     botting: Option<bool>,
     tracks_job: bool,
     live_trace: bool,
+    live_job_suit: bool,
 }
 
 fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
@@ -626,7 +644,7 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
         "SELECT f.guild,unixepoch(c.received_at),
                 CASE WHEN json_type(c.latest,'$.botting') IN ('true','false') THEN c.latest->>'botting' END,
                 coalesce(lower(c.latest->>'job_type')!='none',0),
-                coalesce(c.latest->>'trace_targets_live'=1,0)
+                coalesce(c.latest->>'trace_targets_live'=1,0),coalesce(c.latest->>'job_suit_live'=1,0)
          FROM social_frames f
          JOIN sroster_character c ON c.id=f.character
          WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
@@ -635,12 +653,12 @@ fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<Re
          AND (NOT ?6 OR c.latest->>'town_shops_live'=1)",
         params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members), upload.town_shops.is_some()],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<bool>>(2)?,
-            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?)),
+            row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, bool>(5)?)),
     ).optional()?;
-    let Some((guild, received_at, botting, tracks_job, live_trace)) = observation else {
+    let Some((guild, received_at, botting, tracks_job, live_trace, live_job_suit)) = observation else {
         return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
     };
-    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job, live_trace })
+    Ok(ReportObservation { character, installation, account, guild, received_at, botting, tracks_job, live_trace, live_job_suit })
 }
 
 pub async fn ingest(
@@ -651,12 +669,13 @@ pub async fn ingest(
     let hash = installation_hash(&headers)?;
     let point = upload.position;
     let trace = live_trace_choices(&upload.values, &upload.target.name);
+    let suit = live_job_suit(&upload.values);
     let mut values = values(std::mem::take(&mut upload.values));
     if point.is_none() {
         values.remove("zone");
     }
     if !valid_session(&upload.game_session)
-        || (point.is_none() && values.is_empty() && trace.is_none() && upload.party.is_none()
+        || (point.is_none() && values.is_empty() && trace.is_none() && suit.is_none() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
             && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none() && upload.quests.is_none()
             && upload.players.is_none() && upload.town_shops.is_none())
@@ -701,6 +720,9 @@ pub async fn ingest(
             if let Some(source) = source {
                 values.insert("trace_targets_source".into(), json!(source));
             }
+        }
+        if binding.live_job_suit && scoped_at.is_some() && let Some(suit) = suit {
+            values.extend(suit);
         }
         let job = if binding.tracks_job && let Some(at) = fresh_at
             && let Ok(sequence) = i64::try_from(upload.sequence) && sequence > 0

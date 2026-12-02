@@ -7,6 +7,86 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn job_suit_moves_use_the_live_native_choice_through_dispatch() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let request = Request::post(path).header("content-type", "application/json");
+        let request = if path.starts_with("/v1/") {
+            request.header("authorization", format!("Bearer {credential}"))
+        } else {
+            request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf")
+        };
+        let response = api.clone().oneshot(request.body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let data = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+        (status, data)
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/telemetry?focus=1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report_revision = "b".repeat(64);
+    let equip = "c".repeat(64);
+    let unequip = "d".repeat(64);
+    let report = |time, live| json!({"version":1,"server":"Legion","name":"Blade","at":time,"game_locale":22,
+        "game_session":session,"game_account_id":17,"level":114,"dead":false,"bot_controls":true,
+        "job_suit_live":live,"job_suit_worn":false,"job_suit_on_revision":report_revision});
+    let sample = |time, sequence, values: Value| json!({"server":"Legion","name":"Blade","at":time,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":chrono::Utc::now().timestamp(),"values":values});
+    let request = |action: &str, revision: &str| json!({"action":action,"request_id":uuid::Uuid::new_v4(),
+        "parameters":{"expected_revision":revision}});
+    let on_state = json!({"job_suit_worn":false,"job_suit_name":"Carried suit","job_suit_on_revision":equip,
+        "job_suit_off_revision":unequip});
+    let off_state = json!({"job_suit_worn":true,"job_suit_name":"Worn suit","job_suit_off_revision":unequip});
+    let claim = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
+    let target = json!({"server":"Legion","name":"Blade","game_session":session});
+    let queue = "/api/characters/1/commands";
+    let upload = "/v1/telemetry/live";
+    let next = "/v1/commands/next";
+
+    assert_eq!(send("/v1/report", report(at, true)).await.0, 204);
+    assert_eq!(send(queue, request("job_suit_on", &report_revision)).await.0, 409);
+    assert_eq!(send(upload, sample(at, 1, on_state.clone())).await.0, 204);
+    let observed = read().await;
+    assert_eq!(observed[0]["values"]["job_suit_on_revision"], equip);
+    assert!(observed[0]["values"].get("job_suit_off_revision").is_none());
+    assert_eq!(send(queue, request("job_suit_on", &equip)).await.0, 202);
+    assert_eq!(send(upload, sample(at, 2, off_state.clone())).await.0, 204);
+    assert!(send(next, claim.clone()).await.1["command"].is_null());
+    assert_eq!(read().await[0]["values"]["job_suit_name"], "Worn suit");
+
+    assert_eq!(send(queue, request("job_suit_off", &unequip)).await.0, 202);
+    let command = send(next, claim.clone()).await.1["command"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(send(upload, sample(at, 3, json!({"hp":100}))).await.0, 204);
+    assert_eq!(send(&format!("/v1/commands/{command}/authorize"), target).await.0, 403);
+    assert_eq!(send(upload, sample(at, 2, off_state)).await.0, 204);
+    assert!(read().await[0]["values"].get("job_suit_worn").is_none());
+    assert_eq!(send(upload, sample(at, 4, on_state.clone())).await.0, 204);
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(send(queue, request("job_suit_on", &equip)).await.0, 409);
+
+    assert_eq!(send("/v1/report", report(at + 1, false)).await.0, 204);
+    assert_eq!(send(upload, sample(at + 1, 5, on_state)).await.0, 204);
+    assert!(read().await[0]["values"].get("job_suit_worn").is_none());
+    assert_eq!(send(queue, request("job_suit_on", &report_revision)).await.0, 202);
+}
+
+#[tokio::test]
 async fn trace_choices_follow_current_native_visibility_at_queue_claim_and_dispatch() {
     let (_temp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

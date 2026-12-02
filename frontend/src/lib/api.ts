@@ -113,6 +113,7 @@ export interface Character {
   trace_targets?: string[];
   trace_targets_source?: "nearby" | "spawns" | "party";
   trace_targets_live?: boolean;
+  job_suit_live?: boolean;
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   trade_loop?: TradeLoop;

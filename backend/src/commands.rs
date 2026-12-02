@@ -273,7 +273,7 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
 ) -> Result<bool> {
     let state: &[&str] = match action {
         "start_trade" | "stop_trade" => &["trading", "dead"],
-        "start_trace" => &["dead"],
+        "start_trace" | "job_suit_on" | "job_suit_off" => &["dead"],
         _ => return Ok(actions::enabled(action, parameters, &report)),
     };
     if let Some(fields) = report.as_object_mut() {
@@ -288,6 +288,14 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
             fields.remove("trace_targets");
             if let Some(targets) = values.and_then(|values| values.get("trace_targets")) {
                 fields.insert("trace_targets".into(), targets.clone());
+            }
+        }
+        if matches!(action, "job_suit_on" | "job_suit_off") && fields.get("job_suit_live") == Some(&Value::Bool(true)) {
+            for key in crate::live_measurements::JOB_SUIT_FIELDS {
+                fields.remove(key);
+                if let Some(value) = values.and_then(|values| values.get(key)) {
+                    fields.insert(key.into(), value.clone());
+                }
             }
         }
     }

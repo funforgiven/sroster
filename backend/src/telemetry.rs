@@ -461,6 +461,10 @@ fn clean_with_instances(
                 out.insert("job_suit_name".into(), json!(name));
             }
         }
+        if out.get("game_locale").and_then(Value::as_u64) == Some(22)
+            && input.get("job_suit_live").and_then(Value::as_bool) == Some(true) {
+            out.insert("job_suit_live".into(), json!(true));
+        }
         if let Some(values) = input.get("alchemy_plus_items").and_then(Value::as_object) {
             let choices = values.iter().filter(|(slot, value)| {
                 slot.parse::<u8>().is_ok_and(|n| n >= 13 && n.to_string() == slot.as_str())

@@ -5547,10 +5547,12 @@ class PublisherTests(unittest.TestCase):
         session = (scope, self.plugin.game_epoch)
         slots = self.plugin.get_inventory.return_value["items"]
         suit = {"model": 789, "servername": "ITEM_CH_JOB_FIXTURE", "name": "Fixture suit"}
+        slots[8] = {}
         slots[14] = suit
         with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=22), \
              patch.object(self.plugin.phBot, "get_item", create=True, side_effect=lambda model: {
                  "tid1": 1, "tid2": 7 if model == suit["model"] else 6,
+                 "servername": suit["servername"] if model == suit["model"] else "OTHER",
              }), patch.object(self.plugin.phBot, "inject_joymax", create=True, return_value=None) as inject, \
              patch.object(self.plugin.threading, "Thread") as worker:
             def options():
@@ -5564,6 +5566,13 @@ class PublisherTests(unittest.TestCase):
                 return command["id"]
 
             self.assertFalse(options()["job_suit_worn"])
+            bag = self.plugin.get_inventory.return_value
+            actions = self.plugin.enabled_job_suit_actions(config, me)
+            complete = self.plugin.complete_inventory_slots(bag)
+            self.assertEqual(self.plugin.job_suit_options(me, session, complete, actions)[0], options())
+            truncated = self.plugin.complete_inventory_slots({**bag, "items": bag["items"][:8]})
+            self.assertEqual(self.plugin.job_suit_options(me, session, truncated, actions), ({}, None))
+            self.assertIsNone(self.plugin.job_suit_item({**suit, "servername": "OTHER"}))
             old = options()["job_suit_on_revision"]
             slots[14], slots[15] = None, suit
             send("job_suit_on", old)
@@ -5575,7 +5584,7 @@ class PublisherTests(unittest.TestCase):
             slots[8] = suit
             self.plugin.check_native_transitions()
             worker.assert_not_called()
-            slots[15] = None
+            slots[15] = {}
             self.plugin.check_native_transitions()
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, waiting, True))
             self.assertTrue(options()["job_suit_worn"])
@@ -5584,7 +5593,7 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("job_suit_off_revision", options())
             send("job_suit_off", off)
             self.assertFalse(worker.call_args.kwargs["args"][-1])
-            slots[15] = None
+            slots[15] = {}
             worker.reset_mock()
             send("job_suit_off", options()["job_suit_off_revision"])
             inject.assert_called_with(0x7034, bytes((0, 8, 15, 0, 0)), False)
