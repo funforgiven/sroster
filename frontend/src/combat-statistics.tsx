@@ -26,6 +26,7 @@ type CombatSnapshot = {
   reading: {
     hits: number; damage: number; unmatched_hits: number; omitted_hits: number; encounters: Encounter[];
     hit_metrics?: { highest_hit: number; critical_hits: number; blocked_attacks: number };
+    direct_dps?: { average: number | null; last_10_seconds: number | null };
     target?: TargetObservation;
   } | null;
   archive?: ArchivePosition | null;
@@ -148,11 +149,8 @@ function CompletedCombat({ character, scope, archive, selection, onPage }: {
   </div>;
 }
 
-export default function CombatStatistics({ character }: { character: Character }) {
-  const locale = useLocale();
-  const t = useCopy(combatCopy);
+export function useCurrentCombat(character: Character) {
   const scope = useSession().data?.cache_scope ?? null;
-  const [selection, setSelection] = useState<ArchiveSelection | null>(null);
   const queryKey = ["combat", scope, character.id] as const;
   const live = useLiveView({ topic: "combat", character: character.id }, queryKey, !!scope, { cacheNull: true });
   const result = useQuery({
@@ -163,17 +161,29 @@ export default function CombatStatistics({ character }: { character: Character }
     refetchInterval: live ? false : 2000,
     gcTime: 0,
   });
-  if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   const snapshot = result.data;
+  const reading = !result.error && snapshot && snapshot.reported_at === character.reported_at && character.online
+    ? snapshot.reading : null;
+  return { scope, error: result.error, snapshot, reading };
+}
+
+export default function CombatStatistics({ character }: { character: Character }) {
+  const locale = useLocale();
+  const t = useCopy(combatCopy);
+  const [selection, setSelection] = useState<ArchiveSelection | null>(null);
+  const { scope, error, snapshot, reading } = useCurrentCombat(character);
+  if (error) return <p role="alert"><RequestErrorText error={error} /></p>;
   if (!snapshot) return snapshot === null ? null : <p role="status">{t("loading")}</p>;
-  const reading = snapshot.reported_at === character.reported_at && character.online ? snapshot.reading : null;
   if (!reading) return <p role="status">{t(snapshot.enabled ? "awaiting" : "disabled")}</p>;
 
-  const numbers = new Intl.NumberFormat(locale);
-  const metrics: ["directDamage" | "hits" | "highestHit" | "criticalHits" | "blockedAttacks", number][] = [
+  const numbers = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const metrics: ["directDamage" | "hits" | "highestHit" | "criticalHits" | "blockedAttacks"
+    | "averageDirectDps" | "recentDirectDps", number | null][] = [
     ["directDamage", reading.damage], ["hits", reading.hits],
   ];
   const hitMetrics = reading.hit_metrics;
+  const directDps = reading.direct_dps;
+  if (directDps) metrics.unshift(["averageDirectDps", directDps.average], ["recentDirectDps", directDps.last_10_seconds]);
   if (hitMetrics) metrics.push(["highestHit", hitMetrics.highest_hit], ["criticalHits", hitMetrics.critical_hits],
     ["blockedAttacks", hitMetrics.blocked_attacks]);
   const archive = snapshot.archive;
@@ -184,7 +194,7 @@ export default function CombatStatistics({ character }: { character: Character }
   return <section className="stack" aria-label={t("combatStatistics")}>
     <dl className="kpi-grid">
       {metrics.map(([key, value]) => <div key={key} className="kpi">
-        <dt className="kpi-label">{t(key)}</dt><dd className="kpi-value">{numbers.format(value)}</dd>
+        <dt className="kpi-label">{t(key)}</dt><dd className="kpi-value">{value === null ? t("measuringDirectDps") : numbers.format(value)}</dd>
       </div>)}
     </dl>
     {reading.target && <SelectedMonster target={reading.target} />}

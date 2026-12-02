@@ -20,6 +20,7 @@ const ARCHIVE_PAGE: usize = 40;
 const RECENT_FIGHTS: i64 = 5;
 const MAX_VALUE: u64 = 9_007_199_254_740_991;
 const NATIVE_HIT_MAX: u64 = 0xff_ffff;
+const DIRECT_DPS_WINDOW_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,6 +102,31 @@ impl TargetObservation {
 
 #[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+struct DirectRateWindow {
+    elapsed_ms: u64,
+    login_damage: u64,
+    damage_10s: u64,
+}
+
+impl DirectRateWindow {
+    fn valid(&self, damage: u64) -> bool {
+        self.elapsed_ms <= MAX_VALUE && self.login_damage <= damage
+            && self.damage_10s <= self.login_damage
+            && (self.elapsed_ms >= DIRECT_DPS_WINDOW_MS || self.damage_10s == self.login_damage)
+    }
+
+    fn view(&self) -> Value {
+        json!({
+            "average": (self.elapsed_ms >= 1000)
+                .then(|| self.login_damage as f64 * 1000.0 / self.elapsed_ms as f64),
+            "last_10_seconds": (self.elapsed_ms >= DIRECT_DPS_WINDOW_MS)
+                .then(|| self.damage_10s as f64 / (DIRECT_DPS_WINDOW_MS as f64 / 1000.0)),
+        })
+    }
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Reading {
     hits: u64,
     damage: u64,
@@ -111,6 +137,8 @@ struct Reading {
     hit_metrics: Option<HitMetrics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<TargetObservation>,
+    #[serde(skip_serializing)]
+    direct_rate_window: Option<DirectRateWindow>,
 }
 
 impl Reading {
@@ -120,6 +148,7 @@ impl Reading {
             || self.unmatched_hits > self.hits || self.omitted_hits > self.hits
             || self.hit_metrics.as_ref().is_some_and(|stats| !stats.valid(self.hits, self.damage))
             || self.target.as_ref().is_some_and(|target| !target.valid())
+            || self.direct_rate_window.as_ref().is_some_and(|window| !window.valid(self.damage))
         {
             return false;
         }
@@ -138,6 +167,14 @@ impl Reading {
         let unclassified = self.unmatched_hits + self.omitted_hits;
         hits == self.hits && damage <= self.damage
             && if unclassified == 0 { damage == self.damage } else { self.damage - damage >= unclassified }
+    }
+
+    fn view(&self) -> Value {
+        let mut view = json!(self);
+        if let Some(window) = &self.direct_rate_window {
+            view["direct_dps"] = window.view();
+        }
+        view
     }
 }
 
@@ -352,7 +389,7 @@ pub(crate) fn snapshot(db: &Connection, app: &App, viewer: i64, id: i64) -> Resu
     let (reading, run) = {
         let samples = app.combat.latest.lock().unwrap();
         let sample = current(&samples, id, &visible);
-        (json!(sample.map(|sample| &sample.reading)), sample.and_then(|sample| sample.source.run.clone()))
+        (sample.map(|sample| sample.reading.view()), sample.and_then(|sample| sample.source.run.clone()))
     };
     let archive = run.map(|run| -> Result<Value> {
         let rows = archived_rows(db, id, &run, MAX_VALUE as i64 + 1, RECENT_FIGHTS)?;
@@ -466,6 +503,16 @@ mod tests {
     use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClientRequest}};
     use tower::ServiceExt;
 
+    #[test]
+    fn direct_damage_rates_distinguish_warmup_from_zero() {
+        let partial = DirectRateWindow { elapsed_ms: 999, login_damage: 100, damage_10s: 100 };
+        assert!(partial.valid(100));
+        assert_eq!(partial.view(), json!({"average":null,"last_10_seconds":null}));
+        let idle = DirectRateWindow { elapsed_ms: 10_000, login_damage: 0, damage_10s: 0 };
+        assert!(idle.valid(200)); // Older fights may contribute to the capture total.
+        assert_eq!(idle.view(), json!({"average":0.0,"last_10_seconds":0.0}));
+    }
+
     #[tokio::test]
     async fn private_combat_frames_follow_the_accepted_source_and_viewer_access() {
         let (_temp, app, viewer) = crate::tests::fixture().await;
@@ -571,6 +618,22 @@ mod tests {
         assert_eq!(post(upload, sample(at + 1, &session, 7, cleared.clone())).await, 204);
         assert_eq!(frame().await["reading"], cleared);
         assert_eq!(read(true).await.1["reading"], cleared);
+        let mut paced = cleared.clone();
+        for invalid in [json!({"elapsed_ms":500,"login_damage":600,"damage_10s":100}),
+                        json!({"elapsed_ms":15000,"login_damage":1500,"damage_10s":300}),
+                        json!({"elapsed_ms":15000,"login_damage":100,"damage_10s":300})] {
+            paced["direct_rate_window"] = invalid;
+            assert_eq!(post(upload, sample(at + 1, &session, 8, paced.clone())).await, 400);
+        }
+        paced["direct_rate_window"] = json!({"elapsed_ms":15000,"login_damage":900,"damage_10s":300});
+        publisher.send(Message::Text(json!({"kind":"combat","payload":sample(at + 1, &session, 8, paced)})
+            .to_string().into())).await.unwrap();
+        let ack = tokio::time::timeout(Duration::from_secs(2), publisher.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(ack.to_text().unwrap()).unwrap()["status"], 204);
+        let mut expected_pace = cleared;
+        expected_pace["direct_dps"] = json!({"average":60.0,"last_10_seconds":30.0});
+        assert_eq!(frame().await["reading"], expected_pace);
+        assert_eq!(read(true).await.1["reading"], expected_pace);
         app.combat.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
         assert!(read(true).await.1["reading"].is_null());
         assert_eq!(frame().await, read(true).await.1);

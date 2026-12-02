@@ -756,6 +756,7 @@ test("combat tables localize native encounter outcomes and preserve model identi
     assert.notEqual(t("monsterTotals"), t("encounterViews"));
     assert.notEqual(t("noMonsterTotals"), t("noCompletedEncounters"));
     assert.equal(new Set([t("highestHit"), t("criticalHits"), t("blockedAttacks"), t("hits"), t("directDamage")]).size, 5);
+    assert.equal(new Set([t("averageDirectDps"), t("recentDirectDps"), t("measuringDirectDps"), t("directDamage")]).size, 4);
     assert.equal(combatTargetHealth(null, 2_000, locale), t("targetHpUnavailable"));
     assert.equal(combatTargetHealth(0, null, locale), t("targetHpOnly", { current: (0).toLocaleString(locale) }));
     assert.equal(combatTargetHealth(1_200, 2_000, locale), t("targetHp", {

@@ -781,12 +781,16 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(args[1]["at"], 50)
             self.assertEqual(args[1]["reading"]["damage"], 0)
             self.assertNotIn("hit_metrics", args[1]["reading"])
+            self.assertNotIn("direct_rate_window", args[1]["reading"])
             self.assertEqual(args[2], scope[-1])
             thread.reset_mock()
             publisher.tick(config, 11)
             thread.assert_not_called()
 
             publisher.hit_metrics_frame = confirmed
+            publisher.direct_dps_frame = confirmed
+            headers = {"X-Sroster-Live-Direct-DPS": "1"}
+            self.assertTrue(plugin.ReportCapabilities.from_headers(headers.get).direct_dps)
             started = struct.pack("<BHIIIIB", 1, 0x3002, 714, 42, 11, 82, 1)
             normal = struct.pack("<BII", 0, (150 << 8) | 1, 0)
             critical = struct.pack("<BII", 0, (250 << 8) | 6, 0)
@@ -802,19 +806,30 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(reading["encounters"][0]["id"], 1)
             self.assertEqual(reading["damage"], 400)
             self.assertEqual(reading["hit_metrics"], {"highest_hit": 250, "critical_hits": 1, "blocked_attacks": 1})
+            self.assertEqual(reading["direct_rate_window"],
+                             {"elapsed_ms": 1500, "login_damage": 400, "damage_10s": 400})
+            thread.reset_mock()
+            publisher.tick(config, 12)
+            thread.assert_not_called()
+            publisher.tick(config, 21)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["reading"]["direct_rate_window"]["damage_10s"], 400)
+            publisher.tick(config, 22)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["reading"]["direct_rate_window"]["damage_10s"], 0)
 
             prior_epoch = plugin.game_epoch
             plugin.joined_game()
-            capture.tick(config, None, 12)
+            capture.tick(config, None, 23)
             self.assertIsNone(capture.snapshot((scope, prior_epoch)))
             plugin.active_game_frame = scope, 51
-            capture.tick(config, plugin.active_game_frame, 13)
+            capture.tick(config, plugin.active_game_frame, 24)
             self.assertEqual(capture.run, run)
             relogged = capture.snapshot((scope, plugin.game_epoch), include_hit_metrics=True)
             self.assertEqual(relogged["encounters"][0]["outcome"], "login_changed")
             self.assertEqual(relogged["hit_metrics"], reading["hit_metrics"])
+            self.assertEqual(capture.snapshot((scope, plugin.game_epoch), rate_at=25)["direct_rate_window"],
+                             {"elapsed_ms": 1000, "login_damage": 0, "damage_10s": 0})
             self.assertIsNone(reading["encounters"][0]["outcome"])
-            capture.tick(dict(config, live_measurement_characters=[]), plugin.active_game_frame, 14)
+            capture.tick(dict(config, live_measurement_characters=[]), plugin.active_game_frame, 26)
             self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
 
     def test_combat_target_matches_the_confirmed_native_selection_and_current_vitals(self):

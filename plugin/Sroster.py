@@ -4836,6 +4836,7 @@ class ReportCapabilities(SimpleNamespace):
             combat_archive=get_header("X-Sroster-Live-Combat-Archive") == "1",
             combat_hit_metrics=get_header("X-Sroster-Live-Combat-Hit-Metrics") == "1",
             combat_target=get_header("X-Sroster-Live-Combat-Target") == "1",
+            direct_dps=get_header("X-Sroster-Live-Direct-DPS") == "1",
             town_shops=get_header("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=get_header("X-Sroster-Console-Navigation") == "1",
             storage=get_header("X-Sroster-Live-Storage") == "1",
@@ -8093,6 +8094,7 @@ class CombatEvidence:
         self.run = None
         self.archive_sequence = 0
         self.pending_encounters = {}
+        self.rate_hits = deque()
 
     def bind(self, scope, actor, now):
         self.scope = scope
@@ -8102,6 +8104,7 @@ class CombatEvidence:
         self.motion = None
         self.casts.clear()
         self.counts = dict(instant=0, delayed=0, hits=0, damage=0, unsupported=0, truncated=False)
+        self.reset_rate(now)
         self.hit_metrics = dict(highest_hit=0, critical_hits=0, blocked_attacks=0)
         self.encounters.clear()
         self.visible_encounters.clear()
@@ -8117,7 +8120,29 @@ class CombatEvidence:
     def current(self, scope, now):
         return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
 
-    def snapshot(self, scope, *, include_hit_metrics=False, include_target=False):
+    def reset_rate(self, now):
+        self.rate_started = now
+        self.rate_start_damage = self.counts["damage"]
+        self.rate_hits.clear()
+        self.rate_damage_10s = 0
+
+    def age_rate_hits(self, elapsed_ms):
+        # Keep the half-open window (elapsed_ms - 10 seconds, elapsed_ms].
+        while self.rate_hits and self.rate_hits[0][0] <= elapsed_ms - 10000:
+            _, damage = self.rate_hits.popleft()
+            self.rate_damage_10s -= damage
+
+    def record_rate_hit(self, damage, now):
+        elapsed_ms = max(0, int((now - self.rate_started) * 1000))
+        self.age_rate_hits(elapsed_ms)
+        if self.rate_hits and self.rate_hits[-1][0] == elapsed_ms:
+            _, same_instant = self.rate_hits.pop()
+            self.rate_hits.append((elapsed_ms, same_instant + damage))
+        else:
+            self.rate_hits.append((elapsed_ms, damage))
+        self.rate_damage_10s += damage
+
+    def snapshot(self, scope, *, include_hit_metrics=False, include_target=False, rate_at=None):
         if scope != self.scope or self.actor is None:
             return None
         encounters = [row.copy() for row in self.encounters]
@@ -8128,6 +8153,13 @@ class CombatEvidence:
             reading["hit_metrics"] = self.hit_metrics.copy()
         if include_target and (target := self.target_snapshot()) is not None:
             reading["target"] = target
+        if rate_at is not None:
+            elapsed_ms = max(0, int((rate_at - self.rate_started) * 1000))
+            self.age_rate_hits(elapsed_ms)
+            reading["direct_rate_window"] = {
+                "elapsed_ms": elapsed_ms, "login_damage": self.counts["damage"] - self.rate_start_damage,
+                "damage_10s": self.rate_damage_10s,
+            }
         return reading
 
     def capture_selection(self, scope, motion, opcode, data, now):
@@ -8309,7 +8341,10 @@ class CombatEvidence:
             self.counts["instant" if start else "delayed"] += 1
             damage_hits = [hit for hit in cast.hits if hit.kind in (0, 4, 5) and hit.amount]
             self.counts["hits"] += len(damage_hits)
-            self.counts["damage"] += sum(hit.amount for hit in damage_hits)
+            damage = sum(hit.amount for hit in damage_hits)
+            self.counts["damage"] += damage
+            if self.publish and damage:
+                self.record_rate_hit(damage, now)
             self.hit_metrics["blocked_attacks"] += sum(hit.kind == 2 for hit in cast.hits)
             self.hit_metrics["critical_hits"] += sum(hit.critical for hit in damage_hits)
             if damage_hits:
@@ -8351,6 +8386,7 @@ class CombatEvidence:
                 self.despawn_group = None
                 self.selected_monster = None
                 self.scope, self.actor = scope, actor
+                self.reset_rate(now)
             else:
                 self.bind(scope, actor, now)
         if self.actor is None:
@@ -8382,6 +8418,7 @@ class CombatPublisher:
         self.archive_frame = None
         self.hit_metrics_frame = None
         self.target_frame = None
+        self.direct_dps_frame = None
         self.worker = None
         self.last = None
         self.next_refresh = 0
@@ -8394,12 +8431,13 @@ class CombatPublisher:
                 or now < self.retry_after or (self.worker and self.worker.is_alive())):
             return
         scope, at = frame
+        direct_dps = frame == self.direct_dps_frame
         reading = combat_damage.snapshot((scope, game_epoch), include_hit_metrics=frame == self.hit_metrics_frame,
-                                         include_target=frame == self.target_frame)
+                                         include_target=frame == self.target_frame, rate_at=now if direct_dps else None)
         if reading is None:
             return
         session = game_session_id(game_epoch)
-        identity = frame, session, reading
+        identity = frame, session, {key: value for key, value in reading.items() if key != "direct_rate_window"}
         archived = []
         if frame == self.archive_frame and combat_damage.run is not None:
             archived = [dict(sequence=sequence, encounter=row)
@@ -8407,7 +8445,7 @@ class CombatPublisher:
         if not archived and identity == self.last and now < self.next_refresh:
             return
         self.last = identity
-        self.next_refresh = now + 3
+        self.next_refresh = now + (1 if direct_dps else 3)
         self.sequence += 1
         body = dict(server=scope[0], name=scope[1], at=at, game_session=session, observed_at=int(time.time()),
                     sequence=self.sequence, reading=reading)
@@ -10943,6 +10981,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                           and getattr(capabilities, "combat_hit_metrics", False) else None)
     combat_publisher.target_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
                                      and getattr(capabilities, "combat_target", False) else None)
+    combat_publisher.direct_dps_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                         and getattr(capabilities, "direct_dps", False) else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,

@@ -2,7 +2,7 @@ import { useContext, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
 import { Activity, ChartNoAxesCombined, Gauge, History, Package } from "lucide-react";
-import CombatStatistics from "./combat-statistics";
+import CombatStatistics, { useCurrentCombat } from "./combat-statistics";
 import { Button, buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
@@ -48,6 +48,7 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
   const position = matchingLiveFrame(character, frames.get(character.id))?.position ?? character;
   const t = copyFor(statisticsCopy, locale);
   const combatText = copyFor(combatCopy, locale);
+  const averageDps = useCurrentCombat(character).reading?.direct_dps?.average;
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";
   const currentActivity = activity(character);
@@ -100,7 +101,10 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
     ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
   ] as const;
   const rightDetails = [
-    ["dps", <Button variant="link" size="sm" type="button" onClick={showCombat}>{combatText("view")}</Button>],
+    ["dps", <span className="actions">
+      {averageDps != null && <span><span className="sr-only">{combatText("averageDirectDps")}{" "}</span>{number(averageDps)}</span>}
+      <Button variant="link" size="sm" type="button" onClick={showCombat}>{combatText("view")}</Button>
+    </span>],
     ["pingAverage", pingAverage ? <span title={t("pingAverageWindow", { count: number(pingAverage.samples) })}>
       {formatPing(pingAverage.ms, locale)}
     </span> : "—"],
