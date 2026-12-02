@@ -90,6 +90,7 @@ pub async fn revoke(
         tx.commit()?;
         Ok(())
     }).await?;
+    app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 

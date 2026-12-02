@@ -403,6 +403,7 @@ fn router(state: db::App) -> Router {
         .route("/api/items", get(items::search))
         .route("/api/items/live", get(items::live::upgrade))
         .route("/api/public/market", get(market::browse))
+        .route("/api/public/market/live", get(market::live::upgrade))
         .route(
             "/api/characters/{id}/stall",
             get(market::detail).put(market::publish),

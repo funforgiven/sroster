@@ -19,6 +19,8 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) mod live;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
@@ -314,6 +316,7 @@ pub async fn publish(
         tx.commit()?;
         Ok(())
     }).await?;
+    app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -324,6 +327,39 @@ pub struct Browse {
     category: Option<String>,
     sort: Option<String>,
     offset: Option<u32>,
+}
+
+#[derive(Clone)]
+struct BrowseFilter {
+    server: Option<String>,
+    category: String,
+    search: String,
+    order: &'static str,
+    offset: u32,
+}
+
+impl TryFrom<Browse> for BrowseFilter {
+    type Error = ApiError;
+
+    fn try_from(input: Browse) -> Result<Self> {
+        let search = input.q.unwrap_or_default();
+        let category = input.category.unwrap_or_else(|| "all".into());
+        if input.server.as_ref().is_some_and(|s| !label(s, 120))
+            || search.chars().count() > 120
+            || search.chars().any(char::is_control)
+            || (category != "all" && !CATEGORIES.contains(&category.as_str()))
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid market filter."));
+        }
+        let order = match input.sort.as_deref().unwrap_or("cheapest") {
+            "cheapest" => "i.unit_whole,i.unit_fraction,i.search_name",
+            "dearest" => "i.unit_whole DESC,i.unit_fraction DESC,i.search_name",
+            "name" => "i.search_name,i.unit_whole,i.unit_fraction",
+            _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown market sort.")),
+        };
+        Ok(Self { server: input.server, category, search: search.trim().to_lowercase(), order,
+            offset: input.offset.unwrap_or(0) })
+    }
 }
 
 const MARKET_MATCH: &str = "(?2='all' OR i.category=?2) AND instr(i.search_name,?3)>0";
@@ -348,28 +384,18 @@ pub(crate) fn configured_servers() -> anyhow::Result<Arc<[String]>> {
 }
 
 pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Result<Json<Value>> {
-    let search = filter.q.unwrap_or_default();
-    let category = filter.category.unwrap_or_else(|| "all".into());
-    if filter.server.as_ref().is_some_and(|s| !label(s, 120))
-        || search.chars().count() > 120
-        || search.chars().any(char::is_control)
-        || (category != "all" && !CATEGORIES.contains(&category.as_str()))
-    {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid market filter."));
-    }
-    let order = match filter.sort.as_deref().unwrap_or("cheapest") {
-        "cheapest" => "i.unit_whole,i.unit_fraction,i.search_name",
-        "dearest" => "i.unit_whole DESC,i.unit_fraction DESC,i.search_name",
-        "name" => "i.search_name,i.unit_whole,i.unit_fraction",
-        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown market sort.")),
-    };
-    let offset = filter.offset.unwrap_or(0);
+    let (data, _) = snapshot(&app, filter.try_into()?).await?;
+    Ok(Json(data))
+}
+
+async fn snapshot(app: &App, filter: BrowseFilter) -> Result<(Value, Option<i64>)> {
+    let BrowseFilter { server, category, search, order, offset } = filter;
     let public_servers = app.public_market_servers.clone();
     app.db(move |db| {
-        let search = search.trim().to_lowercase();
-        // The view checks freshness using unixepoch(). Keep the counts and page in
-        // the same statement so a stall cannot age out between the observations.
-        let (servers, server, listed_count, matching_count, page): (String, Option<String>, i64, i64, String) = db.query_row(
+        // SQLite uses one clock value per statement, including for the next
+        // expiration. The server directory can change outside the selected server.
+        let (servers, server, listed_count, matching_count, page, expires):
+            (String, Option<String>, i64, i64, String, Option<i64>) = db.query_row(
             &format!("WITH open_servers AS (
                 SELECT DISTINCT server FROM public_stalls
              ), server_names AS (
@@ -392,18 +418,20 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
                 (SELECT json_group_array(json_patch(json_object('seller',seller,'name',name,'category',category,
-                    'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT)))) FROM page)
+                    'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT)))) FROM page),
+                (SELECT min(min(s.at,s.received,unixepoch(c.received_at)))+91 FROM public_stalls p
+                    JOIN character_stalls s ON s.character=p.character JOIN sroster_character c ON c.id=p.character)
              FROM selection CROSS JOIN totals"),
-            params![filter.server, category, search, offset, json!(&*public_servers).to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            params![server, category, search, offset, json!(&*public_servers).to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )?;
         let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");
         let servers: Vec<String> = serde_json::from_str(&servers).map_err(unavailable)?;
         let mut listings: Vec<Value> = serde_json::from_str(&page).map_err(unavailable)?;
         let next = (listings.len() > 50).then(|| u64::from(offset) + 50);
         listings.truncate(50);
-        Ok(Json(json!({"servers": servers, "server": server, "listings": listings, "next": next,
-            "listed_count": listed_count, "matching_count": matching_count})))
+        Ok((json!({"servers": servers, "server": server, "listings": listings, "next": next,
+            "listed_count": listed_count, "matching_count": matching_count}), expires))
     }).await
 }
 

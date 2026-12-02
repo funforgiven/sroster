@@ -8,6 +8,7 @@ import { ItemCard } from "./item-card";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { marketCopy, marketEmptyState } from "./lib/market-copy";
 import { stackPrice, unitPrice } from "./lib/stall-price";
 
@@ -18,6 +19,8 @@ import {
 import { RequestErrorText } from "./request-error-text";
 
 const sorts = ["cheapest", "dearest", "name"] as const;
+const marketKey = "public-market";
+const marketScope = "anonymous";
 type Sort = (typeof sorts)[number];
 type Item = {
   name: string;
@@ -35,6 +38,10 @@ type Catalog = {
   listed_count?: number;
   matching_count?: number;
 };
+
+function validCatalog(data: Catalog) {
+  return Boolean(data && Array.isArray(data.servers) && Array.isArray(data.listings));
+}
 
 export default function Market() {
   const t = useCopy(marketCopy);
@@ -59,11 +66,15 @@ export default function Market() {
     offset: String(offset),
   });
   if (requestedServer) params.set("server", requestedServer);
+  const searchParams = params.toString();
+  const live = useFilteredLiveRead({ path: "/api/public/market/live", namespace: marketKey,
+    scope: marketScope, query: searchParams, enabled: true, valid: validCatalog, heartbeat: true });
   const query = useQuery({
-    queryKey: ["public-market", requestedServer ?? "", category, sort, term, offset],
+    enabled: (query) => !live || query.state.data === undefined,
+    queryKey: [marketKey, marketScope, searchParams],
     queryFn: ({ signal }) =>
-      api<Catalog>("/api/public/market?" + params, { credentials: "omit", signal }),
-    refetchInterval: 5000,
+      api<Catalog>("/api/public/market?" + searchParams, { credentials: "omit", signal }),
+    refetchInterval: live ? false : 5000,
   });
   const listed = requestedServer || query.data?.server || "";
   const defaultsReady = session.isFetched && (!session.data?.user || !ownServers.isPending);
