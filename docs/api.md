@@ -634,6 +634,8 @@ The authenticated dashboard socket accepts `note_list` with `filter: {q,done,cha
 
 A note can include up to 50 `reminders`. Each has a UUID `id`, a `kind`, nullable numeric `character` and nullable numeric `threshold`. Omit the reminders field when editing to preserve existing definitions. Supplying the array replaces the definitions. Removing a linked character removes its reminders. The response includes a Unix `fired` timestamp once the reminder has delivered.
 
+The browser keeps the selected character for an in-progress reminder while linked-character access refreshes. If that target becomes unavailable, Add reminder waits for an eligible character choice. A timed reminder can also explicitly select No character. The server validates the reminder target against the submitted note links and current access when saving.
+
 | Kind | Condition |
 | --- | --- |
 | `time` | UTC Unix timestamp reached. A character link is optional. |

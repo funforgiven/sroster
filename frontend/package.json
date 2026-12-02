@@ -18,6 +18,7 @@
     "test:item-search": "node --test tests/item-search-page.test.mts",
     "test:locale": "node --test tests/locale.test.mts tests/locale-source.test.mts",
     "test:map": "node --test tests/map-coordinates.test.mts tests/map-idle.test.mts",
+    "test:notes": "node --test tests/reminder-target.test.mts",
     "test:public-views": "node --test tests/public-views.test.mts",
     "test:reverse": "node --test tests/reverse-destinations.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",

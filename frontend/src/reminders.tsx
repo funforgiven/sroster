@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { alertCopy } from "./lib/alert-copy";
@@ -6,6 +6,7 @@ import { api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
+import { resolveReminderTarget } from "./lib/reminder-target";
 import { shellCopy } from "./lib/shell-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -41,8 +42,8 @@ export function ReminderFields({
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   const [kind, setKind] = useState<Kind>("time");
-  const [target, setTarget] = useState("");
-  const [clockTarget, setClockTarget] = useState("");
+  const [target, setTarget] = useState<number>();
+  const [clockTarget, setClockTarget] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
   const [time, setTime] = useState(() => {
     const local = new Date(Date.now() + 3_600_000);
@@ -50,22 +51,27 @@ export function ReminderFields({
       .toISOString()
       .slice(0, 16);
   });
-  const requested = kind === "time" ? clockTarget : target;
-  const matched = characters.find((c) => String(c.id) === requested)?.id;
-  const selected = matched ?? (kind === "time" ? null : characters[0]?.id ?? null);
+  const clock = kind === "time";
+  const selection = resolveReminderTarget(clock ? clockTarget : target, characters, clock);
+  const selected = selection.status === "ready" ? selection.character : null;
+  const unavailable = selection.status === "unavailable";
+  useEffect(() => {
+    // Preserve the default shown for a sole linked character if the links later change.
+    if (!clock && target === undefined && selected !== null) setTarget(selected);
+  }, [clock, selected, target]);
   const number =
-    kind === "time"
+    clock
       ? new Date(time).getTime() / 1000
       : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
   const numeric = kind === "level" || kind === "gold";
-  const valid =
-    kind === "time"
+  const valid = selection.status === "ready" &&
+    (clock
       ? Number.isSafeInteger(number) && number > 0 && number <= 253402300799
       : selected !== null &&
         (!numeric ||
           (Number.isSafeInteger(number) &&
             number >= (kind === "level" ? 1 : 0) &&
-            (kind !== "level" || number <= 255)));
+            (kind !== "level" || number <= 255))));
   function add() {
     if (!valid || value.length >= 50) return;
     onChange([
@@ -118,21 +124,24 @@ export function ReminderFields({
             ))}
           </select>
         </label>
-        {characters.length > 0 && (
+        {(characters.length > 0 || (clock && unavailable)) && (
           <label>
-            {t(kind === "time" ? "optionalCharacter" : "reminderCharacter")}{" "}
-            <select value={selected ?? ""} onChange={(e) => {
-              if (kind === "time") setClockTarget(e.target.value);
-              else setTarget(e.target.value);
+            {t(clock ? "optionalCharacter" : "reminderCharacter")}{" "}
+            <select value={selection.status === "ready" ? selected ?? "none" : ""} onChange={(e) => {
+              const choice = e.target.value;
+              if (!choice) return;
+              if (clock) setClockTarget(choice === "none" ? null : Number(choice));
+              else setTarget(Number(choice));
             }}>
-              {kind === "time" && <option value="">{t("noCharacter")}</option>}
+              {(!clock || unavailable) && <option value="" disabled>{t("chooseReminderCharacter")}</option>}
+              {clock && <option value="none">{t("noCharacter")}</option>}
               {characters.map((c) => (
                 <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
               ))}
             </select>
           </label>
         )}
-        {kind === "time" && (
+        {clock && (
           <label>
             {t("localTime")}{" "}
             <input
@@ -161,9 +170,9 @@ export function ReminderFields({
           {t("addReminder")}
         </Button>
       </div>
-      {kind !== "time" && !characters.length && (
+      {!clock && !characters.length ? (
         <p>{t("linkForTrigger")}</p>
-      )}
+      ) : unavailable ? <p role="status">{t("reminderCharacterUnavailable")}</p> : null}
       <p className="muted">
         {t("reminderTiming").replace("{zone}", Intl.DateTimeFormat().resolvedOptions().timeZone)}
       </p>

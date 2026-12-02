@@ -3834,6 +3834,12 @@ Schema 139 records the linked game account on each individual schedule, includin
 
 Written regressions cover the v138 upgrade, an unlinked or fleet schedule, a shared character's account handoff, a withdrawn command, stale edit and Resume refusal, and explicit retargeting followed by a scheduled run. In final verification, keep the editor and receipt view open in two provisioned browsers. Compare account rebinding with an ordinary relog, publisher reconnect and grant downgrade. Verify the older authorized command outcome, a disabled schedule, unchanged fleet scope and the localized stale-edit message.
 
+#### Preserve the selected reminder target — 2026-12-02
+
+The Notes editor keeps an in-progress reminder on its selected character when links are reordered or refreshed. A required trigger defaults to the sole eligible linked character at first. When that character is unlinked or withdrawn, Add reminder waits for the author to select a valid target. A timed reminder can explicitly select No character. The author’s entered threshold or time stays in the editor. [Reminders API](docs/api.md#note-reminders-and-notifications)
+
+The written `test:notes` cases cover empty, sole and multiple targets, target withdrawal, reordering and the explicit timed choice. During final browser verification, revoke a friend grant with a clock and a level reminder in progress. Compare the disabled Add state, the retained time and threshold, a fresh target choice, and the exact saved reminder through HTTP and the open note view. Repeat after unlinking the last character by hand inside the editor.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
