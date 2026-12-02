@@ -77,7 +77,7 @@ python3 -B backend/tools/phbot_profile_evidence.py training-conditions before.js
   --phbot-version 35.1.3.0 --game-locale 22 --example 'Sroster test camp' --example '04:17'
 ```
 
-The report shows only the selected setting, its numeric and Boolean values, list order, and bounded object shape. Text values appear by length or by the one-based position of a matching synthetic `--example`. The report flags changes elsewhere in the profile without showing those fields. A successful command means it read both saves. Compare the intended UI operation with `changed`, `other_fields_changed` and the before and after values. Repeat any ambiguous comparison. Record the native UI choice and phBot build with each clean result. Keep the evidence attached to the corresponding catalog entry.
+The report shows only the selected setting, its numeric and Boolean values, list order, and bounded object shape. Text values and the keys of per-item price maps appear by length or by the one-based position of a matching synthetic `--example`. The report flags changes elsewhere in the profile without showing those fields. A successful command means it read both saves. Compare the intended UI operation with `changed`, `other_fields_changed` and the before and after values. Repeat any ambiguous comparison. Record the native UI choice and phBot build with each clean result. Keep the evidence attached to the corresponding catalog entry.
 
 | Compared field | Disposable saves to collect |
 | --- | --- |
@@ -86,6 +86,9 @@ The report shows only the selected setting, its numeric and Boolean values, list
 | `standalone-conditions` | Disabled disposable rule with an item-count predicate. Save the same threshold and item with each comparison, then change the count and item independently. Record the known input strings with `--example` when needed. |
 | `styria-weekdays` | No weekdays, each day by itself, a combination and no weekdays again. Keep the UTC clock fixed. |
 | `union-distribution` | Each of the six native distribution choices, leaving invitation switches and lists fixed. Use the exact label shown in phBot when recording the result. |
+| `training-polygon` | Use `--area 'Sroster test camp'` on a disposable saved area. Capture radius mode, draw three distinguishable points and select polygon mode, then move one point and switch back to radius mode. The report isolates `Type` and `Polygon` for that area. Keep its position and script fixed. Compare point order and values against the native map and Copy Polygon. [phBot Training Area guide](https://guide.phbot.org/phbot/training-area#trainingarea) |
+| `trade-loop` | Save one disposable run. Change towns, transport, purchase mode and script separately, add a second run and reorder the two. Record the corresponding native town and transport values shown by phBot. Use `--example` to compare known text fields without exporting the values or script paths. [phBot Trade Loop guide](https://guide.phbot.org/phbot/trade#tradeloop) |
+| `stall-item-settings` and `consignment-item-settings` | On the respective native tab, save one item with two distinct prices in succession, change the assignment independently, then remove the row. Compare with a second item of the same model where possible. Supply known synthetic map-key candidates through `--example` to see which matches. The report preserves zero and other numbers while masking the map keys. [phBot Stall guide](https://guide.phbot.org/phbot/stall) |
 
 ### Compare the two rosters
 

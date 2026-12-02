@@ -8,8 +8,8 @@ from phbot_profile_evidence import compare_profiles, read_profile
 
 
 class ProfileEvidenceTests(unittest.TestCase):
-    def compare(self, before, after, field, samples=()):
-        return compare_profiles(before, after, field, "35.1.3.0", 22, samples)
+    def compare(self, before, after, field, samples=(), *, area=None):
+        return compare_profiles(before, after, field, "35.1.3.0", 22, samples, area=area)
 
     def test_extracts_only_the_selected_weekday_field_and_detects_other_changes(self):
         before = {"Town": {"Return": {"ReturnStyriaDaysUTC": 0, "ReturnStyriaTimeUTC": "20:00"}},
@@ -61,6 +61,71 @@ class ProfileEvidenceTests(unittest.TestCase):
                               "union-distribution")
         self.assertTrue(result["changed"])
         self.assertIs(result["before"], False)
+
+    def test_polygon_capture_projects_the_selected_areas_type_and_points_only(self):
+        area = "Fixture camp"
+        before = {"Loop": {"Script": {
+            area: {"Type": 0, "Polygon": [], "Path": "local script path", "X": 105},
+            "Other camp": {"Type": 0, "Polygon": [], "X": 503},
+        }}}
+        after = deepcopy(before)
+        # Synthetic values exercise shape only. The actual native format is unqualified.
+        after["Loop"]["Script"][area].update(Type=5, Polygon=[[301, 302], [401, 402]])
+        result = self.compare(before, after, "training-polygon", area=area)
+        self.assertEqual(result["field"], ["Loop", "Script", "<selected area>"])
+        self.assertTrue(result["changed"])
+        self.assertFalse(result["other_fields_changed"])
+        self.assertEqual(result["after"]["fields"], [
+            {"key": "Type", "value": 5},
+            {"key": "Polygon", "value": {"kind": "array", "count": 2, "items": [
+                {"kind": "array", "count": 2, "items": [301, 302]},
+                {"kind": "array", "count": 2, "items": [401, 402]},
+            ]}},
+        ])
+        after["Loop"]["Script"]["Other camp"]["X"] = 504
+        changed = self.compare(before, after, "training-polygon", area=area)
+        self.assertTrue(changed["other_fields_changed"])
+        for hidden in (area, "Other camp", "local script path", "105", "504"):
+            self.assertNotIn(hidden, json.dumps(changed))
+        self.assertEqual(before["Loop"]["Script"][area]["Polygon"], [])
+        missing = self.compare(before, after, "training-polygon", area="Absent camp")
+        self.assertEqual(missing["after"], {"kind": "missing"})
+        with self.assertRaises(ValueError):
+            self.compare(before, after, "training-polygon")
+
+    def test_item_settings_capture_masks_dynamic_keys_and_separates_sources(self):
+        for field, native_key, other in (("stall-item-settings", "Items", "Consignment"),
+                                         ("consignment-item-settings", "Consignment", "Items")):
+            with self.subTest(field=field):
+                before = {"Stall": {native_key: {}, other: {"Unrelated item": 45678}}}
+                after = {"Stall": {**before["Stall"], native_key: {
+                    "ITEM_SYNTHETIC_01": {"Gold": 0, "Token": "Never in the report"},
+                    "Other native key": {"Gold": 1200},
+                }}}
+                result = self.compare(before, after, field, ("ITEM_SYNTHETIC_01",))
+                self.assertEqual(result["field"], ["Stall", native_key])
+                self.assertEqual(result["before"], {"kind": "object", "count": 0, "fields": []})
+                self.assertTrue(result["changed"])
+                self.assertFalse(result["other_fields_changed"])
+                self.assertEqual(result["after"]["fields"], [
+                    {"key": {"example": 1}, "value": {"kind": "object", "count": 2, "fields": [
+                        {"key": "Gold", "value": 0}, {"key": None},
+                    ]}},
+                    {"key": {"kind": "text", "length": 16}, "value": {
+                        "kind": "object", "count": 1, "fields": [{"key": "Gold", "value": 1200}],
+                    }},
+                ])
+                for hidden in ("ITEM_SYNTHETIC_01", "Other native key", "Unrelated item", "Never in the report", "45678"):
+                    self.assertNotIn(hidden, json.dumps(result))
+
+    def test_trade_loop_capture_distinguishes_row_order_without_including_options(self):
+        before = {"Trade": {"Loop": [{"Place": "First town"}, {"Place": "Second town"}], "Loop Count": 999}}
+        after = {"Trade": {"Loop": list(reversed(before["Trade"]["Loop"])), "Loop Count": 999}}
+        result = self.compare(before, after, "trade-loop", ("First town", "Second town"))
+        self.assertTrue(result["changed"])
+        self.assertFalse(result["other_fields_changed"])
+        self.assertEqual([row["fields"][0]["value"] for row in result["after"]["items"]], [{"example": 2}, {"example": 1}])
+        self.assertNotIn("999", json.dumps(result))
 
     def test_reads_bom_and_rejects_ambiguous_or_invalid_profiles(self):
         with TemporaryDirectory() as directory:
