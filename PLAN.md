@@ -24,7 +24,9 @@ Alerts offers a Telegram channel with a five-minute private-chat link tied to th
 
 Direct API and worker checks passed for the link lifecycle, preference revisions, recipient isolation, export redaction, test throttling, quiet hours, grant revocation, queue cancellation and provider outcomes. The frontend build and snapshot check passed. In the local browser, Connect Telegram opened a simulated private chat. Start linked the account, a selected rule survived reload, Send test produced a receipt and Disconnect cleared the association. The webhook setup helper also passed against a simulated provider.
 
-Bot registration and live delivery are pending. With a dedicated bot and the secret-authenticated public HTTPS webhook, link from a provisioned account on desktop and phone. Confirm the test message and an allowed gameplay alert, mute it or revoke access to its source and verify the next alert is suppressed, then disconnect and confirm delivery stops.
+Production runs Sroster `99e63db` through infra `3453e28`. A pre-upgrade schema 116 backup restored all six characters in isolation. Production upgraded to schema 117 and all six publishers reported within 90 seconds. Telegram registered the public webhook for `@srosterbot`. A public HTTPS probe returned 403 without its secret and 204 with it. [Production rollout](https://github.com/funforgiven/infra/commit/3453e28)
+
+Private linking and delivery acceptance uses a provisioned account and a real Telegram chat. Verify Start, persisted choices, test receipt and disconnect. Compare an allowed gameplay alert with a muted or revoked source when exercising the channel's gameplay delivery.
 
 ## Reference audit
 
