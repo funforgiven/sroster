@@ -22,7 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library",
+    "layout_settings", "item_card", "route_library", "picture_links",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -43,6 +43,7 @@ pub(super) enum View {
     NoteDetail { note: Uuid },
     NoteCharacters {},
     RouteLibrary { character: i64 },
+    PictureLinks { character: i64 },
     Character {
         character: i64,
     },
@@ -217,6 +218,7 @@ pub(crate) enum Change {
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
+    PictureLinks(i64),
 }
 
 fn outside_height_range(range: &Value, height: f64) -> bool {
@@ -265,6 +267,7 @@ impl View {
             | Self::SavedItemRules { character, .. }
             | Self::PickRuleCatalog { character }
             | Self::RouteLibrary { character }
+            | Self::PictureLinks { character }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -284,6 +287,7 @@ impl View {
             (Self::NoteList { .. }, Change::Notes(author, _)) => author == viewer,
             (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
             (Self::RouteLibrary { .. }, Change::RouteLibrary(author)) => author == viewer,
+            (Self::PictureLinks { character }, Change::PictureLinks(id)) => *character == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
@@ -374,6 +378,12 @@ impl View {
             return previous.and_then(|data| data["expires_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
         }
+        if matches!(self, Self::PictureLinks { .. }) {
+            return previous.and_then(|data| data["links"].as_array())
+                .and_then(|links| links.last())
+                .and_then(|entry| entry["expires_at"].as_i64())
+                .is_some_and(|at| at <= chrono::Utc::now().timestamp());
+        }
         if matches!(self, Self::TrainingAreaMap { .. }) {
             return previous.is_some_and(|data| data["live_fast"] == true);
         }
@@ -457,6 +467,7 @@ impl View {
             Self::NoteDetail { note } => notes::detail_snapshot(db, viewer, note),
             Self::NoteCharacters {} => notes::characters_snapshot(db, viewer),
             Self::RouteLibrary { character } => map::scripts::snapshot(db, viewer, character),
+            Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),

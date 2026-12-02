@@ -196,7 +196,29 @@ async fn native_item_art_is_scoped_and_only_published_with_the_asset_set_opt_in(
 #[tokio::test]
 async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_day_expiry() {
     use crate::auth;
+    use futures_util::{SinkExt, StreamExt};
     use serde_json::json;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    async fn list_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(7), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"], json!({"topic":"picture_links","character":1}));
+                    return frame["data"].clone();
+                }
+            }
+            panic!("Picture link subscription closed");
+        }).await.unwrap()
+    }
+
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();
     let hash = auth::digest(&owner);
@@ -207,6 +229,27 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
         Ok(())
     }).await.unwrap();
     let service = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket_service = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, socket_service).await.unwrap() });
+    let subscribe = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        let roster: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(roster["type"], "roster");
+        let subscription = json!({"type":"subscribe","views":[{"topic":"picture_links","character":1}]});
+        socket.send(Message::Text(subscription.to_string().into())).await.unwrap();
+        socket
+    };
+    let mut owner_view = subscribe(&owner).await;
+    let mut friend_view = subscribe(&friend).await;
+    let empty = json!({"links":[]});
+    assert_eq!(list_view(&mut owner_view).await, empty);
+    assert_eq!(list_view(&mut friend_view).await, Value::Null);
     let call = async |method: &str, path: &str, session: &str, csrf: &str, body: Value| {
         let resp = service
             .clone()
@@ -275,6 +318,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
         404
     );
     let rows = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(list_view(&mut owner_view).await, rows);
     assert_eq!(rows["links"].as_array().unwrap().len(), 1);
     assert_eq!(rows["links"][0]["locale"], "de");
     assert!(!rows.to_string().contains(raw_url));
@@ -321,6 +365,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     );
     assert_eq!(call("PUT", &manage, &owner, "csrf", edit).await.0, 409);
     let fresh = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(list_view(&mut owner_view).await, fresh);
     assert_eq!(fresh["links"][0]["expires_at"], expires);
     assert_eq!(fresh["links"][0]["revision"], 2);
     assert_eq!(fresh["links"][0]["locale"], "de");
@@ -335,6 +380,10 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     assert_eq!(headers["content-language"], "pt-BR");
     assert_ne!(updated, translated);
     let fresh = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(list_view(&mut owner_view).await, fresh);
+    let mut reconnected = subscribe(&owner).await;
+    assert_eq!(list_view(&mut reconnected).await, fresh);
+    assert!(tokio::time::timeout(Duration::from_millis(250), list_view(&mut friend_view)).await.is_err());
     assert_eq!(fresh["links"][0]["expires_at"], expires);
     assert_eq!(fresh["links"][0]["locale"], "pt-BR");
     app.db(move |db| {
@@ -351,6 +400,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
         data(&call("GET", collection, &owner, "", Value::Null).await.2)["links"],
         json!([])
     );
+    assert_eq!(list_view(&mut owner_view).await, empty);
     app.db(move |db| {
         db.execute(
             "UPDATE item_picture_links SET expires_at=unixepoch()+100 WHERE id=?1",
@@ -360,6 +410,8 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     })
     .await
     .unwrap();
+    app.notify();
+    assert_eq!(list_view(&mut owner_view).await["links"][0]["id"], id);
     assert_eq!(
         call("DELETE", &manage, &friend, "fixture-csrf", Value::Null)
             .await
@@ -371,6 +423,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
         204
     );
     assert_eq!(call("GET", image_path, "", "", Value::Null).await.0, 404);
+    assert_eq!(list_view(&mut owner_view).await, empty);
     assert_eq!(
         call(
             "PUT",
@@ -383,6 +436,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
         .0,
         404
     );
+    server.abort();
 }
 
 #[tokio::test]

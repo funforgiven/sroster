@@ -1,6 +1,7 @@
 import { historyCopy } from "./history-copy.ts";
 import { inventoryCopy } from "./inventory-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
+import { notesCopy } from "./notes-copy.ts";
 import { shellCopy } from "./shell-copy.ts";
 
 export const itemPictureCopy = {
@@ -30,6 +31,14 @@ export const itemPictureCopy = {
   pictureLanguage: ["Shared picture language", "Paylaşılan görselin dili", "Sprache des geteilten Bildes", "Idioma de la imagen compartida", "Idioma da imagem compartilhada"],
   showName: ["Show character name", "Karakter adını göster", "Charakternamen anzeigen", "Mostrar nombre del personaje", "Mostrar nome do personagem"],
   update: ["Update picture", "Görseli güncelle", "Bild aktualisieren", "Actualizar imagen", "Atualizar imagem"],
+  settingsChanged: [
+    "The saved picture settings changed. Load the latest revision to continue.",
+    "Kayıtlı görsel ayarları değişti. Devam etmek için son sürümü yükle.",
+    "Die gespeicherten Bildeinstellungen wurden geändert. Lade die neueste Version, um fortzufahren.",
+    "La configuración guardada de la imagen cambió. Carga la última versión para continuar.",
+    "As configurações salvas da imagem mudaram. Carregue a versão mais recente para continuar.",
+  ],
+  discardAndLoad: notesCopy.discardAndLoad,
   revoke: ["Revoke picture link", "Görsel bağlantısını iptal et", "Bildlink widerrufen", "Revocar enlace de imagen", "Revogar link da imagem"],
   sharedPictures: ["Shared item pictures", "Paylaşılan eşya görselleri", "Geteilte Gegenstandsbilder", "Imágenes de objetos compartidas", "Imagens de itens compartilhadas"],
   empty: ["No active picture links.", "Etkin görsel bağlantısı yok.", "Keine aktiven Bildlinks.", "No hay enlaces de imagen activos.", "Nenhum link de imagem ativo."],

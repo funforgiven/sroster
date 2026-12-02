@@ -4,6 +4,7 @@ import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, localeNames, useLocale, type Locale } from "./lib/locale";
+import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
@@ -16,6 +17,8 @@ type Entry = Appearance & {
   expires_at: number;
 };
 type Issued = { id: number; url: string; revision: number; expires_at: number };
+type Draft = Appearance & { revision: number };
+type ManagementAction = { action: "update"; draft: Draft } | { action: "revoke" };
 
 function update(
   id: number,
@@ -116,23 +119,36 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
   const t = copyFor(itemPictureCopy, locale);
   const client = useQueryClient();
   const session = useSession();
-  const [theme, setTheme] = useState(entry.theme);
-  const [name, setName] = useState(entry.show_name);
-  const [pictureLanguage, setPictureLanguage] = useState(entry.locale ?? "en");
+  const [draft, setDraft] = useState<Draft>();
+  const latest: Draft = {
+    theme: entry.theme, show_name: entry.show_name, locale: entry.locale ?? "en",
+    revision: entry.revision,
+  };
+  const values = draft ?? latest;
+  const stale = values.revision !== latest.revision;
+  function edit(change: Partial<Appearance>) {
+    const next = { ...values, ...change };
+    setDraft(next.theme === latest.theme && next.show_name === latest.show_name
+      && next.locale === latest.locale ? undefined : next);
+  }
   const mutation = useMutation({
-    mutationFn: async (action: "update" | "revoke") => {
+    mutationFn: async (request: ManagementAction) => {
+      const { action } = request;
       if (action === "update")
-        return update(entry.id, csrf, entry.revision, {
-          theme,
-          show_name: name,
-          locale: pictureLanguage,
+        return update(entry.id, csrf, request.draft.revision, {
+          theme: request.draft.theme,
+          show_name: request.draft.show_name,
+          locale: request.draft.locale,
         });
       return api<void>(`/api/picture-links/${entry.id}`, {
         method: "DELETE",
         headers: { "X-CSRF-Token": csrf },
       });
     },
-    onSettled: () => client.invalidateQueries({ queryKey: ["picture-links"] }),
+    onSettled: async (_data, error) => {
+      await client.invalidateQueries({ queryKey: ["picture-links"] });
+      if (!error) setDraft(undefined);
+    },
   });
   return (
     <fieldset
@@ -144,14 +160,14 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
       </small>
       <label>
         {t("sharedTheme")}{" "}
-        <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+        <select value={values.theme} disabled={stale} onChange={(e) => edit({ theme: e.target.value })}>
           <option value="dark">{t("dark")}</option>
           <option value="light">{t("light")}</option>
         </select>
       </label>
       <label>
         {t("pictureLanguage")}{" "}
-        <select value={pictureLanguage} onChange={(e) => setPictureLanguage(e.target.value as Locale)}>
+        <select value={values.locale} disabled={stale} onChange={(e) => edit({ locale: e.target.value as Locale })}>
           {(Object.keys(localeNames) as Locale[]).map((name) => (
             <option key={name} value={name} lang={name}>{localeNames[name]}</option>
           ))}
@@ -160,8 +176,9 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
       <label>
         <input
           type="checkbox"
-          checked={name}
-          onChange={(e) => setName(e.target.checked)}
+          checked={values.show_name}
+          disabled={stale}
+          onChange={(e) => edit({ show_name: e.target.checked })}
         />{" "}
         {t("showName")}
       </label>
@@ -169,19 +186,24 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={name === entry.show_name && theme === entry.theme && pictureLanguage === (entry.locale ?? "en")}
-          onClick={() => mutation.mutate("update")}
+          disabled={!draft || stale}
+          onClick={() => draft && mutation.mutate({ action: "update", draft })}
         >
           {t("update")}
         </Button>
+        {stale && <Button size="sm" variant="outline" onClick={() => {
+          mutation.reset();
+          setDraft(undefined);
+        }}>{t("discardAndLoad")}</Button>}
         <Button
           size="sm"
           variant="outline"
-          onClick={() => mutation.mutate("revoke")}
+          onClick={() => mutation.mutate({ action: "revoke" })}
         >
           {t("revoke")}
         </Button>
       </div>
+      {stale && <p role="status">{t("settingsChanged")}</p>}
       {mutation.error && <p role="alert"><RequestErrorText error={mutation.error} /></p>}
     </fieldset>
   );
@@ -197,13 +219,16 @@ export function PictureLinks({
   const locale = useLocale();
   const t = copyFor(itemPictureCopy, locale);
   const [open, setOpen] = useState(false);
+  const queryKey = ["picture-links", character];
+  const live = useLiveView({ topic: "picture_links", character: Number(character) }, queryKey, open);
   const list = useQuery({
-    queryKey: ["picture-links", character],
+    queryKey,
     meta: { characterAccess: true },
-    queryFn: () =>
-      api<{ links: Entry[] }>(`/api/characters/${character}/picture-links`),
+    queryFn: ({ signal }) =>
+      api<{ links: Entry[] }>(`/api/characters/${character}/picture-links`, { signal }),
     enabled: open,
-    refetchInterval: open ? 10000 : false,
+    refetchInterval: open && !live ? 10000 : false,
+    refetchOnWindowFocus: !live,
   });
   return (
     <details
@@ -218,7 +243,7 @@ export function PictureLinks({
         ) : list.data?.links.length ? (
           list.data.links.map((l) => (
             <ManagedPicture
-              key={`${l.id}/${l.revision}`}
+              key={l.id}
               entry={l}
               csrf={csrf}
             />

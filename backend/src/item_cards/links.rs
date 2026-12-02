@@ -2,6 +2,7 @@ use super::{Item, Target, Theme, current, icon, png_response, render};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
     locale::Locale,
 };
 use axum::{
@@ -10,7 +11,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -87,6 +88,7 @@ pub async fn issue(
     let token = auth::random();
     auth::writer(&app, &headers).await?;
     let digest = auth::digest(&token);
+    let character = target.0;
     let (id, expires) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let card = current(&tx, owner, &target)?;
@@ -116,11 +118,32 @@ pub async fn issue(
         tx.commit()?;
         Ok(result)
     }).await?;
+    let _ = app.view_changes.send(Change::PictureLinks(character));
     Ok((
         StatusCode::CREATED,
         Json(json!({"id":id,"revision":1,"expires_at":expires,
         "url":format!("{}/api/public/item-pictures/{token}.png",app.origin)})),
     ))
+}
+
+pub(crate) fn snapshot(db: &Connection, owner: i64, character: i64) -> Result<Value> {
+    db.query_row("SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",
+        params![character, owner], |_| Ok(()))?;
+    let links = db.prepare(&format!("SELECT l.id,l.item->>'name',l.theme,l.show_name,l.revision,l.expires_at,l.locale,l.item->>'name_known'
+        FROM item_picture_links l JOIN sroster_character c ON c.id=l.character WHERE {ACTIVE}
+        AND c.id=?1 AND l.owner=?2 ORDER BY l.expires_at DESC,l.id DESC"))?
+        .query_map(params![character, owner], |r| Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "theme": r.get::<_, String>(2)?,
+            "show_name": r.get::<_, bool>(3)?,
+            "revision": r.get::<_, i64>(4)?,
+            "expires_at": r.get::<_, i64>(5)?,
+            "locale": r.get::<_, String>(6)?,
+            "name_known": r.get::<_, Option<bool>>(7)?,
+        })))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"links": links}))
 }
 
 pub async fn list(
@@ -129,17 +152,9 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    app.db(move|db|{
-        let tx=db.transaction()?;
-        tx.query_row("SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",params![character,owner],|_|Ok(()))?;
-        let links=tx.prepare(&format!("SELECT l.id,l.item->>'name',l.theme,l.show_name,l.revision,l.expires_at,l.locale,l.item->>'name_known'
-            FROM item_picture_links l JOIN sroster_character c ON c.id=l.character WHERE {ACTIVE}
-            AND c.id=?1 AND l.owner=?2 ORDER BY l.expires_at DESC,l.id DESC"))?
-            .query_map(params![character,owner],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                "theme":r.get::<_,String>(2)?,"show_name":r.get::<_,bool>(3)?,"revision":r.get::<_,i64>(4)?,
-                "expires_at":r.get::<_,i64>(5)?,"locale":r.get::<_,String>(6)?,"name_known":r.get::<_,Option<bool>>(7)?})))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Json(json!({"links":links})))
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        Ok(Json(snapshot(&tx, owner, character)?))
     }).await
 }
 
@@ -183,11 +198,12 @@ pub async fn update(
     .await
     .map_err(|_| render::unavailable())??;
     auth::writer(&app, &headers).await?;
-    app.db(move |db| {
-        let changed = db.execute(
+    let character = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let character = tx.query_row(
             "UPDATE item_picture_links SET png=?1,theme=?2,show_name=?3,locale=?4,revision=revision+1
             WHERE id=?5 AND owner=?6 AND revision=?7 AND png IS NOT NULL AND expires_at>unixepoch()
-            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?6)",
+            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?6) RETURNING character",
             params![
                 png,
                 input.theme.name(),
@@ -197,13 +213,14 @@ pub async fn update(
                 owner,
                 input.revision
             ],
-        )?;
-        if changed != 1 {
-            return Err(conflict());
-        }
-        Ok(StatusCode::NO_CONTENT)
+            |row| row.get(0),
+        ).optional()?.ok_or_else(conflict)?;
+        tx.commit()?;
+        Ok(character)
     })
-    .await
+    .await?;
+    let _ = app.view_changes.send(Change::PictureLinks(character));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn revoke(
@@ -212,18 +229,20 @@ pub async fn revoke(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let owner = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
-        if db.execute(
+    let character = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let character = tx.query_row(
             "UPDATE item_picture_links SET png=NULL,icon_png=NULL WHERE id=?1 AND owner=?2
-            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?2)",
+            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?2) RETURNING character",
             params![id, owner],
-        )? == 0
-        {
-            return Err(missing());
-        }
-        Ok(StatusCode::NO_CONTENT)
+            |row| row.get(0),
+        ).optional()?.ok_or_else(missing)?;
+        tx.commit()?;
+        Ok(character)
     })
-    .await
+    .await?;
+    let _ = app.view_changes.send(Change::PictureLinks(character));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn public(State(app): State<App>, Path(file): Path<String>) -> Result<Response> {

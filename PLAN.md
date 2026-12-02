@@ -3402,6 +3402,12 @@ The route planner’s Load dialog and Training script assignment now subscribe t
 
 The written API regression compares both transports and covers two same-server characters, an unrelated server, a read-only friend’s personal library, an idempotent save, a delete and grant revocation. During final verification, open both pickers, delete a script during assignment review, and verify the planner can still edit text it previously loaded. Disconnect and reconnect the reader and check that the picker recovers the current library through both HTTP and the socket.
 
+#### Live item picture link management — 2026-12-02
+
+The owner’s open Shared item pictures list follows issues, changes, withdrawals and expiry through a private subscription with the same HTTP projection. When another session saves appearance changes, an open draft stays visible with a conflict message. The owner can discard the draft and load the latest settings. The original revision stays attached to a submitted edit. [Item picture API](docs/api.md#private-inventory-containers)
+
+The written regression compares HTTP and socket snapshots, checks gameplay-friend denial, and exercises expiry, reconnect, the stable public URL and withdrawal. During final browser verification, open two owner sessions, edit the theme and name visibility in both, and verify the draft conflict and discard action. Inspect the PNG at the issued address before and after the update. Repeat through HTTP fallback and confirm removal at expiry and on revoke.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

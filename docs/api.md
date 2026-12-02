@@ -36,6 +36,7 @@ The `training` summary is part of the same HTTP and WebSocket roster snapshot. I
 | `quest_catalog` | | [Change marker for the live quest catalog and personal rules](#live-quest-catalog-updates) |
 | `containers` | `carried_and_worn` Boolean | `/api/characters/{id}/containers?carried_and_worn=...` |
 | `item_card` | `source` and `index` (native slot or drop event ID) | `/api/characters/{id}/cards/{source}/{index}` |
+| `picture_links` | Current character owner only | `/api/characters/{id}/picture-links` |
 | `overview` | `live` Boolean | `/api/characters/{id}/overview-metrics?live=...` |
 | `social` | | `/api/characters/{id}/social` |
 | `party_roster` | | `/api/characters/{id}/social?party_only=true` |
@@ -407,6 +408,8 @@ A qualified item can include `item.stat_rolls`, a map from stat IDs to rolled pe
 `POST /api/characters/{id}/cards/{source}/{item}/links` freezes the owned item or drop for seven days. Send the current `expected` fingerprint, a new UUID `request_id`, `theme`, explicit `show_name` and optional `locale` with the same default as the download. The owner's unlocked session and CSRF are required. The service returns 201 with the link ID, revision, Unix expiry and one-time PNG URL. A duplicate request ID returns 409 and the owner can find the original entry under Shared item pictures. Each player can have up to 100 active pictures. Changes to ordinary inventory slots leave issued pictures intact.
 
 `GET /api/characters/{id}/picture-links` lists active entries for the owner, including item name, `name_known`, theme, name visibility, language, expiry and revision. `PUT /api/picture-links/{id}` sends `{revision,theme,show_name,locale?}` to redraw the frozen item at the existing address and expiry. An omitted locale keeps the snapshot language. Existing links retain their original PNG and use `en`. A stale revision returns 409. `DELETE /api/picture-links/{id}` withdraws the image. Friends with gameplay access can download their private preview, and the character owner controls publication.
+
+The open manager subscribes to `{"topic":"picture_links","character":id}` on the dashboard socket and polls the GET during HTTP fallback. Both transports use the same owner-only list. Committed issues, appearance updates, revocations and expiry refresh the list. Each entry contains management metadata, while the capability URL is returned only when the link is issued. An owner can discard an outdated appearance draft and load the saved revision. Updates using a stale draft are rejected even if its socket is offline.
 
 `GET /api/public/item-pictures/{token}.png` serves the approved image with `Cache-Control: no-store` and `Content-Language` for the snapshot. The token is a public-image capability in the URL path so image viewers can fetch it. Only its digest is stored. Expired and revoked requests return 404. The origin checks expiry on each request and prunes expired records every five minutes. Reassigning the character's owner, installation or account withdraws its pictures. Restoring a backup removes these links. Redact this path from gateway request logs at cutover.
 
