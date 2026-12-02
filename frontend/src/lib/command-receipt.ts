@@ -18,5 +18,10 @@ export function useCommandReceipt(character: string, id: string | null) {
     refetchOnWindowFocus: !streaming,
   });
   const status = query.data ? query.data.commands.find((command) => command.id === id)?.status ?? "unavailable" : undefined;
-  return { status, error: query.error, waiting: id !== null && (!status || status === "queued" || status === "dispatched") };
+  return {
+    status,
+    error: query.error,
+    refetch: query.refetch,
+    waiting: id !== null && (!status || status === "queued" || status === "dispatched"),
+  };
 }

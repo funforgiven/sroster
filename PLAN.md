@@ -3626,6 +3626,12 @@ The signed-in reference showed a Count panel beside the carried slot grid. phBot
 
 Written cases cover equal names with distinct native identities, enhancement unknown versus zero, a decimal total above JavaScript’s safe integer range, legacy and fast reports, expiry, empty and unavailable containers, WebSocket and HTTP agreement, private and public scope, and revocation. In final verification, compare same-model stacks and two same-name variants in the signed-in reference on the Blade. Keep Count open while a stack changes and compare the grid, Count, Items and the API. Verify the grouped hover has only model-level facts, open a single-slot picture, and repeat for pickup-pet storage, phone width and HTTP fallback.
 
+#### Live inventory sort receipts — 2026-12-02
+
+The Sort button uses the shared `commands` view for the exact character and receipt. When live delivery is unavailable it reads the same scoped receipt over HTTP. The already subscribed bag continues to show observed slots and counts. phBot returns acceptance immediately and sorts on a separate thread without a completion callback. [Command API](docs/api.md#gameplay-commands) · [phBot inventory sort](https://plugins.phbot.org/phbot-api/inventory#sort_inventory)
+
+Written cases isolate the receipt from other characters, commands and the general list, cover reconnect and access loss, and compare dispatched and accepted responses over HTTP. In final verification on the Blade, keep Inventory and Count open with disposable stock, verify the button waits through dispatch, and compare the later slot order with phBot. Repeat with a bag already in order, a lost WebSocket, a revoked grant, and a publisher without sort enabled.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

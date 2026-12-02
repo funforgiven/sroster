@@ -2,6 +2,32 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveViews } from "../src/lib/live-views.ts";
 
+test("an inventory action receives only its reporter and receipt across reconnects", () => {
+  const views = new LiveViews();
+  const sort = { topic: "commands", character: 7, receipt: "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f" } as const;
+  const list = { ...sort, receipt: null };
+  const requested: unknown[] = [];
+  const frames: unknown[] = [];
+  const close = views.add(sort, (data, connected) => frames.push([data, connected]));
+  views.connect((current) => requested.push(current), ["commands"]);
+  assert.deepEqual(requested.at(-1), [sort]);
+  const running = { commands: [{ id: sort.receipt, status: "dispatched" }] };
+  const accepted = { commands: [{ id: sort.receipt, status: "done" }] };
+  views.receive(list, running);
+  views.receive({ ...sort, character: 8 }, running);
+  views.receive({ ...sort, receipt: "84a7dfc4-4b71-4137-9181-ba7539d98c8c" }, running);
+  assert.deepEqual(frames, []);
+  views.receive(sort, running);
+  views.disconnect();
+  views.connect((current) => requested.push(current), ["commands"]);
+  assert.deepEqual(requested.at(-1), [sort]);
+  views.receive(sort, accepted);
+  views.receive(sort, null);
+  assert.deepEqual(frames, [[running, true], [undefined, false], [accepted, true], [null, true]]);
+  close();
+  assert.deepEqual(requested.at(-1), []);
+});
+
 test("route calculation frames target one request and reporter", () => {
   const views = new LiveViews();
   const outbound = { topic: "route_calculation", character: 7, request: "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f" } as const;

@@ -830,7 +830,41 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(queue(json!({})).await, 202);
-        assert_eq!(claim().await["action"], "sort_inventory");
+        let dispatched = claim().await;
+        assert_eq!(dispatched["action"], "sort_inventory");
+        let id = dispatched["id"].as_str().unwrap();
+        let receipt = async |id: &str| {
+            let request = Request::get(format!("/api/characters/1/commands?id={id}"))
+                .header("cookie", format!("sroster_session={friend}"))
+                .body(Body::empty())
+                .unwrap();
+            service.clone().oneshot(request).await.unwrap()
+        };
+        let snapshot = async |id: &str| -> Value {
+            let response = receipt(id).await;
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+        };
+        let in_flight = snapshot(id).await;
+        assert_eq!(in_flight["commands"].as_array().unwrap().len(), 1);
+        assert_eq!(in_flight["commands"][0]["id"], id);
+        assert_eq!(in_flight["commands"][0]["status"], "dispatched");
+        assert_eq!(snapshot(&uuid::Uuid::new_v4().to_string()).await["commands"], json!([]));
+
+        let ack = Request::post(format!("/v1/commands/{id}/ack"))
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"Blade","server":"Legion","success":true}"#))
+            .unwrap();
+        assert_eq!(service.clone().oneshot(ack).await.unwrap().status(), 204);
+        assert_eq!(snapshot(id).await["commands"][0]["status"], "done");
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(receipt(id).await.status(), 404);
     }
 
     #[tokio::test]
