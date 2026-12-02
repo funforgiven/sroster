@@ -42,7 +42,7 @@ Checked the six owned reporters in Donwhang Stone Cave (region 32769) against th
 
 Replayed eight basement surfaces from native asset build `87f12a7c3447` with the observed −10 report. Each missed the old search and matched room 85 on native floor 0 after the correction. All 14 viewer tests and the Vite production build passed. A browser fixture exercised the actual viewer engine with the same horizontal coordinates on two floors. It kept the character on the surfaces at −1 and 14 and the camera above both through the transition.
 
-This is a production viewer correction under `3D-VISUAL-WORLD` and `3D-VISUAL-ACTORS-AND-EFFECTS`. A matched Silkroad client comparison still needs a capture of the same Donwhang room, viewing distance and character movement.
+Sroster’s public web deployment serves [`e2eec44`](https://github.com/funforgiven/sroster/commit/e2eec446529a43135a9271f50c25521ab0539e4b) through [infra `2bb57ba`](https://github.com/funforgiven/infra/commit/2bb57ba8f34d5da51c73c442d987b4226819b28a). Both web replicas became ready and the public page referenced the verified 3D bundle. This is a viewer correction under `3D-VISUAL-WORLD` and `3D-VISUAL-ACTORS-AND-EFFECTS`. A matched Silkroad client comparison still needs a capture of the same Donwhang room, viewing distance and character movement.
 
 ## Reference audit
 
