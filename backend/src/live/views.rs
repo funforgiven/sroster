@@ -449,7 +449,7 @@ impl View {
         if matches!(self, Self::RouteCalculation { .. }) {
             return matches!(previous.and_then(|data| data["status"].as_str()), Some("queued" | "running"));
         }
-        if matches!(self, Self::RecentEvents { .. }) {
+        if matches!(self, Self::RecentEvents { .. } | Self::AlchemyHistory { .. }) {
             return previous.and_then(|data| data["expires_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
         }
@@ -617,7 +617,9 @@ impl View {
             Self::CommandReceipts { ref ids } => commands::batch::snapshot(db, viewer, ids),
             Self::ChatOutgoing { character } => chat::outgoing::snapshot(db, viewer, character),
             Self::AlchemySummary { character } => commands::alchemy::summary_snapshot(db, viewer, character),
-            Self::AlchemyHistory { character, range } => history::alchemy_history_version(db, viewer, character, range),
+            Self::AlchemyHistory { character, range } => {
+                history::alchemy_history_version(db, viewer, character, range, chrono::Utc::now().timestamp())
+            }
         };
         match result {
             Ok(data) => Ok(Some(data)),

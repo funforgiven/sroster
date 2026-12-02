@@ -52,6 +52,80 @@ async fn finite_history_pages_refresh_when_a_row_or_the_next_cursor_expires() {
 }
 
 #[tokio::test]
+async fn alchemy_pages_and_markers_share_the_inclusive_period_boundary() {
+    use super::{AlchemyRange, alchemy_history_version};
+    use crate::{db::ApiError, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+    use rusqlite::params;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, viewer) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 86_400;
+    let oldest = now - day + 120;
+    app.db(move |db| {
+        let add = |key: &str, at, private_owner: Option<i64>| -> rusqlite::Result<()> {
+            db.execute("INSERT INTO character_events(character,account,event_key,at,kind,label,private_owner)
+                SELECT id,account_id,?1,?2,'alchemy_attempt',?1,?3 FROM sroster_character WHERE id=1",
+                params![key, at, private_owner])?;
+            db.execute("INSERT INTO alchemy_attempts(event,slot,success) VALUES(last_insert_rowid(),13,1)", [])?;
+            Ok(())
+        };
+        add("First attempt at cutoff", oldest, None)?;
+        add("Second attempt at cutoff", oldest, None)?;
+        for offset in 0..49 {
+            add(&format!("Recent attempt {offset}"), now - offset, None)?;
+        }
+        add("Weekly attempt", now - 7 * day + 120, None)?;
+        add("Monthly attempt", now - 30 * day + 120, None)?;
+        add("Owner-only attempt", oldest - 12, Some(1))?;
+
+        let at_cutoff = alchemy_history_version(db, 2, 1, AlchemyRange::Day, oldest + day)?;
+        assert_eq!(at_cutoff["count"], 51);
+        assert_eq!(at_cutoff["expires_at"], oldest + day + 1);
+        let after = alchemy_history_version(db, 2, 1, AlchemyRange::Day, oldest + day + 1)?;
+        assert_eq!(after["count"], 49);
+        assert_eq!(after["latest_id"], at_cutoff["latest_id"]);
+        assert_eq!(after["expires_at"], now - 48 + day + 1);
+        let empty = alchemy_history_version(db, 2, 1, AlchemyRange::Day, now + day + 1)?;
+        assert_eq!(empty, json!({"count":0,"latest_id":null,"expires_at":null}));
+        for (range, count) in [(AlchemyRange::Week, 52), (AlchemyRange::Month, 53)] {
+            let marker = alchemy_history_version(db, 2, 1, range, now)?;
+            assert_eq!(marker["count"], count);
+            assert_eq!(marker["expires_at"], now + 121);
+        }
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?character=1&kind=alchemy_attempt&{query}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+    let page = read("range=24h").await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 50);
+    assert_eq!(page["events"][49]["label"], "Second attempt at cutoff");
+    assert_eq!(page["expires_at"], oldest + day + 1);
+    let older = read(&format!("range=24h&before={}", page["next"].as_str().unwrap())).await;
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["label"], "First attempt at cutoff");
+    assert_eq!(older["expires_at"], page["expires_at"]);
+
+    app.db(move |db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        assert!(matches!(alchemy_history_version(db, 2, 1, AlchemyRange::Day, now),
+            Err(ApiError(StatusCode::NOT_FOUND, _))));
+        Ok(())
+    }).await.unwrap();
+    let revoked = read("range=24h").await;
+    assert_eq!(revoked["events"], json!([]));
+    assert_eq!(revoked["expires_at"], Value::Null);
+}
+
+#[tokio::test]
 async fn live_job_levels_and_full_reports_share_one_durable_history() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{Router, body::{Body, to_bytes}, http::Request};
