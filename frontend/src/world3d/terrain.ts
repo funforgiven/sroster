@@ -97,6 +97,7 @@ export class TerrainSystem {
   };
   private caveGroup = new THREE.Group();
   private caveFloor: CaveFloor | null = null;
+  private caveHeight: { character: number; region: number; worldZ: number } | null = null;
   private caveVisuals: CaveVisualRenderer | null = null;
   private assetManager: World3dAssetManager | null = null;
   private campGroup = new THREE.Group();
@@ -159,8 +160,12 @@ export class TerrainSystem {
     this.syncNeighborMeshes(settings);
   }
 
-  sampleSceneHeight(worldX: number, worldY: number): number {
-    if (this.isCave) return this.caveFloor?.heightAt(worldX, worldY) ?? 0;
+  sampleSceneHeight(worldX: number, worldY: number, reportedZ?: number | null): number {
+    if (this.isCave) {
+      const z = typeof reportedZ === "number" && Number.isFinite(reportedZ) ? reportedZ : undefined;
+      return this.caveFloor?.heightAt(worldX, worldY, z)
+        ?? ((z ?? this.caveHeight?.worldZ ?? this.anchor.z) - this.anchor.z);
+    }
     const bundle = this.findOutdoorBundleAt(worldX, worldY) ?? this.activeBundle;
     let worldH = sampleRegionHeight(bundle, worldX, worldY, this.anchor.z);
     const plane = terrainPlaneAt(bundle, worldX, worldY);
@@ -224,14 +229,19 @@ export class TerrainSystem {
 
     if (this.isCave) {
       this.walkables.length = 0;
-      const { x, y, z } = snapshot.character;
+      const { id, x, y, z } = snapshot.character;
+      const sameCharacter = this.caveHeight?.character === id && this.caveHeight.region === region;
+      const worldZ = typeof z === "number" && Number.isFinite(z) ? z
+        : sameCharacter ? this.caveHeight?.worldZ ?? null : null;
+      this.caveHeight = worldZ === null ? null : { character: id, region, worldZ };
+      if (this.groundMesh) this.groundMesh.position.y = (worldZ ?? this.anchor.z) - this.anchor.z;
       if (this.caveFloor) {
-        this.walkables.push(...this.caveFloor.select(x, y, z));
+        this.walkables.push(...this.caveFloor.select(x, y, worldZ));
         const standingIdx = this.caveFloor.standingRoomIndex;
         if (this.caveVisuals) {
           const focusPos = new THREE.Vector3(
             (x ?? this.anchor.x) - this.anchor.x,
-            (typeof z === "number" ? z : this.anchor.z) - this.anchor.z,
+            this.sampleSceneHeight(x ?? this.anchor.x, y ?? this.anchor.y, worldZ),
             -((y ?? this.anchor.y) - this.anchor.y),
           );
           this.caveVisuals.syncVisibleRooms(standingIdx, focusPos, settings);
@@ -240,6 +250,7 @@ export class TerrainSystem {
         }
       }
     } else {
+      this.caveHeight = null;
       this.syncNeighborMeshes(settings);
     }
 

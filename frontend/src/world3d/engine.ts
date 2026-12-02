@@ -509,7 +509,7 @@ export class World3dEngine {
 
     this.terrain.tick(dt, this.elapsed, this.settings);
     this.objects.tick(this.elapsed, this.settings);
-    this.actors.tick(dt, this.elapsed, this.settings);
+    this.actors.tick(dt, this.elapsed, this.settings, this.terrain, this.anchor);
     this.effects.tick(dt, this.elapsed, this.settings);
 
     // Update third-person camera orbit around focused character
@@ -526,15 +526,15 @@ export class World3dEngine {
       this.smoothedTarget.lerp(desiredTarget, Math.min(1, dt * 16));
     }
 
+    const targetFloor = this.terrain.sampleSceneHeight(
+      this.anchor.x + this.smoothedTarget.x, this.anchor.y - this.smoothedTarget.z,
+    );
+    this.smoothedTarget.y = Math.max(this.smoothedTarget.y, targetFloor + 1.55);
     const horiz = Math.cos(this.pitch) * this.distance;
     const camX = this.smoothedTarget.x + Math.sin(this.yaw) * horiz;
     const camZ = this.smoothedTarget.z + Math.cos(this.yaw) * horiz;
-    let camY = this.smoothedTarget.y + Math.sin(this.pitch) * this.distance;
     const terrainAtCam = this.terrain.sampleSceneHeight(this.anchor.x + camX, this.anchor.y - camZ);
-    const minCamY = terrainAtCam + 1.35;
-    if (camY < minCamY) {
-      camY = this.settings.steadier_camera ? THREE.MathUtils.lerp(this.camera.position.y, minCamY, Math.min(1, dt * 6)) : minCamY;
-    }
+    const camY = Math.max(this.smoothedTarget.y + Math.sin(this.pitch) * this.distance, terrainAtCam + 1.35);
     const clampedCam = this.terrain.clampCameraPosition(this.smoothedTarget, new THREE.Vector3(camX, camY, camZ));
     this.camera.position.copy(clampedCam);
     this.camera.lookAt(this.smoothedTarget);

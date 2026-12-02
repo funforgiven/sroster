@@ -420,7 +420,7 @@ export class Software3dFallback {
     ) => {
       const dist = Math.hypot(actor.x - snapshot.character.x, actor.y - snapshot.character.y);
       if (kind !== "character" && dist > charSight) return;
-      const h = terrain.sampleSceneHeight(actor.x, actor.y);
+      const h = terrain.sampleSceneHeight(actor.x, actor.y, actor.z);
       const sp = gameToScene({ x: actor.x, y: actor.y, z: anchor.z + h }, anchor);
       const base = projectToScreen(new THREE.Vector3(sp.x, h, sp.z), camera, width, height);
       const head = projectToScreen(new THREE.Vector3(sp.x, h + 2.2, sp.z), camera, width, height);
@@ -509,7 +509,7 @@ export class Software3dFallback {
     for (const mob of snapshot.monsters) {
       const dist = Math.hypot(mob.x - snapshot.character.x, mob.y - snapshot.character.y);
       if (dist > charSight) continue;
-      const h = terrain.sampleSceneHeight(mob.x, mob.y);
+      const h = terrain.sampleSceneHeight(mob.x, mob.y, mob.z);
       const sp = gameToScene({ x: mob.x, y: mob.y, z: anchor.z + h }, anchor);
       const isUnique = mob.kind === "unique";
       const heightUnits = isUnique ? 3.4 : mob.kind === "champion" ? 2.5 : 1.9;
@@ -558,7 +558,7 @@ export class Software3dFallback {
     for (const npc of snapshot.npcs) {
       const dist = Math.hypot(npc.x - snapshot.character.x, npc.y - snapshot.character.y);
       if (dist > charSight) continue;
-      const h = terrain.sampleSceneHeight(npc.x, npc.y);
+      const h = terrain.sampleSceneHeight(npc.x, npc.y, npc.z);
       const sp = gameToScene({ x: npc.x, y: npc.y, z: anchor.z + h }, anchor);
       const base = projectToScreen(new THREE.Vector3(sp.x, h, sp.z), camera, width, height);
       const top = projectToScreen(new THREE.Vector3(sp.x, h + 2.2, sp.z), camera, width, height);
@@ -598,7 +598,7 @@ export class Software3dFallback {
 
     // Pets & Ground drops
     for (const pet of snapshot.pets) {
-      const h = terrain.sampleSceneHeight(pet.x, pet.y);
+      const h = terrain.sampleSceneHeight(pet.x, pet.y, pet.z);
       const sp = gameToScene({ x: pet.x, y: pet.y, z: anchor.z + h }, anchor);
       const base = projectToScreen(new THREE.Vector3(sp.x, h, sp.z), camera, width, height);
       if (!base.visible) continue;

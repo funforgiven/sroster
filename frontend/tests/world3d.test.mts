@@ -59,7 +59,18 @@ test("cave walking selects the observed floor and its connected rooms at overlap
   assert.equal(selected[0].geometry, selected[1].geometry);
   assert.ok(Math.abs(floor.heightAt(anchor.x + 4, 1)! - 0.2) < 1e-6);
   assert.equal(floor.heightAt(anchor.x + 7, 1), undefined);
+
+  // The observed basement report can sit well below its native walk mesh.
+  assert.deepEqual(floor.select(anchor.x + 1, 1, -2.44).map((mesh) => mesh.userData.roomIndex), [0, 2]);
+  assert.equal(floor.heightAt(anchor.x + 1, 1, -2.44), 0);
+  assert.ok(Math.abs(floor.heightAt(anchor.x + 4, 1)! - 0.2) < 1e-6);
+  assert.deepEqual(floor.select(anchor.x + 1, 1, -6), []);
+  assert.deepEqual(floor.select(anchor.x + 1, 1, 12), []);
+
   assert.deepEqual(floor.select(anchor.x + 1, 1, 17).map((mesh) => mesh.userData.roomIndex), [1]);
+  // A room on an upper storey cannot qualify through the basement exception.
+  assert.equal(floor.heightAt(anchor.x + 1, 1, 9), undefined);
+  assert.equal(floor.heightAt(anchor.x + 1, 1, 17), 10);
   assert.deepEqual(floor.select(anchor.x + 1, 1, null), []);
   floor.dispose();
 });

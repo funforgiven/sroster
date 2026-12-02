@@ -5,6 +5,9 @@ import type { CaveRoom3d, CaveWalkMesh3d, Region3dBundle } from "./types";
 
 // Allow for the character's reported Z to differ slightly from the supporting triangle.
 const STANDING_RANGE = 4;
+// On Donwhang's lowest floor phBot can report roughly nine units below the
+// mesh. Qualify that recovery on the lowest native floor only.
+const LOWEST_FLOOR_RECOVERY = 12;
 
 function floorGeometry(mesh: CaveWalkMesh3d): THREE.BufferGeometry | null {
   const vertices = decodeBase64(mesh.vertices, 65536 * 12);
@@ -39,7 +42,8 @@ export class CaveFloor {
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
   private readonly floors = new Map<number, RoomFloor>();
   private readonly material = new THREE.MeshStandardMaterial({ color: 0x50495b, roughness: 0.94, side: THREE.DoubleSide });
-  private readonly ray = new THREE.Raycaster(undefined, new THREE.Vector3(0, -1, 0), 0, STANDING_RANGE * 2);
+  private readonly ray = new THREE.Raycaster(undefined, new THREE.Vector3(0, -1, 0));
+  private readonly lowestFloor: number;
   private active: THREE.Mesh[] = [];
   private standingY: number | null = null;
   private _standingRoomIndex: number | null = null;
@@ -62,10 +66,12 @@ export class CaveFloor {
 
   constructor(bundle: Region3dBundle, anchor: Vec3) {
     this.anchor = anchor;
+    const rooms = bundle.rooms ?? [];
+    this.lowestFloor = rooms.reduce((lowest, room) => Math.min(lowest, room.floor), Infinity);
     const walkMeshes = bundle.walk_meshes;
     if (!walkMeshes) return;
     const unavailable = new Set<string>();
-    for (const room of bundle.rooms ?? []) {
+    for (const room of rooms) {
       if (!Object.hasOwn(walkMeshes, room.asset) || unavailable.has(room.asset)) continue;
       const point = cavePlacementToScene(bundle.region, room, anchor);
       if (![point.x, point.y, point.z, room.yaw].every(Number.isFinite)) continue;
@@ -93,9 +99,9 @@ export class CaveFloor {
     if (x == null || y == null || z == null || ![x, y, z].every(Number.isFinite)) return this.active;
     const hit = this.supportAt(x, y, z - this.anchor.z, [...this.floors.values()].map(({ mesh }) => mesh));
     const floor = hit && this.floors.get(hit.object.userData.roomIndex);
-    if (!floor) return this.active;
+    if (!hit || !floor) return this.active;
     this._standingRoomIndex = floor.room.index;
-    this.standingY = z - this.anchor.z;
+    this.standingY = hit.point.y;
     this.active = [floor.mesh];
     for (const index of new Set(floor.room.connected)) {
       const adjacent = this.floors.get(index);
@@ -106,17 +112,29 @@ export class CaveFloor {
     return this.active;
   }
 
-  heightAt(x: number, y: number): number | undefined {
-    if (this.standingY == null) return undefined;
-    return this.supportAt(x, y, this.standingY, this.active)?.point.y;
+  heightAt(x: number, y: number, worldZ?: number | null): number | undefined {
+    const sceneY = typeof worldZ === "number" && Number.isFinite(worldZ)
+      ? worldZ - this.anchor.z : this.standingY;
+    if (sceneY == null) return undefined;
+    return this.supportAt(x, y, sceneY, this.active)?.point.y;
   }
 
   private supportAt(x: number, y: number, sceneY: number, meshes: THREE.Mesh[]) {
-    this.ray.ray.origin.set(x - this.anchor.x, sceneY + STANDING_RANGE, this.anchor.y - y);
+    this.ray.ray.origin.set(x - this.anchor.x, sceneY + LOWEST_FLOOR_RECOVERY, this.anchor.y - y);
     const hits = this.ray.intersectObjects(meshes, false);
-    return hits.reduce<THREE.Intersection | undefined>((nearest, hit) =>
-      !nearest || Math.abs(hit.point.y - sceneY) < Math.abs(nearest.point.y - sceneY) ? hit : nearest,
+    const nearest = hits.reduce<THREE.Intersection | undefined>((best, hit) =>
+      !best || Math.abs(hit.point.y - sceneY) < Math.abs(best.point.y - sceneY) ? hit : best,
     undefined);
+    if (nearest && Math.abs(nearest.point.y - sceneY) <= STANDING_RANGE) return nearest;
+
+    // Rays are ordered from top to bottom. A gap above a lower surface is
+    // not evidence that the actor belongs on the next storey.
+    const lowest = hits.at(-1);
+    if (lowest && lowest.point.y > sceneY
+      && this.floors.get(lowest.object.userData.roomIndex)?.room.floor === this.lowestFloor) {
+      return lowest;
+    }
+    return undefined;
   }
 
   dispose() {

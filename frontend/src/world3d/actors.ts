@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { NativeActorRig, type ActorRigSpec } from "./actor-rig";
 import type { World3dAssetManager } from "./asset-manager";
-import { characterSightDistance } from "./coordinates";
+import { characterSightDistance, type Vec3 } from "./coordinates";
 import type { TerrainSystem } from "./terrain";
 import type {
   Actor3d,
@@ -178,7 +178,7 @@ export class ActorSystem {
     const char = snapshot.character;
     const charX = (char.x ?? anchor.x) - anchor.x;
     const charZ = -((char.y ?? anchor.y) - anchor.y);
-    const charY = terrain.sampleSceneHeight(char.x ?? anchor.x, char.y ?? anchor.y);
+    const charY = terrain.sampleSceneHeight(char.x ?? anchor.x, char.y ?? anchor.y, char.z);
 
     // 1. Focused character
     const selfId = `char:${char.id}`;
@@ -196,7 +196,7 @@ export class ActorSystem {
       seen.add(id);
       const sx = p.x - anchor.x;
       const sz = -(p.y - anchor.y);
-      const sy = terrain.sampleSceneHeight(p.x, p.y);
+      const sy = terrain.sampleSceneHeight(p.x, p.y, p.z);
       this.upsertHumanoid(id, p, sx, sy, sz, false, true, settings);
     }
 
@@ -207,7 +207,7 @@ export class ActorSystem {
       seen.add(id);
       const sx = p.x - anchor.x;
       const sz = -(p.y - anchor.y);
-      const sy = terrain.sampleSceneHeight(p.x, p.y);
+      const sy = terrain.sampleSceneHeight(p.x, p.y, p.z);
       this.upsertHumanoid(id, p, sx, sy, sz, false, false, settings);
     }
 
@@ -218,7 +218,7 @@ export class ActorSystem {
       seen.add(id);
       const sx = m.x - anchor.x;
       const sz = -(m.y - anchor.y);
-      const sy = terrain.sampleSceneHeight(m.x, m.y);
+      const sy = terrain.sampleSceneHeight(m.x, m.y, m.z);
       this.upsertMonster(id, m, sx, sy, sz, settings);
     }
 
@@ -229,7 +229,7 @@ export class ActorSystem {
       seen.add(id);
       const sx = n.x - anchor.x;
       const sz = -(n.y - anchor.y);
-      const sy = terrain.sampleSceneHeight(n.x, n.y);
+      const sy = terrain.sampleSceneHeight(n.x, n.y, n.z);
       this.upsertNpc(id, n, sx, sy, sz, settings);
     }
 
@@ -240,7 +240,7 @@ export class ActorSystem {
       seen.add(id);
       const sx = p.x - anchor.x;
       const sz = -(p.y - anchor.y);
-      const sy = terrain.sampleSceneHeight(p.x, p.y);
+      const sy = terrain.sampleSceneHeight(p.x, p.y, p.z);
       this.upsertPet(id, p, sx, sy, sz, settings);
     }
 
@@ -916,7 +916,7 @@ export class ActorSystem {
     });
   }
 
-  tick(dt: number, elapsed: number, settings: Viewer3dSettings) {
+  tick(dt: number, elapsed: number, settings: Viewer3dSettings, terrain: TerrainSystem, anchor: Vec3) {
     const lerpAlpha = Math.min(1, dt * 8.5);
     for (const node of this.nodes.values()) {
       const prevDist = node.root.position.distanceTo(node.targetPos);
@@ -936,7 +936,10 @@ export class ActorSystem {
       node.body.rotation.y += deltaYaw * Math.min(1, dt * 10);
 
       if (node.isSelf) {
-        this.focusWorldPos.copy(node.root.position);
+        const position = node.root.position;
+        const floor = terrain.sampleSceneHeight(anchor.x + position.x, anchor.y - position.z);
+        position.y = Math.max(position.y, floor);
+        this.focusWorldPos.copy(position);
       }
 
       const walking = node.moving || prevDist > 0.15;

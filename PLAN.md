@@ -36,6 +36,12 @@ On Gorgonzola, the installed `7f427c4` publisher matched SHA-256 `88467bc852f7be
 
 Release candidate `3666706` combines the deployed preview with the non-3D changes from `e96ce7d` and the scoped build and publisher fixes. The image checks passed, the publisher suite ran 220 cases with three skipped, and a scratch copy of production migrated from schema 117 to 139 with six characters and valid integrity checks. The non-3D backend suite recorded 431 passes and 29 failures, including live-view ordering, login-scoped inventory, chat disconnect behavior, and historical fixture mismatches. Representative failures reproduced in isolation. Promotion awaits corrected non-3D verification. [Pinned candidate](https://github.com/funforgiven/sroster/commit/3666706)
 
+## Donwhang 3D floor placement — 2026-12-02
+
+Checked the six owned reporters in Donwhang Stone Cave (region 32769) against the same Legion client build’s cached `.dof`, `.bsr` and `.bms` walk geometry. Samples in native room 85 on floor 0 included phBot Z values of −10 with supporting heights near −1 to −0.56. The old four-unit search missed these observations. At the same horizontal position, higher native rooms had supports near 14, 28 and 42. The viewer now recognizes the bounded below-basement case, retains the reported height if geometry cannot establish a floor, and clamps the interpolated focus and camera above the selected surface. The stacked-floor regression covers the observed height discrepancy, a floor gap, an upper room and an out-of-range report.
+
+This is a production viewer correction under `3D-VISUAL-WORLD` and `3D-VISUAL-ACTORS-AND-EFFECTS`. A matched Silkroad client comparison still needs a capture of the same Donwhang room, viewing distance and character movement.
+
 ## Reference audit
 
 Record the entry point, prerequisite, observed result, reproducible Sroster check, and evidence status for each behavior. **Exercised** means the result was observed after the relevant action. **Observed only** means the UI or documentation exposed the behavior. **Blocked** means the test still has a named prerequisite. A passing reference check establishes a requirement; Sroster needs its own passing result.
