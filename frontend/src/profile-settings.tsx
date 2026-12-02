@@ -1,25 +1,26 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useEffect, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { ApiError, api, post, type Character } from "./lib/api";
+import { ApiError, api, post, type Character, type Session } from "./lib/api";
 import { characterPanels } from "./lib/character-panels";
+import { useCommandReceipt } from "./lib/command-receipt";
 import { commandStatusCopy } from "./lib/console-copy";
 import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
+import { changeProfileSettingsDraft, discardProfileSettingsDraft, emptyProfileSettingsDraft, partyBuffDraftChanges, partyBuffDraftView, profileReviewState,
+  sameSetting, type Draft, type PartyBuffAssignments, type ProfileSettingsDraft, type Setting } from "./lib/profile-settings-draft";
 import { profileFieldLabel } from "./lib/profile-field-copy";
 import { nativeNameMatcher, type NativeSearchLocale } from "./lib/native-labels";
 import { allowsSkill, unavailableSkillAdditions, type SkillGroup, type SkillOption } from "./lib/skill-choices";
 import { useCharacterTab } from "./lib/use-character-tab";
+import { useSession } from "./lib/session";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
 import { RequestErrorText } from "./request-error-text";
 
-type PartyBuffAssignments = Record<string, string[]>;
 type PartyBuffRank = { id: number; name: string; level: number | null };
-type Setting = number | boolean | string | string[] | PartyBuffAssignments;
-type Draft = Exclude<Setting, number>;
 
 const panelTitles = {
   attack: characterPanels.attack, protection: characterPanels.protection, town: characterPanels.town, party: characterPanels.party,
@@ -212,11 +213,6 @@ function fractional(field: Field) {
 
 function isPartyBuffs(value: Setting | undefined): value is PartyBuffAssignments {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function sameSetting(first: Setting | undefined, second: Setting) {
-  if (!Array.isArray(first) || !Array.isArray(second)) return first === second;
-  return first.length === second.length && first.every((name, i) => name === second[i]);
 }
 
 function isStackedField(field: Field) {
@@ -473,7 +469,7 @@ function OrderedSettings({ field, names, pending, skillOptions, skillGroupsAvail
 
 function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange }: {
   character: Character; buffs: PartyBuffAssignments; ranks?: Profile["party_buff_ranks"];
-  pending?: boolean; onChange?: (buffs: PartyBuffAssignments) => void;
+  pending?: boolean; onChange?: (skill: string, names: string[]) => void;
 }) {
   const locale = useLocale();
   const t = useCopy(profileEditorCopy);
@@ -514,7 +510,7 @@ function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange 
       {onChange ? <>
         <OrderedSettings key={skill} field={{ section: "Party", key: skill, label: t("skillRecipients", { name: skill }), unit: "player_names" }}
           names={buffs[skill]} pending={pending} playerSuggestions={suggestions}
-          onChange={(names) => onChange({ ...buffs, [skill]: names })} />
+          onChange={(names) => onChange(skill, names)} />
         {observations?.party == null && <small>{t("partyUnavailable")}</small>}
         {observations?.players?.source !== "nearby" && <small>{t("nearbyUnavailable")}</small>}
       </> : <p>{buffs[skill].join(", ") || t("noRecipients")}</p>}
@@ -522,18 +518,18 @@ function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange 
   </div>;
 }
 
-function SettingsEditor({ data, section, character, profile, pending, panel, onSave }: {
-  data: Profile; section: string; character: Character; profile: string; pending: boolean;
-  panel: Panel;
+function SettingsEditor({ data, section, character, profile, revision, pending, panel, workspace, setWorkspace, onSave }: {
+  data: Profile; section: string; character: Character; profile: string; revision: string; pending: boolean;
+  panel: Panel; workspace: ProfileSettingsDraft; setWorkspace: Dispatch<SetStateAction<ProfileSettingsDraft>>;
   onSave: (changes: Record<string, Setting>) => void;
 }) {
   const locale = useLocale();
   const t = useCopy(profileEditorCopy);
   const title = useCopy(panelTitles)(panel);
   const reviewTitle = t("review", { panel: title });
-  const [draft, setDraft] = useState<Record<string, Draft>>({});
-  const [review, setReview] = useState(false);
-  const [selectedSkillList, setSelectedSkillList] = useState<string>();
+  const { values: draft, selectedSkillList } = workspace;
+  const reviewState = profileReviewState(workspace, revision);
+  const review = reviewState === "current";
   const fields = data.fields.filter((field) => field.section === section);
   const skillLists = fields.filter((field) => field.skill_group === "attack" || field.skill_group === "buff");
   const skillList = skillLists.find((field) => field.key === selectedSkillList)?.key ?? skillLists[0]?.key;
@@ -545,7 +541,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     if (raw === undefined || previous === undefined) return [];
     const next = parseValue(field, raw);
     if (isPartyBuffs(previous) && isPartyBuffs(next)) {
-      const changed = Object.entries(next).filter(([key, names]) => !sameSetting(previous[key], names));
+      const changed = Object.entries(partyBuffDraftChanges(previous, next));
       if (!changed.length) return [];
       return [{
         field,
@@ -554,6 +550,11 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       }];
     }
     return sameSetting(next, previous) ? [] : [{ field, previous, next }];
+  });
+  const unavailableEdit = Object.entries(draft).some(([key, raw]) => {
+    const saved = data.values?.[key];
+    return saved === undefined || !data.fields.some((field) => field.key === key)
+      || (isPartyBuffs(raw) && (!isPartyBuffs(saved) || Object.keys(raw).some((skill) => !Object.hasOwn(saved, skill))));
   });
   const invalid = edits.some(({ next }) => next === undefined);
   const skillOptions = data.skill_options_available === false ? undefined : data.skill_options;
@@ -568,31 +569,41 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     edits.some(({ field }) => field.key === enable || field.key === target)
     && desired(enable) === true && !String(desired(target) ?? "").trim()
   ));
-  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels && !invalidAcademyTarget
+  const ready = !pending && edits.length > 0 && !unavailableEdit && !invalid && !invalidMatchingLevels && !invalidAcademyTarget
     && missingSkills.length === 0;
   function change(key: string, raw: Draft) {
-    setDraft((previous) => ({ ...previous, [key]: raw }));
-    setReview(false);
+    const field = data.fields.find((candidate) => candidate.key === key);
+    const saved = data.values?.[key];
+    const unchanged = !!field && saved !== undefined && sameSetting(parseValue(field, raw), saved);
+    setWorkspace((previous) => changeProfileSettingsDraft(previous, { [key]: unchanged ? undefined : raw }));
+  }
+  function changePartyBuff(key: string, saved: PartyBuffAssignments, skill: string, names: string[]) {
+    setWorkspace((previous) => {
+      const input = previous.values[key];
+      const changes = { ...(isPartyBuffs(input) ? input : {}), [skill]: names };
+      if (sameSetting(saved[skill], names)) delete changes[skill];
+      return changeProfileSettingsDraft(previous, { [key]: Object.keys(changes).length > 0 ? changes : undefined });
+    });
   }
   function toggleBulk(enabled: boolean) {
-    const changes = Object.fromEntries(bulkFields.map((field) => [field.key, enabled]));
-    setDraft((previous) => ({ ...previous, ...changes }));
-    setReview(false);
+    const changes = Object.fromEntries(bulkFields.map((field) => [
+      field.key, data.values?.[field.key] === enabled ? undefined : enabled,
+    ]));
+    setWorkspace((previous) => changeProfileSettingsDraft(previous, changes));
   }
   function save() {
-    if (!ready) return;
+    if (!ready || !review) return;
     const changes: Record<string, Setting> = {};
     for (const { field, next } of edits) {
       if (next === undefined) return;
       changes[field.key] = next;
     }
-    setReview(false);
     onSave(changes);
   }
   const skillGroupSwitcher = skillLists.length > 1 ? (
     <select aria-label={t("skillGroup")} value={skillList} onChange={(event) => {
-      setSelectedSkillList(event.target.value);
-      setReview(false);
+      const selectedSkillList = event.target.value;
+      setWorkspace((previous) => ({ ...previous, selectedSkillList, reviewRevision: null }));
     }}>
       {skillLists.map((field) => {
         const listVal = draft[field.key] ?? data.values?.[field.key];
@@ -619,8 +630,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const inactiveMinimum = field.key === "stall.Count"
         && (draft["stall.Automatic Stall"] ?? data.values?.["stall.Automatic Stall"]) !== true;
       if (isPartyBuffs(previous)) {
-        return <PartyBuffSettings character={character} buffs={isPartyBuffs(raw) ? raw : previous}
-          ranks={data.party_buff_ranks} pending={pending} onChange={(buffs) => change(field.key, buffs)} />;
+        return <PartyBuffSettings character={character} buffs={isPartyBuffs(raw) ? partyBuffDraftView(previous, raw) : previous}
+          ranks={data.party_buff_ranks} pending={pending} onChange={(skill, names) => changePartyBuff(field.key, previous, skill, names)} />;
       }
       return previous === undefined || readOnly ? displayValue(field, previous, locale) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={skillOptions}
@@ -663,6 +674,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         </span>
       );
     }} />
+    {unavailableEdit && <p role="status">{t("draftSettingUnavailable")}</p>}
+    {reviewState === "changed" && edits.length > 0 && <p role="status">{t("savedSettingsChanged")}</p>}
     {invalid && <p role="alert">{t("invalid")}</p>}
     {invalidMatchingLevels && <p role="alert">{t("invalidLevels")}</p>}
     {invalidAcademyTarget && <p role="alert">{t("invalidAcademy")}</p>}
@@ -676,15 +689,17 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         <strong>{profileFieldLabel(field.section, locale)} · {profileFieldLabel(field.label, locale)}</strong>: {displayValue(field, previous, locale)} → {displayValue(field, next, locale)}
       </li>)}</ul>
     </section>}
-    {edits.length > 0 && <div className="actions">
+    {(edits.length > 0 || Object.keys(draft).length > 0) && <div className="actions">
       {review ? <>
         <Button disabled={!ready} onClick={save}>{t("confirm")}</Button>
-        <Button variant="outline" onClick={() => setReview(false)}>{t("cancelReview")}</Button>
-      </> : <Button disabled={!ready} onClick={() => setReview(true)}>{t("reviewCount", { count: edits.length.toLocaleString(locale) })}</Button>}
-      <Button variant="outline" disabled={pending} onClick={() => {
-        setDraft({});
-        setReview(false);
-      }}>{t("discard")}</Button>
+        <Button variant="outline" disabled={pending} onClick={() => setWorkspace((previous) => ({ ...previous, reviewRevision: null }))}>
+          {t("cancelReview")}
+        </Button>
+      </> : edits.length > 0 && <Button disabled={!ready}
+        onClick={() => setWorkspace((previous) => ({ ...previous, reviewRevision: revision }))}>
+        {t("reviewCount", { count: edits.length.toLocaleString(locale) })}
+      </Button>}
+      <Button variant="outline" disabled={pending} onClick={() => setWorkspace(discardProfileSettingsDraft)}>{t("discard")}</Button>
     </div>}
   </div>;
 }
@@ -695,6 +710,8 @@ export function reportedSettingsRevision(panel: Panel, character: Character) {
 }
 
 export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
+  const cacheScope = useSession(false).data?.cache_scope;
+  const enabled = observe && !!cacheScope;
   const queryKey = [panel, id, character.profile, reportedSettingsRevision(panel, character),
     panel === "training" ? character.training_area_edit_revision : null,
     panel === "training" ? character.saved_training_script_revision : null,
@@ -702,60 +719,59 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     panel === "training" ? character.standalone_conditions_revision : null,
     panel === "training" ? character.training_flowers_edit_revision : null,
     panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
-    panel === "attack" ? character.lure_script_revision : null];
-  const live = useLiveView({ topic: "profile_settings", character: Number(id), panel }, queryKey, observe);
+    panel === "attack" ? character.lure_script_revision : null,
+    cacheScope];
+  const live = useLiveView({ topic: "profile_settings", character: Number(id), panel }, queryKey, enabled);
   return useQuery({
     meta: { characterAccess: true },
     queryKey,
-    queryFn: ({ signal }) => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`, { signal }),
-    enabled: observe,
-    refetchInterval: observe && !live ? 15000 : false,
+    queryFn: cacheScope
+      ? ({ signal }) => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`, { signal, cacheScope })
+      : skipToken,
+    enabled,
+    refetchInterval: enabled && !live ? 15000 : false,
     refetchOnWindowFocus: !live,
   });
 }
 
 export function useProfileSave<Request = ProfileUpdate>(id: string, csrf: string, canWrite: boolean) {
-  const [last, setLast] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState<Request | null>(null);
+  const cacheScope = useSession(false).data?.cache_scope;
+  type Attempt = { request: Request; scope: string; character: string };
+  const [last, setLast] = useState<{ receipt: string; scope: string; character: string } | null>(null);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
   const client = useQueryClient();
-  const target = `/api/characters/${encodeURIComponent(id)}/commands`;
-  const queryKey = ["commands", id];
-  const observeReceipts = canWrite && last !== null;
-  const streaming = useLiveView({ topic: "commands", character: Number(id), receipt: null }, queryKey, observeReceipts);
-  const receipts = useQuery({
-    queryKey, meta: { characterAccess: true }, enabled: observeReceipts,
-    queryFn: ({ signal }) => api<{ commands: { id: string; status: string }[] }>(target, { signal }),
-    refetchInterval: (query) => {
-      if (streaming) return false;
-      const status = query.state.data?.commands.find((command) => command.id === last)?.status;
-      return status === undefined || status === "queued" || status === "dispatched" ? 1500 : false;
-    },
-    refetchOnWindowFocus: !streaming,
-  });
+  const receipt = last && last.scope === cacheScope && last.character === id ? last.receipt : null;
+  const activeAttempt = attempt && attempt.scope === cacheScope && attempt.character === id ? attempt : null;
+  const outcome = useCommandReceipt(id, canWrite ? receipt : null);
   const write = useMutation({
-    mutationFn: (request: Request) => post<{ id: string }>(target, csrf, request),
-    onSuccess: ({ id: command }) => {
-      setLast(command);
-      setAttempt(null);
-      void client.invalidateQueries({ queryKey: ["commands", id] });
+    mutationFn: ({ request, scope, character }: Attempt) => post<{ id: string }>(
+      `/api/characters/${encodeURIComponent(character)}/commands`, csrf, request, { cacheScope: scope },
+    ),
+    onSuccess: ({ id: command }, submission) => {
+      if (client.getQueryData<Session>(["session"])?.cache_scope !== submission.scope) return;
+      setLast({ receipt: command, scope: submission.scope, character: submission.character });
+      setAttempt((current) => current === submission ? null : current);
+      void client.invalidateQueries({ queryKey: ["commands", submission.character] });
     },
-    onError: (error) => {
-      if (error instanceof ApiError && error.status < 500) setAttempt(null);
+    onError: (error, submission) => {
+      if (error instanceof ApiError && error.status < 500) {
+        setAttempt((current) => current === submission ? null : current);
+      }
     },
   });
-  const status = receipts.data?.commands.find((command) => command.id === last)?.status;
-  const pending = write.isPending || (last !== null && (status === undefined || status === "queued" || status === "dispatched"));
-  const blocked = !canWrite || !csrf || pending || attempt !== null;
+  const pending = write.isPending || outcome.waiting;
+  const blocked = !canWrite || !csrf || !cacheScope || pending || activeAttempt !== null;
   function submit(request: Request) {
-    if (blocked) return;
-    setAttempt(request);
-    write.mutate(request);
+    if (blocked || !cacheScope) return;
+    const submission = { request, scope: cacheScope, character: id };
+    setAttempt(submission);
+    write.mutate(submission);
   }
   return {
-    status, blocked, pending, submit,
-    receiptError: receipts.error,
+    status: outcome.status, receipt, blocked, pending, submit,
+    receiptError: outcome.error,
     error: write.error,
-    retry: attempt && canWrite && csrf ? () => { if (!pending) write.mutate(attempt); } : null,
+    retry: activeAttempt && canWrite && csrf ? () => { if (!pending) write.mutate(activeAttempt); } : null,
   };
 }
 
@@ -765,9 +781,9 @@ export function ProfileSaveFeedback({ save, label }: { save: SaveFeedback; label
   const t = useCopy(profileEditorCopy);
   const status = useCopy(commandStatusCopy);
   return <>
-    {save.status && <p role="status">{label} · {Object.hasOwn(commandStatusCopy, save.status)
+    {save.status && save.status !== "unavailable" && <p role="status">{label} · {Object.hasOwn(commandStatusCopy, save.status)
       ? status(save.status as keyof typeof commandStatusCopy) : t("unknownStatus")}</p>}
-    {save.receiptError && <p role="alert">{t("receiptUnavailable")}</p>}
+    {(save.receiptError || save.status === "unavailable") && <p role="alert">{t("receiptUnavailable")}</p>}
     {save.error && <div className="actions">
       <p role="alert"><RequestErrorText error={save.error} /></p>
       {save.retry && <Button variant="outline" disabled={save.pending} onClick={save.retry}>{t("retry")}</Button>}
@@ -857,18 +873,29 @@ export function CharacterProfileTabs(props: {
   return <SavedProfileSettings {...props} expanded sectionSelection={{ value, select }} />;
 }
 
-export function SavedProfileSettings({
-  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true, sectionSelection,
-}: {
+type SavedProfileSettingsProps = {
   id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel;
   expanded?: boolean; section?: string; visible?: boolean;
   sectionSelection?: { value: string; select: (name: string) => void };
-}) {
+};
+
+export function SavedProfileSettings(props: SavedProfileSettingsProps) {
+  const { id, character, csrf, canWrite, panel } = props;
+  const save = useProfileSave(id, csrf, canWrite);
+  const profile = typeof character.profile === "string" ? character.profile : null;
+  return <SavedProfileSettingsPage key={JSON.stringify([id, panel, profile])} {...props} save={save} />;
+}
+
+function SavedProfileSettingsPage({
+  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true, sectionSelection, save,
+}: SavedProfileSettingsProps & { save: ReturnType<typeof useProfileSave<ProfileUpdate>> }) {
   const locale = useLocale();
   const t = useCopy(profileEditorCopy);
   const title = useCopy(panelTitles)(panel);
   const savedSettings = t("savedSettings", { panel: title });
   const [open, setOpen] = useState(expanded);
+  const [workspace, setWorkspace] = useState(emptyProfileSettingsDraft);
+  const [submitted, setSubmitted] = useState<{ revision: string; previousReceipt: string | null }>();
   const [localSection, setSection] = useState({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
     pick_filter: "Options",
@@ -880,12 +907,16 @@ export function SavedProfileSettings({
   const observe = visible && (open || externalSection !== undefined);
   const reportedRevision = reportedSettingsRevision(panel, character);
   const query = useSavedProfileSettings(id, character, panel, observe);
-  const save = useProfileSave(id, csrf, canWrite);
   const data = query.data;
   const profile = data?.profile;
   const revision = data?.revision;
   const editable = canWrite && character.online && profile != null && profile === character.profile
     && revision != null && revision === reportedRevision;
+  const appliedReceipt = submitted && save.status === "done" && submitted.previousReceipt !== save.receipt ? save.receipt : null;
+  const awaitingReadback = !!appliedReceipt && revision === submitted?.revision;
+  useEffect(() => {
+    if (appliedReceipt) setWorkspace(discardProfileSettingsDraft);
+  }, [appliedReceipt]);
   const passwordPanel = panel === "party" && section === "Matching" ? panel
     : panel === "academy" && section === "Options" ? panel : null;
   const passwordEditor = visible && canWrite && passwordPanel && <MatchingPasswordEditor key={`${id}:${passwordPanel}`}
@@ -893,7 +924,7 @@ export function SavedProfileSettings({
     revision={editable && !query.error ? data?.matching_password_revision ?? null : null}
     configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
     required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
-    busy={save.blocked || !editable} />;
+    busy={save.blocked || !editable || awaitingReadback} />;
   const content = query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? (
     <p role="status">{t("loading")}</p>
   ) : <div className="stack">
@@ -913,8 +944,10 @@ export function SavedProfileSettings({
         csrf={csrf} canWrite={canWrite} sample={data.lure_script} profile={data.profile} />
     </section>}
     {data.values === null ? <section className="panel empty"><p>{t("settingsUnavailable")}</p></section> : <>
-      {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
-        profile={profile} pending={save.blocked} onSave={(changes) => {
+      {editable ? <SettingsEditor data={data} section={section} character={character} panel={panel}
+        profile={profile} revision={revision} pending={save.blocked || awaitingReadback}
+        workspace={workspace} setWorkspace={setWorkspace} onSave={(changes) => {
+          setSubmitted({ revision, previousReceipt: save.receipt });
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
             parameters: { profile, expected_revision: revision, changes } });
         }} /> : <ProfileFieldList fields={data.fields.filter((field) => field.section === section)}
@@ -928,6 +961,7 @@ export function SavedProfileSettings({
             );
           }} />}
       {canWrite && !editable && <p className="muted">{t("requiresFresh", { panel: title })}</p>}
+      {awaitingReadback && <p role="status">{t("waitingForSavedSettings")}</p>}
     </>}
     {canWrite && <ProfileSaveFeedback save={save} label={t("saveLabel", { panel: title })} />}
   </div>;

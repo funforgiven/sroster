@@ -2440,15 +2440,24 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
 #[tokio::test]
 async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     let (_tmp, app, friend) = fixture().await;
+    let other_login = auth::random();
+    let other_digest = auth::digest(&other_login);
     let token = format!("sroster_{}", auth::random());
     let hash = auth::digest(&token);
     let first = chrono::Utc::now().timestamp() - 2;
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
         db.execute("UPDATE sroster_character SET reported_at=?1", [first - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600)", [other_digest])?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
+    let session = api.clone().oneshot(Request::get("/api/session")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(session.status(), 200);
+    let session: Value = serde_json::from_slice(&to_bytes(session.into_body(), 4096).await.unwrap()).unwrap();
+    let cache_scope = session["cache_scope"].as_str().unwrap();
     let publisher = |path: &str, body: Value| {
         Request::post(path)
             .header("authorization", format!("Bearer {token}"))
@@ -2470,10 +2479,14 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
         "server":"Legion","name":"Blade","at":first,"profile":"Hunt","revision":revision,"values":values,
     }));
     let path = "/api/characters/1/protection";
+    let get = async |path: &str, cookie: &str| {
+        api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={cookie}"))
+            .header("x-sroster-cache-scope", cache_scope)
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
     let read = async || {
-        let response = api.clone().oneshot(Request::get(path)
-            .header("cookie", format!("sroster_session={friend}"))
-            .body(Body::empty()).unwrap()).await.unwrap();
+        let response = get(path, &friend).await;
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_000).await.unwrap()).unwrap()
     };
@@ -2488,15 +2501,18 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     assert_eq!(api.clone().oneshot(frame(&revision, json!({"UseHP":true}))).await.unwrap().status(), 409);
     assert_eq!(api.clone().oneshot(frame(&revision, values.clone())).await.unwrap().status(), 204);
     assert_eq!(read().await["revision"].as_str(), Some(revision.as_str()));
-    let queue = async |key: uuid::Uuid, changes: Value| {
+    assert_eq!(get(path, &other_login).await.status(), 409);
+    let queue_with = async |cookie: &str, key: uuid::Uuid, changes: Value| {
         api.clone().oneshot(Request::post("/api/characters/1/commands")
-            .header("cookie", format!("sroster_session={friend}"))
+            .header("cookie", format!("sroster_session={cookie}"))
             .header("x-csrf-token", "fixture-csrf")
+            .header("x-sroster-cache-scope", cache_scope)
             .header("content-type", "application/json")
             .body(Body::from(json!({"action":"set_protection","request_id":key,"parameters":{
                 "profile":"Hunt","expected_revision":revision,"changes":changes,
             }}).to_string())).unwrap()).await.unwrap()
     };
+    let queue = async |key: uuid::Uuid, changes: Value| queue_with(&friend, key, changes).await;
     let key = uuid::Uuid::new_v4();
     let changes = json!({"UseHP":false,"HPUsePercent":55.25,"stat.Str":3,
         "berserk.Attacking Amount":0,"berserk.Full":true,"spirit.Attacking Amount":3,"spirit.Ready":false,
@@ -2522,9 +2538,18 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"spirit.Pillars":true})).await.status(), 409);
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"scroll.Premium":true})).await.status(), 409);
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"revive.UseResurrectionScroll":true})).await.status(), 409);
+    assert_eq!(queue_with(&other_login, key, changes.clone()).await.status(), 409);
     let accepted = queue(key, changes.clone()).await;
     assert_eq!(accepted.status(), 202);
     let receipt = to_bytes(accepted.into_body(), 4096).await.unwrap();
+    let parsed: Value = serde_json::from_slice(&receipt).unwrap();
+    let command = parsed["id"].as_str().unwrap();
+    let receipt_path = format!("/api/characters/1/commands?id={command}");
+    assert_eq!(get(&receipt_path, &other_login).await.status(), 409);
+    let current = get(&receipt_path, &friend).await;
+    assert_eq!(current.status(), 200);
+    let current: Value = serde_json::from_slice(&to_bytes(current.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(current["commands"][0]["id"].as_str(), Some(command));
     assert_eq!(api.clone().oneshot(report(first + 1, &second_revision)).await.unwrap().status(), 204);
     let snapshot = read().await;
     assert_eq!(snapshot["values"], values);

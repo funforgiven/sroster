@@ -1738,6 +1738,8 @@ The authenticated `profile_settings` topic takes `character` and `panel`. Its sn
 
 The stream wakes when the selected panel accepts a publisher frame. The current character report can also change the active profile, the advertised revisions, and the learned skill choices. A timestamp-only renewal leaves the existing view in place. The dashboard uses the ordinary HTTP endpoint before the subscription is ready and when it is unavailable. Reviewed settings writes and command receipts use their existing endpoints and gameplay permission checks.
 
+The dashboard sends the initiating browser’s `X-Sroster-Cache-Scope` with fallback reads, reviewed settings writes and receipt reads. A different browser session for the same player also fails that check. Each `set_{panel}` request supplies the `profile` and `expected_revision` from its latest review. The server checks them against the current native profile before queuing and dispatching. A Party Buffs recipient edit includes only the native keys edited in that draft. Read the specific receipt using `GET /api/characters/{id}/commands?id={receipt}` or the `commands` subscription with `receipt`. The browser allows another write after the publisher supplies a matching editable revision that supersedes the submitted revision.
+
 ## Saved protection settings
 
 The saved profile endpoints keep the same English metadata for direct API consumers. The dashboard translates the field catalog’s section, group, display label and fixed choice label at render time. Field keys, grouping IDs, values, and native profile, skill and script names stay verbatim. The locale regression compares all checked-in `*-fields.json` catalogs with the dashboard dictionary. [Dashboard captions](../frontend/src/lib/profile-field-copy.ts)
