@@ -377,6 +377,15 @@ def import_from_pk2_client(
                 )
                 _write_json(dest_root / "region" / f"region-0x{reg:04x}.json", bundle)
                 summary["outdoor_regions"] += 1
+                # Export any outdoor scenery textures that exceeded the 4 MiB inline region bundle budget.
+                scenery = bundle.get("scenery") or {}
+                inline_tex = scenery.get("textures") or {}
+                for parts in (scenery.get("models") or {}).values():
+                    for part in parts:
+                        tkey = part.get("texture")
+                        if tkey and tkey not in inline_tex:
+                            if _export_texture(dest_root, tkey, tex_readers, written_textures):
+                                summary["textures"] += 1
 
         # 2. Catalog defaults, characters, items, skills & UI/sky textures
         if read_media is not None:

@@ -48,7 +48,9 @@ export function buildSkeleton(skel: Skeleton3d): BuiltSkeleton | null {
     const def = skel.bones[i];
     if (!def?.name || !Array.isArray(def.rotation) || !Array.isArray(def.position)) continue;
     const bone = new THREE.Bone();
-    bone.name = def.name;
+    // Sanitize Joymax bone names like "[root]" so THREE.PropertyBinding parses animation tracks cleanly.
+    const clean = THREE.PropertyBinding.sanitizeNodeName(def.name) || `bone_${i}`;
+    bone.name = clean;
     const [tx, ty, tz] = convertSilkroadPosition(def.position[0], def.position[1], def.position[2]);
     const [qx, qy, qz, qw] = convertSilkroadQuaternion(
       def.rotation[0],
@@ -200,7 +202,8 @@ export function buildAnimationClip(
   const tracks: THREE.KeyframeTrack[] = [];
 
   for (const track of clip.tracks) {
-    if (!track.bone || !boneByName.has(track.bone) || track.count !== keyCount) continue;
+    const bone = track.bone ? boneByName.get(track.bone) : undefined;
+    if (!bone || track.count !== keyCount) continue;
     const raw = decodeBase64(track.keys, keyCount * 28);
     if (!raw || raw.byteLength !== keyCount * 28) continue;
 
@@ -243,8 +246,8 @@ export function buildAnimationClip(
     }
 
     if (!ok) continue;
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${track.bone}.quaternion`, timesSec, quats));
-    tracks.push(new THREE.VectorKeyframeTrack(`${track.bone}.position`, timesSec, positions));
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${bone.name}.quaternion`, timesSec, quats));
+    tracks.push(new THREE.VectorKeyframeTrack(`${bone.name}.position`, timesSec, positions));
   }
 
   if (tracks.length === 0) return null;

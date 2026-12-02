@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { World3dAssetManager } from "./asset-manager";
 import { isCaveRegion, placedObjectPosition, sectorOrigin, type Vec3 } from "./coordinates";
 import { addNativeScenery } from "./scenery";
 import type { TerrainSystem } from "./terrain";
@@ -25,11 +26,18 @@ export class WorldObjectsSystem {
   private builtBundle: Region3dBundle | null = null;
   private builtAnchor: Vec3 | null = null;
   private sceneryTextures: THREE.Texture[] = [];
+  private assetManager: World3dAssetManager | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "world-objects";
     this.group.add(this.sceneryGroup, this.neighborSceneryGroup, this.portalsGroup);
     scene.add(this.group);
+  }
+
+  setAssetManager(manager: World3dAssetManager | null) {
+    if (this.assetManager === manager) return;
+    this.assetManager = manager;
+    this.builtBundle = null;
   }
 
   updateNeighborRegions(bundles: Map<number, Region3dBundle>, anchor: Vec3, settings: Viewer3dSettings) {
@@ -52,7 +60,7 @@ export class WorldObjectsSystem {
         this.neighborScenery.delete(regId);
       }
       const grp = new THREE.Group();
-      const textures = addNativeScenery(grp, bundle);
+      const textures = addNativeScenery(grp, bundle, this.assetManager);
       const origin = sectorOrigin(bundle.region);
       grp.position.set(origin.x - anchor.x, -anchor.z, anchor.y - origin.y);
       this.neighborSceneryGroup.add(grp);
@@ -123,7 +131,7 @@ export class WorldObjectsSystem {
     this.foliageNodes = [];
     if (isCaveRegion(region)) return;
     if (bundle?.scenery) {
-      this.sceneryTextures = addNativeScenery(this.sceneryGroup, bundle);
+      this.sceneryTextures = addNativeScenery(this.sceneryGroup, bundle, this.assetManager);
       return;
     }
     if (bundle && !bundle.objects?.length) return;

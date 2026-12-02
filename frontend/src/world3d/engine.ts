@@ -188,6 +188,7 @@ export class World3dEngine {
   setAssetManager(manager: World3dAssetManager | null) {
     this.atmosphere.setAssetManager(manager);
     this.terrain.setAssetManager(manager);
+    this.objects.setAssetManager(manager);
     this.actors.setAssetManager(manager);
     this.effects.setAssetManager(manager);
     if (this.snapshot) {

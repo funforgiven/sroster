@@ -80,9 +80,12 @@ DOF_LIGHT = Struct("<15f")
 
 TILE2D_ROW = re.compile(r'\s*([0-9]+)\s+0[xX][0-9a-fA-F]{1,8}\s+"[^"]*"\s+"([^"]+)".*')
 
-# BMT render-state flags observed in real Joymax/Legion archives
-BMT_FLAG_ALPHA_BLEND = 0x0001
-BMT_FLAG_ALPHA_TEST = 0x0002
+# BMT render-state flags observed in real Joymax/Legion archives:
+# 0x0001 = alpha cutout (D3DRS_ALPHATESTENABLE — used on hair, greaves, blades, shields, foliage)
+# 0x0002 = alpha blend (D3DRS_ALPHABLENDENABLE — translucent overlays)
+# 0x0200 = double-sided (D3DCULL_NONE)
+BMT_FLAG_ALPHA_TEST = 0x0001
+BMT_FLAG_ALPHA_BLEND = 0x0002
 BMT_FLAG_DOUBLE_SIDED = 0x0200
 BMT_FLAG_NORMAL_MAP = 0x2000
 

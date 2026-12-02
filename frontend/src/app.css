@@ -3653,6 +3653,20 @@ body:has(.stream-page) {
   color: var(--world3d-hud-text);
   backdrop-filter: blur(8px);
 }
+@media (max-width: 760px) {
+  .world3d-buffs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: calc(100vw - 1.5rem);
+  }
+  .world3d-target-hud {
+    top: 11.2rem;
+    left: .5rem;
+    transform: none;
+    bottom: auto;
+    width: min(17.5rem, calc(100% - 1rem));
+  }
+}
 .world3d-target-head {
   display: flex;
   align-items: center;
@@ -4260,10 +4274,6 @@ body:has(.stream-page) {
     top: 3.1rem;
     left: .5rem;
     max-width: min(15.5rem, calc(100% - 1rem));
-  }
-  .world3d-target-hud {
-    top: auto;
-    bottom: 6.8rem;
   }
   .world3d-settings {
     top: .5rem;

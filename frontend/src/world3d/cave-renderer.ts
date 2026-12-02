@@ -376,7 +376,7 @@ export class CaveVisualRenderer {
     }
   }
 
-  /** Pull camera inside stone walls/ceilings so the view never clips behind cave roofs. */
+  /** Keep the cave camera cleanly inside the chamber walls and below ceiling beams. */
   clampCameraPosition(targetPos: THREE.Vector3, desiredCamPos: THREE.Vector3): THREE.Vector3 {
     if (this.activeRoomIndex == null) return desiredCamPos;
     const colliders: THREE.Mesh[] = [];
@@ -388,20 +388,50 @@ export class CaveVisualRenderer {
     }
     if (colliders.length === 0) return desiredCamPos;
 
-    const dir = desiredCamPos.clone().sub(targetPos);
-    const maxDist = dir.length();
-    if (maxDist < 0.5) return desiredCamPos;
-    dir.divideScalar(maxDist);
-
-    this.camRay.set(targetPos, dir);
-    this.camRay.near = 0.4;
-    this.camRay.far = maxDist;
-    const hits = this.camRay.intersectObjects(colliders, false);
-    if (hits.length > 0 && hits[0].distance < maxDist - 0.35) {
-      const safeDist = Math.max(2.6, hits[0].distance - 0.65);
-      return targetPos.clone().addScaledVector(dir, safeDist);
+    // 1. Measure local ceiling height straight above the character so the upper frustum stays below roof arches.
+    const clamped = desiredCamPos.clone();
+    this.camRay.set(targetPos, new THREE.Vector3(0, 1, 0));
+    this.camRay.near = 0.5;
+    this.camRay.far = 30;
+    const ceilHits = this.camRay.intersectObjects(colliders, false);
+    const maxCamY = ceilHits.length > 0
+      ? Math.max(targetPos.y + 1.8, ceilHits[0].point.y - 2.35)
+      : targetPos.y + 7.2;
+    if (clamped.y > maxCamY) {
+      clamped.y = maxCamY;
     }
-    return desiredCamPos;
+
+    // 2. Cast center + upper-frustum + side-margin rays from target toward camera so no beam clips across viewport.
+    const dir = clamped.clone().sub(targetPos);
+    const maxDist = dir.length();
+    if (maxDist < 0.5) return clamped;
+    dir.divideScalar(maxDist);
+    const upOffset = new THREE.Vector3(0, 1.35, 0);
+    const probes: [THREE.Vector3, THREE.Vector3][] = [
+      [targetPos, clamped],
+      [targetPos.clone().add(new THREE.Vector3(0, 0.85, 0)), clamped.clone().add(upOffset)],
+    ];
+
+    let safeRatio = 1.0;
+    for (const [origin, dest] of probes) {
+      const pDir = dest.clone().sub(origin);
+      const pDist = pDir.length();
+      if (pDist < 0.5) continue;
+      pDir.divideScalar(pDist);
+      this.camRay.set(origin, pDir);
+      this.camRay.near = 0.4;
+      this.camRay.far = pDist;
+      const hits = this.camRay.intersectObjects(colliders, false);
+      if (hits.length > 0 && hits[0].distance < pDist - 0.3) {
+        const ratio = Math.max(0.18, (hits[0].distance - 0.85) / pDist);
+        if (ratio < safeRatio) safeRatio = ratio;
+      }
+    }
+
+    if (safeRatio < 1.0) {
+      return targetPos.clone().addScaledVector(dir, Math.max(3.2, maxDist * safeRatio));
+    }
+    return clamped;
   }
 
   tick(elapsed: number, settings: Viewer3dSettings) {

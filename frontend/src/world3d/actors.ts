@@ -542,9 +542,8 @@ export class ActorSystem {
       weaponPlus: weapon.plus,
     };
     this.nodes.set(id, node);
-    const teamTintHex = isDressMode
-      ? (isSelf ? 0x2fd199 : isParty || actor.hostility === "party" || actor.hostility === "friendly" ? 0x4ca8ff : actor.hostility === "enemy" ? 0xff4c4c : null)
-      : null;
+    // Keep authentic Silkroad armor textures intact for self & party; only tint hostile enemies in dress mode.
+    const teamTintHex = isDressMode && !isSelf && !isParty && actor.hostility === "enemy" ? 0xcc3030 : null;
     this.attachNativeRig(node, {
       role: "humanoid",
       model: actor.model,

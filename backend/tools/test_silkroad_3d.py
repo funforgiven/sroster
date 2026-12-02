@@ -273,7 +273,7 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         self.assertEqual(bmt["materials"][0]["texture"], "prim/mtrl/gate.ddj")
         self.assertTrue(bmt["materials"][0]["texture_absolute"])
         self.assertTrue(bmt["materials"][0]["double_sided"])
-        self.assertTrue(bmt["materials"][0]["alpha_blend"])
+        self.assertTrue(bmt["materials"][0]["alpha_test"])
 
         bsk = decode_bsk(_make_bsk())
         self.assertEqual([b["name"] for b in bsk["bones"]], ["Bip01", "ai_end"])

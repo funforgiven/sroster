@@ -369,7 +369,7 @@ export class TerrainSystem {
         void main() {
           vUv = uv;
           vec3 p = position;
-          float wave = sin(p.x * 0.45 + uTime * 1.9) * cos(p.z * 0.42 + uTime * 1.4) * 0.08 * uDetail;
+          float wave = sin(p.x * 0.45 + uTime * 1.9) * cos(p.z * 0.42 + uTime * 1.4) * 0.02 * uDetail;
           p.y += wave;
           vWave = wave;
           vec4 wp = modelMatrix * vec4(p, 1.0);
@@ -422,7 +422,7 @@ export class TerrainSystem {
         const mesh = new THREE.Mesh(wGeo, material);
         const wx = origin.x + (wb.bx + 0.5) * blockSize;
         const wy = origin.y + (wb.by + 0.5) * blockSize;
-        mesh.position.set(wx - this.anchor.x, wb.height * NATIVE_TO_WORLD - this.anchor.z, -(wy - this.anchor.y));
+        mesh.position.set(wx - this.anchor.x, wb.height * NATIVE_TO_WORLD - this.anchor.z - (ice ? 0 : 0.04), -(wy - this.anchor.y));
         this.waterGroup.add(mesh);
         if (ice) {
           mesh.receiveShadow = true;

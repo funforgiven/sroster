@@ -112,6 +112,23 @@ test("native scenery geometry preserves heights and UVs across scene axis reflec
   assert.deepEqual(Array.from(geometry.getIndex()!.array), [0, 2, 1]);
   assert.equal(sceneryGeometry({ ...part, indices: Buffer.from([0, 0, 3, 0, 2, 0]).toString("base64") }), null);
   geometry.dispose();
+
+  // Upright foliage cards (normal = 0, +1, 0) duplicate reversed triangles so both faces stay FrontSide.
+  const uprightFields = [
+    0, 0, 0, 0, 1, 0, 0, 1,
+    10, 0, 0, 0, 1, 0, 1, 1,
+    0, 10, 0, 0, 1, 0, 0, 0,
+  ];
+  const uprightBuf = Buffer.alloc(uprightFields.length * 4);
+  uprightFields.forEach((value, index) => uprightBuf.writeFloatLE(value, index * 4));
+  const uprightGeom = sceneryGeometry(
+    { vertices: uprightBuf.toString("base64"), indices: Buffer.from([0, 0, 1, 0, 2, 0]).toString("base64") },
+    true,
+  );
+  assert.ok(uprightGeom);
+  assert.equal(uprightGeom.userData.duplicatedBackfaces, true);
+  assert.deepEqual(Array.from(uprightGeom.getIndex()!.array), [0, 2, 1, 0, 1, 2]);
+  uprightGeom.dispose();
 });
 
 test("scenery instances use the owned sector, native height and yaw for each placement", () => {
@@ -240,13 +257,14 @@ test("nameplate visibility switches act independently per entity category", () =
 test("native Silkroad skeleton, skinned lightmapped BMS part, and BAN animation clip convert cleanly", () => {
   const skel = buildSkeleton({
     bones: [
-      { name: "Bip01", parent: null, rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], position: [0, 10, 0] },
-      { name: "Bip01 Head", parent: "Bip01", rotation: [0, 0, 0, 1], position: [0, 6, 0] },
+      { name: "[root]", parent: null, rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], position: [0, 10, 0] },
+      { name: "Bip01 Head", parent: "[root]", rotation: [0, 0, 0, 1], position: [0, 6, 0] },
     ],
   });
   assert.ok(skel);
   assert.equal(skel.bones.length, 2);
   assert.equal(skel.rootBones.length, 1);
+  assert.equal(skel.bones[0].name, "root");
   const headWorld = new THREE.Vector3().setFromMatrixPosition(skel.boneByName.get("Bip01 Head")!.matrixWorld);
   assert.ok(Math.abs(headWorld.y - 1.6) < 1e-4);
 
@@ -281,7 +299,7 @@ test("native Silkroad skeleton, skinned lightmapped BMS part, and BAN animation 
       vertices: vbuf.toString("base64"),
       indices: ibuf.toString("base64"),
       uv2: uv2buf.toString("base64"),
-      bones: ["Bip01", "Bip01 Head"],
+      bones: ["[root]", "Bip01 Head"],
       skin: sbuf.toString("base64"),
     },
     skel.boneIndexByName,
@@ -309,13 +327,14 @@ test("native Silkroad skeleton, skinned lightmapped BMS part, and BAN animation 
       duration_ms: 1000,
       fps: 30,
       times: [0, 1000],
-      tracks: [{ bone: "Bip01", count: 2, keys: kbuf.toString("base64") }],
+      tracks: [{ bone: "[root]", count: 2, keys: kbuf.toString("base64") }],
     },
     skel.boneByName,
   );
   assert.ok(clip);
   assert.equal(clip.duration, 1);
   assert.equal(clip.tracks.length, 2);
+  assert.equal(clip.tracks[0].name, "root.quaternion");
   // Shortest-arc check: frame 1 quaternion W flipped from -1 to +1
   assert.ok(clip.tracks[0].values[7] > 0.99);
 

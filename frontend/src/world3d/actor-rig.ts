@@ -26,13 +26,14 @@ export interface ActorRigSpec {
 }
 
 const ARMOR_SLOTS = new Set([0, 1, 2, 3, 4, 5]);
+// Exact Silkroad base body sub-meshes covered by each equipment slot (verified on chinaman & europeman BSRs).
 const SLOT_PART_TOKENS: Record<string, string[]> = {
-  head: ["_ha", "head", "hair", "hat"],
-  chest: ["_ba", "body", "torso", "chest", "cloth", "armor"],
-  shoulders: ["_sa", "shoulder"],
-  hands: ["_aa", "hand", "glove", "arm"],
-  legs: ["_la", "leg", "pants"],
-  feet: ["_fa", "foot", "feet", "boot", "shoe"],
+  head: ["hair"],
+  chest: ["torso_upper", "torso_lower"],
+  shoulders: ["arm_upper"],
+  hands: ["arm_lower"],
+  legs: ["pelvis", "thigh"],
+  feet: ["calf"],
 };
 
 function plusGlowColor(plus: number, rare: boolean): number | null {
@@ -252,7 +253,8 @@ export class NativeActorRig {
           coveredSlots.add(slotKind);
         }),
       );
-      const wepKind = this.spec.weaponKind ?? "blade";
+      const rawKind = this.spec.weaponKind ?? "blade";
+      const wepKind = rawKind === "polearm" ? "spear" : rawKind;
       const wepBsr = defaults.starter_weapons?.[wepKind] ?? defaults.starter_weapons?.blade;
       if (wepBsr) {
         const wepKit = await this.assets.loadModelKit(wepBsr);
@@ -414,11 +416,20 @@ export class NativeActorRig {
     });
     material.userData.metallicBase = isMetallic ? 0.42 : 0.08;
 
-    if (part.alpha_blend) {
+    // Joymax BMT flag 0x0001 is alpha cutout (D3DRS_ALPHATESTENABLE: hair, blades, shields, greaves),
+    // whereas 0x0002 or explicitly *_alpha materials use true translucent alpha blending.
+    const matFlags = part.mat_flags ?? 0;
+    const isCutout = Boolean(part.alpha_test) || Boolean(matFlags & 0x0001);
+    const isTrueBlend =
+      Boolean(matFlags & 0x0002) ||
+      (Boolean(part.alpha_blend) && !(matFlags & 0x0001)) ||
+      (part.name ?? "").toLowerCase().endsWith("_alpha");
+
+    if (isTrueBlend) {
       material.transparent = true;
       material.depthWrite = false;
-    } else if (part.alpha_test) {
-      material.alphaTest = 0.4;
+    } else if (isCutout) {
+      material.alphaTest = 0.42;
     }
 
     if (this.spec.teamTintHex != null) {
