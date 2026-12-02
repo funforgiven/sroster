@@ -13,7 +13,8 @@ class World3dPluginTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.token_file = self.root / "sroster.token"
+        (self.root / "Config").mkdir()
+        self.token_file = self.root / "Config" / "sroster.token"
         self.token_file.write_text("sroster_fixture_token", encoding="utf-8")
         self.phbot = ModuleType("phBot")
         self.me = {
@@ -30,7 +31,7 @@ class World3dPluginTests(unittest.TestCase):
             "model": 1907,
         }
         fixtures = {
-            "get_config_dir": str(self.root),
+            "get_config_dir": str(self.root / "Config"),
             "get_character_data": self.me,
             "get_position": {"region": 25038, "x": 6400.0, "y": 1100.0, "z": 5.0},
             "get_inventory": {"items": [None] * 16, "size": 16},
@@ -79,6 +80,42 @@ class World3dPluginTests(unittest.TestCase):
         self.assertEqual(snap["pets"][0]["name"], "Gold Pig")
         self.assertEqual(snap["teleports"][0]["source_id"], 101)
         self.assertEqual(snap["teleports"][0]["name"], "Jangan Gate")
+
+    def test_world3d_snapshot_enriches_ranks_targets_effects_and_teleport_destinations(self):
+        import sqlite3, struct
+
+        data_dir = self.plugin.CONFIG.parent.resolve().parent / "Data"
+        data_dir.mkdir(exist_ok=True)
+        db_path = data_dir / "Legion.db3"
+        self.addCleanup(lambda: db_path.unlink(missing_ok=True))
+        db = sqlite3.connect(db_path)
+        db.execute("CREATE TABLE teleport(id INTEGER, servername TEXT, name TEXT, destination INTEGER, gold INTEGER)")
+        db.execute("INSERT INTO teleport VALUES(101, 'STORE_CH_GATE', 'Jangan Gate', 202, 500)")
+        db.execute("INSERT INTO teleport VALUES(202, 'STORE_KT_GATE', 'Donwhang', 101, 500)")
+        db.commit()
+        db.close()
+
+        self.me["player_id"] = 777
+        self.phbot.get_monsters.return_value = {
+            50: {"name": "Shade", "level": 132, "model": 2111, "type": 1, "hp": 18000, "hp_max": 25000, "x": 6415, "y": 1110, "z": 5.0, "region": 25038}
+        }
+        self.phbot.get_skill = MagicMock(return_value={"name": "Flame Body", "servername": "SKILL_CH_FIRE_GONGUP_A"})
+        # Select monster 50 via 0xB045 and cast skill 11302 from 777 onto 50 via 0xB070
+        self.plugin.world3d_combat.capture(0xB045, struct.pack("<BI", 1, 50))
+        self.plugin.world3d_combat.capture(0xB070, struct.pack("<BBBIIII", 1, 2, 0, 11302, 777, 99, 50))
+
+        snap = self.plugin.world3d_snapshot(self.cfg, self.me)
+        self.assertEqual(snap["monsters"][0]["uid"], 50)
+        self.assertEqual(snap["monsters"][0]["kind"], "champion")
+        self.assertEqual(snap["monsters"][0]["hp"], 18000.0)
+        self.assertEqual(snap["target"]["uid"], 50)
+        self.assertEqual(snap["target"]["kind"], "champion")
+        self.assertEqual(snap["teleports"][0]["destinations"], [{"id": 202, "name": "Donwhang", "gold": 500}])
+        self.assertEqual(len(snap["effects"]), 1)
+        self.assertEqual(snap["effects"][0]["skill_id"], 11302)
+        self.assertEqual(snap["effects"][0]["element"], "fire")
+        self.assertEqual(snap["effects"][0]["source_uid"], 777)
+        self.assertEqual(snap["effects"][0]["target_uid"], 50)
 
     def test_walk_to_requires_stopped_bot_and_bounds_distance(self):
         cmd = {

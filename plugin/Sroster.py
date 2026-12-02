@@ -7669,6 +7669,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if opcode in WORLD3D_COMBAT_OPCODES:
+        world3d_combat.capture(opcode, data)
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
@@ -7887,6 +7889,7 @@ def disconnected():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    world3d_combat.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -7912,6 +7915,7 @@ def connected():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    world3d_combat.reset()
     active_game_frame = None
 
 
@@ -7932,6 +7936,7 @@ def joined_game():
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
+    world3d_combat.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -7948,6 +7953,7 @@ def teleported():
     shop_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
+    world3d_combat.reset()
     character_inventory.close_chests()
 
 
@@ -9268,17 +9274,222 @@ def command_enabled(config, me):
     return gameplay_writes_enabled(config, me) and reports_character(config, me, "command_characters")
 
 
+WORLD3D_COMBAT_OPCODES = (0xB045, 0xB070, 0xB072, 0xB0BD)
+WORLD3D_MONSTER_RANKS = {
+    0: "normal",
+    1: "champion",
+    3: "unique",
+    4: "giant",
+    5: "titan",
+    6: "elite",
+    7: "strong",
+    8: "unique",
+    16: "party",
+    17: "party_champion",
+    20: "party_giant",
+}
+
+
+def _world3d_skill_element(name, servername=""):
+    text = f"{servername} {name}".lower()
+    if any(k in text for k in ("fire", "flame", "burn", "meteor", "phoenix", "inferno")):
+        return "fire"
+    if any(k in text for k in ("cold", "ice", "frost", "snow", "blizzard", "freeze")):
+        return "cold"
+    if any(k in text for k in ("light", "thunder", "bolt", "shock", "piercing", "lion")):
+        return "lightning"
+    if any(k in text for k in ("heal", "holy", "bless", "recovery", "cleric", "force", "resurrect")):
+        return "heal"
+    if any(k in text for k in ("poison", "curse", "warlock", "vampir", "dark", "daze", "sleep")):
+        return "dark"
+    if any(k in text for k in ("bard", "march", "noise", "mana", "tambour", "rhythm")):
+        return "bard"
+    return "generic"
+
+
+class World3dCombatObserver:
+    """Passive, bounded vSRO combat, buff-start, target, and heading observer for live 3D scenes."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.raw_events = deque(maxlen=24)
+        self.selected_uid = None
+        self.buff_started = {}
+        self.last_self_pos = None
+        self.heading = 0.0
+        self.moving = False
+        self.skill_cache = {}
+        self.event_seq = 0
+
+    def capture(self, opcode, data):
+        if not isinstance(data, (bytes, bytearray)):
+            return
+        now = time.time()
+        try:
+            if opcode == 0xB045 and len(data) >= 5 and data[0] == 1:
+                uid = int.from_bytes(data[1:5], "little")
+                self.selected_uid = uid if uid > 0 else None
+            elif opcode == 0xB070 and len(data) >= 19 and data[0] == 1 and data[1] == 0x02:
+                skill_id = int.from_bytes(data[3:7], "little")
+                caster_uid = int.from_bytes(data[7:11], "little")
+                cast_id = int.from_bytes(data[11:15], "little")
+                target_uid = int.from_bytes(data[15:19], "little")
+                if skill_id > 0:
+                    self.event_seq += 1
+                    self.raw_events.append((now, self.event_seq, cast_id, skill_id, caster_uid, target_uid, "skill"))
+            elif opcode == 0xB0BD and len(data) >= 12:
+                target_uid = int.from_bytes(data[0:4], "little")
+                skill_id = int.from_bytes(data[4:8], "little")
+                if skill_id > 0:
+                    if len(self.buff_started) >= 128:
+                        self.buff_started.clear()
+                    self.buff_started[skill_id] = now
+                    self.event_seq += 1
+                    self.raw_events.append((now, self.event_seq, 0, skill_id, target_uid, target_uid, "buff"))
+            elif opcode == 0xB072 and len(data) >= 6 and data[0] == 1:
+                skill_id = int.from_bytes(data[2:6], "little")
+                self.buff_started.pop(skill_id, None)
+        except (IndexError, ValueError, TypeError):
+            pass
+
+    def observe_self(self, x, y, now):
+        if not (isinstance(x, (int, float)) and isinstance(y, (int, float)) and math.isfinite(x) and math.isfinite(y)):
+            return self.heading, False
+        if self.last_self_pos is not None:
+            px, py, pat = self.last_self_pos
+            dx, dy = float(x) - px, float(y) - py
+            dist = math.hypot(dx, dy)
+            dt = max(0.05, now - pat)
+            if 0.08 < dist < 80.0:
+                self.heading = round(math.atan2(dx, dy), 4)
+                self.moving = (dist / dt) > 0.25
+            else:
+                self.moving = False
+        self.last_self_pos = (float(x), float(y), now)
+        return self.heading, self.moving
+
+    def _skill_info(self, skill_id):
+        cached = self.skill_cache.get(skill_id)
+        if cached is not None:
+            return cached
+        info = optional_read("get_skill", skill_id)
+        name = None
+        servername = ""
+        if isinstance(info, dict):
+            raw_name = info.get("name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                name = raw_name.strip()[:120]
+            servername = str(info.get("servername") or "")
+        if name is None:
+            name = f"Skill #{skill_id}"
+        result = (name, _world3d_skill_element(name, servername))
+        if len(self.skill_cache) >= 256:
+            self.skill_cache.clear()
+        self.skill_cache[skill_id] = result
+        return result
+
+    def recent_effects(self, entity_coords, now):
+        out = []
+        cutoff = now - 6.0
+        for ev_at, seq, cast_id, skill_id, caster_uid, target_uid, kind in list(self.raw_events):
+            if ev_at < cutoff:
+                continue
+            src = entity_coords.get(caster_uid)
+            if src is None:
+                continue
+            tgt = entity_coords.get(target_uid)
+            name, element = self._skill_info(skill_id)
+            entry = {
+                "id": f"{kind}-{cast_id or seq}-{skill_id}",
+                "at": int(ev_at),
+                "skill_id": int(skill_id),
+                "source_uid": int(caster_uid) if caster_uid > 0 else None,
+                "target_uid": int(target_uid) if target_uid > 0 else None,
+                "name": name,
+                "kind": kind,
+                "element": element,
+                "source_x": float(src[0]),
+                "source_y": float(src[1]),
+                "source_z": float(src[2]) if src[2] is not None else None,
+            }
+            if tgt is not None:
+                entry["target_x"] = float(tgt[0])
+                entry["target_y"] = float(tgt[1])
+                entry["target_z"] = float(tgt[2]) if tgt[2] is not None else None
+            out.append(entry)
+        return out[-24:]
+
+
+world3d_combat = World3dCombatObserver()
+
+
+def _world3d_teleport_destinations(config, me, npc):
+    """Resolve real teleport destinations & fares from phBot's read-only server teleport catalog."""
+    servername = str(npc.get("servername") or "").strip()
+    npc_name = str(npc.get("name") or "").strip()
+    if not servername and not npc_name:
+        return None, []
+    try:
+        import sqlite3
+    except ImportError:
+        return None, []
+    try:
+        path = native_catalog_path(config, "teleport_catalogs", me.get("server"))
+        if path is None:
+            return None, []
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.15)
+        try:
+            rows = db.execute(
+                "SELECT DISTINCT origin.id, target.id, target.name, origin.gold "
+                "FROM teleport origin "
+                "JOIN teleport target ON target.id=origin.destination "
+                "WHERE origin.servername COLLATE BINARY=?1 OR origin.name COLLATE BINARY=?2 "
+                "LIMIT 32",
+                (servername, npc_name),
+            ).fetchall()
+        finally:
+            db.close()
+        if not rows:
+            return None, []
+        source_id = int(rows[0][0]) if isinstance(rows[0][0], int) and rows[0][0] > 0 else None
+        dests = []
+        seen = set()
+        for _src_id, dest_id, dest_name, gold in rows:
+            if not (isinstance(dest_id, int) and dest_id > 0) or dest_id in seen:
+                continue
+            label_text = social_label(dest_name)
+            if not label_text or label_text == "xxx":
+                continue
+            seen.add(dest_id)
+            opt = {"id": dest_id, "name": label_text[:120]}
+            if isinstance(gold, int) and gold >= 0:
+                opt["gold"] = gold
+            dests.append(opt)
+        return source_id, dests
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None, []
+
+
 def world3d_snapshot(config, me):
-    """Build a bounded live 3D actor, buff, pet and usable-teleport frame from phBot readers."""
+    """Build a bounded live 3D actor, buff, target, pet, effect and usable-teleport frame from phBot readers."""
+    now = time.time()
     pos = optional_read("get_position") or {}
     region = pos.get("region", me.get("region"))
     if isinstance(region, int) and -32768 <= region < 0:
         region = region & 0xFFFF
+    sx = pos.get("x", me.get("x"))
+    sy = pos.get("y", me.get("y"))
+    sz = pos.get("z", me.get("z"))
+    heading, moving = world3d_combat.observe_self(sx, sy, now)
     scene = {
-        "x": pos.get("x", me.get("x")),
-        "y": pos.get("y", me.get("y")),
-        "z": pos.get("z", me.get("z")),
+        "x": sx,
+        "y": sy,
+        "z": sz,
         "region": region if isinstance(region, int) and 0 <= region <= 65535 else None,
+        "heading": heading,
+        "moving": moving,
         "model": me.get("model") if isinstance(me.get("model"), int) and me["model"] > 0 else None,
         "buffs": [],
         "party": [],
@@ -9287,18 +9498,77 @@ def world3d_snapshot(config, me):
         "npcs": [],
         "pets": [],
         "teleports": [],
+        "effects": [],
     }
+
+    entity_coords = {}
+    self_uid = me.get("player_id")
+    if isinstance(self_uid, int) and self_uid > 0 and isinstance(sx, (int, float)) and isinstance(sy, (int, float)):
+        entity_coords[self_uid] = (float(sx), float(sy), float(sz) if isinstance(sz, (int, float)) else None)
+
     raw_buffs = optional_read("get_active_skills") or {}
     if isinstance(raw_buffs, dict):
         for sid, info in list(raw_buffs.items())[:64]:
             if isinstance(info, dict) and isinstance(info.get("name"), str) and info["name"].strip():
-                entry = {"name": info["name"].strip()[:120]}
+                bname = info["name"].strip()[:120]
+                entry = {"name": bname, "element": _world3d_skill_element(bname, str(info.get("servername") or ""))}
                 if isinstance(sid, int) and sid > 0:
                     entry["id"] = sid
+                dur = info.get("duration")
+                if not isinstance(dur, (int, float)):
+                    dur = info.get("time")
+                if isinstance(dur, (int, float)) and math.isfinite(dur) and 0 < dur <= 864000:
+                    started = world3d_combat.buff_started.get(sid) if isinstance(sid, int) else None
+                    rem = max(0.0, float(dur) - max(0.0, now - started)) if started else float(dur)
+                    entry["remaining_seconds"] = round(rem, 1)
                 scene["buffs"].append(entry)
+
+    raw_party = optional_read("get_party") or {}
+    raw_monsters = optional_read("get_monsters") or {}
+    raw_npcs = optional_read("get_npcs") or {}
     players_raw, _ = nearby_player_source(config, me)
-    layers = nearby_snapshot(me, optional_read("get_party"), players_raw,
-                             optional_read("get_monsters"), optional_read("get_npcs"))
+    layers = nearby_snapshot(me, raw_party, players_raw, raw_monsters, raw_npcs)
+
+    # Build lookup indexes from raw phBot dicts to enrich normalized layer records with uid, hp, rank, guild.
+    monster_by_pos = {}
+    if isinstance(raw_monsters, dict):
+        for uid, m in raw_monsters.items():
+            if not isinstance(m, dict):
+                continue
+            mx, my = m.get("x"), m.get("y")
+            if isinstance(uid, int) and uid > 0 and isinstance(mx, (int, float)) and isinstance(my, (int, float)):
+                mz = float(m["z"]) if isinstance(m.get("z"), (int, float)) else None
+                entity_coords[uid] = (float(mx), float(my), mz)
+                monster_by_pos[(m.get("name"), round(float(mx), 1), round(float(my), 1))] = (uid, m)
+
+    npc_by_pos = {}
+    if isinstance(raw_npcs, dict):
+        for uid, n in raw_npcs.items():
+            if not isinstance(n, dict):
+                continue
+            nx, ny = n.get("x"), n.get("y")
+            if isinstance(uid, int) and uid > 0 and isinstance(nx, (int, float)) and isinstance(ny, (int, float)):
+                nz = float(n["z"]) if isinstance(n.get("z"), (int, float)) else None
+                entity_coords[uid] = (float(nx), float(ny), nz)
+                npc_by_pos[(n.get("name"), round(float(nx), 1), round(float(ny), 1))] = (uid, n)
+
+    player_by_name = {}
+    if isinstance(players_raw, dict):
+        for uid, p in players_raw.items():
+            if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+                continue
+            px, py = p.get("x"), p.get("y")
+            if isinstance(uid, int) and uid > 0 and isinstance(px, (int, float)) and isinstance(py, (int, float)):
+                pz = float(p["z"]) if isinstance(p.get("z"), (int, float)) else None
+                entity_coords[uid] = (float(px), float(py), pz)
+            player_by_name[p["name"].lower()] = (uid if isinstance(uid, int) and uid > 0 else None, p)
+
+    party_by_name = {}
+    if isinstance(raw_party, dict):
+        for pid, p in raw_party.items():
+            if isinstance(p, dict) and isinstance(p.get("name"), str):
+                party_by_name[p["name"].lower()] = (pid if isinstance(pid, int) and pid > 0 else None, p)
+
     for key in ("party", "players", "monsters", "npcs"):
         for item in (layers.get(key) or [])[:128]:
             entry = {
@@ -9310,8 +9580,71 @@ def world3d_snapshot(config, me):
             for opt in ("z", "level", "model", "estimated"):
                 if opt in item and item[opt] is not None:
                     entry[opt] = item[opt]
+            if key == "monsters":
+                match = monster_by_pos.get((item["name"], round(float(item["x"]), 1), round(float(item["y"]), 1)))
+                if match is not None:
+                    uid, raw_m = match
+                    entry["uid"] = uid
+                    if isinstance(raw_m.get("hp"), (int, float)) and raw_m["hp"] >= 0:
+                        entry["hp"] = float(raw_m["hp"])
+                    if isinstance(raw_m.get("hp_max"), (int, float)) and raw_m["hp_max"] > 0:
+                        entry["hp_max"] = float(raw_m["hp_max"])
+                    mtype = raw_m.get("type")
+                    if isinstance(mtype, int) and mtype in WORLD3D_MONSTER_RANKS:
+                        entry["kind"] = WORLD3D_MONSTER_RANKS[mtype]
+            elif key == "npcs":
+                match = npc_by_pos.get((item["name"], round(float(item["x"]), 1), round(float(item["y"]), 1)))
+                if match is not None:
+                    entry["uid"] = match[0]
+            elif key in ("party", "players"):
+                low = item["name"].lower()
+                pm = player_by_name.get(low)
+                if pm is not None:
+                    uid, raw_p = pm
+                    if uid is not None:
+                        entry["uid"] = uid
+                    if isinstance(raw_p.get("guild"), str) and raw_p["guild"].strip():
+                        entry["guild"] = raw_p["guild"].strip()[:120]
+                    if isinstance(raw_p.get("model"), int) and raw_p["model"] > 0:
+                        entry["model"] = raw_p["model"]
+                if key == "party" and low in party_by_name:
+                    _, raw_pt = party_by_name[low]
+                    if "guild" not in entry and isinstance(raw_pt.get("guild"), str) and raw_pt["guild"].strip():
+                        entry["guild"] = raw_pt["guild"].strip()[:120]
+                    if "level" not in entry and isinstance(raw_pt.get("level"), int) and raw_pt["level"] > 0:
+                        entry["level"] = raw_pt["level"]
+                    if isinstance(raw_pt.get("hp_percent"), (int, float)) and 0 <= raw_pt["hp_percent"] <= 100:
+                        entry.setdefault("hp", float(raw_pt["hp_percent"]))
+                        entry.setdefault("hp_max", 100.0)
             scene[key].append(entry)
-    raw_npcs = optional_read("get_npcs") or {}
+
+    # Resolve currently selected target when observed via 0xB045.
+    sel_uid = world3d_combat.selected_uid
+    if isinstance(sel_uid, int) and sel_uid > 0:
+        if isinstance(raw_monsters, dict) and isinstance(raw_monsters.get(sel_uid), dict):
+            tm = raw_monsters[sel_uid]
+            tname = social_label(tm.get("name"))
+            if tname:
+                mtype = tm.get("type")
+                scene["target"] = {
+                    "uid": sel_uid,
+                    "name": tname[:120],
+                    "kind": WORLD3D_MONSTER_RANKS.get(mtype, "normal") if isinstance(mtype, int) else "monster",
+                    "level": int(tm["level"]) if isinstance(tm.get("level"), int) and tm["level"] > 0 else None,
+                    "hp": float(tm["hp"]) if isinstance(tm.get("hp"), (int, float)) and tm["hp"] >= 0 else None,
+                    "hp_max": float(tm["hp_max"]) if isinstance(tm.get("hp_max"), (int, float)) and tm["hp_max"] > 0 else None,
+                }
+        elif isinstance(raw_npcs, dict) and isinstance(raw_npcs.get(sel_uid), dict):
+            tn = raw_npcs[sel_uid]
+            tname = social_label(tn.get("name"))
+            if tname:
+                scene["target"] = {"uid": sel_uid, "name": tname[:120], "kind": "npc"}
+        elif isinstance(players_raw, dict) and isinstance(players_raw.get(sel_uid), dict):
+            tp = players_raw[sel_uid]
+            tname = social_label(tp.get("name"))
+            if tname:
+                scene["target"] = {"uid": sel_uid, "name": tname[:120], "kind": "player"}
+
     if isinstance(raw_npcs, dict) and callable(getattr(phBot, "get_teleport_data", None)):
         for uid, npc in list(raw_npcs.items())[:64]:
             if not isinstance(npc, dict):
@@ -9328,15 +9661,18 @@ def world3d_snapshot(config, me):
             if isinstance(nreg, int) and -32768 <= nreg < 0:
                 nreg = nreg & 0xFFFF
             if isinstance(nx, (int, float)) and isinstance(ny, (int, float)) and isinstance(nreg, int):
+                cat_src_id, dests = _world3d_teleport_destinations(config, me, npc)
+                source_id = cat_src_id if cat_src_id else (int(uid) if isinstance(uid, int) and uid > 0 else model)
                 scene["teleports"].append({
-                    "source_id": int(uid) if isinstance(uid, int) and uid > 0 else model,
+                    "source_id": source_id,
                     "name": name.strip()[:120],
                     "region": nreg,
                     "x": float(nx),
                     "y": float(ny),
                     "z": float(npc["z"]) if isinstance(npc.get("z"), (int, float)) else None,
-                    "destinations": [],
+                    "destinations": dests,
                 })
+
     raw_pets = optional_read("get_pets") or {}
     if isinstance(raw_pets, dict):
         for uid, pet in list(raw_pets.items())[:16]:
@@ -9344,16 +9680,22 @@ def world3d_snapshot(config, me):
                 px = pet.get("x", scene["x"])
                 py = pet.get("y", scene["y"])
                 if isinstance(px, (int, float)) and isinstance(py, (int, float)) and scene["region"] is not None:
-                    scene["pets"].append({
+                    pentry = {
                         "uid": int(uid) if isinstance(uid, int) and uid > 0 else None,
                         "name": pet["name"].strip()[:120],
                         "kind": str(pet.get("type") or "pick")[:40],
                         "region": scene["region"],
                         "x": float(px),
                         "y": float(py),
+                        "z": float(pet["z"]) if isinstance(pet.get("z"), (int, float)) else scene["z"],
                         "hp": float(pet["hp"]) if isinstance(pet.get("hp"), (int, float)) else None,
                         "hp_max": float(pet["hp_max"]) if isinstance(pet.get("hp_max"), (int, float)) else None,
-                    })
+                    }
+                    if isinstance(pet.get("model"), int) and pet["model"] > 0:
+                        pentry["model"] = pet["model"]
+                    scene["pets"].append(pentry)
+
+    scene["effects"] = world3d_combat.recent_effects(entity_coords, now)
     return scene
 
 
@@ -9390,7 +9732,7 @@ class World3dLivePublisher:
             job = self.pending.get_nowait()
         except queue.Empty:
             job = None
-        self.next_poll = now + 2
+        self.next_poll = now + 1
         me = get_character_data() or {}
         if not selected(config, me):
             return
