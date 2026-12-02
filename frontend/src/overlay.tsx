@@ -6,7 +6,7 @@ import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, ty
 import { inventoryCopy } from "./lib/inventory-copy";
 import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
 import { overlayCopy } from "./lib/overlay-copy";
-import { publicOptions, publicRead, usePublicStream, usePublicToken } from "./lib/public";
+import { publicOptions, usePublicToken, usePublicView } from "./lib/public";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -256,19 +256,10 @@ function StreamContent() {
   const locale = useLocale();
   const t = useCopy(overlayCopy);
   const token = usePublicToken();
-  const { live, rejected } = usePublicStream(token, streamKey, "/api/public/stream/live", validOverlay);
-  const result = useQuery({
-    queryKey: [streamKey, token],
-    enabled: !!token && !live && !rejected,
-    retry: false,
-    gcTime: 0,
-    refetchInterval: live || rejected ? false : ({ state }) => refreshAfter(state.data, 3000),
-    refetchIntervalInBackground: true,
-    queryFn: ({ signal }) => publicRead<Frame>("/api/public/stream", token, signal),
-  });
+  const result = usePublicView(token, streamKey, "/api/public/stream", validOverlay, (data) => refreshAfter(data, 3000));
   return (
     <div className="stream-page" lang={locale}>
-      {!token || rejected || result.isError ? (
+      {!token || result.data === null || result.isError ? (
         <p className="sr-only" role="status">
           {t("unavailable")}
         </p>

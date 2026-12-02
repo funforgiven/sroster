@@ -3770,6 +3770,12 @@ Both anonymous profile transports prefer the current level reported by phBot bef
 
 Written cases compare two open guest streams and the public HTTP read with an earlier full report, a newer native level, an out-of-order sample, a missing valid level, expiry and a confirmed game disconnect. During final verification, hold the periodic report on a disposable publisher, introduce a level change and compare the private roster and both guest views. Repeat through HTTP fallback and compare the guest responses after revoking one of the links.
 
+#### Anonymous link revocation across transports — 2026-12-02
+
+Guest profiles keep rechecking access over HTTP in background tabs when the socket is unavailable, subject to the browser’s scheduling. Guest profiles and OBS sources clear their cached snapshot on an HTTP 404 or a socket close with code 1008. A delayed response from before revocation cannot reopen the mounted view. A temporary failure can recover, and other tokens remain independently eligible. [Public profile contract](docs/api.md#sharing) · [OBS source contract](docs/api.md#stream-overlays)
+
+The written regressions in `npm --prefix frontend run test:public-views` cover an HTTP denial, isolation across tokens, a late socket frame, cancellation of an in-flight HTTP read on socket denial, and recovery after a temporary failure. In the final browser pass, disable WebSockets and background one of two disposable guest links. Revoke that link in the owner session and compare both tabs. Repeat with a delayed response, switch fragments while a fetch is pending, and rotate a split OBS source while both of its views are open.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
