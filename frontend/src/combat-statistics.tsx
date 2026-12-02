@@ -27,18 +27,23 @@ type CombatSnapshot = {
   archive?: ArchivePosition | null;
 };
 
-type ArchivePosition = { run: string; head: number | null };
-type ArchiveSelection = { run: string; pages: number[] };
+type ArchivePosition = { run: string; head: number | null; recent?: Encounter[] };
+type ArchiveSelection = { run: string; kind: "encounters" | "monsters"; pages: number[] };
 type ArchivePage = { run: string; rows: Encounter[]; next_before: number | null };
+type MonsterTotal = { model: number; name: string | null; encounters: number; hits: number; damage: number };
+type MonsterPage = { run: string; rows: MonsterTotal[]; next_after: number | null };
 
-function EncounterTable({ rows, archived = false }: { rows: Encounter[]; archived?: boolean }) {
+function EncounterTable({ rows, label = "encounters" }: {
+  rows: Encounter[];
+  label?: "encounters" | "encounterHistory" | "lastFights" | "activeEncounters";
+}) {
   const t = useCopy(combatCopy);
   const locale = useLocale();
   const numbers = new Intl.NumberFormat(locale);
   const seconds = new Intl.NumberFormat(locale, { style: "unit", unit: "second", maximumFractionDigits: 2 });
   return <div className="data-card">
     <div className="table-scroll">
-      <table aria-label={t(archived ? "encounterHistory" : "encounters")}>
+      <table aria-label={t(label)}>
         <thead><tr>{(["monster", "hits", "damage", "hitSpan", "state"] as const).map((label) => <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.id}>
           <th scope="row">{row.name ?? t("monsterModel", { model: String(row.model) })}</th>
@@ -52,7 +57,27 @@ function EncounterTable({ rows, archived = false }: { rows: Encounter[]; archive
   </div>;
 }
 
-function EncounterHistory({ character, scope, archive, selection, onPage }: {
+function MonsterTable({ rows }: { rows: MonsterTotal[] }) {
+  const t = useCopy(combatCopy);
+  const numbers = new Intl.NumberFormat(useLocale());
+  return <div className="data-card">
+    <div className="table-scroll">
+      <table aria-label={t("monsterTotals")}>
+        <thead><tr>{(["monster", "completedFights", "hits", "damage"] as const).map((key) => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.model}>
+          <th scope="row">{row.name ?? t("monsterModel", { model: String(row.model) })}
+            {row.name && <small className="muted">{" · "}{row.model}</small>}
+          </th>
+          <td>{numbers.format(row.encounters)}</td>
+          <td>{numbers.format(row.hits)}</td>
+          <td>{numbers.format(row.damage)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </div>;
+}
+
+function CompletedCombat({ character, scope, archive, selection, onPage }: {
   character: number;
   scope: string;
   archive: ArchivePosition;
@@ -60,33 +85,41 @@ function EncounterHistory({ character, scope, archive, selection, onPage }: {
   onPage: (selection: ArchiveSelection) => void;
 }) {
   const t = useCopy(combatCopy);
-  const before = selection.pages.at(-1);
-  const pageKey = ["combat-encounters", scope, character, archive.run, before ?? null] as const;
+  const cursor = selection.pages.at(-1);
+  const kind = selection.kind;
+  const pageKey = ["combat-history", scope, character, archive.run, kind, cursor ?? null] as const;
   const result = useQuery({
-    queryKey: [...pageKey, before === undefined ? archive.head : null],
-    queryFn: ({ signal }) => {
+    queryKey: [...pageKey, kind === "monsters" || cursor === undefined ? archive.head : null],
+    queryFn: async ({ signal }) => {
       const query = new URLSearchParams({ run: archive.run });
-      if (before !== undefined) query.set("before", String(before));
-      return api<ArchivePage>(`/api/characters/${character}/combat/encounters?${query}`, { signal });
+      if (kind === "monsters") {
+        if (cursor !== undefined) query.set("after", String(cursor));
+        const page = await api<MonsterPage>(`/api/characters/${character}/combat/monsters?${query}`, { signal });
+        return { kind: "monsters" as const, run: page.run, rows: page.rows, next: page.next_after };
+      }
+      if (cursor !== undefined) query.set("before", String(cursor));
+      const page = await api<ArchivePage>(`/api/characters/${character}/combat/encounters?${query}`, { signal });
+      return { kind: "encounters" as const, run: page.run, rows: page.rows, next: page.next_before };
     },
     meta: { characterAccess: true },
     placeholderData: (previous, query) => pageKey.every((part, index) => query?.queryKey[index] === part) ? previous : undefined,
     staleTime: Infinity,
     gcTime: 0,
   });
-  const page = result.data?.run === archive.run ? result.data : undefined;
+  const page = result.data?.run === archive.run && result.data.kind === kind ? result.data : undefined;
   return <div className="stack">
     {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">{t("loading")}</p>
         : page.rows.length === 0 ? <p>{t("noCompletedEncounters")}</p>
-          : <EncounterTable rows={page.rows} archived />}
-    {(before !== undefined || page?.next_before != null) && <div className="actions">
-      <Button variant="outline" type="button" disabled={before === undefined}
-        onClick={() => onPage({ ...selection, pages: selection.pages.slice(0, -1) })}>{t("newer")}</Button>
-      <Button variant="outline" type="button" disabled={page?.next_before == null}
+          : page.kind === "monsters" ? <MonsterTable rows={page.rows} />
+            : <EncounterTable rows={page.rows} label="encounterHistory" />}
+    {(cursor !== undefined || page?.next != null) && <div className="actions">
+      <Button variant="outline" type="button" disabled={cursor === undefined}
+        onClick={() => onPage({ ...selection, pages: selection.pages.slice(0, -1) })}>{t(kind === "monsters" ? "previous" : "newer")}</Button>
+      <Button variant="outline" type="button" disabled={page?.next == null}
         onClick={() => {
-          if (page?.next_before != null) onPage({ ...selection, pages: [...selection.pages, page.next_before] });
-        }}>{t("older")}</Button>
+          if (page?.next != null) onPage({ ...selection, pages: [...selection.pages, page.next] });
+        }}>{t(kind === "monsters" ? "next" : "older")}</Button>
     </div>}
   </div>;
 }
@@ -114,7 +147,10 @@ export default function CombatStatistics({ character }: { character: Character }
 
   const numbers = new Intl.NumberFormat(locale);
   const archive = snapshot.archive;
-  const history = archive && selection?.run === archive.run ? selection : null;
+  const history = archive && selection?.run === archive.run && (selection.kind !== "monsters" || archive.recent !== undefined)
+    ? selection : null;
+  const archiveViews = archive?.recent ? ["encounters", "monsters"] as const : ["encounters"] as const;
+  const active = archive?.recent ? reading.encounters.filter((row) => row.outcome === null).reverse() : [];
   return <section className="stack" aria-label={t("directDamage")}>
     <dl className="kpi-grid">
       <div className="kpi"><dt className="kpi-label">{t("directDamage")}</dt><dd className="kpi-value">{numbers.format(reading.damage)}</dd></div>
@@ -123,15 +159,24 @@ export default function CombatStatistics({ character }: { character: Character }
     {archive && <div className="segmented" role="group" aria-label={t("encounters")}>
       <Button type="button" variant={!history ? "default" : "outline"} aria-pressed={!history}
         onClick={() => setSelection(null)}>{t("recent")}</Button>
-      <Button type="button" variant={history ? "default" : "outline"} aria-pressed={!!history}
-        onClick={() => {
-          if (!history) setSelection({ run: archive.run, pages: [] });
-        }}>{t("encounterHistory")}</Button>
+      {archiveViews.map((kind) =>
+        <Button key={kind} type="button" variant={history?.kind === kind ? "default" : "outline"} aria-pressed={history?.kind === kind}
+          onClick={() => {
+            if (history?.kind !== kind) setSelection({ run: archive.run, kind, pages: [] });
+          }}>{t(kind === "encounters" ? "encounterHistory" : "monsterTotals")}</Button>)}
     </div>}
     {archive && history && scope
-      ? <EncounterHistory character={character.id} scope={scope} archive={archive} selection={history} onPage={setSelection} />
-      : reading.encounters.length > 0 ? <EncounterTable rows={[...reading.encounters].reverse()} />
-        : <p>{t(reading.hits ? "noEncounters" : "empty")}</p>}
+      ? <CompletedCombat character={character.id} scope={scope} archive={archive} selection={history} onPage={setSelection} />
+      : archive?.recent ? <>
+        {active.length > 0 && <section className="stack">
+          <h2>{t("activeEncounters")}</h2><EncounterTable rows={active} label="activeEncounters" />
+        </section>}
+        <section className="stack">
+          <h2>{t("lastFights")}</h2>
+          {archive.recent.length > 0 ? <EncounterTable rows={archive.recent} label="lastFights" /> : <p>{t("noCompletedEncounters")}</p>}
+        </section>
+      </> : reading.encounters.length > 0 ? <EncounterTable rows={[...reading.encounters].reverse()} />
+          : <p>{t(reading.hits ? "noEncounters" : "empty")}</p>}
     {(reading.unmatched_hits > 0 || reading.omitted_hits > 0) && <p className="muted">{t("coverage", {
       unmatched: numbers.format(reading.unmatched_hits), omitted: numbers.format(reading.omitted_hits),
     })}</p>}
