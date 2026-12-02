@@ -10,11 +10,20 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 async fn call(app: &App, method: &str, path: &str, session: Option<&str>, payload: Value) -> (StatusCode, Value) {
+    scoped_call(app, method, path, session, None, payload).await
+}
+
+async fn scoped_call(
+    app: &App, method: &str, path: &str, session: Option<&str>, scope: Option<&str>, payload: Value,
+) -> (StatusCode, Value) {
     let mut request = Request::builder().method(method).uri(path)
         .header("origin", "http://localhost:8000").header("content-type", "application/json");
     if let Some(session) = session {
         request = request.header("cookie", format!("sroster_session={session}"))
             .header("x-csrf-token", "fixture-csrf");
+    }
+    if let Some(scope) = scope {
+        request = request.header("x-sroster-cache-scope", scope);
     }
     let response = router(app.clone()).oneshot(request.body(Body::from(payload.to_string())).unwrap()).await.unwrap();
     let status = response.status();
@@ -128,6 +137,47 @@ async fn live_gallery_follows_publication_changes_without_leaking_link_only_card
     assert_eq!(frame(&mut guest_preview).await["in_use"], false);
     assert_eq!(frame(&mut friend_preview).await["in_use"], true);
 
+    let read_scope = async |session: &str| {
+        let session = call(&app, "GET", "/api/session", Some(session), Value::Null).await.1;
+        session["cache_scope"].as_str().unwrap().to_owned()
+    };
+    let friend_scope = read_scope(&friend).await;
+    let owner_scope = read_scope(&owner).await;
+    let second_owner = owner_session(&app).await;
+    let browse_path = format!("{GALLERY}?surface=overview&device=computer");
+    let browse_stream = format!("{GALLERY}/live?surface=overview&device=computer");
+    for (http, socket) in [(&browse_path, &browse_stream), (&path, &stream)] {
+        let guest = call(&app, "GET", http, None, Value::Null).await.1;
+        let member = scoped_call(&app, "GET", http, Some(&friend), Some(&friend_scope), Value::Null).await;
+        assert_eq!(member.0, StatusCode::OK);
+        assert_ne!(guest, member.1);
+        let (mut binding, _) = connect(&format!("{socket}&cache_scope={friend_scope}"), Some(&friend)).await.unwrap();
+        assert_eq!(frame(&mut binding).await, member.1);
+        for cookie in [&owner, &friend] {
+            let (mut anonymous, _) = connect(&format!("{socket}&cache_scope=guest"), Some(cookie)).await.unwrap();
+            assert_eq!(frame(&mut anonymous).await, guest);
+        }
+        for (cookie, expected, status) in [
+            (Some(owner.as_str()), friend_scope.as_str(), StatusCode::CONFLICT),
+            (Some(second_owner.as_str()), owner_scope.as_str(), StatusCode::CONFLICT),
+            (None, owner_scope.as_str(), StatusCode::UNAUTHORIZED),
+        ] {
+            assert_eq!(scoped_call(&app, "GET", http, cookie, Some(expected), Value::Null).await.0, status);
+            let error = connect(&format!("{socket}&cache_scope={expected}"), cookie)
+                .await.err().expect("scoped gallery handshake rejected");
+            assert!(matches!(error, tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == status));
+        }
+    }
+    let (_, guest_page) = scoped_call(&app, "GET", &format!("{browse_path}&cache_scope=guest"), Some(&owner),
+        None, Value::Null).await;
+    assert_eq!(guest_page["entries"][0]["mine"], false);
+    assert_eq!(scoped_call(&app, "PUT", &format!("{path}/like"), Some(&friend), Some(&owner_scope),
+        json!({"liked":false})).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "GET", &path, Some(&friend), Value::Null).await.1["liked"], true);
+    let (mut scoped_preview, _) = connect(&format!("{stream}&cache_scope={friend_scope}"), Some(&friend)).await.unwrap();
+    assert_eq!(frame(&mut scoped_preview).await["in_use"], true);
+
     let mut source_edit = saved["settings"].clone();
     source_edit["layouts"][0]["devices"]["computer"][0]["visible"] = json!(false);
     assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), source_edit).await.0, 200);
@@ -135,6 +185,7 @@ async fn live_gallery_follows_publication_changes_without_leaking_link_only_card
     assert_eq!(updated["board"]["blocks"][0]["visible"], false);
     assert_eq!(frame(&mut browse).await["entries"][0], updated);
     assert_eq!(frame(&mut friend_preview).await["board"], updated["board"]);
+    assert_eq!(frame(&mut scoped_preview).await["board"], updated["board"]);
 
     let friend_hash = auth::digest(&friend);
     app.db(move |db| {
@@ -155,6 +206,12 @@ async fn live_gallery_follows_publication_changes_without_leaking_link_only_card
         signed_out = frame(&mut friend_preview).await;
     }
     assert_eq!(signed_out, link);
+    let close = tokio::time::timeout(Duration::from_secs(3), scoped_preview.next())
+        .await.unwrap().unwrap().unwrap();
+    assert!(matches!(close, Message::Close(Some(close))
+        if close.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy));
+    assert_eq!(scoped_call(&app, "GET", &path, Some(&friend), Some(&friend_scope), Value::Null).await.0,
+        StatusCode::UNAUTHORIZED);
 
     assert_eq!(call(&app, "DELETE", &path, Some(&owner), Value::Null).await.0, 204);
     assert_eq!(frame(&mut guest_preview).await, Value::Null);

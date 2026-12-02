@@ -4,7 +4,7 @@ use crate::{
     live::{Change, send},
 };
 use axum::{
-    extract::{Query, State, WebSocketUpgrade, ws::{Message, WebSocket}},
+    extract::{Query, State, WebSocketUpgrade, ws::{CloseFrame, Message, WebSocket, close_code}},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -14,23 +14,24 @@ use std::time::Duration;
 use tokio::{sync::broadcast::error::RecvError, time::{self, MissedTickBehavior}};
 use uuid::Uuid;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Target {
     Browse(Browse),
     Publication(Uuid),
 }
 
 impl Target {
-    fn affected(self, change: Change) -> bool {
+    fn affected(&self, change: Change) -> bool {
         match (self, change) {
             (_, Change::LayoutGallery) | (Self::Browse(_), Change::LayoutPublication(_)) => true,
-            (Self::Publication(expected), Change::LayoutPublication(id)) => expected == id,
+            (Self::Publication(expected), Change::LayoutPublication(id)) => *expected == id,
             _ => false,
         }
     }
 
-    async fn snapshot(self, app: &App, viewer: Option<i64>) -> Result<Value> {
-        app.db(move |db| match self {
+    async fn snapshot(&self, app: &App, viewer: Option<i64>) -> Result<Value> {
+        let target = self.clone();
+        app.db(move |db| match target {
             Self::Browse(filter) => browse_snapshot(db, viewer, &filter),
             Self::Publication(id) => match read_card(db, viewer, &id.to_string()) {
                 Ok(card) => Ok(card.0),
@@ -45,36 +46,48 @@ impl Target {
 #[serde(deny_unknown_fields)]
 pub struct Publication {
     id: Uuid,
+    cache_scope: Option<String>,
 }
 
 pub async fn browse(
-    State(app): State<App>, headers: HeaderMap, Query(filter): Query<Browse>, ws: WebSocketUpgrade,
+    State(app): State<App>, headers: HeaderMap, Query(mut filter): Query<Browse>, ws: WebSocketUpgrade,
 ) -> Result<Response> {
-    upgrade(app, headers, ws, Target::Browse(filter))
+    let scope = filter.cache_scope.take();
+    upgrade(app, headers, ws, Target::Browse(filter), scope).await
 }
 
 pub async fn publication(
     State(app): State<App>, headers: HeaderMap, Query(target): Query<Publication>, ws: WebSocketUpgrade,
 ) -> Result<Response> {
-    upgrade(app, headers, ws, Target::Publication(target.id))
+    upgrade(app, headers, ws, Target::Publication(target.id), target.cache_scope).await
 }
 
-fn upgrade(app: App, headers: HeaderMap, ws: WebSocketUpgrade, target: Target) -> Result<Response> {
+async fn upgrade(app: App, headers: HeaderMap, ws: WebSocketUpgrade, target: Target, scope: Option<String>) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
+    optional_viewer(&app, &headers, scope.as_deref()).await?;
     Ok(ws.max_message_size(256).max_frame_size(256)
-        .on_upgrade(move |socket| stream(socket, app, headers, target)).into_response())
+        .on_upgrade(move |socket| stream(socket, app, headers, target, scope)).into_response())
 }
 
-async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, target: Target) {
+async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, target: Target, scope: Option<String>) {
     let mut changes = app.view_changes.subscribe();
     let mut recheck = time::interval(Duration::from_secs(5));
     recheck.set_missed_tick_behavior(MissedTickBehavior::Skip);
     recheck.tick().await;
     let mut previous = None;
     loop {
-        let Ok(viewer) = optional_viewer(&app, &headers).await else { return; };
+        let viewer = match optional_viewer(&app, &headers, scope.as_deref()).await {
+            Ok(viewer) => viewer,
+            Err(ApiError(StatusCode::UNAUTHORIZED | StatusCode::CONFLICT, _)) => {
+                let _ = send(&mut socket, Message::Close(Some(CloseFrame {
+                    code: close_code::POLICY, reason: "Session ended".into(),
+                }))).await;
+                return;
+            }
+            Err(_) => return,
+        };
         let Ok(next) = target.snapshot(&app, viewer).await else { return; };
         if previous.as_ref() != Some(&next) {
             if !send(&mut socket, Message::Text(next.to_string().into())).await { return; }
@@ -83,8 +96,8 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, target: Tar
         loop {
             tokio::select! {
                 _ = recheck.tick(), if viewer.is_some() => {
-                    let Ok(current) = optional_viewer(&app, &headers).await else { return; };
-                    if current != viewer { break; }
+                    if !matches!(optional_viewer(&app, &headers, scope.as_deref()).await,
+                        Ok(current) if current == viewer) { break; }
                 },
                 change = changes.recv() => match change {
                     Ok(change) if target.affected(change) => break,

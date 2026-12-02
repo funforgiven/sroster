@@ -69,7 +69,8 @@ export function ShareLayout({
   const session = useSession();
   const t = useCopy(layoutCopy);
   const { locked, change } = useGalleryChange();
-  const scope = session.data?.cache_scope ?? "guest";
+  const cacheScope = session.data?.cache_scope ?? null;
+  const scope = cacheScope ?? "guest";
   const active = open && !!source;
   const wasActive = useRef(false);
   useEffect(() => {
@@ -91,7 +92,7 @@ export function ShareLayout({
     queryFn: async ({ signal }) => {
       const query = new URLSearchParams({ source: source!.id, surface, device: screen });
       try {
-        return await api<PublicationPreview>(`${galleryPath}/preview?${query}`, { signal });
+        return await api<PublicationPreview>(`${galleryPath}/preview?${query}`, { signal, cacheScope });
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;
@@ -104,7 +105,7 @@ export function ShareLayout({
   const legacy = !!preview.data && !Object.hasOwn(preview.data, "publication");
   const mine = useQuery({
     queryKey: ["layout-gallery", scope, "mine"],
-    queryFn: ({ signal }) => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`, { signal }),
+    queryFn: ({ signal }) => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`, { signal, cacheScope }),
     enabled: canRead && legacy,
     refetchInterval: legacy ? 10_000 : false,
   });

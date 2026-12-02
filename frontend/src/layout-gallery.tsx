@@ -104,8 +104,9 @@ function GalleryCard({ layout, detail, search, origin }: {
 export function LayoutGallery({ search, select }: { search: GallerySearch; select: (search: GallerySearch) => void }) {
   const t = useCopy(layoutCopy);
   const session = useSession();
-  const scope = session.data?.cache_scope ?? "guest";
-  const origin = useGalleryOrigin(session.data?.cache_scope);
+  const cacheScope = session.data?.cache_scope ?? null;
+  const scope = cacheScope ?? "guest";
+  const origin = useGalleryOrigin(cacheScope);
   const surface = search.surface ?? "overview";
   const sort = search.sort ?? "liked";
   const offset = search.offset ?? 0;
@@ -113,10 +114,12 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
   if (search.device) filters.set("device", search.device);
   const input = filters.toString();
   const live = useFilteredLiveRead({ path: `${galleryPath}/live`, namespace: galleryKey,
-    scope, query: input, enabled: !session.isPending, valid: isGalleryPage, heartbeat: true });
+    scope, query: input, enabled: !session.isPending, valid: isGalleryPage, heartbeat: true, sessionBound: true });
   const query = useQuery({
     queryKey: [galleryKey, scope, input],
-    queryFn: ({ signal }) => api<GalleryPage>(`${galleryPath}?${input}`, { signal }),
+    queryFn: ({ signal }) => api<GalleryPage>(`${galleryPath}?${input}`, {
+      signal, cacheScope, credentials: cacheScope ? "same-origin" : "omit",
+    }),
     enabled: ({ state }) => !session.isPending && (!live || state.data === undefined),
     refetchInterval: live ? false : 30000,
   });
@@ -167,16 +170,19 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
 export function PublishedLayout({ id, search }: { id: string; search: GallerySearch }) {
   const t = useCopy(layoutCopy);
   const session = useSession();
-  const scope = session.data?.cache_scope ?? "guest";
-  const origin = useGalleryOrigin(session.data?.cache_scope);
+  const cacheScope = session.data?.cache_scope ?? null;
+  const scope = cacheScope ?? "guest";
+  const origin = useGalleryOrigin(cacheScope);
   const input = new URLSearchParams({ id }).toString();
   const live = useFilteredLiveRead({ path: `${galleryPath}/publication/live`, namespace: galleryKey,
-    scope, query: input, enabled: !session.isPending, valid: isPublication, heartbeat: true });
+    scope, query: input, enabled: !session.isPending, valid: isPublication, heartbeat: true, sessionBound: true });
   const query = useQuery({
     queryKey: [galleryKey, scope, input],
     queryFn: async ({ signal }) => {
       try {
-        return await api<Publication>(`${galleryPath}/${encodeURIComponent(id)}`, { signal });
+        return await api<Publication>(`${galleryPath}/${encodeURIComponent(id)}`, {
+          signal, cacheScope, credentials: cacheScope ? "same-origin" : "omit",
+        });
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;

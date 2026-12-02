@@ -15,6 +15,8 @@ test("private dashboard recovery sockets keep their expected session and telemet
   assert.equal(filtered.href, "wss://sroster.example/api/items/live?q=%C4%B0ksir&offset=50&cache_scope=active-scope");
   const market = sessionSocketUrl("/api/public/market/live?offset=50", "https://sroster.example/market", null);
   assert.equal(market.href, "wss://sroster.example/api/public/market/live?offset=50");
+  const gallery = sessionSocketUrl("/api/layout-gallery/live?surface=roster", "https://sroster.example/layouts", "guest");
+  assert.equal(gallery.href, "wss://sroster.example/api/layout-gallery/live?surface=roster&cache_scope=guest");
 });
 
 test("scoped account downloads preserve the response bytes and surface a replaced session", async (t) => {

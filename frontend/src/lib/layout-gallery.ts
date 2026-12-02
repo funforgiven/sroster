@@ -40,12 +40,14 @@ export function useGalleryChange() {
   const session = useSession();
   const queryClient = useQueryClient();
   const csrf = session.data?.csrf_token;
+  const cacheScope = session.data?.cache_scope;
   return {
     locked: !csrf || session.data?.user?.locked === true,
     change: useMutation({
       mutationFn: ({ url, method, body }: { url: string; method: "PUT" | "POST" | "DELETE"; body?: unknown }) =>
         api<Publication | undefined>(url, {
           method,
+          cacheScope,
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf ?? "" },
           body: body === undefined ? undefined : JSON.stringify(body),
         }),

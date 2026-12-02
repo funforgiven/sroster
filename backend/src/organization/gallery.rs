@@ -78,14 +78,14 @@ impl Visibility {
 #[serde(rename_all = "snake_case")]
 enum Sort { #[default] Liked, Newest, Used }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Browse { surface: Surface, device: Option<Device>, sort: Sort, offset: u32 }
-
-impl Default for Browse {
-    fn default() -> Self {
-        Self { surface: Surface::default(), device: None, sort: Sort::default(), offset: 0 }
-    }
+pub struct Browse {
+    surface: Surface,
+    device: Option<Device>,
+    sort: Sort,
+    offset: u32,
+    cache_scope: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -173,10 +173,15 @@ fn read_card(db: &Connection, actor: Option<i64>, id: &str) -> Result<Json<Value
     Ok(Json(value))
 }
 
-async fn optional_viewer(app: &App, headers: &HeaderMap) -> Result<Option<i64>> {
-    match auth::user(app, headers).await {
+async fn optional_viewer(app: &App, headers: &HeaderMap, scope: Option<&str>) -> Result<Option<i64>> {
+    // A browser WebSocket can carry a cookie even when its open view is a guest.
+    if scope == Some("guest") {
+        return Ok(None);
+    }
+    let bound = scope.is_some() || headers.contains_key("x-sroster-cache-scope");
+    match auth::user_with_scope(app, headers, scope.map(str::to_owned)).await {
         Ok(member) => Ok(Some(member.id)),
-        Err(ApiError(StatusCode::UNAUTHORIZED, _)) => Ok(None),
+        Err(ApiError(StatusCode::UNAUTHORIZED, _)) if !bound => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -192,13 +197,14 @@ fn browse_snapshot(db: &Connection, viewer: Option<i64>, filter: &Browse) -> Res
     Ok(json!({"entries":entries,"next_offset":next}))
 }
 
-pub async fn browse(State(app): State<App>, headers: HeaderMap, Query(filter): Query<Browse>) -> Result<Json<Value>> {
-    let viewer = optional_viewer(&app, &headers).await?;
+pub async fn browse(State(app): State<App>, headers: HeaderMap, Query(mut filter): Query<Browse>) -> Result<Json<Value>> {
+    let scope = filter.cache_scope.take();
+    let viewer = optional_viewer(&app, &headers, scope.as_deref()).await?;
     app.db(move |db| browse_snapshot(db, viewer, &filter).map(Json)).await
 }
 
 pub async fn detail(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Json<Value>> {
-    let viewer = optional_viewer(&app, &headers).await?;
+    let viewer = optional_viewer(&app, &headers, None).await?;
     app.db(move |db| read_card(db, viewer, &id.to_string())).await
 }
 
