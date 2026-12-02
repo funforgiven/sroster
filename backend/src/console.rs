@@ -252,6 +252,9 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, filter: Fil
                     Ok(_) => (),
                 },
                 message = socket.recv() => match message {
+                    Some(Ok(Message::Text(text))) if text.as_str() == r#"{"type":"heartbeat"}"# => {
+                        if !send(&mut socket, Message::Text(text)).await { return; }
+                    }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
                     _ => return,
                 }
@@ -268,8 +271,8 @@ mod tests {
         body::{Body, to_bytes},
         http::Request,
     };
-    use futures_util::StreamExt;
-    use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::{Message as ClientMessage, client::IntoClientRequest}};
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -279,10 +282,14 @@ mod tests {
         use uuid::Uuid;
 
         type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-        async fn entries(socket: &mut Socket) -> Value {
+        async fn frame(socket: &mut Socket) -> Value {
             let message = tokio::time::timeout(Duration::from_secs(2), socket.next())
                 .await.unwrap().unwrap().unwrap();
-            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            serde_json::from_str(message.to_text().unwrap()).unwrap()
+        }
+        async fn entries(socket: &mut Socket) -> Value {
+            let frame = frame(socket).await;
+            assert!(frame["events"].is_array());
             frame["events"].clone()
         }
 
@@ -325,6 +332,8 @@ mod tests {
         let mut commands = open("source=commands&character=1").await;
         assert_eq!(entries(&mut activity).await, json!([]));
         assert_eq!(entries(&mut commands).await, json!([]));
+        commands.send(ClientMessage::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
+        assert_eq!(frame(&mut commands).await, json!({"type":"heartbeat"}));
 
         let native = |name: &str, label: &str| json!({"server":"Legion","name":name,"at":at,
             "events":[{"id":Uuid::new_v4(),"at":at,"kind":"unique","label":label}]});
@@ -375,6 +384,8 @@ mod tests {
         let ordinary = browser("GET", "/api/console?source=commands&character=1", Value::Null).await;
         let body: Value = serde_json::from_slice(&to_bytes(ordinary.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(body["events"], updated);
+        let mut reconnected = open("source=commands&character=1").await;
+        assert_eq!(entries(&mut reconnected).await, updated);
         app.db(|db| {
             db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
             Ok(())
@@ -382,6 +393,19 @@ mod tests {
         app.notify();
         assert_eq!(entries(&mut activity).await, json!([]));
         assert_eq!(entries(&mut commands).await, json!([]));
+        assert_eq!(entries(&mut reconnected).await, json!([]));
+        let session_digest = auth::digest(&viewer);
+        app.db(move |db| {
+            db.execute("DELETE FROM web_sessions WHERE digest=?1", [session_digest])?;
+            Ok(())
+        }).await.unwrap();
+        app.notify();
+        let closed = tokio::time::timeout(Duration::from_secs(2), reconnected.next())
+            .await.unwrap().unwrap().unwrap();
+        assert!(matches!(closed, ClientMessage::Close(Some(close))
+            if close.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy));
+        assert_eq!(browser("GET", "/api/console?source=commands&character=1", Value::Null).await.status(),
+            StatusCode::UNAUTHORIZED);
         server.abort();
     }
 

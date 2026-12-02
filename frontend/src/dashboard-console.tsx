@@ -57,7 +57,7 @@ export default function DashboardConsole({
   const observing = !!sessionScope && open && tab === "log";
   const live = useFilteredLiveRead({
     path: "/api/console/live", namespace: consoleKey, scope: sessionScope, query, enabled: observing, valid: validConsole,
-    characterAccess: true,
+    heartbeat: true, characterAccess: true,
   });
   const events = useQuery({
     queryKey: [consoleKey, sessionScope, query],
