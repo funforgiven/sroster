@@ -365,6 +365,8 @@ test("schedule copy localizes recurrence and display times while keeping ISO day
   assert.equal(weekdayName(7, "pt-BR", "long"), "domingo");
   assert.equal(scheduleClock("18:30", "de"), "18:30");
   assert.match(scheduleClock("18:30", "en"), /6:30\s*PM/);
+  assert.equal(copyFor(scheduleCopy, "tr")("timezoneUnavailable"), "Saat dilimi kullanılamıyor");
+  assert.equal(copyFor(scheduleCopy, "pt-BR")("repairTimezone"), "Edite este agendamento e escolha um fuso horário compatível.");
 });
 
 test("schedule occurrences use the server offset and label UTC if the zone is unavailable", () => {

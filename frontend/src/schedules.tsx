@@ -30,6 +30,7 @@ interface Schedule {
   time: string;
   days: number[];
   timezone: string;
+  timezone_supported?: boolean;
   enabled: boolean;
   next_at: number | null;
   next_utc_offset_seconds?: number | null;
@@ -430,6 +431,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           ) : (
             <div className="divided-list">
               {result.data.schedules.map((s) => {
+                const timezoneUnavailable = s.timezone_supported === false;
                 const c = result.data.characters.find(
                   (c) => c.id === s.character,
                 );
@@ -445,8 +447,8 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <div className="actions">
                           <strong>{Object.hasOwn(commandActionCopy, s.action)
                             ? actionLabel(s.action as keyof typeof commandActionCopy) : t("unknownAction")}</strong>
-                          <span className="badge" data-tone={s.enabled ? "ok" : undefined}>
-                            {t(s.enabled ? "enabled" : "pausedState")}
+                          <span className="badge" data-tone={timezoneUnavailable ? "warn" : s.enabled ? "ok" : undefined}>
+                            {t(timezoneUnavailable ? "timezoneUnavailable" : s.enabled ? "enabled" : "pausedState")}
                           </span>
                         </div>
                         <p className="schedule-item-meta">
@@ -455,6 +457,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                             time: scheduleOccurrence(s.next_at, s.timezone, locale, s.next_utc_offset_seconds),
                           })}</>}
                         </p>
+                        {timezoneUnavailable && <p className="schedule-item-meta">{t("repairTimezone")}</p>}
                         <p className={s.last_at !== null ? "schedule-item-run" : "schedule-item-meta"}>
                           {s.last_at === null
                             ? t("notRun")
@@ -490,7 +493,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!canWrite || (!s.enabled && !s.available) || change.isPending}
+                          disabled={!canWrite || (!s.enabled && (!s.available || timezoneUnavailable)) || change.isPending}
                           onClick={() =>
                             change.mutate({ kind: "toggle", data: s })
                           }

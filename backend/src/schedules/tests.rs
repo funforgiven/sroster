@@ -174,6 +174,7 @@ async fn schedule_list_uses_the_offset_at_each_occurrence() {
     let rows = body["schedules"].as_array().unwrap();
     let find = |id| rows.iter().find(|row| row["id"] == id).unwrap();
     let fall = find("fall");
+    assert_eq!(fall["timezone_supported"], true);
     assert_eq!(fall["last_at"], last);
     assert_eq!(fall["last_utc_offset_seconds"], -14_400);
     assert_eq!(fall["next_at"], secs("2026-11-08T06:30:00Z"));
@@ -184,8 +185,97 @@ async fn schedule_list_uses_the_offset_at_each_occurrence() {
     assert_eq!(paused["last_utc_offset_seconds"], 20_700);
     assert_eq!(find("utc")["next_utc_offset_seconds"], 0);
     let legacy = find("legacy");
+    assert_eq!(legacy["timezone_supported"], false);
     assert_eq!(legacy["last_at"], last);
     assert!(legacy["last_utc_offset_seconds"].is_null());
+}
+
+#[tokio::test]
+async fn a_due_schedule_with_an_unavailable_zone_pauses_without_holding_up_other_players() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let legacy = Uuid::new_v4();
+    let healthy = Uuid::new_v4();
+    let now = chrono::Utc::now().timestamp();
+    let last = now - 30;
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.bot_controls',json('true')) WHERE id=1", [])?;
+        db.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count)
+            VALUES(?1,2,1,'start_bot',90,127,'Legacy/Unavailable',1,7,?3-1,?4,1),
+                  (?2,1,NULL,'stop_bot',90,127,'UTC',1,1,?3,NULL,NULL)",
+            params![legacy.to_string(), healthy.to_string(), now, last])?;
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('prior',?1,2,1,1,'start_bot','queued',?2,unixepoch()+60)",
+            params![format!("schedule/{legacy}/{last}/1"), last])?;
+        db.execute("INSERT INTO schedule_commands(schedule,command) VALUES(?1,'prior')", [legacy.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |method: &str, path: &str, session: &str, body: Value| {
+        let response = api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&data).unwrap())
+    };
+    let list = async |session: &str| call("GET", "/api/schedules", session, Value::Null).await;
+    let path = format!("/api/schedules/{legacy}");
+    let receipts = format!("{path}/receipts");
+    let initial = list(&friend).await.1;
+    assert_eq!(initial["schedules"][0]["enabled"], true);
+    assert_eq!(initial["schedules"][0]["timezone_supported"], false);
+    assert!(initial["schedules"][0]["next_at"].is_null());
+
+    app.db(move |db| {
+        let changes = tick(db, now)?;
+        assert_eq!(changes.actors.into_iter().collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(changes.targets.into_iter().collect::<Vec<_>>(), vec![1]);
+        let second = tick(db, now)?;
+        assert!(second.actors.is_empty());
+        assert!(second.targets.is_empty());
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_commands WHERE actor=2", [], |row| row.get::<_, u32>(0))?, 1);
+        Ok(())
+    }).await.unwrap();
+    let paused_list = list(&friend).await.1;
+    let paused = &paused_list["schedules"][0];
+    assert_eq!(paused["enabled"], false);
+    assert_eq!(paused["timezone"], "Legacy/Unavailable");
+    assert_eq!(paused["time"], "01:30");
+    assert_eq!(paused["revision"], 8);
+    assert_eq!(paused["last_at"], last);
+    assert_eq!(paused["last_count"], 1);
+    assert!(paused["next_at"].is_null());
+    let old_run = call("GET", &receipts, &friend, Value::Null).await.1;
+    assert_eq!(old_run["commands"][0]["id"], "prior");
+    assert_eq!(old_run["commands"][0]["status"], "cancelled");
+    assert_eq!(call("GET", &receipts, &owner, Value::Null).await.0, StatusCode::NOT_FOUND);
+    let normal_list = list(&owner).await.1;
+    assert_eq!(normal_list["schedules"].as_array().unwrap().len(), 1);
+    let normal = &normal_list["schedules"][0];
+    assert_eq!(normal["id"], json!(healthy));
+    assert_eq!(normal["enabled"], true);
+    assert_eq!(normal["last_at"], now);
+    assert_eq!(normal["last_count"], 1);
+    assert!(normal["next_at"].as_i64().unwrap() > now);
+
+    assert_eq!(call("PATCH", &path, &friend, json!({"revision":7,"enabled":true})).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("PATCH", &path, &friend, json!({"revision":8,"enabled":true})).await.0, StatusCode::BAD_REQUEST);
+    let repair = json!({"revision":8,"scope":"character","character":1,"target_binding":target_binding(&paused_list, 1),
+        "action":"start_bot","time":"01:30","days":[1,2,3,4,5,6,7],"timezone":"UTC","enabled":false});
+    assert_eq!(call("PUT", &path, &friend, repair).await.0, StatusCode::OK);
+    assert_eq!(call("PATCH", &path, &friend, json!({"revision":9,"enabled":true})).await.0, StatusCode::OK);
+    let repaired_list = list(&friend).await.1;
+    let repaired = &repaired_list["schedules"][0];
+    assert_eq!(repaired["enabled"], true);
+    assert_eq!(repaired["timezone_supported"], true);
+    assert!(repaired["next_at"].as_i64().unwrap() > now);
+    assert_eq!(call("GET", &receipts, &friend, Value::Null).await.1, old_run);
 }
 
 #[tokio::test]

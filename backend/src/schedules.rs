@@ -192,13 +192,13 @@ pub(crate) fn list_snapshot(db: &Connection, actor: i64, signer: &hmac::Key) -> 
         let account: Option<i64> = r.get(11)?;
         let timezone: String = r.get(5)?;
         let zone = timezone.parse::<Tz>().ok();
-        let next = enabled.then_some(r.get::<_, i64>(8)?);
+        let next = (enabled && zone.is_some()).then_some(r.get::<_, i64>(8)?);
         let last = r.get::<_, Option<i64>>(9)?;
         let available = target.is_none_or(|id| characters.iter().any(|choice| choice.id == id && choice.account == account));
         Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
             "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
             "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":timezone,
-            "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":next,
+            "enabled":enabled,"timezone_supported":zone.is_some(),"revision":r.get::<_,u32>(7)?,"next_at":next,
             "next_utc_offset_seconds":occurrence_offset(next, zone),"last_at":last,
             "last_utc_offset_seconds":occurrence_offset(last, zone),"last_count":r.get::<_,Option<u32>>(10)?}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -480,6 +480,16 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
         .query_map([now],|r|Ok(Due{id:r.get(0)?,actor:r.get(1)?,character:r.get(2)?,action:r.get(3)?,minute:r.get(4)?,days:r.get(5)?,zone:r.get(6)?,at:r.get(7)?,account:r.get(8)?}))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for job in due {
+        let Ok(zone) = job.zone.parse() else {
+            changed.targets.extend(cancel_pending(&tx, &job.id)?);
+            tx.execute(
+                "UPDATE schedules SET enabled=0,revision=revision+1 WHERE id=?1",
+                [&job.id],
+            )?;
+            changed.actors.insert(job.actor);
+            continue;
+        };
+        let next = next_time(now, job.minute, job.days, zone)?;
         let mut count = 0;
         if now - job.at < 60 {
             let targets = eligible_targets(&tx, job.actor, job.character, job.account, &job.action, now)?;
@@ -499,12 +509,6 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
                 }
             }
         }
-        let next = next_time(
-            now,
-            job.minute,
-            job.days,
-            job.zone.parse().map_err(|_| invalid())?,
-        )?;
         tx.execute(
             "UPDATE schedules SET next_at=?2,last_at=?3,last_count=?4 WHERE id=?1",
             params![job.id, next, job.at, count],
