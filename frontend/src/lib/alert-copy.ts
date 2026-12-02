@@ -87,6 +87,13 @@ export const quietHoursCopy = {
   exceptions: ["Allow during quiet hours", "Sessiz saatlerde izin ver", "Während der Ruhezeit zulassen", "Permitir durante las horas de silencio", "Permitir durante o horário de silêncio"],
   save: ["Save quiet hours", "Sessiz saatleri kaydet", "Ruhezeiten speichern", "Guardar horas de silencio", "Salvar horário de silêncio"],
   discard: ["Discard changes", "Değişiklikleri at", "Änderungen verwerfen", "Descartar cambios", "Descartar alterações"],
+  staleDraft: [
+    "Quiet hours changed in another browser. Discard this draft to load the latest settings.",
+    "Sessiz saatler başka bir tarayıcıda değişti. Son ayarları yüklemek için bu taslağı at.",
+    "Die Ruhezeiten wurden in einem anderen Browser geändert. Verwirf diesen Entwurf, um die aktuellen Einstellungen zu laden.",
+    "Las horas de silencio cambiaron en otro navegador. Descarta este borrador para cargar la configuración más reciente.",
+    "O horário de silêncio mudou em outro navegador. Descarte este rascunho para carregar as configurações mais recentes.",
+  ],
   saved: ["Quiet hours saved.", "Sessiz saatler kaydedildi.", "Ruhezeiten gespeichert.", "Horas de silencio guardadas.", "Horário de silêncio salvo."],
 } satisfies Record<string, Translation>;
 

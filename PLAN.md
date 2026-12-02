@@ -3576,6 +3576,12 @@ Discord, Web Push and Telegram check the event, queue-entry and dispatch times. 
 
 Written regressions cover a delayed job crossing the quiet window, both occurrences of a daylight-saving repeat, a settings edit before dispatch, gameplay events and note reminders in all three queues, an exception, a test and a separate recipient. During final verification, use the test destinations to delay and release a provider queue after a quiet period and confirm the visible receipt states.
 
+#### Live quiet hours and concurrent edits — 2026-12-02
+
+Quiet Hours now follows the signed-in player's latest saved settings through the dashboard socket, including natural changes to its active flag. It retains HTTP polling during startup and fallback. An open draft keeps its time, zone and exceptions when a newer revision arrives. The localized status explains how to load the new settings, and the original revision remains protected by the API. [Quiet-hours API](docs/api.md#quiet-hours)
+
+Written regressions cover GET and socket agreement, a commit from another session, stale writes, account isolation, reconnect and the active flag across an overnight daylight-saving repeat. In final browser verification, change the window from two sessions with an unsaved draft and again while no draft is open. Check discard and save, fall back to HTTP, switch all five languages during a conflict and verify the status and controls fit on desktop and phone.
+
 #### Live owner management of public character links — 2026-12-02
 
 The public link manager now follows issues, section edits and revocations from another owner session. It uses the same owner-only metadata over HTTP and WebSocket. The page shows a copyable issuance address after the owner list confirms the link is active and clears it on observed revocation or loss of access. The anonymous guest stream still resolves each individual token and its selected sections. [Sharing API](docs/api.md#sharing)

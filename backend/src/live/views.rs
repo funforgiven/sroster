@@ -23,7 +23,7 @@ pub(super) const TOPICS: &[&str] = &[
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
-    "overlay_preview", "alert_settings", "alert_groups",
+    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -48,6 +48,7 @@ pub(super) enum View {
     AlertInbox {},
     AlertSettings {},
     AlertGroups {},
+    AlertQuietHours {},
     ReminderInbox {},
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
@@ -241,6 +242,7 @@ pub(crate) enum Change {
     AlertInbox(Option<i64>),
     AlertSettings(i64),
     AlertGroups(i64),
+    AlertQuietHours(i64),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
@@ -258,7 +260,7 @@ impl View {
         match *self {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::Installations {} | Self::AlertInbox {} | Self::ReminderInbox {}
-            | Self::AlertSettings {} | Self::AlertGroups {}
+            | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. }
@@ -324,7 +326,9 @@ impl View {
                     .is_some_and(|characters| characters.iter().any(|character| character.as_i64() == Some(id)))
             }
             (Self::ChatPreferences {}, Change::ChatPreferences(player)) => player == viewer,
-            (Self::AlertSettings {}, Change::AlertSettings(player)) | (Self::AlertGroups {}, Change::AlertGroups(player)) => player == viewer,
+            (Self::AlertSettings {}, Change::AlertSettings(player))
+            | (Self::AlertGroups {}, Change::AlertGroups(player))
+            | (Self::AlertQuietHours {}, Change::AlertQuietHours(player)) => player == viewer,
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
@@ -548,6 +552,7 @@ impl View {
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::AlertSettings {} => alerts::settings_snapshot(db, viewer),
             Self::AlertGroups {} => alerts::groups::snapshot(db, viewer).map(|groups| serde_json::json!(groups)),
+            Self::AlertQuietHours {} => alerts::quiet::snapshot(db, viewer, chrono::Utc::now().timestamp()),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),

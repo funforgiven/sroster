@@ -177,6 +177,8 @@ The owner reaches deletion through Account → Characters or through More → Re
 
 `GET /api/alerts/quiet-hours` returns `settings`, `available_exceptions` and the current `quiet_now` flag. `PUT` takes the settings with their last-read revision, an unlocked session and CSRF. The fields are `revision`, `enabled`, IANA `timezone`, local minute-of-day `starts` and `ends`, and an array of `exceptions`. A stale revision returns 409. The daily start is inclusive and the end exclusive. An earlier end wraps into the following morning. Events on the exception list are eligible for delivery during the quiet period.
 
+The private `alert_quiet_hours` subscription sends the same projection for the signed-in player. A committed edit refreshes the player's open views. The socket also rechecks the active flag during its regular refresh and sends changes when the window starts or ends. The browser polls the same GET while the subscription is unavailable. A newer saved revision leaves unsaved fields visible and requires discarding the stale draft before saving again.
+
 Discord, Web Push and Telegram check quiet hours at the event time, when the job entered the queue, and at dispatch. A settings edit marks any pending job already muted by the previous policy’s event or queue-entry time as `muted` in the same transaction. This keeps those jobs suppressed after the policy changes. Exception rules and explicit channel tests retain their existing eligibility. In-app alerts and reminders remain visible.
 
 ## Discord alerts
