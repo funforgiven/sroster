@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, post } from "./lib/api";
+import { api, ApiError, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
+import { slotRetryDelay } from "./lib/route-calculation";
 import { routeStatusCopy } from "./lib/route-copy";
 import type { RouteItinerary, RoutePoint } from "./lib/route-draft";
 import { useSession } from "./lib/session";
@@ -23,21 +25,27 @@ export type RouteRequest = {
 
 export function useRouteCalculation(character: number) {
   const csrf = useSession().data?.csrf_token ?? "";
+  const [slotAvailableAt, setSlotAvailableAt] = useState(0);
   const create = useMutation({
     mutationFn: (body: RouteRequest) =>
-      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body)
-        .then(({ id }) => ({ id, request: body })),
+      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body),
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 429) {
+        setSlotAvailableAt(performance.now() + slotRetryDelay);
+      }
+    },
   });
   const id = create.data?.id;
   const result = useRouteResult(character, id);
   const status = result.data?.status;
   const pending = create.isPending || (!!id && !result.isError
     && (result.isPending || status === "queued" || status === "running"));
-  return { csrf, create, result, status, pending };
+  return { csrf, create, result, status, pending, slotAvailableAt };
 }
 
 export function useRouteResult(character: number, id: string | undefined) {
-  const queryKey = ["native-route", character, id];
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const queryKey = ["native-route", scope, character, id];
   const live = useLiveView({ topic: "route_calculation", character, request: id ?? "" }, queryKey, !!id);
   return useQuery({
     queryKey,

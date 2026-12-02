@@ -109,6 +109,8 @@ export const routeCopy = {
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {
+  waiting_for_slot: ["Waiting for the calculation slot.", "Hesaplama sırasının açılması bekleniyor.",
+    "Warte auf einen freien Berechnungsplatz.", "Esperando un turno para calcular la ruta.", "Aguardando a liberação da vaga de cálculo."],
   outdoor_queued: ["Waiting to calculate the route.", "Rota hesaplanmak için bekliyor.", "Die Route wartet auf die Berechnung.", "La ruta está en espera.", "A rota está na fila."],
   outdoor_running: ["Calculating the route.", "Rota hesaplanıyor.", "Die Route wird berechnet.", "Calculando la ruta.", "Calculando a rota."],
   outdoor_no_path: ["No route found.", "Rota bulunamadı.", "Keine Route gefunden.", "No se encontró una ruta.", "Nenhuma rota encontrada."],

@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { nextRouteDispatch, slotRetryDelay } from "../src/lib/route-calculation.ts";
+
+const first = { key: "first draft", id: "first request", startedAt: 1_000 };
+const defaults = {
+  key: first.key,
+  lastDispatched: first.key,
+  native: true,
+  blocked: false,
+  rateLimited: false,
+  attempt: first,
+  slotAvailableAt: 0,
+  now: 2_000,
+};
+
+test("route edits coalesce while the previous request owns the calculation slot", () => {
+  const queued = { ...defaults, blocked: true };
+  for (const key of ["intermediate edit", "latest edit"]) {
+    assert.equal(nextRouteDispatch({ ...queued, key }), null);
+  }
+  assert.equal(nextRouteDispatch(defaults), null);
+  assert.deepEqual(nextRouteDispatch({ ...defaults, key: "latest edit" }), { delay: 320 });
+});
+
+test("a busy slot delays the latest draft and a same-draft retry retains its request ID", () => {
+  const busy = { ...defaults, rateLimited: true, slotAvailableAt: 2_000 + slotRetryDelay };
+  assert.deepEqual(nextRouteDispatch(busy), { delay: slotRetryDelay, retry: first });
+  assert.deepEqual(nextRouteDispatch({ ...busy, key: "latest edit", now: 2_700 }), { delay: 4_300 });
+  assert.deepEqual(nextRouteDispatch({ ...busy, key: "latest edit", now: 7_001 }), { delay: 320 });
+  assert.deepEqual(nextRouteDispatch({ ...busy, now: busy.slotAvailableAt }), { delay: 0, retry: first });
+});
+
+test("retries are bounded and an invalidated draft or a different error schedules nothing", () => {
+  const busy = { ...defaults, rateLimited: true, slotAvailableAt: first.startedAt + 50_000 };
+  assert.deepEqual(nextRouteDispatch({ ...busy, now: 47_000 }), { delay: 4_000, retry: first });
+  assert.equal(nextRouteDispatch({ ...busy, now: 47_000, slotAvailableAt: busy.slotAvailableAt + 1 }), null);
+  assert.equal(nextRouteDispatch({ ...busy, now: busy.slotAvailableAt + 1 }), null);
+  assert.equal(nextRouteDispatch({ ...busy, key: null }), null);
+  assert.equal(nextRouteDispatch({ ...busy, rateLimited: false }), null);
+  assert.equal(nextRouteDispatch({ ...busy, attempt: { ...first, key: "retired draft" } }), null);
+});
+
+test("manual route compilation uses its own debounce and ignores a native cooldown", () => {
+  const busy = { ...defaults, native: false, rateLimited: true, slotAvailableAt: 7_000 };
+  assert.equal(nextRouteDispatch(busy), null);
+  assert.deepEqual(nextRouteDispatch({ ...busy, key: "manual draft" }), { delay: 160 });
+  assert.equal(nextRouteDispatch({ ...busy, key: "manual draft", blocked: true }), null);
+});
