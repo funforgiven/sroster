@@ -3,6 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange},
     map, market, notes, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
+    organization::gallery::Surface,
     schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
@@ -21,6 +22,7 @@ pub(super) const TOPICS: &[&str] = &[
     "statistics_today", "statistics_history",
     "grants_given", "grants_received",
     "training_area_map", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
+    "layout_settings",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -30,6 +32,7 @@ pub(super) enum View {
     AdmissionReviewCount {},
     GrantsGiven {},
     GrantsReceived {},
+    LayoutSettings { surface: Surface },
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -206,6 +209,8 @@ pub(crate) enum Change {
     OverlaySettings(i64),
     PublicProfileLink(i64),
     SharingNames,
+    LayoutSettings(i64, Surface),
+    LayoutPublication(Uuid),
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
@@ -222,7 +227,7 @@ impl View {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
-            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} => true,
+            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. } => true,
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
@@ -275,6 +280,15 @@ impl View {
             (Self::NoteDetail { note }, Change::Notes(author, id)) => author == viewer && *note == id,
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
+            (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
+                player == viewer && *surface == changed
+            }
+            (Self::LayoutSettings { .. }, Change::LayoutPublication(id)) => previous.is_none_or(|snapshot| {
+                let id = id.to_string();
+                ["computer", "phone"].iter().any(|device| {
+                    snapshot["adoptions"][*device]["id"].as_str() == Some(id.as_str())
+                })
+            }),
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
             (Self::HistoryMarks {}, Change::HistoryMarks(author)) => author == viewer,
@@ -421,6 +435,7 @@ impl View {
             Self::AdmissionReviewCount {} => admissions::review_count_snapshot(db, viewer),
             Self::GrantsGiven {} => sharing::outgoing_snapshot(db, viewer),
             Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
+            Self::LayoutSettings { surface } => surface.snapshot(db, viewer),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),

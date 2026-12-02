@@ -177,11 +177,11 @@ impl Settings {
         Some(json!({"blocks":blocks,"grid":grid}))
     }
 
-    fn response(&self, db: &Connection, player: i64) -> Result<Json<Value>> {
-        Ok(Json(json!({
+    fn response(&self, db: &Connection, player: i64) -> Result<Value> {
+        Ok(json!({
             "settings":self,"preset":{"name":"As it comes","devices":Devices::default(),"grid":Grids::default()},
             "adoptions":gallery::adoptions(db,player,Surface::Roster)?,
-        })))
+        }))
     }
 }
 
@@ -244,8 +244,12 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
     let player = auth::user(&app, &headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction()?;
-        read(&tx, player)?.response(&tx, player)
+        snapshot(&tx, player).map(Json)
     }).await
+}
+
+pub(super) fn snapshot(db: &Connection, player: i64) -> Result<Value> {
+    read(db, player)?.response(db, player)
 }
 
 pub(crate) async fn preview(
@@ -273,7 +277,7 @@ pub async fn save(
     Json(mut edit): Json<Settings>,
 ) -> Result<Json<Value>> {
     let player = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
+    let (response, publications) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read(&tx, player)?;
         if old.revision != edit.revision {
@@ -290,12 +294,13 @@ pub async fn save(
                 gallery::clear_use(&tx, player, Surface::Roster, device)?;
             }
         }
-        gallery::refresh_sources(&tx, player, Surface::Roster, |source, device| edit.publication_board(source, device))?;
+        let publications = gallery::refresh_sources(&tx, player, Surface::Roster, |source, device| edit.publication_board(source, device))?;
         let response = edit.response(&tx, player)?;
         tx.commit()?;
-        Ok(response)
-    })
-    .await
+        Ok((response, publications))
+    }).await?;
+    gallery::notify_save(&app, player, Surface::Roster, publications);
+    Ok(Json(response))
 }
 
 #[cfg(test)]

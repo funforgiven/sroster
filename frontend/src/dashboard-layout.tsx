@@ -9,6 +9,7 @@ import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { layoutCopy, layoutEditorCopy, layoutLabels, rosterBlockCopy } from "./lib/layout-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useLayoutDevice } from "./lib/layout-device";
+import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { applyLiveVisibility } from "./lib/dashboard-visibility";
 import { galleryPath, useGalleryChange, type Adoptions, type RosterBoard } from "./lib/layout-gallery";
@@ -64,7 +65,11 @@ export default function DashboardLayout({
   const { data: session } = useSession();
   const queries = useQueryClient();
   const adoptedChoice = useGalleryChange();
-  const query = useQuery({ queryKey: key, queryFn: () => api<Response>(path), refetchInterval: 30000 });
+  const live = useLiveView({ topic: "layout_settings", surface: "roster" }, key, !!session?.user);
+  const query = useQuery({
+    queryKey: key, queryFn: ({ signal }) => api<Response>(path, { signal }),
+    refetchInterval: live ? false : 30000, refetchOnWindowFocus: !live,
+  });
   const viewport = useLayoutDevice();
   const [editingId, setEditingId] = useState<string>();
   const [device, setDevice] = useState<Device>(viewport);
@@ -83,7 +88,7 @@ export default function DashboardLayout({
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(settings),
       }),
-    onSuccess: (data) => queries.setQueryData(key, data),
+    onSuccess: () => queries.invalidateQueries({ queryKey: key, exact: true }),
   });
   if (!query.data) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
     : <p role="status">{t("loadingRoster")}</p>;

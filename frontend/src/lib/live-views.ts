@@ -23,6 +23,7 @@ export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" }
+  | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "note_detail"; note: string }
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
@@ -49,6 +50,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
 const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
+  if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
   if (view.topic === "note_list") {
     const { q, done, character, offset } = view.filter;
     return JSON.stringify([view.topic, q, done, character, offset]);

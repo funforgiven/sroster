@@ -27,6 +27,7 @@ The `training` summary is part of the same HTTP and WebSocket roster snapshot. I
 
 | View | Additional fields | Equivalent HTTP read |
 | --- | --- | --- |
+| `layout_settings` | `surface` (`roster` or `overview`) | `/api/roster/layouts` or `/api/preferences/overview-layouts` |
 | `character` | | `/api/characters/{id}` |
 | `pets` | | `/api/characters/{id}/activity?pets_only=true` |
 | `active_quests` | | `/api/characters/{id}/activity?quests_only=true` |
@@ -1093,7 +1094,9 @@ Writes require a provisioned, unlocked session and CSRF. Adopting clears the mat
 
 **Share this layout** opens a schematic preview for the selected device. New publications start with **Public gallery** selected and offer **Link only** before submission. Device switching preserves each device’s draft. The form sends the displayed board version so Axum can reject a changed arrangement and the author can review the refreshed preview. Existing publication settings use their existing publication revision and saved visibility.
 
-Saving the originating board updates its publication in the same transaction. Overview publications include the Now and Pace tile order, visibility and metric placement for the selected device. Gallery previews and active adoptions use the same compatibility rules as the personal layout library. Older boards keep their saved order and visibility, with newly introduced tiles hidden when the older board already has its own tile lists. Saving an equivalent board keeps the publication revision. A changed tile order, visibility or placement advances it once for each affected device. Adopters see changes on the next settings refresh. The browser refreshes active layout settings and gallery previews every 30 seconds. Account exports include owned publications and the account's likes and active adoptions.
+Saving the originating board updates its publication in the same transaction. Overview publications include the Now and Pace tile order, visibility and metric placement for the selected device. Gallery previews and active adoptions use the same compatibility rules as the personal layout library. Older boards keep their saved order and visibility, with newly introduced tiles hidden when the older board already has its own tile lists. Saving an equivalent board keeps the publication revision. A changed tile order, visibility or placement advances it once for each affected device. Account exports include owned publications and the account's likes and active adoptions.
+
+Subscribe to `{"topic":"layout_settings","surface":"roster"}` or `{"topic":"layout_settings","surface":"overview"}` on the private dashboard WebSocket. The response is the current account’s matching HTTP layout settings snapshot. A saved personal layout change, adoption, source update, publication edit or withdrawal refreshes the affected settings view after commit. The snapshot always checks current access to Overview character overrides and excludes the author’s private settings. Restoring the WebSocket refreshes the view, and the browser polls HTTP every 30 seconds during fallback. Gallery browse and public previews use their existing HTTP refresh.
 
 ## Private social observations
 

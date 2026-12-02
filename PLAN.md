@@ -2895,6 +2895,12 @@ The signed-in audit observed a device schematic in the Share form, with a prefil
 
 In final verification preview Simple and Advanced Computer and Phone boards from a personal Overview and roster layout. Switch devices with typed labels, compare the submitted schematic with the public detail, and check keyboard focus and Escape on both screen sizes. Use another browser to edit one device while the first has the preview open. Verify 409 for its outdated board and successful publication after review. Check that a guest and a friend cannot preview private sources, compare public and link-only visibility, and withdraw a disposable publication. Verify the private layout and device selection remain intact.
 
+#### Live settings and adopted layouts — 2026-12-02
+
+Open Characters, Overview and layout preferences subscribe to their account’s layout settings. Axum uses the same HTTP projection and sends committed personal edits, adoption changes, and updates to existing adopted publications. Changes to the original layout, publication labels and visibility, withdrawal and deletion of the source flow into the active device board. An explicit character override still wins over the inherited Overview board. The browser uses the existing 30-second HTTP fallback during a socket outage, and reconnect supplies the full current snapshot. The public gallery retains its own refresh. [Layout settings API](docs/api.md#layout-gallery)
+
+Written cases compare independent author and adopter sessions across Desktop Overview and Phone roster. They cover initial and repeated adoption, board and publication changes, independent device selections, stop using, switching back to a personal layout, direct withdrawal, source deletion and access loss on a saved character override. In the final pass keep both devices open while editing only one published board. Compare live placement and Now/Pace choices, a no-op save, read-only gallery selection, stale editor revision, offline edits, reconnect and withdrawal while the adopter is already viewing the board.
+
 #### Return from the layout gallery — 2026-12-02
 
 Opening the gallery from Characters, a character’s Overview or either layout preference section now gives the player a return link to that source. The same link is available on gallery previews and when inspecting an adopted layout. Browsing filters and returning from a preview retain the session’s source in browser history. The Copy link action copies the publication URL by itself. [Gallery entry and preview](FEATURES.md#layout-gallery-and-publication)

@@ -19,6 +19,7 @@ import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { formatStatistics } from "./lib/statistics-format";
 import { useSession } from "./lib/session";
 import { useLayoutDevice } from "./lib/layout-device";
+import { useLiveView } from "./lib/live-views";
 import {
   activeLayout, addOverviewLayout, deleteLayout, devices, fallbackBoard, isMetric, metricKinds,
   newOverviewLayout, overrideFor, placement, placeMetric, setOverride, tileGroups,
@@ -41,9 +42,10 @@ const inherited = "inherited";
 function useOverviewLayouts() {
   const session = useSession();
   const cache = useQueryClient();
+  const live = useLiveView({ topic: "layout_settings", surface: "overview" }, key, !!session.data?.user);
   const query = useQuery({
-    queryKey: key, queryFn: () => api<Response>(path),
-    meta: { characterAccess: true }, refetchInterval: 30000,
+    queryKey: key, queryFn: ({ signal }) => api<Response>(path, { signal }),
+    meta: { characterAccess: true }, refetchInterval: live ? false : 30000, refetchOnWindowFocus: !live,
   });
   const save = useMutation({
     mutationFn: (settings: Settings) => api<Response>(path, {
@@ -51,7 +53,7 @@ function useOverviewLayouts() {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
       body: JSON.stringify(settings),
     }),
-    onSuccess: (next) => cache.setQueryData(key, next),
+    onSuccess: () => cache.invalidateQueries({ queryKey: key, exact: true }),
   });
   const commit: SaveOverview = (settings, onSuccess) => save.mutate(settings, { onSuccess });
   return { query, save, commit, disabled: !session.data?.csrf_token || !!session.data?.user?.locked || save.isPending };
