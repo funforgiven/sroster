@@ -49,7 +49,7 @@ function Live({ character }: { character: Character }) {
   const currentActivity = activity(character);
   const status = !character.online ? t("stale") : currentActivity
     ? `${t("connected")} · ${t(currentActivity)}` : t("connected");
-  const { session_events: counts, received_at: received } = character;
+  const { session_events: counts, received_at: received, ping_average: pingAverage } = character;
   const stats = [
     ["level", number(character.level), undefined],
     ["jobLevel", number(character.job_level), undefined],
@@ -95,7 +95,9 @@ function Live({ character }: { character: Character }) {
     ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
   ] as const;
   const rightDetails = [
-    ["ping", character.ping ? <span title={t("gameHostRoundTrip")}>{formatPing(character.ping.ms, locale)}</span> : "—"],
+    ["pingAverage", pingAverage ? <span title={t("pingAverageWindow", { count: number(pingAverage.samples) })}>
+      {formatPing(pingAverage.ms, locale)}
+    </span> : "—"],
     ["status", status],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
     ["spMinute", skillPointReading(nativeSp?.per_minute, typeof spRate === "number" ? spRate / 60 : undefined)],

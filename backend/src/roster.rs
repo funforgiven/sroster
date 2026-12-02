@@ -126,17 +126,29 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    app.db(move |db| detail_snapshot(db, player.id, id).map(Json)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        detail_snapshot(&tx, player.id, id).map(Json)
+    }).await
 }
 
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},
+                (SELECT c.account_id FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL) AS ping_account
+         FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
     );
-    Ok(db.query_row(&sql, params![viewer, id], |r| {
-        Ok(json!({
-            "character": member(r, Utc::now().timestamp())?,
-            "access": r.get::<_, String>("access")?,
-        }))
-    })?)
+    let (mut character, access, account) = db.query_row(&sql, params![viewer, id], |row| {
+        Ok((member(row, Utc::now().timestamp())?, row.get::<_, String>("access")?,
+            row.get::<_, Option<i64>>("ping_account")?))
+    })?;
+    if character["online"] == true
+        && let Some(account) = account
+        && let Some(since) = character["overview_since"].as_i64()
+        && let Some(at) = character["reported_at"].as_i64()
+        && let Some(average) = crate::history::ping::live_average(db, id, account, since, at)?
+    {
+        character["ping_average"] = json!(average);
+    }
+    Ok(json!({"character": character, "access": access}))
 }

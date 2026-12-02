@@ -18,14 +18,16 @@ async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_samp
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
-    let send = async |delta, sample: Value| {
+    let send_for = async |delta, account, session: &str, sample: Value| {
         api.clone().oneshot(Request::post("/v1/report")
             .header("authorization", format!("Bearer {token}"))
             .header("content-type", "application/json")
             .body(Body::from(json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":at+delta,
-                "game_account_id":17,"game_session":"a".repeat(32),"ping":sample}).to_string()))
+                "game_account_id":account,"game_session":session,"ping":sample}).to_string()))
             .unwrap()).await.unwrap().status()
     };
+    let session = "a".repeat(32);
+    let send = async |delta, sample| send_for(delta, 17, &session, sample).await;
     let read = async |path: &str, session: &str| {
         let reply = api.clone().oneshot(Request::get(path)
             .header("cookie", format!("sroster_session={session}"))
@@ -35,10 +37,13 @@ async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_samp
         (status, body)
     };
     let sample = |ms| json!({"ms":ms,"source":"game_host_icmp"});
+    let average = |ms, samples, observed_at| json!({"ms":ms,"samples":samples,
+        "observed_at":observed_at,"source":"game_host_icmp"});
     let character = "/api/characters/1";
     let stats = "/api/characters/1/statistics?range=24h";
     assert_eq!(send(0, sample(0)).await, 204);
     assert_eq!(read(character, &friend).await.1["character"]["ping"], sample(0));
+    assert_eq!(read(character, &friend).await.1["character"]["ping_average"], average(0.0, 1, at));
     assert_eq!(send(1, sample(250)).await, 204);
     assert_eq!(send(1, sample(850)).await, 204); // Same report timestamp remains idempotent.
     assert_eq!(read(character, &friend).await.1["character"]["ping"], sample(250));
@@ -46,7 +51,9 @@ async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_samp
         (4, json!({"ms":25,"source":"publisher_rtt"})), (5, json!({"ms":25,"source":"game_host_icmp","host":"private"}))]
     {
         assert_eq!(send(delta, value).await, 204);
-        assert!(read(character, &friend).await.1["character"].get("ping").is_none());
+        let detail = read(character, &friend).await.1;
+        assert!(detail["character"].get("ping").is_none());
+        assert_eq!(detail["character"]["ping_average"], average(125.0, 2, at + 1));
     }
     let result = read(stats, &friend).await.1;
     let buckets = result["buckets"].as_array().unwrap();
@@ -56,12 +63,33 @@ async fn native_ping_retains_zero_and_spikes_and_clears_an_unavailable_live_samp
     assert_eq!(measured["ping_ms"], 125.0);
     assert_eq!(measured["ping_max_ms"], 250);
     assert_eq!(measured["ping_samples"], 2);
-    assert_eq!(send(6, sample(90)).await, 204);
+    app.db(move |db| {
+        let account = db.query_row("SELECT account_id FROM sroster_character WHERE id=1", [], |row| row.get(0))?;
+        let boundary = crate::history::ping::live_average(db, 1, account, at, at + 300)?;
+        assert_eq!(json!(boundary)["ms"], 250.0);
+        assert!(crate::history::ping::live_average(db, 1, account, at, at + 301)?.is_none());
+        Ok(())
+    }).await.unwrap();
+    let next_session = "b".repeat(32);
+    assert_eq!(send_for(6, 17, &next_session, Value::Null).await, 204);
+    assert!(read(character, &friend).await.1["character"].get("ping_average").is_none());
+    assert_eq!(send_for(7, 17, &next_session, sample(90)).await, 204);
+    assert_eq!(read(character, &friend).await.1["character"]["ping_average"], average(90.0, 1, at + 7));
+    assert_eq!(send_for(8, 18, &next_session, sample(10)).await, 204);
+    assert_eq!(read(character, &friend).await.1["character"]["ping_average"], average(10.0, 1, at + 8));
     app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read(character, &friend).await.1["character"].get("ping_average").is_none());
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=NULL WHERE id=1", [])?;
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-100 seconds') WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
-    assert!(read(character, &friend).await.1["character"].get("ping").is_none());
+    let stale = read(character, &friend).await.1;
+    assert!(stale["character"].get("ping").is_none());
+    assert!(stale["character"].get("ping_average").is_none());
     assert_eq!(read(stats, "").await.0, 401);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
