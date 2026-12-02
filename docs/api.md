@@ -44,6 +44,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `alchemy_history` | `range` of `24h`, `7d` or `30d` | Change marker for `/api/history?character={id}&kind=alchemy_attempt&range=...` |
 | `consignment` | | `/api/characters/{id}/consignment` |
 | `stall_stock` | | `/api/characters/{id}/stall` |
+| `stall_inventory` | `filter: {q,sort,descending}` | `/api/characters/{id}/stall-inventory` with the same query parameters |
 | `stall_sales` | | Change marker for `/api/history?character={id}&kind=stall_sale` |
 | `guild_storage` | `character` ID or null, `same_guild` Boolean | `/api/history/guild-storage` with the same scope |
 
@@ -1495,13 +1496,15 @@ The category adapter uses `ITEM_EVENT_` as its Event prefix. Native `3/5/0` maps
 
 ## Private stall inventory
 
-`GET /api/characters/{id}/stall-inventory` requires current character access. It returns `{status,at,fresh,profile,item_settings,rules_status,rules_at,total,rows}`. `total` counts occupied carried slots before filtering. The count and rows are null when there is no bag observation. Zero total means the observed bag is empty. A positive total with an empty row array means the search matched nothing. Each row contains the bag `item` and optional `filter_rule`. Multiple carried slots remain distinct, including two slots with the same game item. The native display name, slot, quantity and item facts come from `get_inventory()` and the existing item projection. New reports may add the native `code` from `servername`. Older and oversized reports can omit it. [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory)
+`GET /api/characters/{id}/stall-inventory` requires current character access. It returns `{status,at,report_at,live,fresh,profile,item_settings,rules_status,rules_at,total,rows}`. `total` counts occupied carried slots before filtering. The count and rows are null when there is no bag observation. Zero total means the observed bag is empty. A positive total with an empty row array means the search matched nothing. Each row contains the bag `item` and optional `filter_rule`. Multiple carried slots remain distinct, including two slots with the same game item. The native display name, slot, quantity and item facts come from `get_inventory()` and the existing item projection. New reports may add the native `code` from `servername`. Older and oversized reports can omit it. [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory#get_inventory)
 
 Supply `q` for a case-insensitive name or code fragment or an exact decimal model ID. The trimmed search accepts up to 120 characters. `sort` accepts `slot`, `name`, `quantity`, `stall`, `consignment`, `stall_price` or `consignment_price`. The default is ascending slot order. Set `descending=true` to reverse the known values. Unknown values stay last in either direction, and ties use ascending slot order. The name sort compares lowercase native labels. Price sorts compare exact gold integers.
 
 `item_settings` gives independent `stall` and `consignment` states for the reported active profile. `empty` means phBot’s `Stall.Items` or `Stall.Consignment` was an observed empty object in that profile. A missing, non-object or populated map currently returns `unavailable`. Only the empty-state indicators reach the server. Per-item override prices and mutations need a populated native fixture.
 
 `rules_status` and `rules_at` describe the general [saved stall filter](#saved-stall-filter). On a current frame for the same report identity, account and installation, the API attaches a `filter_rule` only when both the positive bag model ID and the case-sensitive item code match a saved row. The projection contains `{id,stall,stall_price,consignment,consignment_price,quantity}` and retains the filter’s decimal gold strings. A missing match is null. The table’s **Open filter rule** action opens that general rule by its exact ID. Filters, prices and item codes in this view are private. Anonymous inventory links still use their existing field allowlist. [phBot Stall Inventory and Filter](https://guide.phbot.org/phbot/stall)
+
+Subscribe to `{"topic":"stall_inventory","character":id,"filter":{"q":"","sort":"slot","descending":false}}` for the exact HTTP projection. `report_at` identifies the current bag’s full-report anchor and `live` indicates the server is using a fresh fast frame. The stream delivers changes to the observed bag, matching rule frame, source or access. Renewing the same fast bag updates the GET timestamp, while the stream stays quiet until the visible projection changes. Expiry switches back to the regular source. Changes to the browser’s search or sort replace the subscription, and the tab uses the GET endpoint until the stream is available. [Private view subscriptions](#private-view-subscriptions)
 
 ## Private Consignment
 

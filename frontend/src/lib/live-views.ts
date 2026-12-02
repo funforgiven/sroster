@@ -2,6 +2,11 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
+export type StallInventoryFilter = {
+  q: string;
+  sort: "slot" | "name" | "quantity" | "stall" | "consignment" | "stall_price" | "consignment_price";
+  descending: boolean;
+};
 
 type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "schedule_run"; schedule: string }
@@ -11,6 +16,7 @@ type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
+  | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
@@ -28,7 +34,8 @@ function identity(view: View): string {
             : view.topic === "schedule_run" ? view.schedule.toLowerCase()
               : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
                 : view.topic === "guild_storage" ? view.same_guild
-                  : ""].join(":");
+                  : view.topic === "stall_inventory" ? JSON.stringify([view.filter.q, view.filter.sort, view.filter.descending])
+                    : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;

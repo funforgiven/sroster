@@ -173,3 +173,26 @@ test("schedule subscriptions separate the list and two latest runs", () => {
   closeDaily();
   assert.deepEqual(requests.at(-1), [list, weekend]);
 });
+
+test("stall inventory snapshots follow the exact search and sort", () => {
+  const views = new LiveViews();
+  const first = { topic: "stall_inventory", character: 1,
+    filter: { q: "Ébène: tonic", sort: "name", descending: false } } as const;
+  const reverse = { ...first, filter: { ...first.filter, descending: true } };
+  const searches: unknown[] = [];
+  const firstFrames: unknown[] = [];
+  const reverseFrames: unknown[] = [];
+  const closeFirst = views.add(first, (data) => firstFrames.push(data));
+  views.add(reverse, (data) => reverseFrames.push(data));
+  views.connect((requested) => searches.push(requested));
+  assert.deepEqual(searches.at(-1), []);
+  views.connect((requested) => searches.push(requested), ["stall_inventory"]);
+  assert.deepEqual(searches.at(-1), [first, reverse]);
+  views.receive(first, { total: 2 });
+  views.receive({ ...reverse, filter: { ...reverse.filter, q: "another search" } }, { total: 0 });
+  views.receive(reverse, null);
+  assert.deepEqual(firstFrames, [{ total: 2 }]);
+  assert.deepEqual(reverseFrames, [null]);
+  closeFirst();
+  assert.deepEqual(searches.at(-1), [reverse]);
+});

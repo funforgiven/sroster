@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, market, progress, reminders, roster, schedules, social,
+    map, market, progress, reminders, roster, schedules, social, stall_rules,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -15,10 +15,10 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
 ];
 
-#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum View {
     ScheduleList {},
@@ -38,6 +38,10 @@ pub(super) enum View {
     },
     StallSales {
         character: i64,
+    },
+    StallInventory {
+        character: i64,
+        filter: stall_rules::inventory::Filter,
     },
     GuildStorage {
         character: Option<i64>,
@@ -93,6 +97,7 @@ pub(crate) enum Change {
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
+    StallRules(i64),
     Overview(i64),
     Social(i64),
     Map(i64),
@@ -114,14 +119,15 @@ pub(crate) enum Change {
 }
 
 impl View {
-    pub(super) fn valid(self) -> bool {
-        match self {
+    pub(super) fn valid(&self) -> bool {
+        match *self {
             Self::AlertInbox {} | Self::ReminderInbox {} | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GuildStorage { character, same_guild } => {
                 character.map_or(!same_guild, |id| id > 0)
             }
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
+            Self::StallInventory { character, ref filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Consignment { character }
             | Self::StallStock { character }
@@ -138,14 +144,14 @@ impl View {
         }
     }
 
-    pub(super) fn affected(self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
+    pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::AlertInbox {}, Change::AlertInbox(recipient)) | (Self::ReminderInbox {}, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
-                same_guild || character.is_none_or(|target| target == id)
+                *same_guild || character.is_none_or(|target| target == id)
             }
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
@@ -155,6 +161,7 @@ impl View {
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::StallStock { character }, Change::StallStock(id))
+            | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
             | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
@@ -163,7 +170,7 @@ impl View {
             | (Self::AlchemySummary { character }, Change::Alchemy(id) | Change::Containers(id))
             | (Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
             | (Self::MapEvents { character, .. }, Change::MapFocus(id))
-            | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
+            | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => *character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
             (Self::ConsoleUniques { character }, Change::ConsoleUniques(id)) => character.is_none_or(|target| target == id),
             (Self::HistoryHead { character }, Change::HistoryEvents(id) | Change::Commands(id)) => {
@@ -175,7 +182,10 @@ impl View {
         }
     }
 
-    pub(super) fn expires_between_reports(self) -> bool {
+    pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
+        if matches!(self, Self::StallInventory { .. }) {
+            return previous.is_some_and(|data| data["live"] == true);
+        }
         matches!(
             self,
             Self::Containers { .. }
@@ -194,12 +204,12 @@ impl View {
     }
 
     pub(super) fn snapshot(
-        self,
+        &self,
         db: &Connection,
         live_data: &Measurements,
         viewer: i64,
     ) -> Result<Option<Value>> {
-        let result = match self {
+        let result = match *self {
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
@@ -208,6 +218,7 @@ impl View {
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
             Self::StallSales { character } => history::stall_sales_version(db, viewer, character),
+            Self::StallInventory { character, ref filter } => stall_rules::inventory::snapshot(db, viewer, character, filter),
             Self::GuildStorage { character, same_guild } => guild_storage::snapshot(db, viewer, character, same_guild),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
@@ -238,7 +249,7 @@ impl View {
         }
     }
 
-    pub(super) fn same_snapshot(self, prior: &Value, next: &Value) -> bool {
+    pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
         if matches!(self, Self::MapEvents { .. }) {
             return ["server", "region", "markers", "truncated"].into_iter()
                 .all(|key| prior.get(key) == next.get(key));
@@ -265,6 +276,11 @@ impl View {
                     });
             }
         }
+        if matches!(self, Self::StallInventory { .. }) && prior["live"] == true && next["live"] == true {
+            return prior.as_object().zip(next.as_object()).is_some_and(|(old, new)| {
+                old.len() == new.len() && new.iter().all(|(key, value)| key == "at" || old.get(key) == Some(value))
+            });
+        }
         prior == next
     }
 }
@@ -285,5 +301,27 @@ mod tests {
         assert!(view.same_snapshot(&initial, &renewal));
         renewal["containers"]["carried"]["report_at"] = json!(11);
         assert!(!view.same_snapshot(&initial, &renewal));
+    }
+
+    #[test]
+    fn stall_inventory_suppresses_renewals_and_delivers_source_or_rule_changes() {
+        let view: View = serde_json::from_value(json!({"topic":"stall_inventory","character":1,
+            "filter":{"q":"tonic","sort":"quantity","descending":true}})).unwrap();
+        assert!(view.valid());
+        let initial = json!({"live":true,"at":11,"report_at":10,"rules_at":null,"rows":[]});
+        let mut renewal = initial.clone();
+        renewal["at"] = json!(12);
+        assert!(view.same_snapshot(&initial, &renewal));
+        renewal["report_at"] = json!(12);
+        assert!(!view.same_snapshot(&initial, &renewal));
+        renewal["report_at"] = initial["report_at"].clone();
+        renewal["rules_at"] = json!(10);
+        assert!(!view.same_snapshot(&initial, &renewal));
+        renewal["rules_at"] = Value::Null;
+        renewal["live"] = json!(false);
+        assert!(!view.same_snapshot(&initial, &renewal));
+        let invalid: View = serde_json::from_value(json!({"topic":"stall_inventory","character":1,
+            "filter":{"q":"x".repeat(121)}})).unwrap();
+        assert!(!invalid.valid());
     }
 }

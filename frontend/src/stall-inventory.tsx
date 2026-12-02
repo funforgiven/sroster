@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { api, type Character, type Item } from "./lib/api";
+import { useLiveView, type StallInventoryFilter } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { stallCopy } from "./lib/stall-copy";
 import { profileLabel } from "./native-selection";
@@ -24,8 +25,8 @@ type Snapshot = {
 const columns = {
   slot: "slot", name: "item", quantity: "quantity", stall: "stallRule", consignment: "consignmentRule",
   stall_price: "stall_price", consignment_price: "consignment_price",
-} as const;
-type Column = keyof typeof columns;
+} as const satisfies Record<StallInventoryFilter["sort"], keyof typeof stallCopy>;
+type Column = StallInventoryFilter["sort"];
 const columnKeys = Object.keys(columns) as Column[];
 
 export function StallInventory({ id, character, onRule }: {
@@ -38,12 +39,15 @@ export function StallInventory({ id, character, onRule }: {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ column: Column; descending: boolean }>({ column: "slot", descending: false });
   const term = useDeferredValue(query.trim());
-  const params = new URLSearchParams({ q: term, sort: sort.column, descending: String(sort.descending) });
+  const filter = { q: term, sort: sort.column, descending: sort.descending } satisfies StallInventoryFilter;
+  const queryKey = ["stall-inventory", id, filter] as const;
+  const live = useLiveView({ topic: "stall_inventory", character: character.id, filter }, queryKey, true);
+  const params = new URLSearchParams({ ...filter, descending: String(filter.descending) });
   const request = useQuery({
-    queryKey: ["stall-inventory", id, term, sort.column, sort.descending],
+    queryKey,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/stall-inventory?${params}`, { signal }),
-    refetchInterval: 15000,
+    refetchInterval: live ? false : 15000,
   });
   const page = request.error ? undefined : request.data;
   const rows = page?.rows ?? [];

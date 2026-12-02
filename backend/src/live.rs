@@ -115,18 +115,18 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             }
         };
         if let Wake::Subscribe(next) = &wake {
-            views = next.iter().copied().collect();
+            views = next.iter().cloned().collect();
             sent.retain(|view, _| views.contains(view));
         }
         let selected = views
             .iter()
-            .copied()
-            .filter(|view| match &wake {
+            .filter(|&view| match &wake {
                 Wake::Roster { .. } | Wake::AllViews => true,
-                Wake::Expiry => view.expires_between_reports(),
+                Wake::Expiry => view.expires_between_reports(sent.get(view)),
                 Wake::Changed(change) => view.affected(*change, viewer, sent.get(view)),
                 Wake::Subscribe(_) => !sent.contains_key(view),
             })
+            .cloned()
             .collect::<Vec<_>>();
         if selected.is_empty() && !matches!(&wake, Wake::Roster { .. }) {
             continue;
@@ -197,10 +197,8 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                     selected
                         .into_iter()
                         .map(|view| {
-                            Ok((
-                                view,
-                                view.snapshot(&tx, &live, player.id)?.unwrap_or(Value::Null),
-                            ))
+                            let data = view.snapshot(&tx, &live, player.id)?.unwrap_or(Value::Null);
+                            Ok((view, data))
                         })
                         .collect::<Result<Vec<_>>>()
                 })

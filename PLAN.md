@@ -564,6 +564,12 @@ Items now subscribes to the exact authenticated search that its HTTP endpoint se
 
 A written socket regression exercises mixed-case word order, the 50-row boundary, a total change beyond the displayed page, hidden reporter updates, private stall stock without public consent, fast expiry, grant revocation and session closure. In the final pass, check a live Blade inventory change across the grid and Items, with an active filter and a second page. Disable or interrupt the socket and repeat the search and revocation through HTTP fallback. Confirm a grant edit can clear and refill both an open Items page and Console while their visible projections remain identical.
 
+#### Live Stall Inventory — 2026-12-02
+
+The open Stall → Inventory table subscribes to its exact search, sort and direction on the dashboard WebSocket. It uses the same private projection as HTTP. The table updates when the carried bag or the matching native filter frame changes. It preserves distinct slots and attaches a rule only when the native model and case-sensitive item code agree. Renewals leave the open table quiet, and the fast bag expires back to the regular report. [Stall Inventory API](docs/api.md#private-stall-inventory) · [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory#get_inventory) · [phBot Stall guide](https://guide.phbot.org/phbot/stall)
+
+Written regressions compare filtered and sorted HTTP and socket results through a waiting rule frame, exact large prices, changed slots, cache expiry, an empty bag, installation revocation and loss of a friend grant. The browser test covers independent filter subscriptions. In the final pass, compare a stack change and a saved generic rule while Stall Inventory is open, then repeat with the socket disconnected and during grant revocation. A populated native profile is still needed to qualify individual item overrides and their edits.
+
 #### Production live data and settings — 2026-12-02
 
 The signed [infra rollout](https://github.com/funforgiven/infra/commit/fe75d2d) shipped Sroster `738f1d3`. Application-consistent copies of production schema 110 and 113 passed isolated restores before both upgrades. On schema 114, all six publishers sent current carried, worn and Job inventory frames. PartyStats matched their native identities, levels and maximum HP. A temporary Blade-only read found 13 empty mappings in a complete 45-slot phBot inventory. Treating those mappings as empty fixed live publication. The diagnostic plugin and its local output were removed.

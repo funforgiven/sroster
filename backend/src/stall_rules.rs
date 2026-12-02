@@ -63,7 +63,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid stall rules."));
     }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let advertised: Option<String> = tx.query_row(
@@ -85,8 +85,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Stall rules revision already describes different rows."));
         }
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
-    }).await
+        Ok(character)
+    }).await?;
+    let _ = app.view_changes.send(crate::live::Change::StallRules(character));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
