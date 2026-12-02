@@ -45,7 +45,8 @@ async fn disconnect_ends_live_inventory_and_restores_saved_views_until_a_new_log
     let old = "a".repeat(32);
     let new = "b".repeat(32);
     let report = |anchor, login: &str| json!({"server":"Legion","name":"Blade","version":1,"level":114,
-        "at":anchor,"game_account_id":17,"game_session":login,"job_goods":{"pouch_units":4}});
+        "at":anchor,"game_account_id":17,"game_session":login,"job_goods":{"pouch_units":4},
+        "inventory":[{"slot":13,"name":"Saved blade","model":21,"quantity":1,"plus":2}]});
     let bag = |name: &str, plus| json!({"size":16,"items":[{"slot":13,"name":name,"model":21,"quantity":1,"plus":plus}]});
     let gear = |name: &str| json!({"size":13,"items":[{"slot":6,"name":name,"model":73,"quantity":1}]});
     let pet = |name: &str| json!({"size":4,"items":[{"slot":1,"name":name,"quantity":1}]});
@@ -55,7 +56,7 @@ async fn disconnect_ends_live_inventory_and_restores_saved_views_until_a_new_log
     let events = |anchor, entry: Value| json!({"server":"Legion","name":"Blade","at":anchor,"events":[entry]});
     assert_eq!(send("/v1/report", report(at, &old)).await, 204);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,"containers":{
-        "carried":bag("Saved blade",2),"equipment":gear("Saved sword"),"pickup_pet":pet("Saved pet potion")
+        "equipment":gear("Saved sword"),"pickup_pet":pet("Saved pet potion")
     }})).await, 204);
     assert_eq!(send("/v1/events", events(at, json!({"id":uuid::Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt",
         "amount":6,"alchemy_session":old,"alchemy_attempt":{"slot":13,"success":true,"model":21}}))).await, 204);
@@ -522,6 +523,22 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
 
 #[tokio::test]
 async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavailable() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn avatar_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while let Some(Ok(Message::Text(message))) = socket.next().await {
+                let frame: Value = serde_json::from_str(message.as_str()).unwrap();
+                if frame["type"] == "view" && frame["view"]["topic"] == "containers" {
+                    return frame["data"].clone();
+                }
+            }
+            panic!("Avatar container view closed");
+        }).await.unwrap()
+    }
+
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let credential = auth::digest(&token);
@@ -597,14 +614,60 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     unmatched["items"][0]["roll_source"]["family"] = json!(14);
     assert_eq!(send("/v1/report", report(at+6, &second, unmatched)).await, StatusCode::NO_CONTENT);
     assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"]["items"][0], dress);
-    assert_eq!(send("/v1/report", report(at+7, &second, frame)).await, StatusCode::NO_CONTENT);
+    assert_eq!(send("/v1/report", report(at+7, &second, frame.clone())).await, StatusCode::NO_CONTENT);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"containers","character":1,"carried_and_worn":true}]}"#.into())).await.unwrap();
+    assert_eq!(avatar_view(&mut socket).await["containers"]["avatar"]["contents"], contents);
+
+    let live = |anchor, observed, sequence, login: &str, avatar| json!({"server":"Legion","name":"Blade","at":anchor,
+        "observed_at":observed,"game_session":login,"sequence":sequence,"containers":{"avatar":avatar}});
+    let upload = "/v1/telemetry/inventory";
+    assert_eq!(send(upload, live(at+7, at+7, 1, &second, empty.clone())).await, 400);
+    assert_eq!(send(upload, live(at+7, at+9, 1, &first, empty.clone())).await, 409);
+    let mut upgraded = frame.clone();
+    upgraded["items"][0]["plus"] = json!(8);
+    assert_eq!(send(upload, live(at+7, at+8, 1, &second, upgraded)).await, 204);
+    let equipped = avatar_view(&mut socket).await;
+    assert_eq!(equipped["containers"]["avatar"]["contents"]["items"][0]["plus"], 8);
+    assert_eq!(read(card_path, &friend).await.1["item"]["blue_options"], 2);
+    assert_eq!(read("/api/items?source=avatar", &friend).await.1["items"][0]["item"]["plus"], 8);
+    assert_eq!(send(upload, live(at+7, at+9, 2, &second, empty.clone())).await, 204);
+    let unequipped = avatar_view(&mut socket).await;
+    assert_eq!(unequipped["containers"]["avatar"]["contents"], empty);
+    assert_eq!(unequipped["containers"]["avatar"]["changed_at"], at+9);
+    assert_eq!(unequipped, read("/api/characters/1/containers?carried_and_worn=true", &friend).await.1);
+    assert_eq!(read(card_path, &friend).await.0, 404);
+    assert_eq!(read("/api/items?source=avatar", &friend).await.1["items"], json!([]));
+
+    let mut delayed = report(at+8, &second, Value::Null);
+    delayed.as_object_mut().unwrap().remove("avatar");
+    assert_eq!(send("/v1/report", delayed).await, 204);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"], empty);
+    assert_eq!(send(upload, live(at+8, at+9, 3, &second, frame.clone())).await, 204);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"], empty);
+    assert_eq!(send(upload, live(at+8, at+10, 4, &second, Value::Null)).await, 204);
+    assert_eq!(avatar_view(&mut socket).await["containers"]["avatar"]["contents"], Value::Null);
+
+    assert_eq!(send("/v1/report", report(at+11, &"c".repeat(32), frame)).await, 204);
+    assert_eq!(avatar_view(&mut socket).await["containers"]["avatar"]["contents"], contents);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    assert!(avatar_view(&mut socket).await.is_null());
     assert_eq!(read(avatar_path, &friend).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(card_path, &friend).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read("/api/items?q=avatar&source=avatar", &friend).await.1["items"], json!([]));
+    server.abort();
 }
 
 #[tokio::test]

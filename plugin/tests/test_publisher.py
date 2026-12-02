@@ -65,6 +65,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
             "X-Sroster-Live-Town-Shops": "1",
             "X-Sroster-Live-Storage": "1",
+            "X-Sroster-Live-Avatar": "1",
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
@@ -72,7 +73,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
-                                                                    town_shops=True, console_navigation=True, storage=True))
+                                                                    town_shops=True, console_navigation=True, storage=True, avatar=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -673,6 +674,50 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 4)
             self.assertEqual(thread.call_args.kwargs["args"][1]["job_goods"], {"pouch_units": None, "transport_units": None})
             self.assertEqual(pet_reader.call_count, 4)
+
+    def test_live_avatar_follows_native_moves_without_a_carried_inventory_read(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        plugin.get_inventory.return_value = None
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        frame = scope, 50
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = frame
+        native = plugin.character_inventory
+        native.epoch = plugin.game_epoch
+        native.model = me["model"]
+        native.login_publisher = scope[3:]
+        native.slots = {2: plugin.AvatarItem(92, "Native dress", 4, "dress", None)}
+        publisher = plugin.LiveMeasurementPublisher()
+        publisher.retry_after = 30
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=51) as clock:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.avatar_frame = frame
+            publisher.tick(self.config, 2)
+            worn = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("carried", worn)
+            self.assertEqual(worn["observed_at"], 51)
+            self.assertEqual(worn["containers"]["avatar"], {"size": 5, "items": [
+                {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4, "avatar_kind": "dress"},
+            ]})
+
+            native.capture_move(bytes((1, 0x23, 2, 15, 0, 0, 0)))
+            clock.return_value = 52
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["containers"]["avatar"], {"size": 5, "items": []})
+
+            native.capture_move(bytes((1, 0x23, 2, 15, 0, 0, 0)))
+            clock.return_value = 53
+            publisher.tick(self.config, 4)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["containers"]["avatar"])
+
+            clock.return_value = 56
+            plugin.active_game_frame = plugin.last_confirmed_game_frame = (scope, 55)
+            thread.reset_mock()
+            publisher.tick(self.config, 5)
+            thread.assert_not_called()
 
     def test_live_pet_status_distinguishes_death_despawn_and_an_unavailable_reader(self):
         plugin = self.plugin

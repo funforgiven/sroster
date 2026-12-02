@@ -164,15 +164,22 @@ pub(crate) fn record_avatar(
     same_run: bool,
 ) -> Result<()> {
     let frame = report.measurements.get(AVATAR).filter(|_| scope.2.is_some() && session.is_some());
-    if !same_run || frame.is_none() {
+    if !same_run {
         db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind=?2", params![scope.0, AVATAR])?;
     }
     if let Some(frame) = frame {
-        let contents = Container::deserialize(frame).ok().filter(|container| container.valid(AVATAR))
-            .map(|container| container.contents(AVATAR, true));
-        store(db, scope, AVATAR, report.at, contents.as_deref())?;
+        let avatar = Container::deserialize(frame).ok().filter(|container| container.valid(AVATAR));
+        store_avatar(db, scope, report.at, avatar)?;
+    } else if same_run {
+        db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind=?2 AND at<=?3",
+            params![scope.0, AVATAR, report.at])?;
     }
     Ok(())
+}
+
+fn store_avatar(db: &Connection, scope: (i64, i64, Option<i64>), at: i64, avatar: Option<Container>) -> Result<bool> {
+    let contents = avatar.map(|container| container.contents(AVATAR, true));
+    store(db, scope, AVATAR, at, contents.as_deref())
 }
 
 pub(crate) fn reset_session_containers(db: &Connection, character: i64) -> Result<()> {

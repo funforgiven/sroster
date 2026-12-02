@@ -4341,8 +4341,8 @@ publisher_socket = PublisherSocket()
 
 
 ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage",
-                                defaults=(False,) * 10)
+                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar",
+                                defaults=(False,) * 11)
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4501,7 +4501,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
                                           response.getheader("X-Sroster-Live-Town-Shops") == "1",
                                           response.getheader("X-Sroster-Console-Navigation") == "1",
-                                          response.getheader("X-Sroster-Live-Storage") == "1")
+                                          response.getheader("X-Sroster-Live-Storage") == "1",
+                                          response.getheader("X-Sroster-Live-Avatar") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -9464,6 +9465,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
+    live_measurements.avatar_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                                      and capabilities.avatar and "avatar" in data else None)
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
     live_measurements.guild_name = social_label(data.get("guild"))
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
@@ -9956,6 +9959,7 @@ class LiveMeasurementPublisher:
         self.next_players_refresh = 0
         self.inventory = None
         self.cargo_frame = None
+        self.avatar_frame = None
         self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
@@ -10050,9 +10054,6 @@ class LiveMeasurementPublisher:
             self.inventory = live_inventory_snapshot(config, target[0], bag)
             self.inventory_observed_at = inventory_observed_at
             if self.inventory is not None:
-                locale = me.get("locale")
-                if type(locale) is not int:
-                    locale = optional_read("get_locale")
                 character_inventory.project_rolls(config, me, scope, locale, observed_rolls,
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
@@ -10062,6 +10063,10 @@ class LiveMeasurementPublisher:
                 character_inventory.project_pickup_pet_rolls(config, scope, state.pet if state is not None else None,
                                                             pets, cargo["pickup_pet"])
                 self.inventory = {**(self.inventory or {}), "containers": cargo, "job_goods": goods}
+            if self.avatar_frame == confirmed and locale == VSRO and account is not None and inventory_observed_at > report_at:
+                inventory = self.inventory or {}
+                avatar = character_inventory.snapshot(config, me, scope, locale)
+                self.inventory = dict(inventory, containers=dict(inventory.get("containers", {}), avatar=avatar))
         self.publish_inventory(config, confirmed, session, now)
         if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return

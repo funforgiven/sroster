@@ -1,4 +1,4 @@
-use super::{BAG_SLOT_LIMIT, BAG_START, Container};
+use super::{AVATAR, BAG_SLOT_LIMIT, BAG_START, Container, store_avatar};
 use crate::{
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
@@ -44,7 +44,7 @@ impl Upload {
             _ => false,
         };
         gear && valid_session(&self.game_session) && self.sequence > 0
-            && self.containers.iter().all(|(kind, container)| AUXILIARY_KINDS.contains(&kind.as_str())
+            && self.containers.iter().all(|(kind, container)| (kind.as_str() == AVATAR || AUXILIARY_KINDS.contains(&kind.as_str()))
                 && container.as_ref().is_none_or(|value| value.valid(kind) && value.size != 0))
             && self.job_goods.iter().all(|(field, units)| {
                 units.is_none_or(|n| n <= MAX_JOB_UNITS) && JOB_GOODS_SOURCES.iter()
@@ -84,6 +84,15 @@ pub async fn ingest(
             (0..=ONLINE_SECONDS).contains(&observed.saturating_sub(upload.target.at))
                 && observed.abs_diff(at) <= REPORT_CLOCK_SKEW as u64
         });
+        let mut changed = false;
+        if let Some(avatar) = containers.remove(AVATAR) {
+            let at = observed_at.filter(|at| *at > upload.target.at)
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid avatar observation time."))?;
+            if account.is_none() {
+                return Err(ApiError(StatusCode::CONFLICT, "Avatar inventory requires a linked game account."));
+            }
+            changed = store_avatar(&tx, (character, installation, account), at, avatar)?;
+        }
         let mut write = tx.prepare(
             "INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,observed_at,contents,job_units)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10,?11)
@@ -98,7 +107,6 @@ pub async fn ingest(
                 OR (live_inventory_frames.report_at=excluded.report_at AND live_inventory_frames.sequence<excluded.sequence)",
         )?;
         let mut previous_units = tx.prepare("SELECT job_units FROM current_live_inventory WHERE character=?1 AND kind=?2")?;
-        let mut changed = false;
         let mut goods_changed = false;
         for (kind, contents) in containers {
             let publish_rolls = account.is_some() && matches!(kind.as_str(), "carried" | "equipment" | "pickup_pet");
