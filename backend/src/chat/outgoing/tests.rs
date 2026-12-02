@@ -110,3 +110,114 @@ async fn sealed_send_is_owner_only_and_dispatched_once_under_current_scope() {
     }).await.unwrap();
     assert!(data(publisher(next,poll).await).await["message"].is_null());
 }
+
+#[tokio::test]
+async fn game_disconnect_withdraws_chat_sending_and_settles_only_queued_messages() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" && frame["view"]["topic"] == "chat_outgoing" {
+                    return frame["data"].clone();
+                }
+            }
+            panic!("chat view closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, _) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let token = format!("sroster_{}", auth::random());
+    let token_hash = auth::digest(&token);
+    let at = Utc::now().timestamp();
+    let old_login = "a".repeat(32);
+    let new_login = "b".repeat(32);
+    let binding = Uuid::new_v4();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [token_hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO chat_pairings VALUES(1,1,NULL,1,?1,?2)", params!["f".repeat(64), binding.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let browser = async |method: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri("/api/characters/1/chat/outgoing")
+            .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let send = async |path: &str, payload: Value| {
+        api.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap()).await.unwrap()
+    };
+    let target = |time| json!({"server":"Legion","name":"Blade","at":time});
+    let report = |time, login: &str| json!({"server":"Legion","name":"Blade","at":time,"level":114,"version":1,
+        "game_session":login,"chat_send_channels":["party"],"chat_send_binding":binding});
+    let disconnect = |time, login: &str| json!({"server":"Legion","name":"Blade","at":time,"events":[{
+        "id":Uuid::new_v4(),"kind":"game_disconnect","at":at+1,"disconnect_session":login
+    }]});
+    let envelope = |byte| json!({"id":Uuid::new_v4(),"binding":binding,"session":old_login,
+        "nonce":BASE64.encode([byte;12]),"ciphertext":BASE64.encode([byte;48])});
+    let next = "/v1/chat/send/next";
+    let poll = json!({"target":target(at),"binding":binding,"session":old_login});
+
+    assert_eq!(send("/v1/report", report(at, &old_login)).await.status(), 204);
+    let first = envelope(1_u8);
+    assert_eq!(browser("POST", first.clone()).await.status(), 202);
+    assert_eq!(data(send(next, poll.clone()).await).await["message"]["id"], first["id"]);
+    // Allow a second send while the first acknowledgement is still recoverable.
+    app.db(|db| {
+        db.execute("UPDATE chat_outbox SET expires=unixepoch()-1,created=unixepoch()-3", [])?;
+        Ok(())
+    }).await.unwrap();
+    let queued = envelope(2_u8);
+    assert_eq!(browser("POST", queued.clone()).await.status(), 202);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={owner}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"chat_outgoing","character":1}]}"#.into())).await.unwrap();
+    assert_eq!(view(&mut socket).await["receipts"][0]["status"], "queued");
+
+    assert_eq!(send("/v1/events", disconnect(at, &new_login)).await.status(), 204);
+    assert_eq!(data(browser("GET", Value::Null).await).await["session"], old_login);
+    assert_eq!(send("/v1/events", disconnect(at, &old_login)).await.status(), 204);
+    let offline = view(&mut socket).await;
+    assert_eq!(offline["binding"], binding.to_string());
+    assert_eq!(offline["session"], Value::Null);
+    assert_eq!(offline["channels"], json!([]));
+    assert_eq!(offline["receipts"][0]["id"], queued["id"]);
+    assert_eq!(offline["receipts"][0]["status"], "cancelled");
+    assert_eq!(offline, data(browser("GET", Value::Null).await).await);
+    assert_eq!(browser("POST", envelope(3_u8)).await.status(), 409);
+    assert_eq!(browser("POST", queued).await.status(), 202);
+    assert!(data(send(next, poll).await).await["message"].is_null());
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM chat_outbox WHERE status='queued' OR ciphertext IS NOT NULL")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+
+    let ack = format!("/v1/chat/send/{}/ack", first["id"].as_str().unwrap());
+    assert_eq!(send(&ack, json!({"server":"Legion","name":"Blade","binding":binding,
+        "session":old_login,"success":true})).await.status(), 204);
+    assert_eq!(view(&mut socket).await["receipts"][1]["status"], "sent");
+    assert_eq!(send("/v1/report", report(at+1, &old_login)).await.status(), 204);
+    assert!(data(browser("GET", Value::Null).await).await["session"].is_null());
+    assert_eq!(send("/v1/report", report(at+2, &new_login)).await.status(), 204);
+    assert_eq!(view(&mut socket).await["session"], new_login);
+    assert_eq!(send("/v1/events", disconnect(at+2, &old_login)).await.status(), 204);
+    assert_eq!(data(browser("GET", Value::Null).await).await["channels"], json!(["party"]));
+    server.abort();
+}

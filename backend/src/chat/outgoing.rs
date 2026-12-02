@@ -2,6 +2,7 @@ use super::{BASE64, changed, invalid, json_body, owned};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    roster::GAME_DISCONNECTED_AT,
     telemetry::{ReportTarget, installation_hash},
 };
 use axum::{
@@ -59,12 +60,22 @@ pub(crate) fn record(db: &Connection, character: i64, at: i64, input: &Map<Strin
     Ok(())
 }
 
+pub(crate) fn cancel_disconnected(db: &Connection, character: i64, session: &str) -> Result<()> {
+    db.execute(
+        "UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch()
+         WHERE character=?1 AND game_session=?2 AND status='queued'",
+        params![character, session],
+    )?;
+    Ok(())
+}
+
 fn publisher(db: &Connection, character: i64, binding: &str, now: i64) -> Result<Option<(String, String)>> {
     Ok(db.query_row(
-        "SELECT p.game_session,p.channels FROM chat_publishers p
+        &format!("SELECT p.game_session,p.channels FROM chat_publishers p
          JOIN sroster_character c ON c.id=p.character AND c.reported_at=p.report_at
          JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
-         WHERE p.character=?1 AND p.binding=?2 AND unixepoch(c.received_at)>?3-75",
+         WHERE p.character=?1 AND p.binding=?2 AND unixepoch(c.received_at)>?3-75
+           AND {GAME_DISCONNECTED_AT} IS NULL"),
         params![character, binding, now], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?)
 }

@@ -538,6 +538,7 @@ pub async fn ingest(
                     && crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at)?
                 {
                     game_presence_changed = true;
+                    crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
                     crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;
                     crate::map::radar::sampling::clear(&tx, target)?;
