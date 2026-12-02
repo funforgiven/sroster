@@ -9,7 +9,8 @@ import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import { openReceivedChat, type ChatKey, type ReceivedChat } from "./lib/chat-crypto";
 import { readChatKey, watchChatKeys } from "./lib/chat-keys";
-import { updateConsoleInbox, type ChatSource, type ConsoleInbox, type ConsolePacket, type LoadedChat } from "./lib/console-inbox";
+import { appendConsolePage, consoleSourceIdentity, updateConsoleInbox,
+  type ChatSource, type ConsoleInbox, type ConsolePacket, type LoadedChat } from "./lib/console-inbox";
 import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { LiveRosterContext } from "./lib/party";
@@ -153,31 +154,40 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Error>();
   const request = useRef<AbortController | null>(null);
+  const sourceIdentity = consoleSourceIdentity(latest.sources);
   const history = useMemo(() => updateConsoleInbox(latest, loaded), [latest, loaded]);
   const keys = useRememberedKeys(latest.sources);
   const { rows, opening, invalid } = useDecodedChat(history.messages, keys);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    setPending(false);
+    setFailure(undefined);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [sourceIdentity]);
   useEffect(() => {
     setLoaded((before) => before && updateConsoleInbox(latest, before));
   }, [latest]);
 
   async function loadEarlier() {
-    if (history.before === null || request.current) return;
+    const before = history.before;
+    if (before === null || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    // Hold the current page so intervening live snapshots can extend it while the read is pending.
+    setLoaded(history);
     setPending(true);
     setFailure(undefined);
     try {
-      const page = await api<ConsoleInbox>(`${path}?before=${history.before}`, { signal: controller.signal });
+      const page = await api<ConsoleInbox>(`${path}?before=${before}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      const sameSources = page.sources.length === latest.sources.length && page.sources.every((source, index) =>
-        source.binding === latest.sources[index].binding);
-      if (!sameSources) {
+      if (consoleSourceIdentity(page.sources) !== sourceIdentity) {
         await refresh();
         return;
       }
-      setLoaded({ ...history, messages: [...history.messages, ...page.messages], before: page.next_before });
+      setLoaded((loaded) => appendConsolePage(loaded, before, page));
     } catch (error) {
       if (!controller.signal.aborted) {
         setFailure(error instanceof Error ? error : new Error());

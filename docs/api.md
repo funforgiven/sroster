@@ -1480,6 +1480,8 @@ The browser generates or imports the key locally with Web Crypto. The browser ca
 
 Each page reports the current source list and an exclusive `retained_after` timestamp. Drop locally loaded rows when the source or binding is absent, its `oldest_sequence` is null or newer than the row, or the row’s `received` is at or before `retained_after`. The browser rechecks the newest page on owner-only `chat_changed` events and on a polling fallback. If more than a page arrives between refreshes, it resumes older paging from the new head to keep the timeline continuous.
 
+If the newest pages overlap while an older read is pending, the browser extends its continuous timeline with those updates. The older response appends to that timeline only while its requested cursor is still current and the source characters, bindings and key IDs match. A replacement head or a pairing change invalidates the pending page. Retention changes alone leave the pairing identity intact.
+
 The All view decrypts each packet locally using the matching remembered key and labels it with its reporting character and server. Selecting an owned character opens pairing and any eligible composer for that exact character. A key opened for a single view without remembering it stays in that character view. Search includes the displayed reporting character and server on the All timeline.
 
 ### Chat display preferences

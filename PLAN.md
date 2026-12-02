@@ -3788,6 +3788,12 @@ Players and Party now hide a duplicate native marker when the corresponding rost
 
 The written map cases cover two cave floors, an explicit hide, the roster layer disabled and two observations of the same native name with different casing and coordinates. During final browser verification, compare a focused phBot party reading and a group scope after a roster position goes stale or moves off-floor. Check the count and marker source before and after a reporter refresh, hide, grant withdrawal and socket fallback.
 
+#### Keep Console Chat history continuous — 2026-12-02
+
+Load earlier retains the current All timeline while its encrypted request is in flight. Overlapping head pages can extend it during the read. The older result appends only if its original cursor is still current. A change to the authorized characters, bindings or key IDs cancels pending reads. The open view filters loaded rows using its current bindings and retention limits. [Console inbox API](docs/api.md#console-inbox)
+
+The written cases in `npm --prefix frontend run test:chat` cover two overlapping live pages, a completely replaced head, a changed pairing and unchanged pairing identity during retention. In the final browser pass, delay an older read with two independently paired disposable characters, send synthetic chat through both sources, and verify sequence continuity and the reporter labels. Repeat while rotating or removing one pairing, forgetting a local key, locking the browser and falling back to HTTP.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

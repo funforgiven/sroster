@@ -3,7 +3,8 @@ import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
 import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
 import { allChatCategories, chatCategory, latestChatDisplay, matchesChatSearch, type ChatDisplayOptions } from "../src/lib/chat-categories.ts";
-import { updateConsoleInbox, type ChatSource, type ConsolePacket } from "../src/lib/console-inbox.ts";
+import { appendConsolePage, consoleSourceIdentity, updateConsoleInbox,
+  type ChatSource, type ConsoleInbox, type ConsolePacket } from "../src/lib/console-inbox.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 const token = `sroster-chat-v1.${raw.toString("base64url")}`;
@@ -71,6 +72,36 @@ test("Console history pages from the newest cursor after a burst replaces the en
   const reloaded = updateConsoleInbox(inbox, previous);
   assert.deepEqual(reloaded.messages.map((row) => row.sequence), [200, 199]);
   assert.equal(reloaded.before, 199);
+});
+
+test("a delayed older Console page extends the live history accumulated since the request", () => {
+  const inbox = (sequences: number[], next_before: number): ConsoleInbox => ({
+    sources: [blade, bard],
+    messages: sequences.map((sequence) => observedPacket(sequence, sequence % 2 === 0 ? blade : bard)),
+    next_before,
+    retained_after: 50,
+  });
+  const before = 8;
+  const requested = updateConsoleInbox(inbox([10, 9, 8], before), null);
+  const firstUpdate = updateConsoleInbox(inbox([12, 11, 10], 10), requested);
+  const newest = inbox([14, 13, 12], 12);
+  const current = updateConsoleInbox(newest, firstUpdate);
+  const page = inbox([7, 6, 5], 5);
+  const combined = updateConsoleInbox(newest, appendConsolePage(current, before, page));
+  assert.deepEqual(combined.messages.map(({ sequence }) => sequence), [14, 13, 12, 11, 10, 9, 8, 7, 6, 5]);
+  assert.equal(combined.head, 14);
+  assert.equal(combined.before, 5);
+
+  const replacement = updateConsoleInbox(inbox([30, 29, 28], 28), firstUpdate);
+  assert.strictEqual(appendConsolePage(replacement, before, page), replacement);
+});
+
+test("older Console reads follow current pairing identity independently from retention", () => {
+  const before = consoleSourceIdentity([blade, bard]);
+  assert.equal(consoleSourceIdentity([{ ...blade, oldest_sequence: 8 }, bard]), before);
+  assert.notEqual(consoleSourceIdentity([{ ...blade, key_id: "d".repeat(64) }, bard]), before);
+  assert.notEqual(consoleSourceIdentity([blade]), before);
+  assert.notEqual(consoleSourceIdentity([blade, { ...bard, binding: "new-pairing" }]), before);
 });
 
 test("imports the publisher format into a non-extractable key", async () => {

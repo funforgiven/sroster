@@ -29,6 +29,10 @@ export type LoadedChat = {
   before: number | null;
 };
 
+export function consoleSourceIdentity(sources: readonly ChatSource[]) {
+  return JSON.stringify(sources.map(({ character, binding, key_id }) => [character, binding, key_id]));
+}
+
 function retained(inbox: ConsoleInbox, previous: ConsolePacket[]) {
   const sources = new Map(inbox.sources.map((source) => [source.character, source]));
   const messages = new Map<number, ConsolePacket>();
@@ -50,4 +54,9 @@ export function updateConsoleInbox(inbox: ConsoleInbox, loaded: LoadedChat | nul
     messages: retained(inbox, continues ? loaded.messages : []),
     before: continues ? loaded.before : inbox.next_before,
   };
+}
+
+export function appendConsolePage(loaded: LoadedChat | null, requestedBefore: number, page: ConsoleInbox): LoadedChat | null {
+  if (!loaded || loaded.before !== requestedBefore) return loaded;
+  return { ...loaded, messages: [...loaded.messages, ...page.messages], before: page.next_before };
 }
