@@ -34,6 +34,8 @@ struct Item {
     quantity: Option<u64>,
     plus: Option<u64>,
     durability: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
     category: Option<String>,
     unit_gold: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

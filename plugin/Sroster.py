@@ -2952,8 +2952,10 @@ def equipment_stat_values(item, catalog):
     return stats
 
 
-def equipment_instance_source(item, catalog):
+def equipment_instance_source(item, catalog, *, include_expiry=False):
     source = {"family": item.family, "blue_options": item.blue_options}
+    if include_expiry and item.expires_at is not None:
+        source["expires_at"] = item.expires_at
     if item.family in ROLL_ITEM_FAMILIES:
         source["variance"] = item.variance
         if (values := equipment_stat_values(item, catalog)):
@@ -5605,8 +5607,12 @@ def read_vsro_item_record(data, offset, *, character_data=False, equipment_optio
         if offset + 13 > len(data):
             return None
         item["plus"] = data[offset]
+        word = int.from_bytes(data[offset + 9:offset + 13], "little")
         if kind != 1 or family != SPIRIT_ITEM_FAMILY:
-            item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
+            item["durability"] = word
+        elif character_data and word != 0xFFFFFFFF and word & 0x80000000:
+            remaining = word & 0x7FFFFFFF
+            item["expires_at"] = int(time.time()) + remaining if remaining else 0
         if (character_data or equipment_options) and kind == 1:
             item["variance"] = int.from_bytes(data[offset + 1:offset + 9], "little")
             item["code"] = social_label(native.get("servername"), 128)
@@ -5938,7 +5944,7 @@ SPIRIT_ITEM_FAMILY = 14
 AVATAR_ITEM_FAMILIES = (13, SPIRIT_ITEM_FAMILY)
 AVATAR_WEARABLE_KINDS = {1: "hat", 2: "dress", 3: "attachment", 4: "flag"}
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
-RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records effective_plus")
+RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records effective_plus expires_at", defaults=(None,))
 AvatarItem = namedtuple("AvatarItem", "model name plus kind instance")
 InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
@@ -5959,6 +5965,7 @@ NPC_CLOSE_RESULT = 0xB04B
 CHEST_FRAME_SECONDS = 15
 BAG_TO_AVATAR, AVATAR_TO_BAG = 0x24, 0x23
 AVATAR_OPTION_RESULT = 0x34AA
+AVATAR_SPIRIT_PERIOD = 0x3078
 
 
 def native_avatar_kind(family, variant):
@@ -5971,7 +5978,8 @@ def native_avatar_kind(family, variant):
 def equipment_observation(item):
     if item and item["tid1"] == 1 and "variance" in item:
         return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"],
-                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())), item.get("effective_plus"))
+                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())), item.get("effective_plus"),
+                          item.get("expires_at"))
 
 
 def rolled_item(item):
@@ -6126,6 +6134,15 @@ class CharacterInventory:
             source = data[1]
             self.pending_equip = (source, time.monotonic(), self.bag_item(source))
 
+    def capture_spirit_expiry(self, data):
+        if (self.epoch != game_epoch or self.slots is None or not isinstance(data, (bytes, bytearray))
+                or len(data) != 2 or data[0] != 3):
+            return
+        slot = data[1]
+        item = self.slots.get(slot)
+        if item is not None and item.kind == "spirit" and item.instance is not None:
+            self.slots = {**self.slots, slot: item._replace(instance=item.instance._replace(expires_at=0))}
+
     def capture_move(self, data):
         if (self.epoch != game_epoch or self.slots is None or not isinstance(data, (bytes, bytearray))
                 or len(data) < 2):
@@ -6181,14 +6198,16 @@ class CharacterInventory:
                 row["plus"] = item.plus
             if item.kind is not None:
                 row["avatar_kind"] = item.kind
-            if detail_allowed and item.instance is not None:
-                instance = item.instance
-                row["roll_source"] = equipment_instance_source(instance, catalog)
+            instance = item.instance
+            if detail_allowed and instance is not None:
+                row["roll_source"] = equipment_instance_source(instance, catalog, include_expiry=True)
                 if instance.code is not None:
                     row["code"] = instance.code
                 facts = item_facts(item.model, item_model(item.model), instance.code, catalog)
                 if facts:
                     row["facts"] = facts
+            elif instance is not None and instance.expires_at is not None:
+                row["roll_source"] = {"family": instance.family, "expires_at": instance.expires_at}
             rows.append(row)
         if self.slots is observed:
             return {"size": AVATAR_SLOTS, "items": rows}
@@ -6237,7 +6256,7 @@ class CharacterInventory:
     @staticmethod
     def roll_sources(config, server, matched):
         catalog = read_item_catalog(config, server) if matched else None
-        return [(row, equipment_instance_source(roll, catalog)) for row, roll in matched]
+        return [(row, equipment_instance_source(roll, catalog, include_expiry=True)) for row, roll in matched]
 
     @staticmethod
     def add_roll_sources(updates):
@@ -9301,6 +9320,9 @@ def handle_joymax(opcode, data):
             guild_ranks.capture(opcode, data)
         return True
     if game_loading:
+        return True
+    if opcode == AVATAR_SPIRIT_PERIOD:
+        character_inventory.capture_spirit_expiry(data)
         return True
     if shop_purchases.pending and opcode in SHOP_PURCHASE_INTERRUPTS:
         shop_purchases.reset()

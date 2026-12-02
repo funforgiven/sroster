@@ -233,7 +233,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     app.db(move|db|{
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)",[hash])?;
         db.execute("UPDATE sroster_friendgrant SET access='play'",[])?;
-        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Bracelet","model":19,"quantity":1,"plus":2}]}'"#,[])?;
+        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Native spirit","model":19,"quantity":1,"plus":2,"expires_at":1800000000}]}'"#,[])?;
         Ok(())
     }).await.unwrap();
     let service = router(app.clone());
@@ -285,6 +285,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let collection = "/api/characters/1/picture-links";
     let issue_path = format!("{base}/links");
     let card = data(&call("GET", base, &owner, "", Value::Null).await.2);
+    assert_eq!(card["item"]["expires_at"], 1_800_000_000);
     let request = json!({"theme":"dark","show_name":false,"locale":"de","expected":card["fingerprint"],"request_id":uuid::Uuid::new_v4()});
     assert_eq!(
         call(
@@ -314,6 +315,10 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let url = url::Url::parse(raw_url).unwrap();
     let image_path = url.path();
     let id = link["id"].as_i64().unwrap();
+    let stored_expiry: Option<String> = app.db(move |db| {
+        Ok(db.query_row("SELECT json_type(item,'$.expires_at') FROM item_picture_links WHERE id=?1", [id], |row| row.get(0))?)
+    }).await.unwrap();
+    assert!(stored_expiry.is_none());
     let manage = format!("/api/picture-links/{id}");
     assert_eq!(
         call("POST", &issue_path, &owner, "csrf", request.clone())

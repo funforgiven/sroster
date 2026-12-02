@@ -55,6 +55,7 @@ export interface Item {
   quantity?: number;
   plus?: number;
   durability?: number;
+  expires_at?: number;
   avatar_kind?: "hat" | "dress" | "attachment" | "flag" | "spirit";
   facts?: ItemFacts;
   stat_rolls?: EquipmentRolls;

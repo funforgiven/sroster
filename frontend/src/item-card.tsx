@@ -6,7 +6,7 @@ import { api, ApiError } from "./lib/api";
 import { equipmentRange, equipmentStatCopy, equipmentStatKeys, formattedEquipmentInstance } from "./lib/equipment-stats";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
-import { sameCardModel, type CardDetails, type CardItem, type CardTarget } from "./lib/item-card";
+import { itemExpiryLines, sameCardModel, type CardDetails, type CardItem, type CardTarget } from "./lib/item-card";
 import { pictureItemName } from "./lib/item-picture-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -33,6 +33,22 @@ function TipLines({ rows, className }: { rows: Line[]; className?: string }) {
       ))}
     </div>
   );
+}
+
+function ItemExpiry({ expiresAt }: { expiresAt: number }) {
+  const locale = useLocale();
+  const [, tick] = useState(0);
+  const now = Math.floor(Date.now() / 1000);
+  useEffect(() => {
+    const remaining = expiresAt - now;
+    if (remaining <= 0) return;
+    const delay = remaining <= 60 ? 1 : Math.min(60, remaining - 60);
+    const timer = window.setTimeout(() => tick((count) => count + 1), delay * 1000);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, now]);
+  return <div className="item-tip-meta">
+    {itemExpiryLines(expiresAt, now, locale).map((line) => <div key={line} className="item-tip-line">{line}</div>)}
+  </div>;
 }
 
 export function ItemIcon({
@@ -298,6 +314,7 @@ function ItemCardContent({ item, character, publicIcon, footer, children }: {
       </div>
       {rare && <div className="item-tip-rare">{item.facts?.seal_grade ?? t("rare")}</div>}
       <TipLines rows={metaRows} className="item-tip-meta" />
+      {item.expires_at != null && <ItemExpiry expiresAt={item.expires_at} />}
       <TipLines rows={statRows} className="item-tip-stats" />
       {!!rollRows.length && <div className="item-tip-stats">
         <strong>{t(item.stat_values ? "equipmentValues" : "rolledStats")}</strong>

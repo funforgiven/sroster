@@ -4826,7 +4826,10 @@ class PublisherTests(unittest.TestCase):
         header = bytes(4) + struct.pack("<I", me["model"]) + bytes(52)
         potion = struct.pack("<BIIH", 14, 0, 90, 3)
         pet = struct.pack("<BIIBIH", 15, 0, 91, 2, 1200, 3) + b"Pet" + struct.pack("<IB", 60, 0)
-        spirit = b"\x0d" + wear_record(94, 2, 0x80000064, 3)
+        remaining = 7201
+        observed_at = 1_800_000_000
+        expires = observed_at + remaining
+        spirit = b"\x0d" + wear_record(94, 2, 0x80000000 | remaining, 3)
         dress = b"\x02" + wear_record(92, 4, 0, 5, rent=1)
         attachment = b"\x03" + wear_record(93, 0, 0, None)
         login = header + b"\x20\x03" + spirit + potion + pet + b"\x05\x02" + dress + attachment + b"\x00\x01"
@@ -4862,7 +4865,11 @@ class PublisherTests(unittest.TestCase):
              patch.object(plugin, "read_item_catalog", return_value=catalog):
             self.assertIsNone(snapshot())
             plugin.joined_game()
-            receive_login(login)
+            with patch.object(plugin.time, "time", return_value=observed_at):
+                receive_login(login)
+            for word in (remaining, 0xFFFFFFFF):
+                _, row = plugin.read_vsro_item_record(wear_record(94, 2, word, 3), 0, character_data=True)
+                self.assertNotIn("expires_at", row)
             basic = [
                 {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4, "avatar_kind": "dress"},
                 {"slot": 3, "model": 93, "name": "Native attachment", "quantity": 1, "plus": 0, "avatar_kind": "attachment"},
@@ -4884,7 +4891,7 @@ class PublisherTests(unittest.TestCase):
             bag[17] = {"model": 93, "name": "Native attachment", "plus": 0, "quantity": 1}
             spirit_row, dress_row, attachment_row = bag_rows(13, 16, 17)
             self.assertNotIn("durability", spirit_row)
-            self.assertEqual(spirit_row["roll_source"], blue(14, 3))
+            self.assertEqual(spirit_row["roll_source"], dict(blue(14, 3), expires_at=expires))
             self.assertEqual(dress_row["roll_source"], blue(13, 5))
             self.assertEqual(attachment_row["roll_source"], blue(13))
             plugin.handle_joymax(0x34AA, b"\x02\x34\x12")
@@ -4897,14 +4904,26 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, bytes((1, 0x24, 16, 4, 0, 0, 0)))
             self.assertEqual(snapshot()["items"], [
                 {"slot": 0, "model": 94, "name": "Native spirit", "quantity": 1, "plus": 2,
-                 "avatar_kind": "spirit", "code": "ITEM_NATIVE_SPIRIT", "facts": {"rare": False}, "roll_source": blue(14, 3)},
+                 "avatar_kind": "spirit", "code": "ITEM_NATIVE_SPIRIT", "facts": {"rare": False},
+                 "roll_source": dict(blue(14, 3), expires_at=expires)},
                 dict(basic[0], slot=4, code="ITEM_NATIVE_DRESS", facts={"rare": False}, roll_source=blue(13, 8)),
             ])
+            with patch.object(plugin.time, "time", return_value=observed_at + 30):
+                plugin.handle_joymax(0x3078, b"\x03\x04")  # The dress slot cannot expire as a Spirit.
+                plugin.handle_joymax(0x3078, b"\x02\x00")
+                self.assertEqual(snapshot()["items"][0]["roll_source"]["expires_at"], expires)
+            basic_spirit = snapshot(dict(config, equipment_roll_characters=[]))["items"][0]
+            self.assertEqual(basic_spirit["roll_source"], {"family": 14, "expires_at": expires})
+            plugin.handle_joymax(0x3078, b"\x03\x00")
+            self.assertEqual(snapshot()["items"][0]["roll_source"]["expires_at"], 0)
             self.assertTrue(plugin.handle_silkroad(0x7034, bytes((0x24, 17, 1))))
             plugin.handle_joymax(0x34AA, b"\x01\x01\x11" + wear_record(93, 0, 0, 9))
             bag[17] = None  # A changed observation makes the older outgoing hint unfit for detail.
             plugin.handle_joymax(0xB034, bytes((1, 0x24, 17, 1, 0, 0, 0)))
             self.assertEqual(snapshot()["items"][-1], dict(basic[1], slot=1))
+            plugin.handle_joymax(0xB034, bytes((1, 0x23, 0, 13, 0, 0, 0)))
+            bag[13] = {"model": 94, "name": "Native spirit", "plus": 2, "quantity": 1}
+            self.assertEqual(bag_rows(13)[0]["roll_source"]["expires_at"], 0)
             plugin.handle_joymax(0xB034, bytes((1, 0x24, 14, 3, 0, 0, 0)))
             self.assertIsNone(snapshot())
             receive_login(login[:70])
