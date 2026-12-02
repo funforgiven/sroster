@@ -3454,7 +3454,7 @@ The written integration case queues bot and inventory actions, tests a staged cl
 
 Queued and running route calculations now end when a native disconnect matches the current reporter or an accepted report changes the installation, account or game login. This covers phBot calculations and local waypoint calculations. Grant edits end outstanding work when the requester loses effective read access, including when an expired grant is renewed before dispatch. Overlapping read access preserves the request. [Route API](docs/api.md#calculate-a-route-from-the-live-position)
 
-The written API regression covers overlapping grants, restoration, expiry renewal, a result following relog, an ignored disconnect from a retired login and a new calculation after reconnect. In final verification, confirm browser receipts and exact-target publisher behavior with a provisioned read friend and the Blade. Exercise an in-flight local waypoint request during a login change and confirm the old result is discarded and a new request succeeds.
+The written API regressions cover overlapping grants, restoration, expiry renewal, a result following relog, an ignored disconnect from a retired login and a new calculation after reconnect. The local worker fixture checks that a valid computed result cannot replace a cancelled receipt after relog. In final verification, confirm browser receipts and exact-target publisher behavior with a provisioned read friend and the Blade. Exercise an in-flight local waypoint request during a login change and confirm the old result is discarded and a new request succeeds.
 
 ## Non-3D gate and 3D visual reference — 2026-12-02
 

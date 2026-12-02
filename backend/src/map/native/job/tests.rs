@@ -145,6 +145,45 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
 }
 
 #[tokio::test]
+async fn a_local_route_worker_cannot_return_a_result_from_a_retired_login() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let first = "a".repeat(32);
+    let next = "b".repeat(32);
+    let report = |at: i64, session: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade",
+        "level":114,"game_account_id":17,"game_session":session,"region":25000,"x":6461.0,"y":1095.0,"z":0.0});
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at, &first)).await.0, 204);
+    let id = Uuid::new_v4();
+    let queued = request(&api, Some(&viewer), "/api/characters/1/routes/calculate",
+        Some(calculation(id, 25001, 6600.0)), true).await;
+    assert_eq!(queued.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.session.as_deref(), Some(first.as_str()));
+    let output = planner.outcome(&claimed, Some(scripted(
+        "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0")));
+    assert_eq!(output.state, "ready");
+
+    assert_eq!(publisher(&api, &credential, "/v1/report", report(at + 1, &next)).await.0, 204);
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["status"], "cancelled");
+    complete(&app, claimed, output).await.unwrap();
+    let result = request(&api, Some(&viewer), &path, None, false).await.1;
+    assert_eq!(result["status"], "cancelled");
+    assert!(result["script"].is_null());
+    assert!(result["preview"].is_null());
+}
+
+#[tokio::test]
 async fn ordered_walking_preview_uses_the_edited_start_and_rejects_ferries_and_skipped_stops() {
     let (root, mut app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
