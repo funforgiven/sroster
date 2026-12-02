@@ -533,6 +533,7 @@ pub async fn ingest(
                     && crate::social::observe_game_disconnect(&tx, target, installation, account, session, e.at)?
                 {
                     game_presence_changed = true;
+                    crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;
                 }
                 if let Some(position) = e.position {

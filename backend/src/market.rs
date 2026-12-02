@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     items::{CATEGORIES, EquipmentInstance, Facts, equipment_category},
     live::Change,
-    roster::VISIBLE,
+    roster::{GAME_DISCONNECTED_AT, VISIBLE},
     social::valid_session,
     telemetry::{Report, ReportTarget, installation_hash, label},
 };
@@ -213,6 +213,34 @@ fn replace_native(db: &Connection, scope: Scope, stock: Option<Stock>) -> Result
     }
 }
 
+pub(crate) fn close_stall(db: &Connection, id: i64, installation: i64, account: Option<i64>) -> Result<()> {
+    let closed = db.execute(
+        "UPDATE character_stalls SET open=0 WHERE character=?1 AND installation=?2 AND account IS ?3 AND open=1",
+        params![id, installation, account],
+    )?;
+    if closed != 0 {
+        db.execute("DELETE FROM stall_items WHERE character=?1", [id])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn reconcile_disconnected_stalls(db: &Connection) -> Result<()> {
+    let stalls = db.prepare(&format!(
+        "SELECT s.character,s.installation,s.account FROM character_stalls s
+         JOIN sroster_character c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
+         WHERE s.open=1 AND {GAME_DISCONNECTED_AT} IS NOT NULL"
+    ))?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, installation, account) in stalls {
+        close_stall(db, id, installation, account)?;
+    }
+    Ok(())
+}
+
+fn can_observe_stock(db: &Connection, id: i64) -> Result<bool> {
+    Ok(db.prepare(&format!("SELECT 1 FROM sroster_character c WHERE c.id=?1 AND {GAME_DISCONNECTED_AT} IS NULL"))?
+        .exists([id])?)
+}
+
 pub(crate) fn record_native(
     db: &Connection,
     id: i64,
@@ -221,6 +249,9 @@ pub(crate) fn record_native(
     report: &Report,
     session: Option<&str>,
 ) -> Result<()> {
+    if session.is_some() && !can_observe_stock(db, id)? {
+        return Ok(());
+    }
     let scope = Scope { id, installation, account, at: report.at };
     let ordered = report.measurements.get("stall_stock_revision").and_then(Value::as_u64)
         .and_then(|revision| u32::try_from(revision).ok())
@@ -279,7 +310,8 @@ pub async fn ingest_native(
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         if account.is_none() || !tx.prepare("SELECT 1 FROM sroster_character c JOIN social_frames s
             ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
-            WHERE c.id=?1 AND s.session=?2 AND json_extract(c.latest,'$.stall_stock_observation')=1")?
+            WHERE c.id=?1 AND s.session=?2 AND s.game_disconnected_at IS NULL
+              AND json_extract(c.latest,'$.stall_stock_observation')=1")?
             .exists(params![id, upload.game_session])? {
             return Err(ApiError(StatusCode::CONFLICT, "Stall observation requires the active enabled game session."));
         }
@@ -317,6 +349,9 @@ pub async fn ingest(
     let changed = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (id, installation, account) = frame.target.resolve(&tx, &hash)?;
+        if !can_observe_stock(&tx, id)? {
+            return Err(ApiError(StatusCode::CONFLICT, "Stall observation requires an active game session."));
+        }
         let changed = save(&tx, Scope { id, installation, account, at: frame.target.at }, frame.stock, false)?;
         tx.commit()?;
         Ok(changed.then_some(id))

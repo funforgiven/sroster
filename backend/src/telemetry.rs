@@ -788,6 +788,9 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         &tx, target, install, account, measurements["guild"].as_str(),
         report.measurements.get("game_session").and_then(Value::as_str),
     )?;
+    if previous_state.is_some_and(|old| old.installation == Some(install) && old.game_session.as_deref() != session) {
+        crate::market::close_stall(&tx, target, install, account)?;
+    }
     crate::market::record_native(&tx, target, install, account, &report, session)?;
     crate::consignment::record(&tx, target, install, account, &report, session)?;
     crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;

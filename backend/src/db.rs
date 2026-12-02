@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 130;
+const SCHEMA_VERSION: i64 = 131;
 
 #[derive(Clone)]
 pub struct App {
@@ -418,6 +418,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
             WHERE unixepoch(c.received_at)>=0 GROUP BY i.id
             ON CONFLICT(installation) DO NOTHING;")?;
     }
+    if version < 131 {
+        crate::market::reconcile_disconnected_stalls(&tx)?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -486,6 +489,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_131_reconciles_only_stalls_whose_current_login_disconnected() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES
+                (1,'Legion','Blade',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL),
+                (2,'Legion','Bard',unixepoch(),CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO social_frames(character,installation,session,game_disconnected_at)
+            VALUES(1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',unixepoch());
+            INSERT INTO character_stalls(character,installation,at,received,open)
+            VALUES(1,1,unixepoch(),unixepoch(),1),(2,1,unixepoch(),unixepoch(),1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
+            VALUES(1,1,'Blade stock','blade stock','other',1,20),(2,1,'Bard stock','bard stock','other',1,30);
+            INSERT INTO stall_publication VALUES(1,1,1),(2,1,1);
+            PRAGMA user_version=130;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT open FROM character_stalls WHERE character=1", [], |row| row.get::<_, bool>(0)).unwrap(), false);
+        assert!(!db.prepare("SELECT 1 FROM stall_items WHERE character=1").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM stall_publication WHERE character=1 AND enabled=1").unwrap().exists([]).unwrap());
+        assert_eq!(db.query_row("SELECT character FROM public_stalls", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+    }
 
     #[test]
     fn version_130_preserves_bound_logins_and_adds_unknown_disconnect_state() {

@@ -263,6 +263,87 @@ async fn native_stock_changes_reach_private_and_public_views_before_the_next_rep
 }
 
 #[tokio::test]
+async fn disconnect_withdraws_current_stall_stock_and_a_new_login_requires_its_own_observation() {
+    let t = MarketTest::new().await;
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let third = "c".repeat(32);
+    let post = async |path: &str, payload: Value| t.send(Request::post(path)
+        .header("authorization", format!("Bearer {}", t.publisher)).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.0;
+    let stock = |name: &str| json!({"open":true,"items":[{
+        "slot":2,"model":731,"name":name,"quantity":3,"total_gold":100,"tid1":1,"tid2":6
+    }]});
+    let report = |offset, session: &str, revision, stock: Value| json!({
+        "server":"Legion","name":"Blade","at":t.at+offset,"version":1,"level":114,"game_account_id":17,
+        "game_session":session,"stall_stock_observation":true,"stall_stock_revision":revision,"stall_stock":stock
+    });
+    let upload = |offset, session: &str, revision, stock: Value| json!({
+        "server":"Legion","name":"Blade","at":t.at+offset,"game_session":session,"revision":revision,"stock":stock
+    });
+    let disconnect = |offset, session: &str| json!({"server":"Legion","name":"Blade","at":t.at+offset,"events":[{
+        "id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":t.at+3,"disconnect_session":session
+    }]});
+    let old_stock = stock("Original blade");
+    assert_eq!(post("/v1/report", report(1, &first, 1, old_stock.clone())).await, 204);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let api = t.api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let connect = async |path: &str, viewer: Option<&str>| {
+        let mut request = format!("ws://{address}{path}").into_client_request().unwrap();
+        request.headers_mut().insert("origin", t.app.origin.parse().unwrap());
+        if let Some(viewer) = viewer {
+            request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+        }
+        connect_async(request).await.unwrap().0
+    };
+    let mut private = connect("/api/live", Some(&t.friend)).await;
+    private.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"stall_stock","character":1}]})
+        .to_string().into())).await.unwrap();
+    assert_eq!(private_stall_frame(&mut private).await["items"][0]["name"], "Original blade");
+    let mut public = connect("/api/public/market/live?server=Legion", None).await;
+    assert_eq!(market_frame(&mut public, 2).await["listed_count"], 1);
+    let mut items = connect("/api/items/live?source=stall", Some(&t.friend)).await;
+    assert_eq!(market_frame(&mut items, 2).await["items"][0]["item"]["name"], "Original blade");
+    let card = "/api/characters/1/cards/stall/2";
+    assert_eq!(t.get(card, &t.friend).await.0, 200);
+
+    assert_eq!(post("/v1/events", disconnect(1, &first)).await, 204);
+    let closed = private_stall_frame(&mut private).await;
+    assert_eq!(closed["latest"], json!({"at":t.at+1,"open":false,"fresh":true}));
+    assert_eq!(closed["items"], json!([]));
+    assert_eq!(closed, t.get(STALL, &t.friend).await.1);
+    let market = market_frame(&mut public, 2).await;
+    assert_eq!(market["servers"], json!([]));
+    assert_eq!(market["listed_count"], 0);
+    assert_eq!(market, t.get("/api/public/market?server=Legion", "").await.1);
+    assert_eq!(market_frame(&mut items, 2).await["items"], json!([]));
+    assert_eq!(t.get(card, &t.friend).await.0, 404);
+
+    assert_eq!(post("/v1/report", report(2, &first, 2, old_stock.clone())).await, 204);
+    assert_eq!(post("/v1/telemetry/stall", upload(2, &first, 3, old_stock)).await, 409);
+    let legacy = |offset| json!({"server":"Legion","name":"Blade","at":t.at+offset,"open":true,
+        "items":[item(3, "Legacy stock", "other", 20)]});
+    assert_eq!(post("/v1/stall", legacy(2)).await, 409);
+    assert_eq!(t.get(STALL, &t.friend).await.1, closed);
+    assert_eq!(t.get(STALL, &t.owner).await.1["publication"], json!({"revision":1,"enabled":true}));
+
+    assert_eq!(post("/v1/report", report(4, &second, 0, Value::Null)).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(post("/v1/stall", legacy(4)).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"][0]["name"], "Legacy stock");
+    assert_eq!(post("/v1/report", report(5, &third, 0, Value::Null)).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(post("/v1/telemetry/stall", upload(5, &third, 1, stock("New blade"))).await, 204);
+    assert_eq!(post("/v1/events", disconnect(5, &first)).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"][0]["name"], "New blade");
+    server.abort();
+}
+
+#[tokio::test]
 async fn public_market_stream_updates_filtered_pages_and_withdraws_stock() {
     let t = MarketTest::new().await;
     let session = "a".repeat(32);
