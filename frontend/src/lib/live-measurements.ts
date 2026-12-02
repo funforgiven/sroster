@@ -18,6 +18,7 @@ export type PartyMember = {
   leader: boolean | null;
   nearby: boolean | null;
   position: { region: number | null; x: number; y: number } | null;
+  remote_region?: number;
   zone?: string;
   distance?: number;
 };

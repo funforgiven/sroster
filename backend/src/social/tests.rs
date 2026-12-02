@@ -467,11 +467,11 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let session = "a".repeat(32);
     let base = |time, game_session: &str, guild: &str| publish("/v1/report",json!({
         "version":1,"server":"Legion","name":"Blade","level":50,"at":time,
-        "game_account_id":17,"game_session":game_session,"guild":guild,
+        "game_account_id":17,"game_session":game_session,"guild":guild,"game_locale":22,
     }));
     let observations = json!({
         "game_locale":22,
-        "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false},
+        "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false,"remote_region":32769,"zone":"Donwhang Stone Cave"},
             {"name":"Cleric","nearby":true,"position":{"region":32769,"x":14,"y":-52},"zone":"Donwhang Stone Cave","distance":0},
             {"name":"Mage","nearby":true,"position":{"region":25000,"x":14,"y":-52}}],
         "guild":[{"name":"Bard","level":51,"online":true,"region":32769,"zone":"Donwhang Stone Cave"},
@@ -506,7 +506,7 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["party"][0]["position"] = json!({"region":22,"x":3,"y":5});
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
-    invalid["party"][0]["zone"] = json!("Private zone");
+    invalid["party"][0].as_object_mut().unwrap().remove("remote_region");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
     invalid["party"][1]["position"]["region"] = Value::Null;
@@ -557,6 +557,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(side(at,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     let accepted = send(read(path)).await.1;
     assert_eq!(accepted["observations"]["party"][0]["hp"],3);
+    assert_eq!(accepted["observations"]["party"][0]["remote_region"],32769);
+    assert_eq!(accepted["observations"]["party"][0]["zone"],"Donwhang Stone Cave");
+    assert!(accepted["observations"]["party"][0]["position"].is_null());
     assert_eq!(accepted["observations"]["party"][1]["zone"],"Donwhang Stone Cave");
     assert_eq!(accepted["observations"]["party"][1]["distance"].as_f64(),Some(0.0));
     assert!(accepted["observations"]["party"][2].get("zone").is_none());

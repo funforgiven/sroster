@@ -247,6 +247,7 @@ function PartyVital({ kind, decile }: { kind: "hp" | "mp"; decile: number | null
 }
 
 function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
+  if (row.remote_region != null) return row.zone ?? t("region", { id: String(row.remote_region) });
   const position = row.position;
   if (position == null) return row.nearby === false ? t("noNearbySpawn") : "—";
   const location = row.zone ?? socialPosition(position, t, locale);
@@ -281,7 +282,7 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
       : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
         {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
-        {(row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
+        {(row.remote_region != null || row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
       : <RosterTable rows={rows} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },

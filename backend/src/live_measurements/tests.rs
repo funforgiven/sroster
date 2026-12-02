@@ -140,7 +140,8 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         let body = to_bytes(result.into_body(), 4096).await.unwrap();
         (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
     };
-    let member = json!({"name":"Scout","guild":null,"level":80,"hp":0,"mp":4,"leader":null,"nearby":false,"position":null});
+    let member = json!({"name":"Scout","guild":null,"level":80,"hp":0,"mp":4,"leader":null,"nearby":false,
+        "position":null,"remote_region":32769,"zone":"Native cave"});
     let nearby = json!({"region":25000,"x":6428.2,"y":1086.7,
         "players":[{"name":"Visitor","region":25000,"x":6430.0,"y":1086.7,"estimated":true}],
         "monsters":[{"name":"Mangyang","region":25000,"x":6431.0,"y":1086.7,"model":1933,"level":1},
@@ -150,13 +151,18 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
                  {"name":"Blade","region":25000,"x":6432.0,"y":1086.0,"model":4085,"plus":0,"blue":false,"can_pick":true}]});
     let mut point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":2,"teleport":3,"position":{"region":25000,"x":6428.2,"y":1086.7,"z":11.0},
-        "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
+        "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
         "nearby":nearby,
         "nearby_objects":objects,
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
             "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
     assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.game_locale',22) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
     let mut invalid = point.clone();
     invalid["game_session"] = json!("b".repeat(32));
     assert_eq!(push(invalid).await, StatusCode::CONFLICT);
@@ -174,6 +180,9 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         json!([{"name":"Scout","hp":11}]),
         json!([{"name":"Scout","mp":11}]),
         json!([{"name":"Scout","nearby":false,"position":{"region":25000,"x":1,"y":2}}]),
+        json!([{"name":"Scout","nearby":false,"remote_region":32769,"distance":10}]),
+        json!([{"name":"Scout","nearby":true,"remote_region":32769}]),
+        json!([{"name":"Scout","nearby":false,"remote_region":0,"zone":"Unknown"}]),
         json!([{"name":"Scout"},{"name":"scout"}]),
         json!((0..33).map(|i| json!({"name":format!("Member{i}")})).collect::<Vec<_>>()),
     ] {
@@ -209,7 +218,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":format!("{session}:3"),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
-        "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
+        "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
             "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9}}}]));
@@ -228,7 +237,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     replay["nearby_objects"]["drops"] = json!([]);
     assert_eq!(push(replay).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["position"]["x"], 6428.2);
-    assert_eq!(read("Legion").await[0]["party"][0]["name"], "Scout");
+    assert_eq!(read("Legion").await[0]["party"][0]["name"], "Guard");
     assert_eq!(read("Legion").await[0]["party_members"][0], member);
     assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
     assert_eq!(focused(1, "Legion").await.1[0]["nearby_objects"], objects);

@@ -1767,7 +1767,7 @@ def social_rows(native, maximum, project):
     return [rows[key] for key in sorted(rows)]
 
 
-def party_member(native, me, zones):
+def party_member(native, me, zones, remote_region=None):
     player = social_int(native.get("player_id"), 0, 2**32 - 1)
     nearby = None if player is None else player > 0
     x, y = native.get("x"), native.get("y")
@@ -1795,12 +1795,20 @@ def party_member(native, me, zones):
             if ((region == ours or region == member_section)
                     and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (our_x, our_y))):
                 result["distance"] = round(math.hypot(x - our_x, y - our_y), 1)
+    elif nearby is False and remote_region:
+        result["remote_region"] = remote_region
+        if remote_region not in zones:
+            raw_region = remote_region - 65536 if remote_region >= 0x8000 else remote_region
+            zones[remote_region] = native_zone_name(raw_region, remote_region)
+        if zones[remote_region] is not None:
+            result["zone"] = zones[remote_region]
     return result
 
 
-def party_roster(native, observer):
+def party_roster(native, observer, session=None):
     zones = {}
-    return social_rows(native, 32, lambda row: party_member(row, observer, zones))
+    regions = party_locations.regions(session, native)
+    return social_rows(native, 32, lambda row: party_member(row, observer, zones, regions.get(id(row))))
 
 
 def guild_member(native, zones):
@@ -1964,10 +1972,10 @@ def academy_observations(me, locale, *, require_membership=False):
     return observations
 
 
-def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby"):
+def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby", party_session=None):
     locale = native_pick_locale(me)
     observations = {
-        "party": party_roster(party, me),
+        "party": party_roster(party, me, party_session),
         **guild_observations(me, locale),
         **academy_observations(me, locale),
         "players": players_observation(me, party, native_players, player_source),
@@ -3933,7 +3941,10 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     native_masteries = get_mastery()
     party = party_member_names(native_party)
     if social is not None:
-        social.update(social_snapshot(me, native_party, native_players, player_source=player_source))
+        party_session = None
+        if publisher_config and party_locations.record is not None and native_pick_locale(me) == VSRO:
+            party_session = event_scope(publisher_config, me["server"], me["name"], me.get("account_id")), game_epoch
+        social.update(social_snapshot(me, native_party, native_players, player_source=player_source, party_session=party_session))
     data = {
         key: me.get(key)
         for key in (
@@ -4270,8 +4281,8 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild academy quests players",
-                                defaults=(False, False, False, False))
+ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild academy quests players party_regions",
+                                defaults=(False, False, False, False, False))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4420,7 +4431,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Guild") == "1",
                                           response.getheader("X-Sroster-Live-Academy") == "1",
                                           response.getheader("X-Sroster-Live-Quests") == "1",
-                                          response.getheader("X-Sroster-Live-Players") == "1")
+                                          response.getheader("X-Sroster-Live-Players") == "1",
+                                          response.getheader("X-Sroster-Party-Regions") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -7108,7 +7120,7 @@ def spawn_gear(model, native, plus, *, avatar):
     return SpawnGear(model, None if avatar else spawn_gear_slot(native), avatar, display)
 
 
-class PlayerSpawnReader:
+class NativePacketReader:
     def __init__(self, data, offset):
         self.data = data
         self.offset = offset
@@ -7117,7 +7129,7 @@ class PlayerSpawnReader:
         start = self.offset
         self.offset += size
         if self.offset > len(self.data):
-            raise ValueError("Incomplete spawn record")
+            raise ValueError("Incomplete native packet")
         return self.data[start:self.offset]
 
     def unpack(self, fmt):
@@ -7127,8 +7139,125 @@ class PlayerSpawnReader:
         size, = self.unpack("H")
         raw = self.take(size)
         if decode:
-            return raw.decode(optional_read("get_encoding") or "ascii")
+            encoding = optional_read("get_encoding")
+            return raw.decode(encoding if isinstance(encoding, str) and encoding else "ascii")
 
+
+PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
+PARTY_REGION_OPCODES = (PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED)
+PARTY_MEMBER_NAME, PARTY_MEMBER_ID, PARTY_MEMBER_POSITION = 0x01, 0x10, 0x20
+PARTY_MEMBER_LIMIT = 32
+
+
+def read_party_region(reader, expected_id=None):
+    flags, = reader.unpack("B")
+    member_id = reader.unpack("I")[0] if flags & PARTY_MEMBER_ID else expected_id
+    if not member_id or (expected_id is not None and member_id != expected_id):
+        raise ValueError("Invalid native party member ID.")
+    name = None
+    if flags & PARTY_MEMBER_NAME:
+        name = social_label(reader.text(decode=True))
+        if name is None:
+            raise ValueError("Invalid native party member name.")
+        reader.take(4)  # Character model.
+    reader.take(bool(flags & 0x02) + bool(flags & 0x04))  # Level and packed HP/MP.
+    region = None
+    if flags & PARTY_MEMBER_POSITION:
+        region, = reader.unpack("H")
+        # Skip X, Z, Y (signed shorts outdoors or signed ints in cave regions), world and layer.
+        reader.take(16 if region & 0x8000 else 10)
+    if flags & 0x40:
+        reader.text()  # Guild.
+    reader.take(bool(flags & 0x80) + 8 * bool(flags & 0x08))  # Job state and two masteries.
+    return flags, member_id, name, region
+
+
+def party_match_regions(reader):
+    header, _ = reader.unpack("BI")  # Party flags and ID.
+    if header not in (0x02, 0x03, 0xFF):
+        raise ValueError("Unsupported native party snapshot.")
+    if header & 0x01:
+        reader.take(5)  # Leader ID and settings.
+    count, = reader.unpack("B")
+    if count > PARTY_MEMBER_LIMIT:
+        raise ValueError("Too many native party members.")
+    rows = {}
+    for _ in range(count):
+        _, member_id, name, region = read_party_region(reader)
+        if name is None or member_id in rows:
+            raise ValueError("Invalid native party membership.")
+        rows[member_id] = name, region
+    return rows
+
+
+class PartyRegions:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.record = None
+
+    def regions(self, session, roster):
+        record = self.record
+        if session is None or record is None or record[0] != session or not isinstance(roster, dict):
+            return {}
+        regions = {}
+        for member_id, row in roster.items():
+            observed = record[1].get(member_id)
+            if observed is not None and isinstance(row, dict) and social_label(row.get("name")) == observed[0]:
+                regions[id(row)] = observed[1]
+        return regions
+
+    def capture(self, session, reporter, opcode, data):
+        if not isinstance(data, (bytes, bytearray)) or len(data) > 16_384:
+            return
+        if opcode == PARTY_CREATED or (opcode == PARTY_UPDATED and data[:1] == b"\x01"):
+            self.reset()
+            return
+        record = self.record
+        rows = record[1].copy() if record is not None and record[0] == session else {}
+        reader = NativePacketReader(data, 0)
+        try:
+            if opcode == PARTY_MATCHED:
+                rows = party_match_regions(reader)
+            else:
+                kind, = reader.unpack("B")
+                if kind == 2:  # Joined member snapshot.
+                    _, member_id, name, region = read_party_region(reader)
+                    if name is None or (len(rows) >= PARTY_MEMBER_LIMIT and member_id not in rows):
+                        raise ValueError("Invalid native party join.")
+                    rows[member_id] = name, region
+                elif kind == 3:
+                    member_id, _ = reader.unpack("IB")
+                    removed = rows.pop(member_id, None)
+                    if removed is not None and removed[0] == reporter:
+                        rows.clear()
+                elif kind == 6 and len(data) >= 6 and data[5] & (PARTY_MEMBER_NAME | PARTY_MEMBER_POSITION):
+                    expected_id, = reader.unpack("I")
+                    flags, member_id, name, region = read_party_region(reader, expected_id)
+                    prior_name, prior_region = rows.get(member_id, (None, None))
+                    if name is None:
+                        party = optional_read("get_party")
+                        member = party.get(member_id) if isinstance(party, dict) else None
+                        name = social_label(member.get("name")) if isinstance(member, dict) else prior_name
+                    if name is not None and (member_id in rows or len(rows) < PARTY_MEMBER_LIMIT):
+                        rows[member_id] = name, region if flags & PARTY_MEMBER_POSITION else (
+                            prior_region if name == prior_name else None
+                        )
+                else:
+                    return
+            if reader.offset != len(data):
+                raise ValueError("Trailing native party data.")
+        except (ValueError, struct.error, LookupError):
+            self.reset()
+        else:
+            self.record = session, rows
+
+
+party_locations = PartyRegions()
+
+
+class PlayerSpawnReader(NativePacketReader):
     def gear(self, *, avatars=False):
         size, count = self.unpack("BB")
         if not size or count > min(size, 5 if avatars else 9):
@@ -7968,7 +8097,9 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
-    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
+    if opcode in PARTY_REGION_OPCODES:
+        observe_party_regions(opcode, data, frame)
+    elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
@@ -8129,6 +8260,22 @@ def observe_consignment_purchase(data, frame):
         record_item_acquisition(session, "item_purchase", item["model"], item["name"])
 
 
+def observe_party_regions(opcode, data, frame):
+    if frame is None:
+        native = native_economy_session()
+        if native is None:
+            return
+        session, _, me = native
+    else:
+        me = optional_read("get_character_data") or {}
+        account = social_int(me.get("account_id"), 1, 2**63 - 1)
+        if frame[0][:3] != (me.get("server"), me.get("name"), account):
+            return
+        session = frame[0], game_epoch
+    if native_pick_locale(me) == VSRO:
+        party_locations.capture(session, me["name"], opcode, data)
+
+
 def premium_packet_session(frame):
     if frame is not None:
         return frame[0], game_epoch
@@ -8211,6 +8358,7 @@ def disconnected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_locations.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -8236,6 +8384,7 @@ def connected():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_locations.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -8256,6 +8405,7 @@ def joined_game():
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
+    party_locations.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -9074,6 +9224,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.academy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.academy else None
     live_measurements.quests_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.quests else None
     live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
+    party_regions = isinstance(capabilities, ReportCapabilities) and capabilities.party_regions
+    live_measurements.party_region_frame = confirmed if party_regions else None
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console)
@@ -9104,6 +9256,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         script_catalog = {"script_catalog": {"profile": active_profile, "choices": choices}}
     quest_rules.send(config, envelope, scope[-1], script_catalog)
     if social is not None:
+        if not party_regions and social.get("party"):
+            rows = [{key: value for key, value in row.items() if key not in ("remote_region", "zone")}
+                    if "remote_region" in row else row for row in social["party"]]
+            social = dict(social, party=rows)
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()
         if last_social is None or last_social[0] != snapshot or now >= last_social[1]:
@@ -9521,6 +9677,7 @@ class LiveMeasurementPublisher:
         self.zone = None
         self.party = None
         self.party_members = None
+        self.party_region_frame = None
         self.nearby = None
         self.nearby_objects = None
         self.map_observer = None
@@ -9609,7 +9766,8 @@ class LiveMeasurementPublisher:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
-            rows = party_roster(party, observer)
+            party_session = (scope, game_epoch) if self.party_region_frame == confirmed and native_pick_locale(me) == VSRO else None
+            rows = party_roster(party, observer, party_session)
             # An incomplete list cannot confirm that a previously shown member left.
             self.party_members = rows if rows is not None and len(rows) == len(party) else None
             include_players = self.players_frame == confirmed

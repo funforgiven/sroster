@@ -37,6 +37,8 @@ pub(crate) struct PartyMember {
     nearby: Option<bool>,
     position: Option<Position>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    remote_region: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     zone: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     distance: Option<f64>,
@@ -411,11 +413,17 @@ pub(crate) fn valid_party_members(rows: &Option<Vec<PartyMember>>) -> bool {
         let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
         m.guild.as_deref().is_none_or(|guild| label(guild,120))
             && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
+            && m.remote_region.is_none_or(|region| region > 0 && m.nearby == Some(false)
+                && m.position.is_none() && m.distance.is_none())
             && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
                 && p.estimated.is_none() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
-            && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
+            && m.zone.as_deref().is_none_or(|zone| (has_region || m.remote_region.is_some()) && label(zone, 120))
             && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
     })
+}
+
+pub(crate) fn party_region_locale(rows: &Option<Vec<PartyMember>>) -> Option<u8> {
+    rows.as_ref().is_some_and(|rows| rows.iter().any(|row| row.remote_region.is_some())).then_some(VSRO_LOCALE)
 }
 
 pub(crate) fn valid_session(value: &str) -> bool {
@@ -457,8 +465,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
-            AND session=?4 AND (NOT ?5 OR guild IS NOT NULL)")?;
-        if !scope.exists(params![character,installation,account,frame.game_session,frame.observations.has_guild_ranks()])? {
+            AND session=?4 AND (NOT ?5 OR guild IS NOT NULL)
+            AND (?6 IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=?1 AND c.latest->>'game_locale'=?6))")?;
+        if !scope.exists(params![character,installation,account,frame.game_session,frame.observations.has_guild_ranks(),
+            party_region_locale(&frame.observations.party)])? {
             return Err(ApiError(StatusCode::CONFLICT, "Social observations do not match the accepted game session."));
         }
         drop(scope);

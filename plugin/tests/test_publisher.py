@@ -62,11 +62,13 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
+            "X-Sroster-Party-Regions": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
-                                                                    guild=True, academy=True, quests=True, players=True))
+                                                                    guild=True, academy=True, quests=True, players=True,
+                                                                    party_regions=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -328,6 +330,80 @@ class PublisherTests(unittest.TestCase):
             plugin.get_party.return_value = {**members, 5: {"hp_percent": 3}}
             publisher.tick(self.config, 7)
             self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
+
+    def test_unspawned_party_regions_follow_native_membership_and_receiver_capability(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=25000, x=6520, y=1090)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        native = {71: {"name": "Blade", "player_id": 11, "x": 6520, "y": 1090},
+                  75: {"name": "Scout", "player_id": 0, "x": 0, "y": 0}}
+        plugin.get_party.return_value = native
+        plugin.get_zone_name.side_effect = {25000: "Native field", 25001: "Native road", -32767: "Native cave"}.get
+
+        def position(region):
+            return struct.pack("<H", region) + bytes(16 if region & 0x8000 else 10)
+
+        def member(member_id, name, region):
+            label = name.encode("ascii")
+            return (struct.pack("<BIH", 0xFF, member_id, len(label)) + label
+                    + struct.pack("<IBB", 1907, 81, 0x9A) + position(region) + bytes(11))
+
+        def update(region):
+            return struct.pack("<BIB", 6, 75, 0x20) + position(region)
+
+        def scout(session=(scope, plugin.game_epoch)):
+            return next(row for row in plugin.party_roster(native, me, session) if row["name"] == "Scout")
+
+        matched = struct.pack("<BIIBB", 0xFF, 300, 71, 7, 2) + member(71, "Blade", 25000) + member(75, "Scout", 25001)
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        self.assertEqual(scout()["zone"], "Native road")
+        self.assertEqual(scout()["remote_region"], 25001)
+        self.assertIsNone(scout()["position"])
+        self.assertNotIn("distance", scout())
+        self.assertNotIn("remote_region", scout((scope, plugin.game_epoch + 1)))
+        native[75] = dict(native[75], player_id=25, x=6526, y=1098)
+        self.assertNotIn("remote_region", scout())
+        self.assertEqual(scout()["distance"], 10.0)
+        native[75] = dict(native[75], player_id=0, x=0, y=0)
+
+        publisher = plugin.LiveMeasurementPublisher()
+        with patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            draft = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("remote_region", draft["party_members"][1])
+            publisher.party_region_frame = plugin.last_confirmed_game_frame
+            plugin.handle_joymax(plugin.PARTY_UPDATED, update(32769))
+            publisher.tick(self.config, 2)
+            draft = thread.call_args.kwargs["args"][1]
+            self.assertEqual(draft["party_members"][1]["remote_region"], 32769)
+            self.assertEqual(draft["party_members"][1]["zone"], "Native cave")
+            self.assertEqual(draft["party"], [])
+
+        native[75]["name"] = "Another member"
+        self.assertTrue(all("remote_region" not in row for row in plugin.party_roster(native, me, (scope, plugin.game_epoch))))
+        native[75]["name"] = "Scout"
+        plugin.handle_joymax(plugin.PARTY_UPDATED, struct.pack("<BIB", 3, 75, 4))
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_UPDATED, update(32769))
+        self.assertEqual(scout()["remote_region"], 32769)
+        plugin.handle_joymax(plugin.PARTY_UPDATED, update(0))
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_UPDATED, b"\x02" + member(75, "Scout", 25002))
+        self.assertEqual(scout()["remote_region"], 25002)
+        self.assertNotIn("zone", scout())
+        plugin.handle_joymax(plugin.PARTY_UPDATED, b"\x01\x0b\x00")
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched[:-1])
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        plugin.handle_joymax(plugin.PARTY_CREATED, b"")
+        self.assertNotIn("remote_region", scout())
+        plugin.handle_joymax(plugin.PARTY_MATCHED, matched)
+        plugin.joined_game()
+        self.assertIsNone(plugin.party_locations.record)
 
     def test_cave_layers_keep_the_observers_sampled_height_until_recaptured(self):
         plugin = self.plugin

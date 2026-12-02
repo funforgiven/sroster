@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::{AcademyFrame, GuildFrame, PartyMember, PlayersFrame, TaxiFrame, valid_party_members, valid_session},
+    social::{AcademyFrame, GuildFrame, PartyMember, PlayersFrame, TaxiFrame, party_region_locale, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -514,7 +514,9 @@ pub async fn ingest(
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         let guild_binding = tx.query_row("SELECT guild FROM social_frames WHERE character=?1 AND installation=?2
-            AND account IS ?3 AND session=?4", params![id, installation, account, upload.game_session],
+            AND account IS ?3 AND session=?4
+            AND (?5 IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=?1 AND c.latest->>'game_locale'=?5))",
+            params![id, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
             |row| row.get::<_, Option<String>>(0)).optional()?;
         let Some(guild_binding) = guild_binding else {
             return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
