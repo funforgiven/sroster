@@ -272,30 +272,55 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
 }
 
 pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let u = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
-        let mut cs=db.prepare("SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name")?;
-        let characters=cs.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut acc=db.prepare("SELECT a.id,a.server,(SELECT json_group_array(name) FROM (SELECT name FROM sroster_character c
-            WHERE c.account_id=a.id ORDER BY name)) FROM sroster_gameaccount a WHERE a.owner_id=?1 ORDER BY a.id")?;
-        let accounts=acc.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
-            "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut gs=db.prepare("SELECT g.id,coalesce(n.nickname,p.display_name),g.access,g.character_id,g.account_id,e.expires_at,
-            coalesce(e.expires_at<=unixepoch(),0),g.permissions FROM sroster_friendgrant g
-            LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
-            JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
-            LEFT JOIN sroster_character c ON c.id=g.character_id
-            LEFT JOIN sroster_gameaccount a ON a.id=g.account_id
-            WHERE c.owner_id=?1 OR a.owner_id=?1 OR g.all_accounts_owner=?1 ORDER BY g.id")?;
-        let grants=gs.query_map([u.id],|r|{
-            let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;
-            Ok(json!({"id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
-                "scope":if character.is_some(){"character"}else if account.is_some(){"account"}else{"all_accounts"},
-                "target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?,
-                "permissions":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(7)?).unwrap_or_default()}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
-    }).await?))
+    let owner = auth::user(&app, &headers).await?.id;
+    let data = app.db(move |db| {
+        let tx = db.transaction()?;
+        outgoing_snapshot(&tx, owner)
+    }).await?;
+    Ok(Json(data))
+}
+
+pub(crate) fn outgoing_snapshot(db: &Connection, owner: i64) -> Result<Value> {
+    let mut query = db.prepare(
+        "SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name",
+    )?;
+    let characters = query.query_map([owner], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?,
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut query = db.prepare(
+        "SELECT a.id,a.server,(SELECT json_group_array(name) FROM (SELECT name FROM sroster_character c
+           WHERE c.account_id=a.id AND c.owner_id=a.owner_id ORDER BY name))
+         FROM sroster_gameaccount a WHERE a.owner_id=?1 ORDER BY a.id",
+    )?;
+    let accounts = query.query_map([owner], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
+        "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default(),
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut query = db.prepare(
+        "SELECT g.id,coalesce(n.nickname,p.display_name),g.access,g.character_id,g.account_id,e.expires_at,
+                coalesce(e.expires_at<=unixepoch(),0),g.permissions
+         FROM sroster_friendgrant g
+         LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
+         JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
+         LEFT JOIN sroster_character c ON c.id=g.character_id
+         LEFT JOIN sroster_gameaccount a ON a.id=g.account_id
+         WHERE c.owner_id=?1 OR a.owner_id=?1 OR g.all_accounts_owner=?1 ORDER BY g.id",
+    )?;
+    let grants = query.query_map([owner], |r| {
+        let character: Option<i64> = r.get(3)?;
+        let account: Option<i64> = r.get(4)?;
+        let scope = match (character, account) {
+            (Some(_), _) => "character",
+            (_, Some(_)) => "account",
+            _ => "all_accounts",
+        };
+        Ok(json!({
+            "id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
+            "scope":scope,"target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?,
+            "permissions":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(7)?).unwrap_or_default(),
+        }))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
 }
 
 #[derive(Deserialize)]

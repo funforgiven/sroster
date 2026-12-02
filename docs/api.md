@@ -46,6 +46,8 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `admissions` | | `/api/admissions` for the signed-in owner |
 | `admission_review_count` | | `/api/admissions/review-count` for the signed-in owner |
+| `grants_given` | | `/api/grants` for the signed-in owner |
+| `grants_received` | | `/api/grants/received` for the signed-in recipient |
 | `schedule_list` | | `/api/schedules` |
 | `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
 | `alert_inbox` | | `/api/alerts` |
@@ -219,6 +221,8 @@ A valid installation reporting an unapproved or ignored new character receives 4
 `POST /api/account/friend-code` takes `expected`, the current signed-in player's invitation code. An unlocked, CSRF-protected request replaces it and returns 204. Read the new value from `/api/session`. A stale code returns 409 so a retry cannot rotate a second time. The retired code no longer resolves a recipient on new grants. Existing grants identify the provisioned recipient independently.
 
 `GET /api/grants/received` lists the signed-in recipient’s active grants. Each entry includes its ID, the sharer's display name, access level, scope, server, optional expiry and currently covered characters (`id` and `name`). A whole-account grant includes later characters and can have an empty character list. An `all_accounts` grant has a null top-level server and returns each covered character’s server. Overlapping grants appear separately at their respective access levels. Expired and revoked grants disappear. Owners manage outgoing grants through `/api/grants`.
+
+The authenticated `grants_given` and `grants_received` topics use the same owner and recipient projections as their HTTP reads. Grant changes, nickname edits and accepted reports can refresh the open lists independently of whether effective roster access changes. The receiver checks deadlines against its clock. An expired grant stays visible with its expired flag on the owner’s list and disappears from the recipient’s list. An independently active overlapping grant remains visible. The browser falls back to HTTP while its subscription is unavailable.
 
 | Method | Route | Contract |
 | --- | --- | --- |

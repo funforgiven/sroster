@@ -3018,6 +3018,12 @@ The signed-in reference's selected-character and account forms show access, dura
 
 In the final pass, cancel and reopen reviews using both recipient methods in the character form, a roster selection, a whole account and the all-accounts form. Verify each preset, a custom permission set, default and explicit expiry, a roster selection change while lookup is pending, and a locked session. Rotate the code from the recipient browser before confirming and verify the original access stays effective. Check that a successful review renders the same role and expiry on both users' lists after changing language. The direct API regression and locale tests are written and await execution.
 
+#### Live sharing lists — 2026-12-02
+
+Granted access and Shared with you now use the same authorized HTTP and WebSocket projections. An empty grant, a distinct grant overlapping another, a nickname edit and a newly admitted character can update the lists while they are open. The server checks expiry for each grant. Owners see the expired status and recipients lose the expired entry. The browser uses HTTP while the subscription is unavailable. [Sharing API](docs/api.md#sharing)
+
+The written regression compares both lists with HTTP while an owner shares an empty account, both people change their names, a new reporter joins, access is revoked, and a timed account grant expires alongside permanent character access. It checks that a recipient cannot revoke the owner's grant and an unrelated user sees no entries. In the final pass, repeat with two provisioned browser sessions and a disconnected socket. Review a pending invitation while an independent grant changes and confirm the visible recipient and target stay correct.
+
 #### Public character link copy and guest readings — 2026-12-02
 
 The owner's link form describes the basic profile and each optional section. Each successful issue shows the address with Copy, Open profile and Hide link. If clipboard access fails, Copy focuses and selects the address for manual copying. The existing API returns the address once and stores a digest. Saved links still support independent section changes and revocation. The guest page labels the public API's exact fields, retains native names and displays zero and observed-empty values distinctly from missing data. Signed-out copy follows the browser language. [Public profile fields](docs/api.md#sharing)

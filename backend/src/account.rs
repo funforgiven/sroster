@@ -95,11 +95,11 @@ pub async fn rename(
         ));
     }
     let name = name.to_owned();
-    app.db(move |db| {
+    let (profile, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = read(&tx, player)?;
         if current.nickname == name {
-            return Ok(Json(current));
+            return Ok((current, false));
         }
         if current.nickname != edit.expected {
             return Err(ApiError(
@@ -118,9 +118,12 @@ pub async fn rename(
         }
         let profile = read(&tx, player)?;
         tx.commit()?;
-        Ok(Json(profile))
-    })
-    .await
+        Ok((profile, true))
+    }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::SharingNames);
+    }
+    Ok(Json(profile))
 }
 
 #[cfg(test)]

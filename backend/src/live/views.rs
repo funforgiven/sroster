@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, Result},
     gold, history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, market, progress, reminders, roster, schedules, social, stall_rules,
+    map, market, progress, reminders, roster, schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -19,6 +19,7 @@ pub(super) const TOPICS: &[&str] = &[
     "pets", "taxi", "guild_roster", "academy", "active_quests", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today",
+    "grants_given", "grants_received",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -26,6 +27,8 @@ pub(super) const TOPICS: &[&str] = &[
 pub(super) enum View {
     Admissions {},
     AdmissionReviewCount {},
+    GrantsGiven {},
+    GrantsReceived {},
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -155,6 +158,7 @@ pub(crate) enum Change {
     OverlayMeasurements(i64),
     OverlaySettings(i64),
     PublicProfileLink(i64),
+    SharingNames,
     AlertInbox(Option<i64>),
     ReminderInbox(Option<i64>),
 }
@@ -163,7 +167,7 @@ impl View {
     pub(super) fn valid(&self) -> bool {
         match *self {
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
-            | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
+            | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {} => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
             Self::StatisticsToday { character, ref timezone } => {
@@ -202,6 +206,7 @@ impl View {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
+            (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
             (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
             (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
@@ -271,6 +276,14 @@ impl View {
                 buckets.iter().any(|bucket| bucket.get("observed_at").is_some())
             });
         }
+        if matches!(self, Self::GrantsGiven {} | Self::GrantsReceived {}) {
+            let now = chrono::Utc::now().timestamp();
+            return previous.and_then(|data| data["grants"].as_array()).is_some_and(|grants| {
+                grants.iter().any(|grant| {
+                    grant["expired"] != true && grant["expires_at"].as_i64().is_some_and(|end| end <= now)
+                })
+            });
+        }
         matches!(
             self,
             Self::Containers { .. }
@@ -297,6 +310,8 @@ impl View {
         let result = match *self {
             Self::Admissions {} => admissions::list_snapshot(db, viewer),
             Self::AdmissionReviewCount {} => admissions::review_count_snapshot(db, viewer),
+            Self::GrantsGiven {} => sharing::outgoing_snapshot(db, viewer),
+            Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer),

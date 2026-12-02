@@ -15,6 +15,7 @@ import {
   type GrantPermission, type GrantPreset,
 } from "./lib/grant-permissions";
 import { installationCopy, installationStatusCopy, type InstallationStatus } from "./lib/installation-copy";
+import { useLiveView } from "./lib/live-views";
 import { copyFor, relativeAge, useCopy, useLocale, type Locale } from "./lib/locale";
 import { isPublicSection, publicLinkCopy, publicSectionCopy, publicSectionHelp, type PublicSection } from "./lib/public-character-copy";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "./lib/sharing-copy";
@@ -783,19 +784,19 @@ export function Friends({
     onMutate: () => setCopyStatus(null),
     onSettled: () => client.invalidateQueries({ queryKey: ["session"] }),
   });
+  const key = ["grants"];
+  const live = useLiveView({ topic: "grants_given" }, key, true);
   const query = useQuery({
-    queryKey: ["grants"],
-    queryFn: () => api<GrantSettings>("/api/grants"),
+    queryKey: key,
+    queryFn: ({ signal }) => api<GrantSettings>("/api/grants", { signal }),
     refetchInterval: (q) => {
-      const upcoming = q.state.data?.grants.filter(
-        (g) => g.expires_at !== null && !g.expired,
+      if (live) return false;
+      const now = Date.now();
+      const delay = q.state.data?.grants.reduce(
+        (ms, g) => g.expires_at === null || g.expired ? ms : Math.min(ms, g.expires_at * 1000 - now),
+        10000,
       );
-      if (!upcoming?.length) return false;
-      const next = upcoming.reduce(
-        (min, g) => Math.min(min, g.expires_at!),
-        Infinity,
-      );
-      return Math.max(1000, Math.min(60000, next * 1000 - Date.now()));
+      return Math.max(1000, delay ?? 10000);
     },
   });
   const settings = query.data;
@@ -876,7 +877,7 @@ export function Friends({
                   <Revoke
                     path={`/api/grants/${g.id}/revoke`}
                     csrf={csrf}
-                    refresh={["grants"]}
+                    refresh={key}
                     label={t("revoke")}
                   />
                 </div>
