@@ -7,6 +7,7 @@ import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelect
 import { goldComponentHelp, goldPreferencesCopy } from "./lib/gold-preferences-copy";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useLiveView } from "./lib/live-views";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
@@ -32,11 +33,14 @@ export function GoldSettings() {
   const today = useTodayGold();
   const [draft, setDraft] = useState<Selection>();
   const queryKey = ["gold-preferences", session?.cache_scope ?? null];
+  const live = useLiveView({ topic: "gold_preferences" }, queryKey, !!session?.user);
   const query = useQuery({
     queryKey,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<GoldPreferences>(path, { signal }),
     enabled: !!session?.user,
+    refetchInterval: live ? false : 15000,
+    refetchOnWindowFocus: !live,
   });
   const save = useMutation({
     mutationFn: (selection: Selection) => api<Selection>(path, {
@@ -46,7 +50,7 @@ export function GoldSettings() {
     }),
     onSuccess: (saved) => {
       cache.setQueryData<GoldPreferences>(queryKey, (previous) =>
-        previous && { ...saved, characters: previous.characters });
+        previous && previous.revision <= saved.revision ? { ...saved, characters: previous.characters } : previous);
       setDraft(undefined);
       void cache.invalidateQueries({ queryKey });
       void cache.invalidateQueries({ queryKey: ["daily-summary"] });
@@ -59,7 +63,8 @@ export function GoldSettings() {
     revision: data.revision, aggregation: data.aggregation, excluded: data.excluded, components: data.components,
   });
   const totals = today.isError ? undefined : today.data;
-  const readOnly = !data || !session?.csrf_token || !!session?.user?.locked || save.isPending;
+  const staleDraft = !!draft && !!data && draft.revision !== data.revision;
+  const readOnly = !data || !session?.csrf_token || !!session?.user?.locked || save.isPending || staleDraft;
   function update(patch: Partial<Omit<Selection, "revision">>) {
     if (selection && !readOnly) setDraft({ ...selection, ...patch });
   }
@@ -112,6 +117,7 @@ export function GoldSettings() {
       </fieldset>
       <GoldExclusions characters={data?.characters ?? []} excluded={selection?.excluded ?? []} disabled={readOnly}
         loading={query.isPending} onChange={(excluded) => update({ excluded })} />
+      {staleDraft && <p role="alert">{t("staleDraft")}</p>}
       <div className="actions">
         <Button type="submit" disabled={!draft || readOnly}>{t("save")}</Button>
         {draft && <Button type="button" variant="outline" disabled={save.isPending} onClick={() => {

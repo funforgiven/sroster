@@ -38,12 +38,13 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, day: Calend
             }))).await;
             return;
         };
+        let viewer = viewer.id;
         let measurements = app.live_measurements.clone();
         let Ok((visible, data)) = app.db(move |db| {
             let tx = db.transaction()?;
-            let visible: BTreeSet<_> = roster::access_scope(&tx, viewer.id)?
+            let visible: BTreeSet<_> = roster::access_scope(&tx, viewer)?
                 .into_iter().map(|(id, _, _, _)| id).collect();
-            Ok((visible, daily_snapshot(&tx, &measurements, viewer.id, day, Utc::now())?))
+            Ok((visible, daily_snapshot(&tx, &measurements, viewer, day, Utc::now())?))
         }).await else { return; };
         if previous.as_ref() != Some(&data) {
             if !send(&mut socket, Message::Text(data.to_string().into())).await { return; }
@@ -57,7 +58,9 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, day: Calend
                     break;
                 },
                 change = changes.recv() => match change {
-                    Ok(Change::Overview(id) | Change::HistoryEvents(id)) if visible.contains(&id) => break,
+                    Ok(Change::Overview(id) | Change::HistoryEvents(id) | Change::GoldWallet(id))
+                        if visible.contains(&id) => break,
+                    Ok(Change::GoldHistorySettings(id)) if id == viewer => break,
                     Err(RecvError::Lagged(_)) => break,
                     Ok(_) => (),
                     Err(RecvError::Closed) => return,

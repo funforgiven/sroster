@@ -65,6 +65,8 @@ The `training` summary is part of the same HTTP and WebSocket roster snapshot. I
 | `history_marks` | Uses the current signed-in author | `/api/history/marks` |
 | `recent_events` | `character` | `/api/characters/{id}/recent-events` |
 | `gold_history` | `filter: {timezone,days,start,basis,character,group}` | `/api/history/gold` with the same filters |
+| `gold_today` | IANA `timezone` and `character` ID or null for the viewer’s fleet | `/api/history/gold/today` with the same scope |
+| `gold_preferences` | Uses the current signed-in viewer | `/api/preferences/gold` |
 | `statistics_today` | `character` and IANA `timezone` | `/api/characters/{id}/statistics?range=today&timezone=...` |
 | `statistics_history` | `character` and `selection: {kind:"range",range}` or `{kind:"mark",mark}` | [Change marker for committed Statistics charts](#character-statistics-history) |
 | `admissions` | | `/api/admissions` for the signed-in owner |
@@ -1920,7 +1922,11 @@ Town estimates use two successive phBot reports within 90 seconds near the same 
 
 `GET /api/history/gold/today?timezone=Europe%2FIstanbul` returns just the current `gold` object using local midnight. Supply `character=<id>` for one accessible character. That scope applies component switches and bypasses fleet exclusions. An unavailable character returns 404.
 
+The dashboard socket’s `gold_today` view returns the same projection. Accepted wallet reports, committed attribution changes, the viewer’s gold preferences and roster grouping, and the local midnight boundary can update the result. A revoked character scope returns `data: null`. Overview and Preferences use the GET with periodic refresh while the topic is unavailable. Today and the current Daily Summary also refresh for matching attribution and preference changes on their summary stream.
+
 ### Gold preferences
+
+The `gold_preferences` subscription carries the same settings and currently accessible exclusion choices as the GET. The editor retains a draft if another session saves a new revision and asks the viewer to discard it before making a new edit.
 
 `GET /api/preferences/gold` returns `revision`, `aggregation` (`summed` or `by_group`), `excluded` (character IDs), `components` (boolean `picked_up`, `stall_sales`, `town_sales`, `town_spend` and `other`), and a `characters` picker with currently accessible `{id, name, server}` rows. The default is revision 0, `summed`, an empty exclusion list and every component active. Older settings without `stall_sales` count the new component by default. Inaccessible IDs are omitted on reads. `PUT /api/preferences/gold` accepts `revision`, `aggregation`, `excluded` and optional `components`, requires an unlocked session and CSRF, and returns the saved values with the next revision. Omitted component fields preserve saved choices. Duplicate IDs return 400, unavailable IDs return 404 and stale revisions return 409. Settings apply only to the signed-in viewer, including when a report is shared. Account exports include the switches, aggregation and exclusions for owned characters.
 

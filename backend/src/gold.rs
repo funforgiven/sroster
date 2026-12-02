@@ -736,15 +736,16 @@ pub async fn today(
     Query(query): Query<Today>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let zone: Tz = query.timezone.parse().map_err(|_| bad_filter())?;
+    app.db(move |db| today_snapshot(&db.transaction()?, viewer, &query.timezone, query.character).map(Json))
+        .await
+}
+
+pub(crate) fn today_snapshot(db: &Connection, viewer: i64, timezone: &str, character: Option<i64>) -> Result<Value> {
+    let zone: Tz = timezone.parse().map_err(|_| bad_filter())?;
     let now = Utc::now();
     let date = now.with_timezone(&zone).date_naive();
     let start = day_start(date, NaiveTime::MIN, zone)?;
-    let gold = app.db(move |db| {
-        let tx = db.transaction()?;
-        for_day(&tx, viewer, date, zone, (start, now.timestamp() + 1), now.timestamp(), query.character)
-    }).await?;
-    Ok(Json(gold))
+    for_day(db, viewer, date, zone, (start, now.timestamp() + 1), now.timestamp(), character)
 }
 
 pub async fn history(

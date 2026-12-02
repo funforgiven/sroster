@@ -3462,6 +3462,14 @@ The open planner subscribes to scoped receipts for phBot calculations, local way
 
 The written regressions cover queue, claim, ready, expiry, reconnect, requester isolation from the character owner, receipt clearing after revocation, and local worker notifications. In final verification, time the displayed result against the committed receipt for a local route and a Blade calculation, interrupt the socket during a pending route, and confirm that the HTTP fallback and a newly connected socket converge on the same preview. Check that changes to the selected character or route draft cannot apply an earlier route.
 
+#### Live Gold today — 2026-12-02
+
+The Overview value and the Preferences source totals subscribe to the same local-day calculation as the Gold today GET. A committed wallet report, late attribution change, or a saved gold preference or grouping change reaches the open view through the private dashboard socket. The Today panel and current Daily Summary also wake when the viewer’s gold settings or a visible reporter’s attribution changes. [Gold API](docs/api.md#gold-preferences)
+
+The Preferences editor also subscribes to the saved revision and current exclusion choices. A save in another session refreshes the controls and keeps any unsaved draft visible for review. A stale draft cannot be submitted.
+
+The written socket regression compares Gold History, fleet and character Gold today, saved preferences, direct reads, an unrelated character, a fleet exclusion and an open revoked view. In final verification, compare the Blade’s accepted balance and a delayed attribution with open Overview, History and Preferences. Check local midnight, a saved component or group change in another session, a stale editor draft, and HTTP fallback.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

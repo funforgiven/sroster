@@ -16,7 +16,7 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "history_head", "history_marks", "note_list", "note_detail", "note_characters", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count",
     "statistics_today", "statistics_history",
@@ -33,6 +33,8 @@ pub(super) enum View {
     GrantsGiven {},
     GrantsReceived {},
     LayoutSettings { surface: Surface },
+    GoldToday { character: Option<i64>, timezone: String },
+    GoldPreferences {},
     ScheduleList {},
     ScheduleRun {
         schedule: Uuid,
@@ -235,10 +237,14 @@ impl View {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
-            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. } => true,
+            | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::LayoutSettings { .. }
+            | Self::GoldPreferences {} => true,
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
+            Self::GoldToday { character, ref timezone } => {
+                character.is_none_or(|id| id > 0) && crate::telemetry::label(timezone, 120)
+            }
             Self::StatisticsToday { character, ref timezone } => {
                 character > 0 && crate::telemetry::label(timezone, 120)
             }
@@ -309,11 +315,14 @@ impl View {
                 })
             }),
             (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
-            (Self::GoldHistory { .. }, Change::GoldHistorySettings(actor)) => actor == viewer,
+            (Self::GoldToday { .. } | Self::GoldHistory { .. } | Self::GoldPreferences {}, Change::GoldHistorySettings(actor)) => {
+                actor == viewer
+            }
             (Self::HistoryMarks {}, Change::HistoryMarks(author)) => author == viewer,
             (Self::StatisticsHistory { selection: history::statistics::HistorySelection::Mark { .. }, .. },
                 Change::HistoryMarks(author)) => author == viewer,
             (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
+            (Self::GoldToday { character, .. }, Change::GoldWallet(id)) => character.is_none_or(|target| target == id),
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
             }
@@ -505,6 +514,8 @@ impl View {
             Self::HistoryMarks {} => history::marks::snapshot(db, viewer),
             Self::RecentEvents { character } => history::recent::snapshot(db, viewer, character, chrono::Utc::now().timestamp()),
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
+            Self::GoldToday { character, ref timezone } => gold::today_snapshot(db, viewer, timezone, character),
+            Self::GoldPreferences {} => gold::preferences::snapshot(db, viewer),
             Self::StatisticsToday { character, ref timezone } => {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }
@@ -541,7 +552,8 @@ impl View {
             Ok(data) => Ok(Some(data)),
             Err(ApiError(StatusCode::NOT_FOUND, _)) => Ok(None),
             // The browser may recognize a newer IANA zone than the receiver.
-            Err(ApiError(StatusCode::BAD_REQUEST, _)) if matches!(self, Self::StatisticsToday { .. }) => Ok(None),
+            Err(ApiError(StatusCode::BAD_REQUEST, _))
+                if matches!(self, Self::StatisticsToday { .. } | Self::GoldToday { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }

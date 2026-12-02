@@ -21,8 +21,9 @@ fn shifted_days_follow_dst_gaps_and_the_first_repeated_hour() {
 }
 
 #[tokio::test]
-async fn open_gold_history_tracks_reports_and_private_scope_changes() {
+async fn open_gold_views_track_reports_and_private_scope_changes() {
     use crate::auth;
+    use chrono::Timelike;
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;
     use tokio::net::{TcpListener, TcpStream};
@@ -36,11 +37,11 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
         tokio::time::timeout(Duration::from_secs(3), async {
             let mut found = Vec::new();
             while found.len() < count {
-                let message = socket.next().await.expect("Gold History socket closed").unwrap();
+                let message = socket.next().await.expect("Gold views socket closed").unwrap();
                 if let Message::Text(text) = message {
                     let frame: Value = serde_json::from_str(text.as_str()).unwrap();
                     if frame["type"] == "view" {
-                        assert_eq!(frame["view"]["topic"], "gold_history");
+                        assert!(matches!(frame["view"]["topic"].as_str(), Some("gold_history" | "gold_today" | "gold_preferences")));
                         found.push(frame);
                     }
                 }
@@ -50,7 +51,7 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
     }
 
     fn projection<'a>(frames: &'a [Value], view: &Value) -> &'a Value {
-        &frames.iter().find(|frame| &frame["view"] == view).expect("scoped Gold History frame")["data"]
+        &frames.iter().find(|frame| &frame["view"] == view).expect("scoped gold frame")["data"]
     }
 
     let (_tmp, app, friend) = fixture().await;
@@ -59,6 +60,7 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
     let now = Utc::now();
     let at = now.timestamp() - 10;
     let start = (now - chrono::Duration::hours(4)).format("%H:%M").to_string();
+    let timezone = if matches!(now.hour(), 0 | 23) { "America/Los_Angeles" } else { "UTC" };
     let group = Uuid::new_v4();
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
@@ -83,14 +85,15 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
             .body(Body::from(report.to_string())).unwrap()).await.unwrap();
         assert_eq!(reply.status(), 204);
     };
-    let read = async |scope: &str| {
-        let uri = format!("/api/history/gold?timezone=UTC&days=7&basis=selected&start={start}{scope}");
-        let response = api.clone().oneshot(Request::get(uri)
+    let read = async |path: String| {
+        let response = api.clone().oneshot(Request::get(path)
             .header("cookie", format!("sroster_session={friend}"))
             .body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap()
     };
+    let history = |scope: &str| format!("/api/history/gold?timezone=UTC&days=7&basis=selected&start={start}{scope}");
+    let today = |scope: &str| format!("/api/history/gold/today?timezone={timezone}{scope}");
     let save = async |path: &str, settings: Value| {
         let response = api.clone().oneshot(Request::put(path)
             .header("origin", &*app.origin)
@@ -112,6 +115,8 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
     let (mut socket, _) = connect_async(request).await.unwrap();
     let roster: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_history")));
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_today")));
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("gold_preferences")));
 
     let scope = |character: Option<i64>, group: Option<Uuid>| json!({"topic":"gold_history","filter":{
         "timezone":"UTC","days":7,"start":start,"basis":"selected","character":character,"group":group,
@@ -120,24 +125,40 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
     let blade = scope(Some(1), None);
     let party = scope(None, Some(group));
     let private = scope(Some(2), None);
-    socket.send(Message::Text(json!({"type":"subscribe","views":[fleet,blade,party,private]}).to_string().into())).await.unwrap();
-    let initial = frames(&mut socket, 4).await;
-    assert_eq!(projection(&initial, &fleet), &read("").await);
+    let today_view = |character: Option<i64>| json!({"topic":"gold_today","character":character,"timezone":timezone});
+    let fleet_today = today_view(None);
+    let blade_today = today_view(Some(1));
+    let private_today = today_view(Some(2));
+    let settings = json!({"topic":"gold_preferences"});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[
+        fleet,blade,party,private,fleet_today,blade_today,private_today,settings
+    ]}).to_string().into())).await.unwrap();
+    let initial = frames(&mut socket, 8).await;
+    assert_eq!(projection(&initial, &fleet), &read(history("")).await);
     assert_eq!(projection(&initial, &fleet)["summary"]["today"], 0);
     assert_eq!(projection(&initial, &fleet)["characters"].as_array().unwrap().len(), 1);
     assert!(projection(&initial, &private).is_null());
+    assert_eq!(projection(&initial, &fleet_today), &read(today("")).await);
+    assert_eq!(projection(&initial, &blade_today)["change"], 0);
+    assert!(projection(&initial, &private_today).is_null());
+    assert_eq!(projection(&initial, &settings), &read("/api/preferences/gold".into()).await);
 
     publish(at + 1, 1075).await;
-    let changed = frames(&mut socket, 3).await;
+    let changed = frames(&mut socket, 5).await;
     assert_eq!(projection(&changed, &fleet)["summary"]["today"], 75);
-    assert_eq!(projection(&changed, &blade), &read("&character=1").await);
-    assert_eq!(projection(&changed, &party), &read(&format!("&group={group}")).await);
+    assert_eq!(projection(&changed, &blade), &read(history("&character=1")).await);
+    assert_eq!(projection(&changed, &party), &read(history(&format!("&group={group}"))).await);
+    assert_eq!(projection(&changed, &blade_today), &read(today("&character=1")).await);
+    assert_eq!(projection(&changed, &fleet_today)["change"], 75);
 
     save("/api/preferences/gold", json!({"revision":0,"aggregation":"summed","excluded":[1]})).await;
-    let excluded = frames(&mut socket, 2).await;
+    let excluded = frames(&mut socket, 4).await;
     assert_eq!(projection(&excluded, &fleet)["characters"], json!([]));
     assert_eq!(projection(&excluded, &party)["characters"], json!([]));
-    assert_eq!(read("&character=1").await["summary"]["today"], 75);
+    assert!(projection(&excluded, &fleet_today)["change"].is_null());
+    assert_eq!(projection(&excluded, &settings)["excluded"], json!([1]));
+    assert_eq!(read(history("&character=1")).await["summary"]["today"], 75);
+    assert_eq!(read(today("&character=1")).await["change"], 75);
     save("/api/roster/organization", json!({"revision":1,"order":[],"groups":[]})).await;
     assert!(projection(&frames(&mut socket, 1).await, &party).is_null());
 
@@ -146,9 +167,12 @@ async fn open_gold_history_tracks_reports_and_private_scope_changes() {
         Ok(())
     }).await.unwrap();
     app.notify();
-    let revoked = frames(&mut socket, 4).await;
+    let revoked = frames(&mut socket, 8).await;
     assert!(projection(&revoked, &blade).is_null());
     assert_eq!(projection(&revoked, &fleet)["characters"], json!([]));
+    assert!(projection(&revoked, &blade_today).is_null());
+    assert_eq!(projection(&revoked, &settings)["characters"], json!([]));
+    assert_eq!(projection(&revoked, &settings)["excluded"], json!([]));
     server.abort();
 }
 

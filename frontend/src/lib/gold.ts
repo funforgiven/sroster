@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { useLiveView } from "./live-views";
 import type { Locale } from "./locale";
+import { useSession } from "./session";
 
 export const goldComponents = ["picked_up", "stall_sales", "town_sales", "town_spend", "other"] as const;
 
@@ -21,15 +23,20 @@ export function goldAmount(value: number | null | undefined, locale?: Locale) {
 }
 
 export function useTodayGold(character?: number) {
+  const scope = useSession(false).data?.cache_scope ?? null;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ timezone });
   if (character !== undefined) params.set("character", String(character));
+  const queryKey = [...todayGoldKey, scope, timezone, character ?? null];
+  const live = useLiveView({ topic: "gold_today", character: character ?? null, timezone }, queryKey, scope !== null);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: [...todayGoldKey, timezone, character],
+    queryKey,
+    enabled: scope !== null,
     queryFn: ({ signal }) => api<{ change: number | null; components: GoldComponents | null }>(
       "/api/history/gold/today?" + params, { signal },
     ),
-    refetchInterval: 15000,
+    refetchInterval: live ? false : 15000,
+    refetchOnWindowFocus: !live,
   });
 }

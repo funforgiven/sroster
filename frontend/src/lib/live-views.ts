@@ -22,12 +22,13 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
-  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" }
+  | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "gold_preferences" }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "note_detail"; note: string }
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
+  | { topic: "gold_today"; character: number | null; timezone: string }
   | { topic: "console_uniques" | "history_head"; character: number | null }
   | { topic: "guild_storage"; character: number | null; same_guild: boolean }
   | ({ character: number } & (
@@ -65,6 +66,7 @@ function identity(view: View): string {
     const { timezone, days, start, basis, character, group } = view.filter;
     return JSON.stringify([view.topic, timezone, days, start, basis, character, group?.toLowerCase()]);
   }
+  if (view.topic === "gold_today") return JSON.stringify([view.topic, view.character, view.timezone]);
   if (view.topic === "statistics_today") {
     return JSON.stringify([view.topic, view.character, view.timezone]);
   }
