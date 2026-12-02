@@ -8,6 +8,7 @@ export const gameplayCopy = {
   activeProfile: ["Active profile", "Etkin profil", "Aktives Profil", "Perfil activo", "Perfil ativo"],
   profileUnavailable: profileEditorCopy.profileUnavailable,
   noProfiles: ["No other selectable profiles were reported.", "Seçilebilecek başka profil bildirilmedi.", "Es wurden keine weiteren auswählbaren Profile gemeldet.", "No se informó de otros perfiles seleccionables.", "Nenhum outro perfil selecionável foi informado."],
+  noCommonChoices: ["No available choice is shared by this group.", "Bu gruptaki tüm karakterler için ortak bir seçenek yok.", "Für diese Gruppe ist keine gemeinsame Auswahl verfügbar.", "No hay ninguna opción disponible para todo el grupo.", "Nenhuma opção disponível é comum a todo o grupo."],
   autoTrade: ["Auto trade", "Otomatik ticaret", "Automatischer Handel", "Comercio automático", "Comércio automático"],
   tradeUnavailable: ["Trade controls are disabled on this publisher.", "Bu eklentide ticaret kontrolleri devre dışı.", "Die Handelssteuerung ist in diesem Plugin deaktiviert.", "Los controles de comercio están desactivados en este complemento.", "Os controles de comércio estão desativados neste plugin."],
   tradeCommands: ["Trade commands", "Ticaret komutları", "Handelsbefehle", "Comandos de comercio", "Comandos de comércio"],

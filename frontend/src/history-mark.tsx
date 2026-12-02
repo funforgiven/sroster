@@ -35,14 +35,18 @@ export default function MarkButton({
   characters,
   csrf,
   onView,
+  initialOpen = false,
+  onCancel,
 }: {
   characters: number[];
   csrf: string;
   onView?: (id: string) => void;
+  initialOpen?: boolean;
+  onCancel?: () => void;
 }) {
   const t = useCopy(historyCopy);
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const cache = useQueryClient();
   const [id, setId] = useState(() => crypto.randomUUID());
   const create = useMutation({
@@ -81,7 +85,7 @@ export default function MarkButton({
           type="button"
           variant="outline"
           disabled={create.isPending}
-          onClick={() => setOpen(false)}
+          onClick={onCancel ?? (() => setOpen(false))}
         >
           {t("cancel")}
         </Button>

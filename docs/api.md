@@ -385,6 +385,8 @@ The batch endpoint also accepts `set_profile`, `set_training_area`, `start_trace
 
 For `leave_party`, `job_suit_on` and `job_suit_off` the batch takes each character’s own applicable `expected_revision`. The roster omits selected characters whose fresh state already matches the requested state. A mixed selection can submit only when every character needing a change advertises the action. Each included character receives its own result.
 
+Saved roster groups open Return to town, Disconnect, Change profile and Change training area using the same reviewed batch endpoint and explicit character IDs. The group review lists its current members and closes when the visible group or its permissions change. Return and Disconnect require current online and native capabilities for every member. Profile and camp choices are derived from the selected characters’ current native choices. A private group mark uses `/api/history/marks`, a group share uses `/api/grants` for its owned characters, and Alerts links to that group’s rules.
+
 `GET /api/commands/receipts?ids=<UUID>,<UUID>` accepts up to 100 command IDs. The authenticated response lists visible `id`, `character`, `action` and effective `status` under `commands`. Unknown and inaccessible receipts are omitted. A grantee needs current read access and a matching captured game account. The owner can inspect older receipts. The roster polls while a receipt is queued or dispatched and clears scoped data when access changes.
 
 ## Private alchemy

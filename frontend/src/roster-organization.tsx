@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ColumnPicker,
   useRosterColumns,
@@ -11,12 +10,14 @@ import {
 } from "./roster-columns";
 import { ColumnResize } from "./roster-column-resize";
 import { defaultColumnWidth } from "./lib/roster-column-widths";
-import { Button, buttonVariants } from "./components/ui/button";
+import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform } from "./lib/grant-permissions";
+import { groupReviewScope } from "./lib/roster-group-actions";
 import { RequestErrorText } from "./request-error-text";
+import { RosterGroupActions } from "./roster-group-actions";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -406,10 +407,7 @@ export function OrganizedRoster({
           <Suspense fallback={null}>
             {" "}
             <RosterCommands
-              key={selected
-                .map((m) => `${m.id}:${m.access}:${m.permissions?.join("+") ?? ""}`)
-                .sort()
-                .join(",")}
+              key={groupReviewScope(selected, selected.length)}
               members={selected}
               csrf={csrf}
             />
@@ -497,8 +495,11 @@ export function OrganizedRoster({
                 {t("onlineCount", { online: rows.filter((m) => m.online).length.toLocaleString(locale), total: rows.length.toLocaleString(locale) })}
               </span>
               <div className="actions">
-                <Link to="/alerts" hash={`group-${group.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}
-                  aria-label={t("alertsFor", { name: group.name })}>{t("alerts")}</Link>
+                <RosterGroupActions id={group.id} name={group.name} count={group.members.length} members={rows}
+                  csrf={csrf} pick={() => {
+                    setSharing(false);
+                    setPicked(new Set(rows.map((row) => row.id)));
+                  }} />
                 <Button
                   variant="outline"
                   size="sm"
