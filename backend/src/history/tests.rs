@@ -56,12 +56,22 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
     let mut transport = event(&current);
     transport["kind"] = json!("transport_death");
     assert_eq!(post("/v1/events", batch(json!([transport]))).await, 400);
+    let potions = json!({"covered":true,"uses":[{"before_ms":4750,"model":644,"kind":"hp","name":"Can İksiri (Büyük)"}]});
+    let mut found = event(&current);
+    found["death_recap_potions"] = potions.clone();
+    let mut expired = event(&previous);
+    expired["death_recap_potions"] = potions.clone();
+    let mut malformed = found.clone();
+    malformed["death_recap_potions"]["uses"][0]["before_ms"] = json!(30_001);
+    assert_eq!(post("/v1/events", batch(json!([malformed]))).await, 400);
+    let unattached = json!({"id":uuid::Uuid::new_v4(),"kind":"death","at":at+1,"death_recap_potions":potions});
+    assert_eq!(post("/v1/events", batch(json!([unattached]))).await, 400);
     let mut unnamed = event(&current);
     unnamed["death_recap"]["context"]["hits"][0]["attacker"] = Value::Null;
     let mut ambiguous = event(&current);
     let hits = ambiguous["death_recap"]["context"]["hits"].as_array_mut().unwrap();
     hits.push(context["hits"][0].clone());
-    let accepted = batch(json!([event(&previous), event(&current), unnamed, ambiguous,
+    let accepted = batch(json!([expired, found, unnamed, ambiguous,
         {"id":uuid::Uuid::new_v4(),"kind":"death","at":at+1}]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
     assert_eq!(post("/v1/events", accepted).await, 204);
@@ -73,8 +83,12 @@ async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_
     assert_eq!(entries[3]["has_death_recap"], true);
     assert!(entries[0].get("has_death_recap").is_none() && entries[4].get("has_death_recap").is_none());
     let path = format!("/api/history/deaths/{}/recap", entries[3]["id"]);
-    assert_eq!(read(&path, &friend).await, (StatusCode::OK, context.clone()));
-    assert_eq!(read(&path, &owner).await, (StatusCode::OK, context));
+    let mut expected = context.clone();
+    expected["potions"] = potions;
+    assert_eq!(read(&path, &friend).await, (StatusCode::OK, expected.clone()));
+    assert_eq!(read(&path, &owner).await, (StatusCode::OK, expected));
+    let older_path = format!("/api/history/deaths/{}/recap", entries[2]["id"]);
+    assert!(read(&older_path, &owner).await.1.get("potions").is_none());
     assert_eq!(read(&path, "no_session").await.0, StatusCode::UNAUTHORIZED);
     let (_, inbox) = read("/api/alerts", &friend).await;
     let summaries = inbox["alerts"].as_array().unwrap().iter().filter_map(|row| row.get("death_summary")).collect::<Vec<_>>();

@@ -27,11 +27,61 @@ export const deathRecapCopy = {
   buffs: ["Buffs at death", "Ölüm anındaki güçlendirmeler", "Buffs beim Tod", "Beneficios activos al morir", "Bônus ativos ao morrer"],
   noBuffs: ["No active buffs.", "Etkin güçlendirme yok.", "Keine aktiven Buffs.", "No había beneficios activos.", "Nenhum bônus ativo."],
   buffsUnavailable: ["Buff readings unavailable.", "Güçlendirme verisi kullanılamıyor.", "Buff-Daten nicht verfügbar.", "Datos de beneficios no disponibles.", "Dados de bônus indisponíveis."],
+  potions: ["Recovery potions", "Yenilenme iksirleri", "Regenerationstränke", "Pociones de recuperación", "Poções de recuperação"],
+  noPotions: [
+    "No recovery potion was observed during this window.",
+    "Bu süre içinde yenilenme iksiri kullanımı görülmedi.",
+    "In diesem Zeitraum wurde kein Regenerationstrank beobachtet.",
+    "No se observó el uso de pociones de recuperación durante este periodo.",
+    "Nenhum uso de poção de recuperação foi observado nesse período.",
+  ],
+  potionsUnavailable: [
+    "Potion observations are unavailable for this window.",
+    "Bu süreye ait iksir gözlemleri kullanılamıyor.",
+    "Für diesen Zeitraum sind keine Trankbeobachtungen verfügbar.",
+    "No hay datos de pociones disponibles para este periodo.",
+    "Os dados de poções desse período estão indisponíveis.",
+  ],
+  hpPotion: ["HP potion", "Can iksiri", "LP-Trank", "Poción de PV", "Poção de PV"],
+  mpPotion: ["MP potion", "Mana iksiri", "MP-Trank", "Poción de PM", "Poção de PM"],
+  vigorPotion: ["Vigor potion", "Dinçlik iksiri", "Vitalitätstrank", "Poción de vigor", "Poção de vigor"],
+  player: ["Player", "Oyuncu", "Spieler", "Jugador", "Jogador"],
+  partyMonster: ["Party monster", "Grup canavarı", "Gruppenmonster", "Monstruo de grupo", "Monstro de grupo"],
+  normal: ["Normal", "Normal", "Normal", "Normal", "Normal"],
+  champion: ["Champion", "Şampiyon", "Champion", "Campeón", "Campeão"],
+  giant: ["Giant", "Dev", "Riese", "Gigante", "Gigante"],
+  titan: ["Titan", "Titan", "Titan", "Titán", "Titã"],
+  strong: ["Strong", "Güçlü", "Stark", "Fuerte", "Forte"],
+  elite: ["Elite", "Elit", "Elite", "Élite", "Elite"],
+  unique: ["Unique", "Benzersiz", "Einzigartig", "Único", "Único"],
   atDeath: ["At death", "Ölüm anı", "Beim Tod", "Al morir", "Ao morrer"],
   before: ["{seconds} s before death", "Ölümden {seconds} sn. önce", "{seconds} s vor dem Tod", "{seconds} s antes de morir", "{seconds} s antes da morte"],
   seconds: ["{seconds} s", "{seconds} sn.", "{seconds} s", "{seconds} s", "{seconds} s"],
   close: notesCopy.close,
 } satisfies Record<string, Translation>;
+
+type MonsterRank = "normal" | "champion" | "giant" | "titan" | "strong" | "elite" | "unique";
+// phBot get_monsters().type for the supported vSRO recap. Unmapped bytes stay unknown.
+const monsterTypes: Readonly<Partial<Record<number, readonly [rank: MonsterRank, party: boolean]>>> = {
+  0: ["normal", false],
+  1: ["champion", false],
+  4: ["giant", false],
+  5: ["titan", false],
+  6: ["strong", false],
+  7: ["elite", false],
+  8: ["unique", false],
+  16: ["normal", true],
+  17: ["champion", true],
+  20: ["giant", true],
+};
+
+export function recapMonsterLabels(nativeType: number | null, locale: Locale) {
+  const type = nativeType === null ? undefined : monsterTypes[nativeType];
+  if (!type) return [];
+  const t = copyFor(deathRecapCopy, locale);
+  const [rank, party] = type;
+  return party ? [t(rank), t("partyMonster")] : [t(rank)];
+}
 
 export function recapAge(beforeMs: number, locale: Locale) {
   const t = copyFor(deathRecapCopy, locale);

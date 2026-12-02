@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { TimeSeriesChart } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
-import { deathRecapCopy, recapAge } from "./lib/death-recap-copy";
+import { deathRecapCopy, recapAge, recapMonsterLabels } from "./lib/death-recap-copy";
 import { eventDetailCopy } from "./lib/history-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -12,7 +12,7 @@ import { RequestErrorText } from "./request-error-text";
 
 type Hit = {
   before_ms: number;
-  attacker: { name: string | null; model: number | null } | null;
+  attacker: { name: string | null; model: number | null; kind: "player" | "monster"; native_rank: number | null } | null;
   skill: number;
   skill_name: string | null;
   damage: number;
@@ -22,9 +22,14 @@ type Recap = {
   hits: Hit[];
   hp: { before_ms: number; hp: number; max: number | null }[];
   buffs: { id: number; name: string | null }[] | null;
+  potions?: {
+    covered: boolean;
+    uses: { before_ms: number; model: number; kind: keyof typeof potionLabels; name: string | null }[];
+  };
 };
 
 const windowSeconds = 30;
+const potionLabels = { hp: "hpPotion", mp: "mpPotion", vigor: "vigorPotion" } as const;
 
 export function DeathRecapDialog({ event, character }: { event: number; character: string }) {
   const locale = useLocale();
@@ -64,7 +69,7 @@ function DeathRecapDetail({ event }: { event: number }) {
   if (recap.isError) return <p role="alert"><RequestErrorText error={recap.error} /></p>;
   if (scope === null || recap.isPending) return <p role="status">{t("loading")}</p>;
 
-  const { hits, hp, buffs } = recap.data;
+  const { hits, hp, buffs, potions } = recap.data;
   const hpBySecond = new Map(hp.map((sample) => [Math.ceil(sample.before_ms / 1000), sample.hp]));
   const samples = Array.from({ length: windowSeconds + 1 }, (_, index) => ({
     at: index - windowSeconds,
@@ -88,13 +93,29 @@ function DeathRecapDetail({ event }: { event: number }) {
           </tr></thead>
           <tbody>{hits.map((hit, i) => <tr key={i}>
             <td>{recapAge(hit.before_ms, locale)}</td>
-            <td>{hit.attacker?.name ?? (hit.attacker?.model == null
-              ? t("unknown") : detail("model", { number: String(hit.attacker.model) }))}</td>
+            <td>
+              {hit.attacker?.name ?? (hit.attacker?.model == null
+                ? t("unknown") : detail("model", { number: String(hit.attacker.model) }))}
+              {(hit.attacker?.kind === "player"
+                ? [t("player")] : recapMonsterLabels(hit.attacker?.native_rank ?? null, locale)).map((label) => (
+                <span key={label}> <span className="badge">{label}</span></span>
+              ))}
+            </td>
             <td>{hit.skill_name ?? t("skillId", { id: String(hit.skill) })}</td>
             <td>{hit.damage.toLocaleString(locale)}{hit.fatal && <> <span className="badge" data-tone="danger">{t("fatal")}</span></>}</td>
           </tr>)}</tbody>
         </table>
       </div> : <p className="muted">{t("noHits")}</p>}
+    </section>
+    <section className="stack">
+      <h2>{t("potions")}</h2>
+      {potions?.uses.length ? <ul className="divided-list">{potions.uses.map((potion, index) => (
+        <li key={index} className="row">
+          <span>{potion.name ?? detail("model", { number: String(potion.model) })}{" "}
+            <span className="badge">{t(potionLabels[potion.kind])}</span></span>
+          <small className="muted">{recapAge(potion.before_ms, locale)}</small>
+        </li>
+      ))}</ul> : <p className="muted">{t(potions?.covered ? "noPotions" : "potionsUnavailable")}</p>}
     </section>
     <section className="stack">
       <h2>{t("buffs")}</h2>

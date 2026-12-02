@@ -8147,6 +8147,12 @@ def read_combat_cast(opcode, data):
 
 DEATH_RECAP_SECONDS = 30
 DEATH_RECAP_LIMIT = 64
+ITEM_USE_EFFECT = 0x305C
+RECOVERY_POTION_TYPES = {
+    (3, 1, 1): ("hp", ("ITEM_ETC_HP_POTION_", "ITEM_MALL_HP_SUPERSET_", "ITEM_EVENT_HP_SUPERSET_")),
+    (3, 1, 2): ("mp", ("ITEM_ETC_MP_POTION_", "ITEM_MALL_MP_SUPERSET_", "ITEM_EVENT_MP_SUPERSET_")),
+    (3, 1, 3): ("vigor", ("ITEM_ETC_ALL_POTION_", "ITEM_ETC_ALL_SPOTION_", "ITEM_ETC_GNGWC_ALL_POTION_")),
+}
 
 
 class DeathRecapCapture:
@@ -8162,6 +8168,9 @@ class DeathRecapCapture:
         self.casts = {}
         self.hits = deque(maxlen=DEATH_RECAP_LIMIT)
         self.hp = deque(maxlen=DEATH_RECAP_LIMIT)
+        self.potions = deque(maxlen=DEATH_RECAP_LIMIT)
+        self.potion_started_at = None
+        self.potion_gap_at = None
 
     def sample(self, me, now):
         hp = social_int(me.get("hp"), 0, MAX_COMBAT_HP)
@@ -8179,6 +8188,8 @@ class DeathRecapCapture:
         if self.dead and me.get("dead") is False and social_int(me.get("hp"), 1, MAX_COMBAT_HP):
             self.dead = False
         if not self.dead:
+            if self.potion_started_at is None and callable(getattr(phBot, "get_item", None)):
+                self.potion_started_at = now
             self.sample(me, now)
 
     def tick(self, config, frame, now):
@@ -8257,6 +8268,29 @@ class DeathRecapCapture:
     def incoming(self, cast):
         return [hit for hit in cast.hits or () if hit.target == self.actor and hit.kind in (0, 4, 5) and hit.amount]
 
+    def item_use(self, context, data, now):
+        if context != self.context or self.dead or self.potion_started_at is None:
+            return
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 4:
+            self.potion_gap_at = now
+            return
+        if int.from_bytes(data[:4], "little") != self.actor:
+            return
+        if len(data) != 8:
+            self.potion_gap_at = now
+            return
+        model = int.from_bytes(data[4:], "little")
+        native = item_model(model) if model else {}
+        types = tuple(native.get(key) for key in ("tid1", "tid2", "tid3"))
+        if None in types:
+            self.potion_gap_at = now
+        elif (family := RECOVERY_POTION_TYPES.get(types)) is not None:
+            kind, prefixes = family
+            if native.get("code", "").startswith(prefixes):
+                self.potions.append((now, {"model": model, "kind": kind, "name": native.get("name")}))
+            else:
+                self.potion_gap_at = now
+
     @staticmethod
     def buffs():
         skills = optional_read("get_active_skills")
@@ -8279,13 +8313,24 @@ class DeathRecapCapture:
 
         hits, hp = window(self.hits), window(self.hp)
         buffs = self.buffs()
+        potions = None
+        if self.potion_started_at is not None:
+            cutoff = now - DEATH_RECAP_SECONDS
+            covered = self.potion_started_at <= cutoff and (self.potion_gap_at is None or self.potion_gap_at < cutoff)
+            potions = {"covered": covered, "uses": window(self.potions)}
         self.hits.clear()
         self.hp.clear()
+        self.potions.clear()
+        self.potion_started_at = self.potion_gap_at = None
         for cast, (at, _) in self.casts.items():
             self.casts[cast] = (at, None)
         self.dead = True
         if hits or hp or buffs is not None:
-            return {"session": game_session_id(context[1]), "context": {"hits": hits, "hp": hp, "buffs": buffs}}
+            fields = {"death_recap": {"session": game_session_id(context[1]),
+                                      "context": {"hits": hits, "hp": hp, "buffs": buffs}}}
+            if potions is not None:
+                fields["death_recap_potions"] = potions
+            return fields
         return None
 
 
@@ -9727,6 +9772,8 @@ def handle_joymax(opcode, data):
     frame = active_game_frame
     if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
         death_recap.capture((frame[0], game_epoch, gold_location_epoch), opcode, data, time.monotonic())
+    elif frame is not None and opcode == ITEM_USE_EFFECT:
+        death_recap.item_use((frame[0], game_epoch, gold_location_epoch), data, time.monotonic())
     if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
         combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
@@ -10311,7 +10358,7 @@ def handle_event(t, data):
                 and reports_character(config, me, "death_recap_characters")):
             recap = death_recap.finish((scope, game_epoch, gold_location_epoch), me, time.monotonic())
             if recap is not None:
-                event["death_recap"] = recap
+                event.update(recap)
         if (kind == "transport_death" and frame is not None and frame[0] == scope
                 and isinstance(data, str) and re.fullmatch(r"[0-9]{1,10}", data)
                 and 0 < (uid := int(data)) < 2**32):
@@ -10376,7 +10423,8 @@ def alchemy_update(slot, success, plus):
 def deliver_events(config, target, report_at, batch):
     envelope = {"server": target[0], "name": target[1], "at": report_at}
     if not reports_character(config, envelope, "death_recap_characters"):
-        batch = [{key: value for key, value in event.items() if key != "death_recap"} for event in batch]
+        batch = [{key: value for key, value in event.items() if key not in ("death_recap", "death_recap_potions")}
+                 for event in batch]
     try:
         post(config, dict(envelope, events=batch), "events", expected_credential=target[-1])
     except error.HTTPError as exc:

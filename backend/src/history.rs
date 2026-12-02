@@ -127,6 +127,7 @@ struct Event {
     reconnect_session: Option<String>,
     pet_session: Option<String>,
     death_recap: Option<death_recap::Upload>,
+    death_recap_potions: Option<death_recap::PotionObservation>,
 }
 
 #[derive(Deserialize)]
@@ -365,6 +366,7 @@ pub async fn ingest(
         || batch.events.iter().any(|e| {
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
                 || e.death_recap.as_ref().is_some_and(|recap| e.kind != "death" || !recap.valid())
+                || e.death_recap_potions.as_ref().is_some_and(|potions| e.death_recap.is_none() || !potions.valid())
                 || message_arrival(&e.kind) != e.message_session.is_some()
                 || e.message_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
@@ -579,7 +581,7 @@ pub async fn ingest(
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
                 if let Some(recap) = e.death_recap {
-                    recap.record(&tx, id, target, installation, account)?;
+                    recap.record(&tx, id, target, installation, account, e.death_recap_potions)?;
                 }
                 if let Some(session) = disconnect {
                     game_presence_changed = true;

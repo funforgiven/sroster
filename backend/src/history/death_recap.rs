@@ -28,6 +28,8 @@ struct Recap {
     hits: Vec<Hit>,
     hp: Vec<Health>,
     buffs: Option<Vec<Buff>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    potions: Option<PotionObservation>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -72,6 +74,38 @@ struct Buff {
     name: Option<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PotionObservation {
+    covered: bool,
+    uses: Vec<PotionUse>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PotionUse {
+    before_ms: u16,
+    model: NonZeroU32,
+    kind: PotionKind,
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PotionKind {
+    Hp,
+    Mp,
+    Vigor,
+}
+
+impl PotionObservation {
+    pub(super) fn valid(&self) -> bool {
+        self.uses.len() <= LIMIT
+            && ordered(self.uses.iter().map(|potion| potion.before_ms))
+            && self.uses.iter().all(|potion| potion.name.as_deref().is_none_or(|name| label(name, 120)))
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct Summary {
     pub(crate) killer: String,
@@ -106,9 +140,10 @@ fn ordered(ages: impl Iterator<Item = u16>) -> bool {
 
 impl Upload {
     pub(super) fn valid(&self) -> bool {
-        let Recap { hits, hp, buffs } = &self.context;
+        let Recap { hits, hp, buffs, potions } = &self.context;
         crate::social::valid_session(&self.session)
             && (!hits.is_empty() || !hp.is_empty() || buffs.is_some())
+            && potions.is_none()
             && hits.len() <= LIMIT
             && hp.len() <= LIMIT
             && ordered(hits.iter().map(|hit| hit.before_ms))
@@ -132,7 +167,8 @@ impl Upload {
     }
 
     pub(super) fn record(
-        &self, db: &Connection, event: i64, character: i64, installation: i64, account: Option<i64>,
+        mut self, db: &Connection, event: i64, character: i64, installation: i64, account: Option<i64>,
+        potions: Option<PotionObservation>,
     ) -> Result<()> {
         let Some(account) = account else { return Ok(()); };
         let active = db.prepare(
@@ -141,6 +177,7 @@ impl Upload {
                AND f.game_disconnected_at IS NULL AND c.latest->>'game_locale'=?5"
         )?.exists(params![character, installation, account, self.session, crate::social::VSRO_LOCALE])?;
         if active {
+            self.context.potions = potions;
             let context = serde_json::to_string(&self.context).map_err(|_| unavailable())?;
             db.execute("INSERT INTO death_recaps(event,context) VALUES(?1,?2)", params![event, context])?;
         }

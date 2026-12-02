@@ -645,7 +645,7 @@ class PublisherTests(unittest.TestCase):
             delayed(5, 42, 78, 34)
             delayed(6, 42, 90, 34)
             capture.observe(context, dict(me, hp=78), 34.5)
-            recap = capture.finish(context, dict(me, hp=0, dead=True), 35)
+            recap = capture.finish(context, dict(me, hp=0, dead=True), 35)["death_recap"]
 
         self.assertEqual(recap["session"], plugin.game_session_id(9))
         rows = recap["context"]["hits"]
@@ -662,9 +662,55 @@ class PublisherTests(unittest.TestCase):
         capture.observe(new_context, me, 38)
         delayed(5, 42, 78, 39)
         plugin.get_active_skills.return_value = None
-        recap = capture.finish(new_context, dict(me, hp=0, dead=True), 40)
+        recap = capture.finish(new_context, dict(me, hp=0, dead=True), 40)["death_recap"]
         self.assertEqual(recap["context"]["hits"], [])
         self.assertIsNone(recap["context"]["buffs"])
+
+    def test_death_recap_uses_exact_potion_broadcasts_and_tracks_coverage(self):
+        plugin = self.plugin
+        capture = plugin.death_recap
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, player_id=42, hp_max=100, dead=False)
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        context = (scope, plugin.game_epoch, plugin.gold_location_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        plugin.game_loading = False
+        native = {
+            644: {"tid1": 3, "tid2": 1, "tid3": 1, "name": "Can İksiri (Büyük)", "servername": "ITEM_ETC_HP_POTION_05"},
+            771: {"tid1": 3, "tid2": 1, "tid3": 3, "servername": "ITEM_ETC_ALL_POTION_02"},
+            772: {"tid1": 3, "tid2": 1, "tid3": 3, "name": "Trial item", "servername": "ITEM_EVENT_TRIAL_REWARD"},
+            992: {"tid1": 3, "tid2": 1, "tid3": 4, "name": "Pet potion", "servername": "ITEM_ETC_COS_HP_POTION_01"},
+        }
+
+        def packet(actor, model, tick):
+            with patch.object(plugin.time, "monotonic", return_value=tick):
+                plugin.handle_joymax(plugin.ITEM_USE_EFFECT, struct.pack("<II", actor, model))
+
+        with patch.object(plugin.phBot, "get_item", side_effect=native.get, create=True) as get_item:
+            capture.observe(context, me, 0)
+            packet(42, 644, 2)
+            packet(41, 644, 10)
+            packet(42, 992, 20)
+            packet(42, 644, 24)
+            packet(42, 771, 34.5)
+            packet(42, 772, 35)
+            finished = capture.finish(context, dict(me, hp=0, dead=True), 36)
+            observation = finished["death_recap_potions"]
+            self.assertEqual(observation, {"covered": False, "uses": [
+                {"before_ms": 12000, "model": 644, "kind": "hp", "name": "Can İksiri (Büyük)"},
+                {"before_ms": 1500, "model": 771, "kind": "vigor", "name": None},
+            ]})
+            self.assertNotIn("potions", finished["death_recap"]["context"])
+            self.assertEqual(get_item.call_count, 4)
+
+            capture.observe(context, me, 40)
+            packet(42, 992, 54)
+            self.assertEqual(capture.finish(context, me, 71)["death_recap_potions"], {"covered": True, "uses": []})
+            capture.observe(context, me, 72)
+            packet(42, 644, 85)
+            plugin.gold_location_epoch += 1
+            moved = (scope, plugin.game_epoch, plugin.gold_location_epoch)
+            capture.observe(moved, me, 86)
+            self.assertEqual(capture.finish(moved, me, 87)["death_recap_potions"], {"covered": False, "uses": []})
 
     def test_native_combat_evidence_only_counts_own_correlated_hits_in_the_opt_in_window(self):
         plugin = self.plugin

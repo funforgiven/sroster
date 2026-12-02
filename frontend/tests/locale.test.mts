@@ -19,7 +19,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { travelDescription } from "../src/lib/commands.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
-import { deathRecapCopy, recapAge } from "../src/lib/death-recap-copy.ts";
+import { deathRecapCopy, recapAge, recapMonsterLabels } from "../src/lib/death-recap-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy } from "../src/lib/feedback.ts";
 import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
@@ -868,6 +868,16 @@ test("death recap ages, health and unavailable states use all five locales", () 
     assert.equal(recapAge(1250, locale), expected[locale]);
     assert.equal(recapAge(0, locale), t("atDeath"));
     assert.notEqual(t("noBuffs"), t("buffsUnavailable"));
+    assert.notEqual(t("noPotions"), t("potionsUnavailable"));
+    assert.notEqual(t("hpPotion"), t("mpPotion"));
+    assert.notEqual(t("vigorPotion"), t("hpPotion"));
+    assert.deepEqual(recapMonsterLabels(0, locale), [t("normal")]);
+    assert.deepEqual(recapMonsterLabels(1, locale), [t("champion")]);
+    assert.deepEqual(recapMonsterLabels(16, locale), [t("normal"), t("partyMonster")]);
+    assert.deepEqual(recapMonsterLabels(17, locale), [t("champion"), t("partyMonster")]);
+    assert.deepEqual(recapMonsterLabels(20, locale), [t("giant"), t("partyMonster")]);
+    assert.deepEqual(recapMonsterLabels(255, locale), []);
+    assert.deepEqual(recapMonsterLabels(null, locale), []);
     assert.ok(t("recapFor", { name: "Rôôf {name}" }).includes("Rôôf {name}"));
   }
 });
