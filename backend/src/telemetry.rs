@@ -804,6 +804,11 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("ping".into(), json!(ping));
     }
     let same_run = continuous.filter(|_| session.is_some());
+    let progress_prior = continuous.filter(|prior| prior.game_disconnected_at.is_none());
+    let botting_spans = match (live, previous_id, progress_prior.and_then(|prior| prior.botting)) {
+        (Some(live), Some(id), Some(running)) => live.settled_botting_spans(&tx, id, report.at, running)?,
+        _ => None,
+    };
     let stop_started = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
         && let Some(previous) = continuous.filter(|old| old.game_disconnected_at.is_none())
         && let Some(id) = previous_id
@@ -927,7 +932,6 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         &tx, target, report.at, native_prior, &measurements, &report.measurements,
         crate::gold::town::Evidence { storage_confirmed, stall_sales },
     )?;
-    let progress_prior = continuous.filter(|prior| prior.game_disconnected_at.is_none());
     crate::progress::record(
         &tx,
         target,
@@ -936,6 +940,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         progress_prior,
         &measurements,
         crate::progress::job_progress(progress_prior.filter(|_| session.is_some()), &measurements),
+        botting_spans.as_deref(),
     )?;
     if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
         crate::gold::sample(&tx, target, account, report.at, balance)?;

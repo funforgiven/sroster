@@ -939,6 +939,12 @@ test("History localizes coverage without rewriting the observer or counted amoun
   const day = copyFor(dailyCopy, "pt-BR");
   assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
   assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
+  const midnightLabels = (Object.keys(localeNames) as Locale[]).map((locale) => {
+    const summary = copyFor(dailyCopy, locale);
+    assert.notEqual(summary("botTimeAfterMidnight"), summary("eventsOnly"));
+    return summary("botTimeAfterMidnight");
+  });
+  assert.equal(new Set(midnightLabels).size, 5);
 });
 
 test("Gold preferences preserve native names in the character picker label", () => {

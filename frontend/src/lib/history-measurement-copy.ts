@@ -25,6 +25,13 @@ export const dailyCopy = {
   oneReport: ["{count} report · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldung · {first} – {last}", "{count} informe · {first} – {last}", "{count} relatório · {first} – {last}"],
   multipleReports: ["{count} reports · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldungen · {first} – {last}", "{count} informes · {first} – {last}", "{count} relatórios · {first} – {last}"],
   eventsOnly: ["Event history only", "Yalnızca olay geçmişi", "Nur Ereignisverlauf", "Solo historial de eventos", "Apenas histórico de eventos"],
+  botTimeAfterMidnight: [
+    "Botting time comes from a report after midnight.",
+    "Botun çalışma süresi gece yarısından sonraki bir rapordan geliyor.",
+    "Die Bot-Laufzeit stammt aus einer Meldung nach Mitternacht.",
+    "El tiempo del bot procede de un informe posterior a la medianoche.",
+    "O tempo de execução do bot vem de um relatório após a meia-noite.",
+  ],
   unavailable: ["Unavailable", "Kullanılamıyor", "Nicht verfügbar", "No disponible", "Indisponível"],
   loadingSummary: historyCopy.loadingSummary,
 } satisfies Record<string, Translation>;

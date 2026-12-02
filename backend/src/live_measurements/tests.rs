@@ -697,6 +697,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
     let sample = |sequence, received| Sample {
         reporter: reporter(), at: 25, observed_at: Some(26), botting_observation: None, bot_run: None,
+        bot_observations: Vec::new(),
         sequence, teleport: 0, received, received_at: 27,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
@@ -1293,7 +1294,8 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
     let sample = |sequence, party, hp: Option<u8>| Sample {
         reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
-        at, observed_at: None, botting_observation: None, bot_run: None, sequence, teleport: 0, received: Instant::now(), received_at: at,
+        at, observed_at: None, botting_observation: None, bot_run: None, bot_observations: Vec::new(),
+        sequence, teleport: 0, received: Instant::now(), received_at: at,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         map_observer: None,
         party: Some(serde_json::from_value(party).unwrap()),

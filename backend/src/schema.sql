@@ -637,6 +637,7 @@ CREATE TABLE IF NOT EXISTS progress_intervals (
     bot_seconds INTEGER,
     job_xp_gain INTEGER,
     job_levels_gain REAL,
+    botting_spans TEXT CHECK(botting_spans IS NULL OR json_valid(botting_spans)),
     PRIMARY KEY(character, at)
 );
 

@@ -2,7 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     items::DROP_EVENT_KIND,
-    live_measurements::Measurements,
+    live_measurements::{Measurements, ProgressObservation},
     roster::{ONLINE_SECONDS, VISIBLE},
     telemetry::Previous,
 };
@@ -19,6 +19,13 @@ use serde_json::{Value, json};
 
 pub(crate) mod live;
 
+pub(crate) type BottingSpans = Vec<(i64, i64)>;
+
+fn bot_seconds(since: i64, at: i64, running: Option<bool>, spans: Option<&[(i64, i64)]>) -> Option<i64> {
+    spans.map(|spans| spans.iter().map(|(from, to)| to - from).sum())
+        .or_else(|| running.map(|running| if running { at - since } else { 0 }))
+}
+
 pub(crate) fn record(
     db: &Connection,
     id: i64,
@@ -27,14 +34,17 @@ pub(crate) fn record(
     prior: Option<&Previous>,
     values: &Value,
     job_progress: Option<JobProgress>,
+    botting_spans: Option<&[(i64, i64)]>,
 ) -> Result<()> {
     let level = values["level"].as_i64().unwrap_or_default();
     let prior = prior.filter(|p| (1..=ONLINE_SECONDS).contains(&(at - p.at)));
     let change = IntervalChange::measure(prior, values, job_progress);
-    let bot_seconds = prior.and_then(|p| p.botting.map(|on| if on { at - p.at } else { 0 }));
-    db.execute("INSERT INTO progress_intervals(character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",params![id,account,at,prior.map(|p|p.at),prior.and_then(|p|p.level),level,
-            change.xp_gain,change.levels_gain,change.sp_change,change.gold_change,change.kills,bot_seconds,change.job_xp_gain,change.job_levels_gain])?;
+    let botting_spans = botting_spans.filter(|_| prior.is_some());
+    let bot_seconds = prior.and_then(|p| bot_seconds(p.at, at, p.botting, botting_spans));
+    db.execute("INSERT INTO progress_intervals(character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain,botting_spans)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![id,account,at,prior.map(|p|p.at),prior.and_then(|p|p.level),level,
+            change.xp_gain,change.levels_gain,change.sp_change,change.gold_change,change.kills,bot_seconds,change.job_xp_gain,change.job_levels_gain,
+            botting_spans.map(|spans| json!(spans).to_string())])?;
     Ok(())
 }
 
@@ -175,9 +185,9 @@ pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements:
         let Some(start) = start else {
             return Ok(json!({"start":null,"at":at,"fresh":fresh,"values":null}));
         };
-        let observation = if live && fresh { measurements.current_observation(tx, character)? } else { None };
+        let observation = if live && fresh { measurements.current_progress(tx, character, None)? } else { None };
         let (end, projected) = match (latest, observation) {
-            (Some(latest), Some((end, values))) => {
+            (Some(latest), Some(ProgressObservation { at: end, values, .. })) => {
                 let latest: Value = serde_json::from_str(&latest)
                     .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid progress baseline."))?;
                 let prior = Previous::measured(at, &latest);
@@ -307,6 +317,7 @@ pub(crate) struct ProvisionalInterval {
     #[serde(flatten)]
     change: IntervalChange,
     bot_seconds: Option<i64>,
+    botting_spans: Option<BottingSpans>,
 }
 
 // Callers establish character access and read the accepted baseline in the
@@ -319,20 +330,21 @@ pub(crate) fn provisional_interval(
     baseline: &str,
     bounds: std::ops::Range<i64>,
 ) -> Result<Option<ProvisionalInterval>> {
-    let Some((at, values)) = measurements.current_observation(db, character)? else {
-        return Ok(None);
-    };
-    let Some(level) = values["level"].as_i64().filter(|_| at > since && bounds.contains(&at)) else {
-        return Ok(None);
-    };
     let baseline: Value = serde_json::from_str(baseline)
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid progress baseline."))?;
     let prior = Previous::measured(since, &baseline);
+    let Some(observation) = measurements.current_progress(db, character, baseline["botting"].as_bool())? else {
+        return Ok(None);
+    };
+    let ProgressObservation { at, values, botting_spans } = observation;
+    let Some(level) = values["level"].as_i64().filter(|_| at > since && bounds.contains(&at)) else {
+        return Ok(None);
+    };
     let change = IntervalChange::measure(Some(&prior), &values, None);
-    let bot_seconds = values["botting"].as_bool().and(baseline["botting"].as_bool())
-        .map(|running| if running { at - since } else { 0 });
+    let running = values["botting"].as_bool().and(baseline["botting"].as_bool());
+    let bot_seconds = bot_seconds(since, at, running, botting_spans.as_deref());
     Ok(Some(ProvisionalInterval {
-        character, at, since, from_level: prior.level, level, change, bot_seconds,
+        character, at, since, from_level: prior.level, level, change, bot_seconds, botting_spans,
     }))
 }
 
@@ -353,6 +365,7 @@ fn provisional_intervals(db: &Connection, measurements: &Measurements, viewer: i
 }
 
 fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64, provisional: &[ProvisionalInterval]) -> Result<Vec<Value>> {
+    // A report that closes just after the day can settle time spent botting before midnight.
     let sql = format!("
         WITH visible AS (
             SELECT c.id,c.name,c.server,c.account_id,c.owner_id=?1 AS owned
@@ -361,19 +374,27 @@ fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64, provis
             SELECT value->>'character' AS character,value->>'at' AS at,value->>'since' AS since,
                    value->>'from_level' AS from_level,value->>'level' AS level,
                    value->>'xp_gain' AS xp_gain,value->>'levels_gain' AS levels_gain,value->>'sp_change' AS sp_change,
-                   value->>'kills' AS kills,value->>'gold_change' AS gold_change,value->>'bot_seconds' AS bot_seconds
+                   value->>'kills' AS kills,value->>'gold_change' AS gold_change,value->>'bot_seconds' AS bot_seconds,
+                   value->>'botting_spans' AS botting_spans
             FROM json_each(?4)
         ), intervals AS (
-            SELECT p.character,p.at,p.since,p.xp_gain,p.levels_gain,p.sp_change,p.kills,p.gold_change,p.bot_seconds
+            SELECT p.character,p.at,p.since,p.xp_gain,p.levels_gain,p.sp_change,p.kills,p.gold_change,p.bot_seconds,p.botting_spans
             FROM visible c JOIN progress_intervals p ON p.character=c.id AND (c.owned OR p.account IS c.account_id)
-            WHERE p.at>=?2 AND p.at<?3
+            WHERE p.at BETWEEN ?2 AND ?3+{ONLINE_SECONDS} AND (p.at<?3 OR p.since<?3)
             UNION ALL
-            SELECT character,at,since,xp_gain,levels_gain,sp_change,kills,gold_change,bot_seconds FROM current_interval
+            SELECT character,at,since,xp_gain,levels_gain,sp_change,kills,gold_change,bot_seconds,botting_spans FROM current_interval
         ), samples AS (
-            SELECT p.character, count(*) AS samples, min(p.at) AS first_at, max(p.at) AS last_at,
-                   sum(p.xp_gain) AS xp, sum(p.levels_gain) AS levels, sum(p.sp_change) AS sp,
-                   sum(p.kills) AS kills, sum(p.gold_change) AS gold,
-                   sum(CASE WHEN p.since<?2 AND p.bot_seconds>0 THEN p.at-?2 ELSE p.bot_seconds END) AS bot
+            SELECT p.character,
+                   count(*) FILTER(WHERE p.at<?3) AS samples,
+                   min(p.at) FILTER(WHERE p.at<?3) AS first_at, max(p.at) FILTER(WHERE p.at<?3) AS last_at,
+                   sum(p.xp_gain) FILTER(WHERE p.at<?3) AS xp, sum(p.levels_gain) FILTER(WHERE p.at<?3) AS levels,
+                   sum(p.sp_change) FILTER(WHERE p.at<?3) AS sp, sum(p.kills) FILTER(WHERE p.at<?3) AS kills,
+                   sum(p.gold_change) FILTER(WHERE p.at<?3) AS gold,
+                   sum(CASE WHEN p.botting_spans IS NOT NULL THEN coalesce((
+                       SELECT sum(max(0,min(span.value->>1,?3)-max(span.value->>0,?2)))
+                       FROM json_each(p.botting_spans) span),0)
+                       WHEN p.bot_seconds>0 THEN max(0,min(p.at,?3)-max(p.since,?2))
+                       ELSE p.bot_seconds END) AS bot
             FROM intervals p GROUP BY p.character
         ), events AS (
             SELECT e.character, count(*) AS events, count(*) FILTER(WHERE kind='death') AS deaths,
@@ -392,7 +413,7 @@ fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64, provis
         LEFT JOIN progress_intervals first ON first.character=c.id AND first.at=s.first_at
         LEFT JOIN progress_intervals last ON last.character=c.id AND last.at=s.last_at
         LEFT JOIN current_interval p ON p.character=c.id
-        WHERE s.samples IS NOT NULL OR e.events IS NOT NULL ORDER BY c.server,c.name,c.id");
+        WHERE s.samples>0 OR s.bot>0 OR e.events IS NOT NULL ORDER BY c.server,c.name,c.id");
     let mut query = db.prepare(&sql)?;
     let records = query.query_map(params![viewer,start,end,json!(provisional).to_string()], |r| {
         let mut row = json!({

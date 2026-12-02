@@ -269,7 +269,7 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
                       first: new Date(c.first_at * 1000).toLocaleTimeString(locale),
                       last: new Date(c.last_at * 1000).toLocaleTimeString(locale),
                     })
-                    : t("eventsOnly")}
+                    : t((c.bot_seconds ?? 0) > 0 ? "botTimeAfterMidnight" : "eventsOnly")}
                 </small>
               </section>
             ))}

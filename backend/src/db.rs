@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 147;
+const SCHEMA_VERSION: i64 = 148;
 
 #[derive(Clone)]
 pub struct App {
@@ -295,6 +295,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .exists([])?
     {
         tx.execute_batch("ALTER TABLE progress_intervals ADD COLUMN job_levels_gain REAL")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='botting_spans'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE progress_intervals ADD COLUMN botting_spans TEXT
+            CHECK(botting_spans IS NULL OR json_valid(botting_spans))")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('protection_frames') WHERE name='revision'")?
@@ -2418,6 +2425,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
             [], |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
         assert_eq!((xp, job), (4.0, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_147_progress_migration_preserves_legacy_botting_seconds() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE progress_intervals DROP COLUMN botting_spans;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO progress_intervals(character,at,since,level,bot_seconds) VALUES(1,30,10,60,20);
+            PRAGMA user_version=147;").unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (i64, Option<String>) = db.query_row(
+            "SELECT bot_seconds,botting_spans FROM progress_intervals WHERE character=1 AND at=30",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(saved, (20, None));
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 

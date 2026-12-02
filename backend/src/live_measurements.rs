@@ -156,6 +156,7 @@ struct Sample {
     observed_at: Option<i64>,
     botting_observation: Option<(i64, bool)>,
     bot_run: Option<BotRun>,
+    bot_observations: Vec<(i64, bool)>,
     sequence: u64,
     teleport: u64,
     received: Instant,
@@ -225,6 +226,28 @@ impl<T: Clone + PartialEq> LeasedObservation<T> {
 }
 
 impl Sample {
+    fn botting_spans(&self, end: i64, mut running: bool) -> Option<crate::progress::BottingSpans> {
+        let mut start = self.at;
+        let mut spans = Vec::new();
+        for &(at, next) in self.bot_observations.iter().take_while(|(at, _)| *at < end) {
+            if next == running {
+                continue;
+            }
+            if running {
+                spans.push((start, at));
+            }
+            start = at;
+            running = next;
+        }
+        if start == self.at {
+            return None;
+        }
+        if running {
+            spans.push((start, end));
+        }
+        Some(spans)
+    }
+
     fn current(&self, reporter: &Reporter, report_at: i64) -> bool {
         &self.reporter == reporter && self.at == report_at && self.received.elapsed() < MAX_AGE
     }
@@ -319,6 +342,12 @@ pub(crate) struct CurrentValues {
     pub(crate) expires: Instant,
 }
 
+pub(crate) struct ProgressObservation {
+    pub(crate) at: i64,
+    pub(crate) values: Value,
+    pub(crate) botting_spans: Option<crate::progress::BottingSpans>,
+}
+
 pub(crate) struct TrainingSighting {
     pub(crate) region: Option<u16>,
     pub(crate) zone: Option<String>,
@@ -403,8 +432,20 @@ impl Measurements {
         })))?.into_iter().collect())
     }
 
-    pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
-        self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
+    pub(crate) fn current_progress(&self, db: &Connection, id: i64, running: Option<bool>)
+        -> Result<Option<ProgressObservation>> {
+        self.current(db, id, |sample| {
+            let at = sample.observed_at?;
+            let botting_spans = running
+                .filter(|_| sample.values.get("botting").and_then(Value::as_bool).is_some())
+                .and_then(|running| sample.botting_spans(at, running));
+            Some(ProgressObservation { at, values: Value::Object(sample.values.clone()), botting_spans })
+        })
+    }
+
+    pub(crate) fn settled_botting_spans(&self, db: &Connection, id: i64, end: i64, running: bool)
+        -> Result<Option<crate::progress::BottingSpans>> {
+        self.bound_sample(db, id, |sample| sample.botting_spans(end, running))
     }
 
     pub(crate) fn botting_at_or_before(&self, db: &Connection, id: i64, at: i64) -> Result<Option<BottingSample>> {
@@ -486,6 +527,16 @@ impl Measurements {
             return Ok(Changes::default());
         }
         let same_report = previous.filter(|prior| prior.at == sample.at && prior.reporter == sample.reporter);
+        if let Some(previous) = same_report {
+            sample.bot_observations.clone_from(&previous.bot_observations);
+        }
+        if let Some((at, running)) = sample.botting_observation.filter(|_| sample.received.elapsed() < MAX_AGE) {
+            match sample.bot_observations.last_mut() {
+                Some(last) if last.0 == at => last.1 = running,
+                Some(last) if last.0 > at => {}
+                _ => sample.bot_observations.push((at, running)),
+            }
+        }
         let deliveries = accept(&mut sample, same_report)?;
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
@@ -842,7 +893,8 @@ pub async fn ingest(
         let changes = measurements.record_with(id, Sample {
             reporter: Reporter { installation: binding.installation, account: binding.account,
                 session: upload.game_session, credential: hash },
-            at: upload.target.at, observed_at, botting_observation, bot_run: None, sequence: upload.sequence, teleport: upload.teleport,
+            at: upload.target.at, observed_at, botting_observation, bot_run: None, bot_observations: Vec::new(),
+            sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, map_observer: upload.map_observer,
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,

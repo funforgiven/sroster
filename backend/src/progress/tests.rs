@@ -28,11 +28,11 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
     app.db(|db|{
         let old=Previous{at:100,level:Some(20),xp:Some(80.0),max_xp:Some(100.0),sp:Some(5.0),gold:Some(20),
             kills:Some(10),botting:Some(true),..Default::default()};
-        record(db,1,None,120,Some(&old),&json!({"level":21,"xp":10,"max_xp":200,"sp":8,"gold":20,"kill_count":12}),None)?;
+        record(db,1,None,120,Some(&old),&json!({"level":21,"xp":10,"max_xp":200,"sp":8,"gold":20,"kill_count":12}),None,None)?;
         let next=Previous{at:120,level:Some(21),xp:Some(10.0),max_xp:Some(200.0),sp:Some(8.0),gold:Some(20),
             kills:Some(12),botting:Some(false),..Default::default()};
-        record(db,1,None,140,Some(&next),&json!({"level":21,"xp":20,"max_xp":200,"sp":12,"gold":25,"kill_count":1}),None)?;
-        record(db,1,None,400,Some(&next),&json!({"level":22,"xp":999,"kill_count":50}),None)?;
+        record(db,1,None,140,Some(&next),&json!({"level":21,"xp":20,"max_xp":200,"sp":12,"gold":25,"kill_count":1}),None,None)?;
+        record(db,1,None,400,Some(&next),&json!({"level":22,"xp":999,"kill_count":50}),None,None)?;
         db.execute_batch("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'a',125,'rare_drop'),(1,'b',135,'death')")?;
         let rows=characters_for_day(db,2,110,141,&[])?;
         assert_eq!(rows.len(),1);
@@ -84,6 +84,7 @@ async fn provisional_interval_can_open_a_day_and_clips_botting_at_midnight() {
         let interval = ProvisionalInterval {
             character: 1, at: 103, since: 90, from_level: Some(10), level: 11,
             change: IntervalChange::measure(Some(&prior), &next, None), bot_seconds: Some(13),
+            botting_spans: None,
         };
         let rows = characters_for_day(db, 2, 100, 200, &[interval])?;
         assert_eq!(rows.len(), 1);
@@ -94,6 +95,77 @@ async fn provisional_interval_can_open_a_day_and_clips_botting_at_midnight() {
         assert_eq!(rows[0]["xp_change"], 25.0);
         assert_eq!(rows[0]["sp_change"], 1.0);
         assert_eq!(rows[0]["bot_seconds"], 3);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn daily_botting_time_settles_native_stops_and_restarts_once() {
+    let (_tmp, app, friend) = fixture().await;
+    let now = Utc::now();
+    let at = now.timestamp() - 8;
+    let zone: chrono_tz::Tz = if (30..86_370).contains(&now.timestamp().rem_euclid(86_400)) {
+        "UTC"
+    } else {
+        "America/Los_Angeles"
+    }.parse().unwrap();
+    let day = now.with_timezone(&zone).date_naive();
+    let token = format!("sroster_{}", crate::auth::random());
+    let digest = crate::auth::digest(&token);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |route: &str, payload: Value| {
+        let reply = api.clone().oneshot(Request::post(route)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 204);
+    };
+    let read = async |live| {
+        let reply = api.clone().oneshot(Request::get(format!("/api/history/summary?date={day}&timezone={zone}&live={live}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let session = "b".repeat(32);
+    let report = |offset, xp| json!({
+        "version": 1, "server": "Legion", "name": "Blade", "at": at + offset,
+        "level": 114, "xp": xp, "game_session": session, "botting": true,
+    });
+    send("/v1/report", report(0, 80)).await;
+    for (sequence, offset, running, seconds) in [
+        (1, 2, false, 2), (2, 3, false, 2), (3, 4, true, 2), (4, 5, true, 3),
+    ] {
+        send("/v1/telemetry/live", json!({
+            "server": "Legion", "name": "Blade", "at": at, "game_session": session,
+            "sequence": sequence, "teleport": 0, "observed_at": at + offset,
+            "values": {"level": 114, "xp": 90, "botting": running},
+        })).await;
+        assert_eq!(read(true).await["totals"]["bot_seconds"], seconds);
+        assert!(read(false).await["totals"]["bot_seconds"].is_null());
+    }
+    send("/v1/report", report(5, 90)).await;
+    let settled = read(false).await;
+    assert_eq!(settled["totals"]["bot_seconds"], 3);
+    assert_eq!(settled["totals"]["xp_change"], 10.0);
+    assert_eq!(read(true).await, settled);
+
+    app.db(move |db| {
+        let before = characters_for_day(db, 2, at - 30, at + 3, &[])?;
+        let after = characters_for_day(db, 2, at + 3, at + 30, &[])?;
+        assert_eq!(before[0]["bot_seconds"], 2);
+        assert_eq!(after[0]["bot_seconds"], 1);
+        assert!(before[0]["xp_change"].is_null());
+        assert_eq!(after[0]["xp_change"], 10.0);
+        let only_bot_time = characters_for_day(db, 2, at + 1, at + 3, &[])?;
+        assert_eq!(only_bot_time[0]["samples"], 0);
+        assert_eq!(only_bot_time[0]["bot_seconds"], 1);
+        assert!(only_bot_time[0]["xp_change"].is_null());
         Ok(())
     }).await.unwrap();
 }
