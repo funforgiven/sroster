@@ -3,6 +3,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
+    reminders::LiveThresholds,
     roster::{ONLINE_SECONDS, VISIBLE},
     social::{AcademyFrame, GuildFrame, PartyMember, PlayersFrame, TaxiFrame, party_region_locale, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -16,7 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -259,6 +260,7 @@ struct Changes {
     quests: bool,
     players: bool,
     overlay_panels: bool,
+    reminders: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -339,7 +341,12 @@ impl Measurements {
         self.current(db, id, |sample| sample.players.as_deref()?.snapshot())
     }
 
-    fn record(&self, id: i64, mut sample: Sample) -> Changes {
+    #[cfg(test)]
+    fn record(&self, id: i64, sample: Sample) -> Changes {
+        self.record_with(id, sample, || Ok(false)).unwrap()
+    }
+
+    fn record_with(&self, id: i64, mut sample: Sample, accept: impl FnOnce() -> Result<bool>) -> Result<Changes> {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -347,8 +354,9 @@ impl Measurements {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
         }) {
-            return Changes::default();
+            return Ok(Changes::default());
         }
+        let reminders = accept()?;
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
@@ -382,8 +390,8 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels }
+        Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed, pets: pets_changed, taxi: taxi_changed,
+            guild: guild_changed, academy: academy_changed, quests: quests_changed, players: players_changed, overlay_panels, reminders })
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -476,14 +484,39 @@ fn valid_party(markers: &[Marker], reporter: &str) -> bool {
     })
 }
 
+#[derive(PartialEq, Eq)]
+struct ReportObservation {
+    character: i64,
+    installation: i64,
+    account: Option<i64>,
+    guild: Option<String>,
+    received_at: i64,
+}
+
+fn report_observation(db: &Connection, upload: &Upload, hash: &str) -> Result<ReportObservation> {
+    let (character, installation, account) = upload.target.resolve(db, hash)?;
+    let observation = db.query_row(
+        "SELECT f.guild,unixepoch(c.received_at) FROM social_frames f
+         JOIN sroster_character c ON c.id=f.character
+         WHERE f.character=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+         AND (?5 IS NULL OR c.latest->>'game_locale'=?5)",
+        params![character, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+    ).optional()?;
+    let Some((guild, received_at)) = observation else {
+        return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
+    };
+    Ok(ReportObservation { character, installation, account, guild, received_at })
+}
+
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(upload): Json<Upload>,
+    Json(mut upload): Json<Upload>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let point = upload.position;
-    let mut values = values(upload.values);
+    let mut values = values(std::mem::take(&mut upload.values));
     if point.is_none() {
         values.remove("zone");
     }
@@ -511,25 +544,33 @@ pub async fn ingest(
     }
     let measurements = app.live_measurements.clone();
     let (id, changes) = app.db(move |db| {
-        let tx = db.transaction()?;
-        let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
-        let guild_binding = tx.query_row("SELECT guild FROM social_frames WHERE character=?1 AND installation=?2
-            AND account IS ?3 AND session=?4
-            AND (?5 IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=?1 AND c.latest->>'game_locale'=?5))",
-            params![id, installation, account, upload.game_session, party_region_locale(&upload.party_members)],
-            |row| row.get::<_, Option<String>>(0)).optional()?;
-        let Some(guild_binding) = guild_binding else {
-            return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
-        };
+        let mut tx = db.transaction()?;
+        let binding = report_observation(&tx, &upload, &hash)?;
+        let id = binding.character;
         let received_at = chrono::Utc::now().timestamp();
         let received = Instant::now();
         let observed_at = upload.observed_at.filter(|at| {
             (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
                 && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
         });
+        let publisher_now = upload.target.at + (received_at - binding.received_at).max(0);
+        let threshold = observed_at.filter(|at| at.abs_diff(publisher_now) <= MAX_AGE.as_secs())
+            .and_then(|at| LiveThresholds::from_sample(at, &values));
+        let pending = match &threshold {
+            Some(reading) => reading.has_pending(&tx, id)?,
+            None => false,
+        };
+        if pending {
+            // Reserve the write only for a matching reminder, then recheck the anchor.
+            tx.commit()?;
+            tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if report_observation(&tx, &upload, &hash)? != binding {
+                return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
+            }
+        }
         let guild = upload.guild.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received,
-            frame: frame.bind(guild_binding.as_deref()),
+            frame: frame.bind(binding.guild.as_deref()),
         }));
         let academy = upload.academy.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
@@ -540,14 +581,22 @@ pub async fn ingest(
         let players = upload.players.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
-        let changes = measurements.record(id, Sample {
-            reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
+        let changes = measurements.record_with(id, Sample {
+            reporter: Reporter { installation: binding.installation, account: binding.account,
+                session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, map_observer: upload.map_observer,
             party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi,
             guild, academy, quests, players, values,
-        });
+        }, || {
+            let delivered = match threshold.filter(|_| pending && received.elapsed() < MAX_AGE) {
+                Some(reading) => reading.deliver(&tx, id, received_at)?,
+                None => false,
+            };
+            tx.commit()?;
+            Ok(delivered)
+        })?;
         Ok((id, changes))
     }).await?;
     if changes.measurements {
@@ -581,6 +630,9 @@ pub async fn ingest(
     }
     if changes.overlay_panels {
         let _ = app.view_changes.send(crate::live::Change::OverlayMeasurements(id));
+    }
+    if changes.reminders {
+        let _ = app.view_changes.send(crate::live::Change::ReminderInbox(None));
     }
     Ok(StatusCode::NO_CONTENT)
 }

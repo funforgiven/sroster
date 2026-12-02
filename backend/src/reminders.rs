@@ -11,7 +11,7 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -76,7 +76,7 @@ pub fn sync(
                 |r| r.get(0),
             )
             .optional()?;
-        let armed_after = online_at.filter(|_| matches!(def.kind.as_str(), "offline" | "death"));
+        let armed_after = online_at.filter(|_| matches!(def.kind.as_str(), "offline" | "death" | "level" | "gold"));
         // Edits with an unchanged definition preserve a prior one-shot delivery.
         db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after)
             VALUES (?1,?2,?3,?4,?5,?6,?7)
@@ -115,6 +115,37 @@ fn deliver(
           JOIN note_characters nc ON nc.note=n.id AND nc.character=c.id WHERE n.id=r.note AND {visible}))");
     Ok(db.execute(&sql, parameters)?)
 }
+
+pub(crate) struct LiveThresholds {
+    at: i64,
+    level: Option<i64>,
+    gold: Option<i64>,
+}
+
+impl LiveThresholds {
+    const MATCH: &str = "r.character=?2 AND r.armed_after<?3
+        AND ((r.kind='level' AND ?4>=r.threshold) OR (r.kind='gold' AND ?5>r.threshold))";
+
+    pub(crate) fn from_sample(at: i64, values: &Map<String, Value>) -> Option<Self> {
+        let level = values.get("level").and_then(Value::as_i64);
+        let gold = values.get("gold").and_then(Value::as_i64);
+        (level.is_some() || gold.is_some()).then_some(Self { at, level, gold })
+    }
+
+    pub(crate) fn has_pending(&self, db: &Connection, target: i64) -> Result<bool> {
+        let visible = VISIBLE.replace("?1", "n.owner");
+        Ok(db.prepare(&format!("SELECT ?1 FROM note_reminders r JOIN notes n ON n.id=r.note
+            JOIN sroster_character c ON c.id=r.character
+            JOIN note_characters nc ON nc.note=n.id AND nc.character=c.id
+            WHERE r.fired IS NULL AND {} AND {visible}", Self::MATCH))?
+            .exists(params![1, target, self.at, self.level, self.gold])?)
+    }
+
+    pub(crate) fn deliver(&self, db: &Connection, target: i64, now: i64) -> Result<bool> {
+        Ok(deliver(db, Self::MATCH, "NULL", params![now, target, self.at, self.level, self.gold])? > 0)
+    }
+}
+
 pub fn report(
     db: &Connection,
     target: i64,
@@ -125,7 +156,8 @@ pub fn report(
 ) -> Result<()> {
     db.execute(
         "UPDATE note_reminders SET armed=1,armed_after=(SELECT reported_at FROM sroster_character WHERE id=?1)
-         WHERE character=?1 AND kind IN ('offline','death') AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
+         WHERE character=?1 AND kind IN ('offline','death','level','gold')
+         AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
         [target],
     )?;
     let died = was_alive && values["dead"].as_bool() == Some(true);

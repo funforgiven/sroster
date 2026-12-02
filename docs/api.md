@@ -519,13 +519,15 @@ A note can include up to 50 `reminders`. Each has a UUID `id`, a `kind`, nullabl
 | Kind | Condition |
 | --- | --- |
 | `time` | UTC Unix timestamp reached. A character link is optional. |
-| `level` | The next accepted report from the linked character has level greater than or equal to the threshold. |
-| `gold` | The next accepted report from the linked character has carried gold strictly greater than the threshold. |
+| `level` | The next accepted full report or eligible live observation from the linked character has level greater than or equal to the threshold. |
+| `gold` | The next accepted full report or eligible live observation from the linked character has carried gold strictly greater than the threshold. |
 | `death` | phBot reports the linked character's death after arming, or a full report records an alive-to-dead transition. |
 | `offline` | The linked character has been seen online and either phBot reports a game disconnect that occurred after arming or more than 90 seconds pass since the last accepted report. |
 | `bot_stop` | The target acknowledges a Sroster stop command or reports a running-to-stopped transition. |
 
 The server checks time and offline conditions every five seconds, including after restart. Delivery and notification reads recheck access to the linked character. An unchanged reminder fires once. Editing unrelated note text preserves its delivery and read state. The active plugin confirms Sroster-issued stops. Native stops from other controls need independent telemetry verification.
+
+Level and gold use the current publisher's `get_character_data()` observations from [live measurements](#live-measurements). A sample must match the current installation, account, game session and full-report timestamp, advance the sample sequence, and include a valid `observed_at` within six seconds of the publisher clock estimated from its full report. The sample time must be strictly after the reminder's arming second. Older reminders with no cutoff acquire one on an accepted full report. The shared one-shot receipt keeps its existing format. Missing samples, missing values and older publishers use the existing full-report path. The inbox is notified after the delivery commits.
 
 The note and notification responses include a nullable `cause`. For `offline`, `game_disconnect` identifies the publisher’s native phBot `disconnected()` event and `report_timeout` identifies the missing-report timer. Whichever delivery is recorded first determines the cause. Both conditions require an active installation. Native events must match the publisher’s current report and reach the reminder’s arming cutoff on the publisher’s clock, at one-second resolution. Earlier deliveries retain a null cause. Pending reminders created before the cutoff was stored can still time out and become eligible for native dispatch after their next accepted report. [phBot events](https://plugins.phbot.org/phbot-api/events)
 

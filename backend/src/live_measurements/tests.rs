@@ -110,6 +110,93 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
 }
 
 #[tokio::test]
+async fn live_threshold_reminders_require_a_new_scoped_sample_and_deliver_once() {
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let session = "c".repeat(32);
+    let bound_session = session.clone();
+    let report_at = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch') WHERE id=1", [report_at])?;
+        crate::social::bind_report(db, 1, 1, None, None, Some(&bound_session))?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let note = uuid::Uuid::new_v4().to_string();
+    let level = uuid::Uuid::new_v4().to_string();
+    let gold = uuid::Uuid::new_v4().to_string();
+    let later_level = uuid::Uuid::new_v4().to_string();
+    let saved = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"revision":0,"title":"Live thresholds","characters":[1],"reminders":[
+            {"id":level,"kind":"level","character":1,"threshold":114},
+            {"id":gold,"kind":"gold","character":1,"threshold":100},
+            {"id":later_level,"kind":"level","character":1,"threshold":115}
+        ]}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(saved.status(), 201);
+    let armed_at = app.db(move |db| Ok(db.query_row(
+        "SELECT min(armed_after) FROM note_reminders WHERE note=?1", [note], |r| r.get::<_, i64>(0),
+    )?)).await.unwrap();
+    let push = async |sequence, observed_at: Option<i64>, game_session: &str, values: Value| {
+        api.clone().oneshot(Request::post("/v1/telemetry/live")
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":"Blade","at":report_at,"game_session":game_session,
+                "sequence":sequence,"teleport":0,"observed_at":observed_at,"values":values}).to_string())).unwrap())
+            .await.unwrap().status()
+    };
+    let inbox = async || -> Value {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap()
+    };
+    let both = json!({"level":114,"gold":101});
+    assert_eq!(push(1, Some(armed_at), &session, both.clone()).await, 204);
+    assert_eq!(push(2, Some(armed_at + 1), &session, json!({"level":113,"gold":100})).await, 204);
+    assert_eq!(push(2, Some(armed_at + 1), &session, both.clone()).await, 204);
+    assert_eq!(push(3, None, &session, both.clone()).await, 204);
+    assert_eq!(push(4, Some(armed_at + 35), &session, both.clone()).await, 204);
+    assert_eq!(push(5, Some(armed_at + 1), &"e".repeat(32), both.clone()).await, 409);
+    assert_eq!(inbox().await["unread"], 0);
+
+    let mut updates = app.view_changes.subscribe();
+    assert_eq!(push(5, Some(armed_at + 1), &session, json!({"level":114,"gold":100})).await, 204);
+    assert!(std::iter::from_fn(|| updates.try_recv().ok())
+        .any(|change| matches!(change, crate::live::Change::ReminderInbox(None))));
+    assert_eq!(inbox().await["notifications"][0]["id"], level);
+    assert_eq!(inbox().await["unread"], 1);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(push(6, Some(armed_at + 1), &session, both.clone()).await, 204);
+    assert_eq!(inbox().await["unread"], 0);
+    app.db(|db| {
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES ('read',1,2)", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(inbox().await["unread"], 1);
+    assert_eq!(push(7, Some(armed_at + 1), &session, both.clone()).await, 204);
+    assert_eq!(push(8, Some(armed_at + 1), &session, both).await, 204);
+    let receipts = inbox().await;
+    assert_eq!(receipts["unread"], 2);
+    assert!(receipts["notifications"].as_array().unwrap().iter().any(|entry| entry["id"] == gold));
+
+    let full_report = api.clone().oneshot(Request::post("/v1/report")
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(json!({"version":1,"server":"Legion","name":"Blade","at":armed_at+2,
+            "game_session":session,"level":115,"gold":101}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(full_report.status(), 204);
+    let receipts = inbox().await;
+    assert_eq!(receipts["unread"], 3);
+    assert!(receipts["notifications"].as_array().unwrap().iter().any(|entry| entry["id"] == later_level));
+}
+
+#[tokio::test]
 async fn live_positions_require_the_current_report_session_and_character_grant() {
     let (_temp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());
