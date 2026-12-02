@@ -42,7 +42,8 @@ export const trainingConditionCopy = {
   title: ["Training conditions", "Antrenman koşulları", "Trainingsbedingungen", "Condiciones de entrenamiento", "Condições de treino"],
   loading: ["Loading training conditions…", "Antrenman koşulları yükleniyor…", "Trainingsbedingungen werden geladen…", "Cargando condiciones de entrenamiento…", "Carregando condições de treino…"],
   unavailable: ["Saved training conditions are unavailable for this profile.", "Bu profilin kayıtlı antrenman koşulları kullanılamıyor.", "Für dieses Profil sind keine Daten zu gespeicherten Trainingsbedingungen verfügbar.", "Las condiciones de entrenamiento guardadas de este perfil no están disponibles.", "As condições de treino salvas deste perfil estão indisponíveis."],
-  add: ["Add level condition", "Seviye koşulu ekle", "Stufenbedingung hinzufügen", "Añadir condición de nivel", "Adicionar condição de nível"],
+  add: ["Add condition", "Koşul ekle", "Bedingung hinzufügen", "Añadir condición", "Adicionar condição"],
+  behavior: ["phBot changes to the selected training area when the condition is met.", "Koşul sağlandığında phBot seçilen antrenman alanına geçer.", "phBot wechselt zum ausgewählten Trainingsgebiet, sobald die Bedingung erfüllt ist.", "phBot cambia a la zona de entrenamiento seleccionada cuando se cumple la condición.", "O phBot muda para a área de treino selecionada quando a condição é atendida."],
   clear: routeCopy.clear,
   saved: ["Saved training conditions", "Kayıtlı antrenman koşulları", "Gespeicherte Trainingsbedingungen", "Condiciones de entrenamiento guardadas", "Condições de treino salvas"],
   condition: ["Condition", "Koşul", "Bedingung", "Condición", "Condição"],
@@ -66,6 +67,7 @@ export const trainingConditionCopy = {
   addPrompt: ["Level {level} → {area}.", "Seviye {level} → {area}.", "Stufe {level} → {area}.", "Nivel {level} → {area}.", "Nível {level} → {area}."],
   confirm: profileEditorCopy.confirm,
   back: ["Back", "Geri", "Zurück", "Volver", "Voltar"],
+  cancel: notesCopy.cancel,
   close: notesCopy.close,
   feedback: ["Training conditions save", "Antrenman koşullarını kaydetme", "Trainingsbedingungen speichern", "Guardado de condiciones de entrenamiento", "Gravação de condições de treino"],
 } satisfies Record<string, Translation>;

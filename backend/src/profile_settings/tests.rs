@@ -768,6 +768,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let rules = json!([level, {"kind":"unsupported"}]);
     assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
     assert!(read().await["conditions"].is_null());
+    assert_eq!(read().await["condition_types"], json!([]));
     assert_eq!(send("/v1/training", frame(at, &newer, rules.clone())).await.status(), 409);
     let missing = json!([{"kind":"level","area":"Unknown","level":10}]);
     assert_eq!(send("/v1/training", frame(at, &revision, missing)).await.status(), 400);
@@ -776,6 +777,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     assert_eq!(send("/v1/training", frame(at, &revision, rules.clone())).await.status(), 204);
     assert_eq!(read().await["conditions"], rules);
     assert_eq!(read().await["condition_revision"], revision.as_str());
+    assert_eq!(read().await["condition_types"], json!([{"kind":"level","min":1,"max":255,"default":1}]));
 
     let add = json!({"operation":"add","area":"Gorge","level":20});
     assert_eq!(queue(&revision, add.clone()).await, 404);
@@ -784,6 +786,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
         Ok(())
     }).await.unwrap();
     assert_eq!(queue(&revision, json!({"operation":"add","area":"Hills","level":0})).await, 400);
+    assert_eq!(queue(&revision, json!({"operation":"add","area":"Hills","level":256})).await, 400);
     for denied in [json!({"operation":"remove","index":1}), json!({"operation":"clear"}),
         json!({"operation":"add","area":"Hills","level":10}), json!({"operation":"add","area":"Unknown","level":9})] {
         assert_eq!(queue(&revision, denied).await, 409);
@@ -802,6 +805,7 @@ async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(claim["command"].is_null());
     assert!(read().await["condition_revision"].is_null());
+    assert_eq!(read().await["condition_types"], json!([]));
     assert_eq!(send("/v1/training", frame(at + 1, &newer, json!([level]))).await.status(), 204);
     assert_eq!(queue(&newer, json!({"operation":"clear"})).await, 202);
 }

@@ -1,25 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingConditionCopy } from "./lib/profile-workflow-copy";
+import { trainingConditionChange, trainingConditionLimit, type ConditionChange, type ConditionIntent } from "./lib/training-condition-edit";
 import { profileLabel } from "./native-selection";
-import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings, type SavedTrainingCondition } from "./profile-settings";
+import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings, type TrainingConditionType } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
-type LevelRule = Extract<SavedTrainingCondition, { kind: "level" }>;
-type Intent =
-  | { operation: "add" | "clear" }
-  | { operation: "replace" | "remove"; index: number; previous: LevelRule };
-type Change =
-  | { operation: "add"; area: string; level: number }
-  | { operation: "replace"; index: number; area: string; level: number }
-  | { operation: "remove"; index: number }
-  | { operation: "clear" };
+const legacyConditionType: TrainingConditionType = { kind: "level", min: 1, max: 255, default: 1 };
+type Draft = { character: string; intent: ConditionIntent; profile: string; revision: string; kind: TrainingConditionType["kind"];
+  area: string; level: string; review: boolean };
 type Request = {
   action: "edit_training_condition";
   request_id: string;
-  parameters: { profile: string; expected_revision: string; changes: Change };
+  parameters: { profile: string; expected_revision: string; changes: ConditionChange };
 };
 
 export function TrainingConditions({ id, character, csrf, canWrite }: {
@@ -29,61 +25,60 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
   const t = useCopy(trainingConditionCopy);
   const query = useSavedProfileSettings(id, character, "training");
   const save = useProfileSave<Request>(id, csrf, canWrite);
-  const [edit, setEdit] = useState<{ intent: Intent; profile: string; revision: string } | null>(null);
-  const [area, setArea] = useState("");
-  const [level, setLevel] = useState("");
-  const [review, setReview] = useState(false);
+  const [edit, setEdit] = useState<Draft | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const sectionTitle = useRef<HTMLHeadingElement>(null);
+  const dialogTitle = useRef<HTMLHeadingElement>(null);
+  const conditionField = useRef<HTMLSelectElement>(null);
   const sample = query.data;
   const rules = sample?.conditions;
   const areas = sample?.areas ?? [];
   const profile = sample?.profile;
   const revision = sample?.condition_revision;
-  const editable = !query.error && canWrite && character.online && rules != null
+  const levelType = (sample?.condition_types ?? [legacyConditionType]).find(({ kind }) => kind === "level");
+  const editable = !query.error && canWrite && Boolean(csrf) && character.online && rules != null && levelType != null
     && profile != null && profile === character.profile
     && revision != null && revision === character.training_conditions_edit_revision;
-  const current = editable && edit !== null && edit.revision === revision && edit.profile === profile;
-  const ruleLevel = Number(level);
-  const targetValid = /^[0-9]{1,3}$/.test(level) && ruleLevel >= 1 && ruleLevel <= 255
-    && areas.some((target) => target.name === area)
-    && !rules?.some((rule) => rule.kind === "level" && rule.area === area && rule.level === ruleLevel);
+  const current = editable && edit !== null && edit.character === id && edit.revision === revision && edit.profile === profile;
   const intent = edit?.intent;
   const changingTarget = intent?.operation === "add" || intent?.operation === "replace";
+  const review = edit?.review === true;
+  const changes = current && edit && rules && levelType ? trainingConditionChange(edit.intent, edit, rules, areas, levelType) : null;
 
   useEffect(() => {
     if (save.status === "done") setEdit(null);
   }, [save.status]);
+  useEffect(() => {
+    if (review) dialogTitle.current?.focus();
+    else conditionField.current?.focus();
+  }, [review]);
 
-  function begin(intent: Intent) {
-    if (!editable || profile == null || revision == null || save.blocked || edit !== null) return;
-    setEdit({ intent, profile, revision });
-    setArea("previous" in intent ? intent.previous.area : areas[0]?.name ?? "");
-    setLevel("previous" in intent ? String(intent.previous.level) : "");
-    setReview(intent.operation === "remove" || intent.operation === "clear");
+  function begin(intent: ConditionIntent, button: HTMLButtonElement) {
+    if (!editable || profile == null || revision == null || !levelType || save.blocked || edit !== null) return;
+    opener.current = button;
+    setEdit({ character: id, intent, profile, revision, kind: levelType.kind,
+      area: "previous" in intent ? intent.previous.area : areas[0]?.name ?? "",
+      level: String("previous" in intent ? intent.previous.level : levelType.default),
+      review: intent.operation === "remove" || intent.operation === "clear",
+    });
   }
 
   function confirm() {
-    if (!edit || !current || !review || save.blocked) return;
-    const { intent, profile, revision } = edit;
-    let changes: Change;
-    if (intent.operation === "add") changes = { operation: "add", area, level: ruleLevel };
-    else if (intent.operation === "replace") changes = { operation: "replace", index: intent.index, area, level: ruleLevel };
-    else if (intent.operation === "remove") changes = { operation: "remove", index: intent.index };
-    else changes = { operation: "clear" };
-    if (changingTarget && !targetValid) return;
+    if (!edit || !changes || !review || save.blocked) return;
     save.submit({ action: "edit_training_condition", request_id: crypto.randomUUID(),
-      parameters: { profile, expected_revision: revision, changes } });
+      parameters: { profile: edit.profile, expected_revision: edit.revision, changes } });
   }
 
   return <section className="panel stack" aria-labelledby="saved-training-conditions-heading">
-    <h2 id="saved-training-conditions-heading">{t("title")}</h2>
+    <h2 ref={sectionTitle} tabIndex={-1} id="saved-training-conditions-heading">{t("title")}</h2>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? <p role="status">{t("loading")}</p>
       : rules == null ? <p>{t("unavailable")}</p> : <>
         {profile != null && <p>{profileLabel(profile, locale)}</p>}
         {editable && <div className="actions">
-          <Button type="button" disabled={!areas.length || rules.length >= 128 || !!edit || save.blocked}
-            onClick={() => begin({ operation: "add" })}>{t("add")}</Button>
-          <Button type="button" variant="outline" disabled={!rules.length || rules.some((rule) => rule.kind !== "level")
-            || !!edit || save.blocked} onClick={() => begin({ operation: "clear" })}>{t("clear")}</Button>
+          <Button type="button" aria-haspopup="dialog" disabled={!areas.length || rules.length >= trainingConditionLimit || save.blocked}
+            onClick={(event) => begin({ operation: "add" }, event.currentTarget)}>{t("add")}</Button>
+          <Button type="button" variant="outline" aria-haspopup="dialog" disabled={!rules.length || rules.some((rule) => rule.kind !== "level")
+            || save.blocked} onClick={(event) => begin({ operation: "clear" }, event.currentTarget)}>{t("clear")}</Button>
         </div>}
         {rules.length ? <div className="table-scroll"><table aria-label={t("saved")}>
           <thead><tr><th scope="col">{t("condition")}</th><th scope="col">{t("changeTo")}</th>
@@ -92,49 +87,66 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
             <th scope="row">{rule.kind === "level" ? t("levelSummary", { level: rule.level.toLocaleString(locale) }) : t("unsupported")}</th>
             <td>{rule.kind === "level" ? rule.area : "—"}</td>
             {editable && <td>{rule.kind === "level" && <div className="actions">
-              <Button type="button" size="sm" variant="outline" disabled={!!edit || save.blocked}
+              <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={save.blocked}
                 aria-label={t("editRow", { index: (index + 1).toLocaleString(locale) })}
-                onClick={() => begin({ operation: "replace", index, previous: rule })}>{t("edit")}</Button>
-              <Button type="button" size="sm" variant="outline" disabled={!!edit || save.blocked}
+                onClick={(event) => begin({ operation: "replace", index, previous: rule }, event.currentTarget)}>{t("edit")}</Button>
+              <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={save.blocked}
                 aria-label={t("removeRow", { index: (index + 1).toLocaleString(locale) })}
-                onClick={() => begin({ operation: "remove", index, previous: rule })}>{t("remove")}</Button>
+                onClick={(event) => begin({ operation: "remove", index, previous: rule }, event.currentTarget)}>{t("remove")}</Button>
             </div>}</td>}
           </tr>)}</tbody>
         </table></div> : <p>{t("empty")}</p>}
       </>}
-    {edit && <section className="stack" aria-label={t("editor")}>
-      {!current && <p role="status">{t("changed")}</p>}
-      {changingTarget && !review && <form className="actions" onSubmit={(event) => {
-        event.preventDefault();
-        if (current && targetValid) setReview(true);
-      }}>
-        <label>{t("level")}{" "}<input type="number" min={1} max={255} step={1} value={level} disabled={!current}
-          onChange={(event) => setLevel(event.target.value)} /></label>
-        <label>{t("changeTo")}{" "}<select value={area} disabled={!current} onChange={(event) => setArea(event.target.value)}>
-          {areas.map((target) => <option key={target.name} value={target.name}>{target.name}</option>)}
-        </select></label>
-        <Button type="submit" disabled={!current || !targetValid || save.blocked}>{t("review")}</Button>
-      </form>}
-      {review && <>
-        <h3>{t("reviewTitle")}</h3>
-        <p>{character.name} · {profileLabel(edit.profile, locale)}</p>
-        <p>{intent?.operation === "clear" ? t("clearPrompt")
-          : intent?.operation === "remove" ? t("removePrompt", {
-            level: intent.previous.level.toLocaleString(locale), area: intent.previous.area,
-          })
-          : intent?.operation === "replace" ? t("replacePrompt", {
-            oldLevel: intent.previous.level.toLocaleString(locale), oldArea: intent.previous.area,
-            level: ruleLevel.toLocaleString(locale), area,
-          }) : t("addPrompt", { level: ruleLevel.toLocaleString(locale), area })}</p>
-      </>}
-      <div className="actions">
-        {review && <Button type="button" onClick={confirm}
-          disabled={!current || save.blocked || (changingTarget && !targetValid)}>{t("confirm")}</Button>}
-        {review && changingTarget && <Button type="button" variant="outline" disabled={save.blocked}
-          onClick={() => setReview(false)}>{t("back")}</Button>}
-        <Button type="button" variant="outline" disabled={save.pending} onClick={() => setEdit(null)}>{t("close")}</Button>
-      </div>
-    </section>}
-    {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
+    <Dialog.Root open={edit !== null} onOpenChange={(open) => { if (!open && !save.pending) setEdit(null); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog stack"
+          initialFocus={() => review ? dialogTitle.current : conditionField.current}
+          finalFocus={() => opener.current?.isConnected && !opener.current.disabled ? opener.current : sectionTitle.current}>
+          {edit && <>
+            <Dialog.Title ref={dialogTitle} tabIndex={-1}>{t(review ? "reviewTitle" : intent?.operation === "add" ? "add" : "editor")}</Dialog.Title>
+            <Dialog.Description>{t("behavior")}</Dialog.Description>
+            <p>{character.name} · {profileLabel(edit.profile, locale)}</p>
+            {!current && <p role="status">{t("changed")}</p>}
+            {changingTarget && !review && <form className="stack" onSubmit={(event) => {
+              event.preventDefault();
+              if (changes && !save.blocked) setEdit({ ...edit, review: true });
+            }}>
+              <label>{t("condition")}{" "}<select ref={conditionField} defaultValue={edit.kind} disabled={!current}>
+                <option value={edit.kind}>{t(edit.kind)}</option>
+              </select></label>
+              <label>{t("level")}{" "}<input type="number" min={levelType?.min} max={levelType?.max} step={1}
+                value={edit.level} disabled={!current} onChange={(event) => setEdit({ ...edit, level: event.target.value })} /></label>
+              <label>{t("changeTo")}{" "}<select value={edit.area} disabled={!current}
+                onChange={(event) => setEdit({ ...edit, area: event.target.value })}>
+                {areas.map((target) => <option key={target.name} value={target.name}>{target.name}</option>)}
+              </select></label>
+              <div className="actions">
+                <Button type="submit" disabled={!changes || save.blocked}>{t("review")}</Button>
+                <Dialog.Close render={<Button type="button" variant="outline" />}>{t("cancel")}</Dialog.Close>
+              </div>
+            </form>}
+            {review && <>
+              <p>{intent?.operation === "clear" ? t("clearPrompt")
+                : intent?.operation === "remove" ? t("removePrompt", {
+                  level: intent.previous.level.toLocaleString(locale), area: intent.previous.area,
+                })
+                : intent?.operation === "replace" ? t("replacePrompt", {
+                  oldLevel: intent.previous.level.toLocaleString(locale), oldArea: intent.previous.area,
+                  level: Number(edit.level).toLocaleString(locale), area: edit.area,
+                }) : t("addPrompt", { level: Number(edit.level).toLocaleString(locale), area: edit.area })}</p>
+              <div className="actions">
+                <Button type="button" onClick={confirm} disabled={!changes || save.blocked}>{t("confirm")}</Button>
+                {changingTarget && <Button type="button" variant="outline" disabled={save.blocked}
+                  onClick={() => setEdit({ ...edit, review: false })}>{t("back")}</Button>}
+                <Dialog.Close render={<Button variant="outline" disabled={save.pending} />}>{t("close")}</Dialog.Close>
+              </div>
+            </>}
+            {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
+          </>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+    {!edit && canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
   </section>;
 }

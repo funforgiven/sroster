@@ -62,6 +62,7 @@ export type SavedTrainingArea = {
 };
 export type SavedTrainingCondition =
   { kind: "level"; area: string; level: number } | { kind: "unsupported" };
+export type TrainingConditionType = { kind: "level"; min: number; max: number; default: number };
 export type FlowerPosition = { region: number; x: number; y: number };
 export type FlowerSlot = { enabled: boolean; item: string | null; position: FlowerPosition | null };
 export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot | null)[] | null };
@@ -85,6 +86,7 @@ type Profile = {
   saved_area_scripts?: { id: string; label: string }[] | null;
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
+  condition_types?: TrainingConditionType[];
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];

@@ -752,6 +752,11 @@ pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> R
         result["saved_area_scripts"]=json!(native);
         let conditions=conditions.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
             .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
+        result["condition_types"] = if condition_revision.is_some() && conditions.is_some() {
+            conditions::editable_types()
+        } else {
+            json!([])
+        };
         result["conditions"]=json!(conditions);
         result["condition_revision"]=json!(condition_revision);
         let state=flowers.map(|raw|serde_json::from_str::<flowers::State>(&raw)).transpose()
