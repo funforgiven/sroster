@@ -15,6 +15,9 @@ export type GoldHistoryFilter = {
   character: number | null;
   group: string | null;
 };
+export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
+  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
+  | "academy" | "guild";
 
 type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "reminder_inbox"
   | "schedule_list" | "grants_given" | "grants_received" }
@@ -28,6 +31,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | { topic: "statistics_today"; timezone: string }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "training_area_map"; selection: { profile: string; area: string } }
+  | { topic: "profile_settings"; panel: ProfileSettingsPanel }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" | "recent_events" }
   | { topic: "radar"; group: string }
@@ -47,6 +51,9 @@ function identity(view: View): string {
   }
   if (view.topic === "training_area_map") {
     return JSON.stringify([view.topic, view.character, view.selection.profile, view.selection.area]);
+  }
+  if (view.topic === "profile_settings") {
+    return JSON.stringify([view.topic, view.character, view.panel]);
   }
   return [view.topic, "character" in view ? view.character : null,
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live

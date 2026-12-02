@@ -39,6 +39,7 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `nearby` | | `/api/characters/{id}/nearby` |
 | `map_events` | `filter: {hours,deaths,rares,equipment}` | `/api/characters/{id}/map/events` with the same query parameters |
 | `training_area_map` | `selection: {profile,area}` with the exact saved names | `/api/characters/{id}/training/area-map?profile=...&area=...` |
+| `profile_settings` | `panel` chooses one [saved settings endpoint](#live-saved-profile-settings) | `/api/characters/{id}/{panel}` |
 | `radar` | `group` UUID | `/api/characters/{id}/map/radar/{group}` |
 | `commands` | `receipt` UUID or null | `/api/characters/{id}/commands` with optional `?id=...` |
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
@@ -1351,6 +1352,12 @@ On the publisher, a character entry may enable individual channels in `send_chan
 The queue expires after 60 seconds. A dispatched message with no acknowledgement becomes unconfirmed and will not be dispatched again. A queued message is cancelled if the browser session is revoked, the pairing changes or the sender's next report changes its chat capabilities or game login. The claim also checks the current dashboard lock. Receipts contain only status and timing metadata and expire after 24 hours. Snapshots omit the outgoing queue.
 
 The browser composer offers the publisher's advertised channels and requires explicit confirmation for global chat. It holds the draft in the current view and sends only the sealed envelope. Retrying a transport error reuses the same ID and ciphertext for that login. An observed receipt resolves a lost response. A login change requires editing the draft before queueing a new send.
+
+## Live saved profile settings
+
+The authenticated `profile_settings` topic takes `character` and `panel`. Its snapshot is the same as `GET /api/characters/{id}/{panel}`. The panel names are `protection`, `attack`, `town`, `pick_filter`, `party`, `training`, `trace`, `auto_configure`, `bot_notifications`, `pet`, `quest_options`, `trade_options`, `stall_options`, `exchange`, `academy` and `guild`. The active phBot profile, reporter installation and game account qualify the frame. The response can omit an editable revision while a matching native frame is pending. A revoked grant sends `data: null` on the open subscription. [phBot profile reader](https://plugins.phbot.org/phbot-api/misc#get_profile)
+
+The stream wakes when the selected panel accepts a publisher frame. The current character report can also change the active profile, the advertised revisions, and the learned skill choices. A timestamp-only renewal leaves the existing view in place. The dashboard uses the ordinary HTTP endpoint before the subscription is ready and when it is unavailable. Reviewed settings writes and command receipts use their existing endpoints and gameplay permission checks.
 
 ## Saved protection settings
 

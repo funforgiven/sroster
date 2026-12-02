@@ -2,7 +2,7 @@ use crate::{
     activity, admissions, alerts, chat, commands, consignment, console, containers, guild_storage,
     db::{ApiError, App, Result},
     gold, history::{self, AlchemyRange},
-    map, market, profile_settings::area_map, progress, reminders, roster, schedules, sharing, social, stall_rules,
+    map, market, profile_settings::{self, area_map}, progress, reminders, roster, schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -19,7 +19,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count",
     "statistics_today",
     "grants_given", "grants_received",
-    "training_area_map", "recent_events",
+    "training_area_map", "recent_events", "profile_settings",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -114,6 +114,10 @@ pub(super) enum View {
         character: i64,
         selection: area_map::Selection,
     },
+    ProfileSettings {
+        character: i64,
+        panel: profile_settings::Panel,
+    },
     Radar {
         character: i64,
         group: Uuid,
@@ -150,6 +154,7 @@ pub(crate) enum Change {
     StallStock(i64),
     StallRules(i64),
     Overview(i64),
+    ProfileSettings(i64, profile_settings::Panel),
     Social(i64),
     Map(i64),
     MapFocus(i64),
@@ -211,6 +216,7 @@ impl View {
             | Self::RecentEvents { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
+            | Self::ProfileSettings { character, .. }
             | Self::Social { character }
             | Self::Nearby { character }
             | Self::Radar { character, .. }
@@ -233,6 +239,9 @@ impl View {
             (Self::GoldHistory { filter }, Change::GoldWallet(id)) => filter.includes_reporter(id),
             (Self::GuildStorage { character, same_guild }, Change::GuildStorage(id)) => {
                 *same_guild || character.is_none_or(|target| target == id)
+            }
+            (Self::ProfileSettings { character, panel }, Change::ProfileSettings(id, source)) => {
+                *character == id && *panel == source
             }
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
@@ -389,6 +398,7 @@ impl View {
             Self::Overview { character, live } => {
                 progress::snapshot(db, live_data, viewer, character, live)
             }
+            Self::ProfileSettings { character, panel } => profile_settings::snapshot(db, panel, viewer, character),
             Self::Social { character } => social::snapshot(db, viewer, character),
             Self::Nearby { character } => map::nearby_snapshot(db, app, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),
@@ -416,6 +426,12 @@ impl View {
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::ProfileSettings { .. })
+            && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
+        {
+            return prior.iter().filter(|(key, _)| key.as_str() != "at")
+                .eq(next.iter().filter(|(key, _)| key.as_str() != "at"));
+        }
         if matches!(self, Self::TrainingAreaMap { .. })
             && let (Some(prior), Some(next)) = (prior.as_object(), next.as_object())
             && let (Some(prior_monsters), Some(next_monsters)) = (

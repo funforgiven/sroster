@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { characterPanels } from "./lib/character-panels";
 import { commandStatusCopy } from "./lib/console-copy";
-import { useLiveView } from "./lib/live-views";
+import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileFieldLabel } from "./lib/profile-field-copy";
@@ -18,9 +18,6 @@ type PartyBuffAssignments = Record<string, string[]>;
 type PartyBuffRank = { id: number; name: string; level: number | null };
 type Setting = number | boolean | string | string[] | PartyBuffAssignments;
 type Draft = Exclude<Setting, number>;
-type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
-  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
-  | "academy" | "guild";
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
@@ -654,18 +651,21 @@ export function reportedSettingsRevision(panel: Panel, character: Character) {
 }
 
 export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
+  const queryKey = [panel, id, character.profile, reportedSettingsRevision(panel, character),
+    panel === "training" ? character.training_area_edit_revision : null,
+    panel === "training" ? character.saved_training_script_revision : null,
+    panel === "training" ? character.training_conditions_edit_revision : null,
+    panel === "training" ? character.training_flowers_edit_revision : null,
+    panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
+    panel === "attack" ? character.lure_script_revision : null];
+  const live = useLiveView({ topic: "profile_settings", character: Number(id), panel }, queryKey, observe);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
-      panel === "training" ? character.training_area_edit_revision : null,
-      panel === "training" ? character.saved_training_script_revision : null,
-      panel === "training" ? character.training_conditions_edit_revision : null,
-      panel === "training" ? character.training_flowers_edit_revision : null,
-      panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
-      panel === "attack" ? character.lure_script_revision : null],
-    queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
+    queryKey,
+    queryFn: ({ signal }) => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`, { signal }),
     enabled: observe,
-    refetchInterval: observe ? 15000 : false,
+    refetchInterval: observe && !live ? 15000 : false,
+    refetchOnWindowFocus: !live,
   });
 }
 

@@ -177,6 +177,25 @@ test("saved training maps isolate exact character, profile and area selections",
   assert.deepEqual(received, [{ monsters: { nearby: 0 } }, null]);
 });
 
+test("saved profile settings subscriptions keep panels and characters independent", () => {
+  const views = new LiveViews();
+  const target = { topic: "profile_settings", character: 42, panel: "training" } as const;
+  const otherPanel = { ...target, panel: "protection" } as const;
+  const otherCharacter = { ...target, character: 84 };
+  const requested: unknown[] = [];
+  const received: unknown[] = [];
+  views.add(otherPanel, () => assert.fail("different panel"));
+  views.add(otherCharacter, () => assert.fail("different reporter"));
+  views.add(target, (data) => received.push(data));
+  views.connect((views) => requested.push(views));
+  assert.deepEqual(requested.at(-1), []);
+  views.connect((views) => requested.push(views), ["profile_settings"]);
+  assert.deepEqual(requested.at(-1), [otherPanel, otherCharacter, target]);
+  views.receive(target, { profile: "Hunt", areas: [] });
+  views.receive(target, null);
+  assert.deepEqual(received, [{ profile: "Hunt", areas: [] }, null]);
+});
+
 test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
   const views = new LiveViews();
   const all = { topic: "history_head", character: null } as const;

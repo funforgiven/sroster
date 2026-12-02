@@ -7,6 +7,123 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn saved_settings_stream_matches_http_across_panels_and_profile_changes() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    async fn next(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> (String, Value) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(message) = socket.next().await {
+                let Message::Text(text) = message.unwrap() else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["view"]["topic"] == "profile_settings" {
+                    return (frame["view"]["panel"].as_str().unwrap().to_owned(), frame["data"].clone());
+                }
+            }
+            panic!("Profile settings subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let read = async |panel: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/{panel}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 262_144).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let protection_revision = "a".repeat(64);
+    let training_revision = "b".repeat(64);
+    let updated_revision = "c".repeat(64);
+    let report = |time, profile: &str, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":time,
+        "level":114,"profile":profile,"bot_controls":true,"protection_edit_revision":revision,"protection_edit_keys":["UseHP"],
+        "training_area_edit_revision":training_revision});
+    let protection = |time, profile: &str, revision: &str, enabled| json!({"server":"Legion","name":"Blade","at":time,
+        "profile":profile,"revision":revision,"values":{"UseHP":enabled}});
+    assert_eq!(publish("/v1/report", report(at, "Hunt", &protection_revision)).await, 204);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connect = format!("ws://{address}/api/live").into_client_request().unwrap();
+    connect.headers_mut().insert("origin", app.origin.parse().unwrap());
+    connect.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(connect).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"subscribe","views":[
+        {"topic":"profile_settings","character":1,"panel":"protection"},
+        {"topic":"profile_settings","character":1,"panel":"training"}]}"#.into())).await.unwrap();
+    for _ in 0..2 {
+        let (panel, data) = next(&mut socket).await;
+        assert_eq!(read(&panel).await, (StatusCode::OK, data.clone()));
+        assert_eq!(data["profile"], "Hunt");
+        assert!(data["values"].is_null());
+    }
+    assert_eq!(publish("/v1/protection", protection(at, "Hunt", &protection_revision, true)).await, 204);
+    let (panel, saved) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert_eq!(saved["values"], json!({"UseHP":true}));
+    assert_eq!(read(&panel).await.1, saved);
+
+    let training = json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "area_revision":training_revision,"areas":[{"name":"Native camp","enabled":true}]});
+    assert_eq!(publish("/v1/training", training).await, 204);
+    let (panel, saved) = next(&mut socket).await;
+    assert_eq!(panel, "training");
+    assert_eq!(saved["areas"][0]["name"], "Native camp");
+    assert_eq!(read(&panel).await.1, saved);
+
+    assert_eq!(publish("/v1/report", report(at + 1, "Hunt", &protection_revision)).await, 204);
+    assert_eq!(publish("/v1/protection", protection(at + 1, "Hunt", &protection_revision, true)).await, 204);
+    assert_eq!(read("protection").await.1["at"], at + 1);
+    assert!(tokio::time::timeout(Duration::from_millis(125), next(&mut socket)).await.is_err());
+
+    assert_eq!(publish("/v1/report", report(at + 2, "Hunt", &updated_revision)).await, 204);
+    let (panel, waiting) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert!(waiting["revision"].is_null());
+    assert_eq!(waiting["values"]["UseHP"], true);
+    assert_eq!(publish("/v1/protection", protection(at + 2, "Hunt", &protection_revision, false)).await, 409);
+    assert_eq!(publish("/v1/protection", protection(at + 2, "Hunt", &updated_revision, false)).await, 204);
+    let (panel, changed) = next(&mut socket).await;
+    assert_eq!(panel, "protection");
+    assert_eq!(changed["revision"], updated_revision);
+    assert_eq!(changed["values"]["UseHP"], false);
+    assert_eq!(read(&panel).await.1, changed);
+
+    assert_eq!(publish("/v1/report", report(at + 3, "Town", &updated_revision)).await, 204);
+    for _ in 0..2 {
+        let (_, data) = next(&mut socket).await;
+        assert_eq!(data["profile"], "Town");
+        assert!(data["values"].is_null());
+        assert!(data["areas"].is_null());
+    }
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    for _ in 0..2 {
+        let (panel, data) = next(&mut socket).await;
+        assert!(data.is_null());
+        assert_eq!(read(&panel).await.0, 404);
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn party_buff_recipients_are_private_and_edit_only_observed_skill_keys() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
