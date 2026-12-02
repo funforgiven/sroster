@@ -660,6 +660,12 @@ Statistics Details and Overview extra measurements now read one provisional inte
 
 Regressions are written for a level baseline with rollover, same-job progress, job changes, a kill-counter reset, spent SP, losses in carried gold, an invalid sample clock, grant loss and replacement by the matching full report. In the final pass, measure the browser update delay and compare gain and elapsed-time reset windows with the reference and native readings, including a full-report stall, a different installation and a relog. [Reference Live Details](FEATURES.md#character-page-layout-and-nested-controls)
 
+#### Live Today and Daily Summary — 2026-12-02
+
+Today and History → Summary share the current-day HTTP and live WebSocket snapshot. A visible reporter can contribute one provisional native interval after its exact accepted report. The daily reader applies the usual EXP rollover, SP and kill counter rules and clips observed bot time at local midnight. A full report replaces that interval without double-counting. Expiry restores the committed values. Visible deaths and rare drops can arrive independently. The adjusted Gold result still uses the same settled observations and preferences as Gold History. The dashboard advances to the new browser-local day, and an explicitly opened History date remains selected. [Summary API](docs/api.md#daily-summary)
+
+Written regressions cover the same JSON through HTTP and the socket, a rollover and local-midnight clipping, quiet expiry and recovery, replacement by a full report, a rare event and its replay, a hidden reporter, and loss of the grant and browser session. In the final pass, compare a matched native day with SROverseer and both Sroster views. Time EXP, SP and kills between full reports, check the daily accounting across a reconnect and midnight, and verify the HTTP fallback, adjusted Gold preferences and the 23- and 25-hour day edges.
+
 #### Live World Map event layers — 2026-12-02
 
 World Map event pins now use the same scoped fast position as the selected reporter. A new positioned event or a change to the focus area refreshes the filtered layer on the dashboard socket. The HTTP read uses the same projection and falls back to the full report when a fast observation is unavailable. Pins retain the location and native zone name captured at the event. Windows, category choices and current reporter access apply on every refresh. [Map event API](docs/api.md#world-map-events) · [phBot position API](https://plugins.phbot.org/phbot-api/character#get_position)
