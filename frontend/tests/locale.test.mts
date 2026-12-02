@@ -828,6 +828,8 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
     label: null, amount: 12345, sp: 0, x: null, y: null,
   };
   assert.equal(consoleMessage(log, "de"), "12.345 EXP und 0 SP erhalten");
+  assert.equal(consoleMessage({ ...log, category: "walking", kind: "script_teleport" }, "pt-BR"),
+    "O script está tentando um teletransporte.");
   assert.equal(consoleMessage({ ...log, category: "skills", kind: "mastery_level_up", label: "冷気 $& {level}", amount: 120 }, "de"),
     "冷気 $& {level} hat Stufe 120 erreicht");
   assert.equal(consoleMessage({ ...log, category: "plugins", kind: "plugin_loaded", label: "Embedded Agent",

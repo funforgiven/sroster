@@ -417,6 +417,7 @@ mod tests {
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
         assert_eq!(now.headers().get(native_log::NAVIGATION_HEADER).unwrap(), "1");
+        assert_eq!(now.headers().get(native_log::SCRIPT_TELEPORT_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -476,12 +477,20 @@ mod tests {
         batch["batch_id"] = json!("d".repeat(32));
         batch["entries"] = json!([{"kind":"movement_obstacle","text":"unqualified text"}]);
         assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        batch["entries"] = json!([{"kind":"movement_obstacle"}]);
+        batch["entries"] = json!([{"kind":"script_teleport","label":"Unverified destination"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        batch["entries"] = json!([{"kind":"movement_obstacle"},{"kind":"script_teleport"}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
         assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
         let walking = read("source=log&character=1&log_categories=walking").await;
-        assert_eq!(walking.len(), 2);
-        assert_eq!((walking[0]["kind"].as_str(), walking[1]["kind"].as_str()), (Some("movement_obstacle"), Some("walk")));
+        assert_eq!(walking.len(), 3);
+        assert_eq!(walking[0]["kind"], "script_teleport");
         assert!(walking[0]["label"].is_null());
+        assert!(walking[0]["x"].is_null());
+        assert!(walking[0]["y"].is_null());
+        assert_eq!(walking[1]["kind"], "movement_obstacle");
+        assert_eq!(walking[2]["kind"], "walk");
+        assert_eq!(read("source=log&character=1&log_categories=gold").await, vec![rows[0].clone()]);
         assert_eq!(snapshot(&mut stream).await, json!({"events":walking}));
 
         app.db(|db| {
