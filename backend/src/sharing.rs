@@ -4,6 +4,7 @@ use crate::{
     containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
     db::{ApiError, App, Result},
     live::Change,
+    map::native as native_routes,
     roster::ONLINE_SECONDS,
     telemetry::label,
 };
@@ -414,8 +415,9 @@ pub async fn grant(
     let cancelled = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let friend = recipients::resolve(&tx, &u, req.friend_code.as_deref(), req.recipient_review.as_deref())?;
-        // Renewing an expired grant must not revive commands waiting for a publisher.
+        // Renewing an expired grant must not revive pending work.
         let mut cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
+        native_routes::cancel_without_access(&tx, u.id, friend)?;
         let (source, column) = match req.scope {
             Scope::Account => ("sroster_gameaccount", "account_id"),
             Scope::Character => ("sroster_character", "character_id"),
@@ -461,6 +463,7 @@ pub async fn grant(
             }
         }
         cancelled.extend(commands::cancel_without_grant(&tx, u.id, friend)?);
+        native_routes::cancel_without_access(&tx, u.id, friend)?;
         tx.commit()?;
         Ok(cancelled)
     })
@@ -484,6 +487,7 @@ pub async fn revoke_grant(
             params![id, u.id], |row| row.get(0),
         )?;
         let cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
+        native_routes::cancel_without_access(&tx, u.id, friend)?;
         tx.commit()?;
         Ok(cancelled)
     }).await?;

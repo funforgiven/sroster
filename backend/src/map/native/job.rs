@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
 use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
-use crate::{db::{App, Result}, roster::ONLINE_SECONDS, telemetry::label};
+use crate::{db::{App, Result}, telemetry::label};
 
 mod inspection;
 mod replay;
@@ -626,7 +626,7 @@ fn live_start(scope: &Scope) -> Option<Destination> {
         x: scope.report["x"].as_f64()?, y: scope.report["y"].as_f64()?, z: Some(scope.report["z"].as_f64()?),
         region: u16::try_from(scope.report["region"].as_u64()?).ok()?,
     };
-    (scope.age <= ONLINE_SECONDS && start.valid_coordinates()
+    (scope.online() && start.valid_coordinates()
         && (start.cave_region().is_some() || outdoor_region(start.x, start.y) == Some(start.region))).then_some(start)
 }
 
@@ -704,7 +704,7 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
             let start = plan.start.unwrap_or(observed);
             Some(Pending {
                 id: id.clone(), actor, character, installation, account, server: current.server, mode, regional, live_cave, start, travel,
-                stops: plan.stops, destination, session: current.report["game_session"].as_str().map(str::to_owned),
+                stops: plan.stops, destination, session: current.session,
                 dispatched: now, expires,
             })
         });
@@ -723,7 +723,7 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let valid = if let Some(current) = scope(&tx, job.actor, job.character)? {
             current.installation == job.installation && current.account == job.account && current.server == job.server
-                && current.report["game_session"].as_str() == job.session.as_deref()
+                && current.session == job.session
                 && live_start(&current).is_some_and(|start| start.cave_region() == job.live_cave)
                 && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
         } else { false };

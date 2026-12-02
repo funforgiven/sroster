@@ -3450,6 +3450,12 @@ Grant edits now cancel queued commands and staged claims that lose effective per
 
 The written integration case queues bot and inventory actions, tests a staged claim, revokes and restores an account grant before another poll, then exercises expiry renewal and a role downgrade. It checks stable request IDs, the narrower grant and the acknowledgement of an already authorized action. During final verification, use a provisioned gameplay friend and the Blade, and compare the open receipt, publisher query and restored access.
 
+#### Pending route calculations and access changes — 2026-12-02
+
+Queued and running route calculations now end when a native disconnect matches the current reporter or an accepted report changes the installation, account or game login. This covers phBot calculations and local waypoint calculations. Grant edits end outstanding work when the requester loses effective read access, including when an expired grant is renewed before dispatch. Overlapping read access preserves the request. [Route API](docs/api.md#calculate-a-route-from-the-live-position)
+
+The written API regression covers overlapping grants, restoration, expiry renewal, a result following relog, an ignored disconnect from a retired login and a new calculation after reconnect. In final verification, confirm browser receipts and exact-target publisher behavior with a provisioned read friend and the Blade. Exercise an in-flight local waypoint request during a login change and confirm the old result is discarded and a new request succeeds.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

@@ -1,5 +1,5 @@
 use super::{coordinates::outdoor_region, routes};
-use crate::{auth, commands, db::{ApiError, App, Result}, roster::VISIBLE, telemetry};
+use crate::{auth, commands, db::{ApiError, App, Result}, roster::{ONLINE_SECONDS, VISIBLE}, telemetry};
 use axum::{
     Json,
     extract::{Path, State},
@@ -91,26 +91,49 @@ struct Scope {
     account: Option<i64>,
     age: i64,
     server: String,
+    session: Option<String>,
+    disconnected: bool,
     report: Value,
 }
 
 fn scope(db: &Connection, actor: i64, character: i64) -> Result<Option<Scope>> {
     Ok(db.query_row(
-        &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest,c.server
+        &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest,c.server,
+            f.session,f.game_disconnected_at IS NOT NULL
           FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+          LEFT JOIN social_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
           WHERE {VISIBLE} AND c.id=?2 AND i.revoked_at IS NULL"),
         params![actor,character], |r| {
             let raw: String = r.get(3)?;
             Ok(Scope { installation:r.get(0)?,account:r.get(1)?,age:r.get(2)?,server:r.get(4)?,
+                session:r.get(5)?,disconnected:r.get(6)?,
                 report:serde_json::from_str(&raw)
                     .map_err(|e|rusqlite::Error::FromSqlConversionFailure(3,rusqlite::types::Type::Text,Box::new(e)))? })
         },
     ).optional()?)
 }
 
+pub(crate) fn cancel_pending(db: &Connection, character: i64) -> Result<()> {
+    db.execute("UPDATE native_route_requests SET status='cancelled'
+        WHERE character=?1 AND status IN ('queued','running') AND expires>unixepoch()", [character])?;
+    Ok(())
+}
+
+pub(crate) fn cancel_without_access(db: &Connection, owner: i64, actor: i64) -> Result<()> {
+    db.execute(&format!("UPDATE native_route_requests SET status='cancelled'
+        WHERE actor=?1 AND status IN ('queued','running') AND expires>unixepoch()
+          AND character IN (SELECT c.id FROM sroster_character c WHERE c.owner_id=?2 AND NOT {VISIBLE})"),
+        params![actor, owner])?;
+    Ok(())
+}
+
 impl Scope {
+    fn online(&self) -> bool {
+        !self.disconnected && self.age <= ONLINE_SECONDS
+    }
+
     fn supports(&self, mode: &str, destination: &Destination) -> bool {
-        self.age <= 90 && match mode {
+        self.online() && match mode {
             "walking" => {
                 let region = self.report["region"].as_u64().and_then(|region| u16::try_from(region).ok());
                 self.report["route_walk"] == true && region.is_some_and(|region| {
@@ -397,7 +420,9 @@ pub async fn finish(
                 WHERE id=?1 AND character=?2 AND installation=?3 AND mode<>'job_ferries' AND itinerary IS NULL",
                 params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
             ).optional()?.ok_or_else(unavailable)?;
-        if expires<=Utc::now().timestamp() || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation) {
+        if old == "cancelled" || expires<=Utc::now().timestamp()
+            || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation)
+        {
             return Err(unavailable());
         }
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "The publisher did not return a valid route.");

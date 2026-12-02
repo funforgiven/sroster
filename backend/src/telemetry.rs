@@ -810,6 +810,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     if previous.as_ref().is_some_and(|old| old.installation != Some(install) || old.account != account
         || old.game_session.as_deref() != session) {
         crate::containers::reset_session_containers(&tx, target)?;
+        crate::map::native::cancel_pending(&tx, target)?;
         crate::map::radar::sampling::clear(&tx, target)?;
     }
     if let Some(premium) = premium {

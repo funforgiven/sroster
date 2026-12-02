@@ -541,6 +541,7 @@ pub async fn ingest(
                     crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
                     crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;
+                    crate::map::native::cancel_pending(&tx, target)?;
                     crate::map::radar::sampling::clear(&tx, target)?;
                 }
                 if let Some(position) = e.position {

@@ -288,3 +288,114 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     assert_eq!(authenticated(&format!("{library}/{priced_id}"), None).await.0, 404);
     assert_eq!(authenticated(reverse_path, Some(json!({"script":walking}))).await.0, 404);
 }
+
+#[tokio::test]
+async fn pending_routes_end_on_access_loss_or_native_login_change() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let friend_code = Uuid::new_v4().simple().to_string();
+    let stored_code = friend_code.clone();
+    let at = chrono::Utc::now().timestamp() - 12;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2", [stored_code])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("INSERT INTO sroster_friendgrant(id,grantee_id,all_accounts_owner,access) VALUES(2,2,1,'read')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |request: Request<Body>| {
+        let response = api.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let web = async |session: &str, path: &str, body: Option<Value>| {
+        let builder = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        send(builder.header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string()))).unwrap()).await
+    };
+    let publish = async |path: &str, body: Value| {
+        send(Request::post(path).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()).await
+    };
+    let report = |offset, session: &str| json!({"version":1,"at":at+offset,"server":"Legion","name":"Blade",
+        "level":114,"game_account_id":17,"game_session":session,"route_walk":true,"region":25000,"x":6400,"y":1095,"z":0});
+    let disconnect = |event_offset, session: &str| json!({"server":"Legion","name":"Blade","at":at+1,"events":[
+        {"id":Uuid::new_v4(),"kind":"game_disconnect","at":at+event_offset,"disconnect_session":session}
+    ]});
+    let target = json!({"server":"Legion","name":"Blade"});
+    let queue = async |id: Uuid| web(&friend, "/api/characters/1/routes/calculate", Some(json!({
+        "request_id":id,"mode":"walking","destination":{"region":25000,"x":6403,"y":1099,"z":0}
+    }))).await;
+    let status = async |id| web(&friend, &format!("/api/characters/1/routes/calculations/{id}"), None).await;
+    let claim = async || publish("/v1/routes/next", target.clone()).await.1["route"].clone();
+    let finish = async |id| publish(&format!("/v1/routes/{id}/result"), json!({"server":"Legion","name":"Blade",
+        "status":"ready","script":"walk,6400,1095,0\nwalk,6403,1099,0"})).await.0;
+    let renew = async || web(&owner, "/api/grants", Some(json!({
+        "scope":"character","targets":[1],"friend_code":friend_code,"access":"read","duration_seconds":3600
+    }))).await.0;
+    let release_cadence = async || app.db(|db| {
+        db.execute("UPDATE native_route_requests SET created=unixepoch()-6,
+            dispatched=CASE WHEN dispatched IS NOT NULL THEN unixepoch()-6 END", [])?;
+        Ok(())
+    }).await.unwrap();
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let third = "c".repeat(32);
+    assert_eq!(publish("/v1/report", report(0, &first)).await.0, 204);
+
+    let revoked = Uuid::new_v4();
+    assert_eq!(queue(revoked).await.0, 202);
+    assert_eq!(web(&owner, "/api/grants/2/revoke", Some(json!({}))).await.0, 204);
+    assert_eq!(status(revoked).await.1["status"], "queued");
+    assert_eq!(web(&owner, "/api/grants/1/revoke", Some(json!({}))).await.0, 204);
+    assert_eq!(status(revoked).await.0, 404);
+    assert_eq!(renew().await, 204);
+    assert_eq!(queue(revoked).await.1["id"], revoked.to_string());
+    assert_eq!(status(revoked).await.1["status"], "cancelled");
+    assert!(claim().await.is_null());
+    release_cadence().await;
+
+    let expired = Uuid::new_v4();
+    assert_eq!(queue(expired).await.0, 202);
+    assert_eq!(claim().await["id"], expired.to_string());
+    app.db(|db| {
+        db.execute("UPDATE friend_grant_expirations SET expires_at=unixepoch()-1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(renew().await, 204);
+    assert_eq!(finish(expired).await, 404);
+    assert_eq!(status(expired).await.1["status"], "cancelled");
+    release_cadence().await;
+
+    let relogged = Uuid::new_v4();
+    assert_eq!(queue(relogged).await.0, 202);
+    assert_eq!(claim().await["id"], relogged.to_string());
+    assert_eq!(publish("/v1/report", report(1, &second)).await.0, 204);
+    assert_eq!(finish(relogged).await, 404);
+    assert_eq!(status(relogged).await.1["status"], "cancelled");
+    release_cadence().await;
+
+    let disconnected = Uuid::new_v4();
+    assert_eq!(queue(disconnected).await.0, 202);
+    assert_eq!(publish("/v1/events", disconnect(2, &first)).await.0, 204);
+    assert_eq!(status(disconnected).await.1["status"], "queued");
+    assert_eq!(publish("/v1/events", disconnect(3, &second)).await.0, 204);
+    assert_eq!(status(disconnected).await.1["status"], "cancelled");
+    assert!(claim().await.is_null());
+    assert_eq!(queue(Uuid::new_v4()).await.0, 409);
+
+    release_cadence().await;
+    assert_eq!(publish("/v1/report", report(4, &third)).await.0, 204);
+    let recovered = Uuid::new_v4();
+    assert_eq!(queue(recovered).await.0, 202);
+    assert_eq!(claim().await["id"], recovered.to_string());
+    assert_eq!(finish(recovered).await, 204);
+    assert_eq!(status(recovered).await.1["status"], "ready");
+}
