@@ -569,6 +569,12 @@ The publisher checks for queued character and transport deaths, Unique, GM, hunt
 
 A native disconnect uses the last observed character. Repeated native callbacks yield one event per disconnect. A disconnect-only batch may reference the exact latest report up to 24 hours later, allowing delivery while the game is offline. It leaves the roster’s receipt time untouched. A successful character selection followed by a matching server, character, account, endpoint and installation produces `back_in_game`. A game connection event contains only its ID, time and kind. The `connection` history filter includes these events, publisher offline and reconnect transitions, and bot starts and stops.
 
+### Live character level-ups
+
+A `/v1/report` response with `X-Sroster-Live-Level-Ups: 1` enables phBot `handle_event(10, data)` on the event upload path. The `level_up` event uses `amount` for the new level, from 1 through 255, and requires `level_session` for the current login. The occurrence must be at or after the matched full report and fall within its 90-second continuity window. The receiver accepts one adjacent increase from the last full level or accepted callback. It uses the callback’s time for the journal entry, its alert and any measurable adjacent level duration.
+
+A report at or before the latest pending callback time leaves that event in place. A later report reconciles against its observed level so an equal reading adds no duplicate. Report-first fallback and nonadjacent changes use accepted full reports, as does Job progression. An account change clears pending reconciliation for the old account. [phBot event callbacks](https://plugins.phbot.org/phbot-api/events)
+
 ### Stall sale receipts
 
 The publisher observes direct stall sales on supported vSRO locale 22 layouts for enrolled characters. Use `stall_sale_characters` to limit the source. The character also needs a native `player_id` and linked game account. The report’s Boolean `stall_sale_observation` indicates that the publisher can listen for a fresh stall. The collector needs to witness the successful owner create acknowledgment `0xB0B1` in that session. Close, visitor entry, a matching owner disappearance, death, teleport, and session changes clear ownership. [phBot callbacks](https://plugins.phbot.org/phbot-api/events) · [phBot character data](https://plugins.phbot.org/phbot-api/character) · [phBot locale](https://plugins.phbot.org/phbot-api/locale)

@@ -570,6 +570,11 @@ CREATE TABLE IF NOT EXISTS character_level_times (
     elapsed INTEGER NOT NULL CHECK(elapsed>0)
 );
 
+CREATE TABLE IF NOT EXISTS pending_character_levels (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS progress_intervals (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),

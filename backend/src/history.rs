@@ -1,3 +1,4 @@
+mod levels;
 pub mod marks;
 pub mod ping;
 pub(crate) mod recent;
@@ -32,6 +33,31 @@ pub(crate) fn item_acquisition(kind: &str) -> bool {
     matches!(kind, "item_trade" | "item_pickup" | "item_purchase")
 }
 
+struct Journal<'a> {
+    db: &'a Connection,
+    target: i64,
+    account: Option<i64>,
+    at: i64,
+}
+
+struct RecordedEvent {
+    id: i64,
+    alert: bool,
+}
+
+impl Journal<'_> {
+    fn add(&self, key: &str, kind: &str, amount: Option<i64>, prior: Option<i64>) -> Result<Option<RecordedEvent>> {
+        let id = self.db.query_row(
+            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
+             VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING RETURNING id",
+            params![self.target, self.account, key, self.at, kind, amount, prior],
+            |row| row.get(0),
+        ).optional()?;
+        let Some(id) = id else { return Ok(None); };
+        Ok(Some(RecordedEvent { id, alert: crate::alerts::event(self.db, id, kind)? }))
+    }
+}
+
 pub fn record_report(
     db: &Connection,
     target: i64,
@@ -41,80 +67,15 @@ pub fn record_report(
     old: Option<&Previous>,
     values: &Value,
 ) -> Result<()> {
-    let add = |kind: &str, amount: Option<i64>, prior: Option<i64>| -> Result<()> {
-        let inserted = db.execute(
-            "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
-           VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
-            params![
-                target,
-                account,
-                format!("report:{at}:{kind}"),
-                at,
-                kind,
-                amount,
-                prior
-            ],
-        )?;
-        if inserted == 1 {
-            crate::alerts::event(db, db.last_insert_rowid(), kind)?;
-        }
-        Ok(())
-    };
+    let journal = Journal { db, target, account, at };
+    let add = |kind: &str, amount, prior| journal.add(&format!("report:{at}:{kind}"), kind, amount, prior);
     let previous = old.filter(|old| old.account == account);
     if previous.is_none() {
         add("first_report", None, None)?;
     } else if previous.is_some_and(|old| received - old.received > 90) {
         add("reconnected", None, None)?;
     }
-    // A duration requires two consecutive, observed entries into adjacent levels.
-    // Reconnects, level loss and job changes interrupt only the affected timeline.
-    let job_changed =
-        previous.is_some_and(|p| p.job_type.as_deref() != values["job_type"].as_str());
-    let lost_job =
-        previous.is_some_and(|p| p.job_level.is_some()) && values["job_level"].as_i64().is_none();
-    if job_changed || lost_job {
-        add("job_reset", None, None)?;
-    }
-    for (up, down, from, to) in [
-        (
-            "level_up",
-            "level_down",
-            previous.and_then(|v| v.level),
-            values["level"].as_i64(),
-        ),
-        (
-            "job_level_up",
-            "job_level_down",
-            previous.filter(|_| !job_changed).and_then(|v| v.job_level),
-            values["job_level"].as_i64(),
-        ),
-    ] {
-        let (Some(from), Some(to)) = (from, to) else {
-            continue;
-        };
-        if from == to {
-            continue;
-        }
-        if to < from {
-            add(down, Some(to), Some(from))?;
-            continue;
-        }
-        let started:Option<i64> = db.query_row(
-            "SELECT at FROM (
-                SELECT kind,at,amount,previous FROM character_events WHERE character=?1 AND account IS ?2
-                AND (kind IN (?3,?4,'first_report','reconnected') OR (?3='job_level_up' AND kind='job_reset'))
-                ORDER BY at DESC,id DESC LIMIT 1
-            ) last WHERE kind=?3 AND amount=?5 AND previous=amount-1 AND NOT EXISTS (
-                SELECT 1 FROM character_events b WHERE b.character=?1 AND b.account IS ?2 AND b.at=last.at
-                AND (b.kind IN ('reconnected','first_report') OR (?3='job_level_up' AND b.kind='job_reset')))",
-            params![target,account,up,down,from],|r|r.get(0)
-        ).optional()?;
-        add(up, Some(to), Some(from))?;
-        if let Some(start) = started.filter(|t| *t < at && to == from + 1) {
-            db.execute("INSERT OR IGNORE INTO character_level_times(event,elapsed) SELECT id,?3 FROM character_events
-                WHERE character=?1 AND event_key=?2", params![target,format!("report:{at}:{up}"),at-start])?;
-        }
-    }
+    levels::report(&journal, old, values)?;
     let gold = values["gold"].as_i64();
     let prior = previous.and_then(|old| old.gold);
     if gold.is_some() && gold != prior {
@@ -153,6 +114,7 @@ struct Event {
     party_loot_session: Option<String>,
     party_loot: Option<PartyLoot>,
     acquisition_session: Option<String>,
+    level_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +307,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "item_trade",
     "item_pickup",
     "item_purchase",
+    "level_up",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -409,6 +372,11 @@ pub async fn ingest(
                     !crate::social::valid_session(session) || e.label.is_none()
                         || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
+                || (e.kind == "level_up") != e.level_session.is_some()
+                || e.level_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session) || e.label.is_some()
+                        || !e.amount.is_some_and(|level| (1..=255).contains(&level))
+                })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
                 || e.drop_item.as_ref().is_some_and(|item| {
@@ -472,6 +440,16 @@ pub async fn ingest(
         let mut reminders_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
+                continue;
+            }
+            if let (Some(session), Some(level)) = (e.level_session.as_deref(), e.amount) {
+                let journal = Journal { db: &tx, target, account, at: e.at };
+                if let Some(recorded) = levels::callback(&journal, levels::Callback {
+                    installation, report_at: batch.target.at, received: now, session, id: e.id, level,
+                })? {
+                    history_changed = true;
+                    alerts_changed |= recorded.alert;
+                }
                 continue;
             }
             if let (Some(sale), Some(session)) = (e.stall_sale, e.sale_session.as_deref()) {

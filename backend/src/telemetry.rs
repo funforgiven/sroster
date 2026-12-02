@@ -933,7 +933,7 @@ pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
     body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, [(&'static str, &'static str); 5])> {
+) -> Result<impl axum::response::IntoResponse> {
     let hash = installation_hash(&headers)?;
     let Json(report) = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
@@ -964,5 +964,6 @@ pub async fn ingest(
         ("x-sroster-live-quests", "1"),
         ("x-sroster-live-players", "1"),
         ("x-sroster-party-regions", "1"),
+        ("x-sroster-live-level-ups", "1"),
     ]))
 }

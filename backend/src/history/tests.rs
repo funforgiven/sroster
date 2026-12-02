@@ -2,6 +2,88 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn native_level_callbacks_and_full_reports_share_one_character_timeline() {
+    use crate::{auth, live::Change, router, tests::fixture};
+    use axum::{body::Body, http::{Request, StatusCode}};
+    use serde_json::Value;
+    use uuid::Uuid;
+    use tower::ServiceExt;
+
+    let (_tmp, app, _) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let base = chrono::Utc::now().timestamp() - 25;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [base - 1])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+            VALUES(1,1,1,0,'["level_up"]');"#)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let session = "a".repeat(32);
+    let send = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let full = async |seconds: i64, level, account| {
+        let response = send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":base+seconds,
+            "level":level,"game_account_id":account,"game_session":&session})).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(response.headers()["x-sroster-live-level-ups"].to_str().unwrap(), "1");
+    };
+    let callback = |seconds: i64, level, session: &str| json!({
+        "id":Uuid::new_v4(), "at":base+seconds, "kind":"level_up", "amount":level, "level_session":session
+    });
+    let events = async |reported: i64, event: Value| {
+        send("/v1/events", json!({"server":"Legion","name":"Blade","at":base+reported,"events":[event]})).await.status()
+    };
+
+    full(0, 50, 17).await;
+    let mut changes = app.view_changes.subscribe();
+    let first = callback(4, 51, &session);
+    assert_eq!(events(0, first.clone()).await, StatusCode::NO_CONTENT);
+    assert!(matches!(changes.try_recv(), Ok(Change::HistoryEvents(1))));
+    assert!(matches!(changes.try_recv(), Ok(Change::AlertInbox(None))));
+    assert_eq!(events(0, first.clone()).await, StatusCode::NO_CONTENT);
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+
+    full(1, 50, 17).await;
+    assert_eq!(events(1, callback(5, 52, &"b".repeat(32))).await, StatusCode::NO_CONTENT);
+    assert_eq!(events(1, callback(5, 54, &session)).await, StatusCode::NO_CONTENT);
+    assert_eq!(events(1, callback(5, 256, &session)).await, StatusCode::BAD_REQUEST);
+    assert_eq!(events(1, callback(5, 52, &session)).await, StatusCode::NO_CONTENT);
+    full(5, 51, 17).await;
+    full(6, 52, 17).await;
+    assert_eq!(events(6, first).await, StatusCode::NO_CONTENT);
+
+    full(8, 53, 17).await;
+    assert_eq!(events(8, callback(8, 53, &session)).await, StatusCode::NO_CONTENT);
+    full(10, 52, 17).await;
+    assert_eq!(events(10, callback(8, 53, &session)).await, StatusCode::NO_CONTENT);
+    assert_eq!(events(10, callback(11, 53, &session)).await, StatusCode::NO_CONTENT);
+    full(12, 55, 29).await;
+
+    app.db(move |db| {
+        let timeline = db.prepare("SELECT e.at,e.kind,e.amount,e.previous,t.elapsed FROM character_events e
+            LEFT JOIN character_level_times t ON t.event=e.id WHERE e.kind IN ('level_up','level_down') ORDER BY e.at,e.id")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)? - base, r.get::<_, String>(1)?, r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?, r.get::<_, Option<i64>>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(timeline, [
+            (4,"level_up".to_owned(),51,50,None), (5,"level_up".to_owned(),52,51,Some(1)),
+            (8,"level_up".to_owned(),53,52,Some(3)), (10,"level_down".to_owned(),52,53,None),
+            (11,"level_up".to_owned(),53,52,None),
+        ]);
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_alerts WHERE recipient=1 AND kind='level_up'",
+            [], |r| r.get::<_, i64>(0))?, 4);
+        assert!(!db.prepare("SELECT 1 FROM pending_character_levels")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn native_alert_callbacks_refresh_history_and_inboxes_before_the_next_report() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};

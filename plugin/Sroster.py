@@ -119,7 +119,7 @@ party_membership = None
 native_transitions = {}
 EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
-    6: "drop", 7: "death", 8: "alchemy", 9: "gm",
+    6: "drop", 7: "death", 8: "alchemy", 9: "gm", 10: "level_up",
 }
 LIVE_CALLBACK_KINDS = frozenset(EVENT_TYPES.values())
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
@@ -4282,8 +4282,9 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo guild academy quests players party_regions",
-                                defaults=(False, False, False, False, False))
+ReportCapabilities = namedtuple("ReportCapabilities",
+                                "console stall_sales cargo guild academy quests players party_regions level_ups",
+                                defaults=(False, False, False, False, False, False))
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4433,7 +4434,8 @@ def post(config, data, route="report", expected_credential=None):
                                           response.getheader("X-Sroster-Live-Academy") == "1",
                                           response.getheader("X-Sroster-Live-Quests") == "1",
                                           response.getheader("X-Sroster-Live-Players") == "1",
-                                          response.getheader("X-Sroster-Party-Regions") == "1")
+                                          response.getheader("X-Sroster-Party-Regions") == "1",
+                                          response.getheader("X-Sroster-Live-Level-Ups") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8565,6 +8567,14 @@ def handle_event(t, data):
             if name and name.isprintable():
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
+        frame = active_game_frame
+        if kind == "level_up":
+            capable = live_game_events.level_frame
+            level = social_int(int(data), 1, 255)
+            if (level is None or frame is None or frame[0] != scope
+                    or capable is None or capable[0] != scope):
+                return
+            event.update(amount=level, level_session=game_session_id(game_epoch))
         if kind == "alchemy" and active_game_frame and active_game_frame[0] == scope:
             remote_alchemy.finished(scope)
         if kind in MAP_EVENT_TYPES:
@@ -8575,7 +8585,6 @@ def handle_event(t, data):
                 counts["drops"] += 1
                 if kind == "rare_drop" or drop.get("facts", {}).get("rare") is True:
                     counts["rare_drops"] += 1
-        frame = active_game_frame
         if (kind in ("drop", "rare_drop") and drop.get("tid1") == 1 and frame is not None
                 and frame[0] == scope and item_watch_enabled(config, me, native_pick_locale(me))):
             drop_pickups.observe((scope, game_epoch), model, event=event)
@@ -8673,9 +8682,13 @@ def publish_events(config, report=None, target=None):
         except (OSError, ValueError, KeyError):
             return
     stall_ids = {event["id"] for event in (report or {}).get("stall_sale_events", ())}
+    frame = (target, report["at"]) if report is not None else None
+    session = (report or {}).get("game_session")
     batches = {}
     for scope, event, anchor in entries:
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
+            continue
+        if event["kind"] == "level_up" and (scope != target or not live_game_events.allows_callback(event, frame, session)):
             continue
         if scope == target:
             at = report["at"]
@@ -8698,6 +8711,12 @@ class LiveGameEvents:
         self.worker = None
         self.next_attempt = 0
         self.stall_sale_frame = None
+        self.level_frame = None
+
+    def allows_callback(self, event, frame, session):
+        if event["kind"] != "level_up":
+            return True
+        return frame is not None and self.level_frame == frame and session is not None and event.get("level_session") == session
 
     def tick(self, config, now):
         if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
@@ -8709,11 +8728,12 @@ class LiveGameEvents:
         if scope[3] != config["endpoint"] or not selected(config, {"server": scope[0], "name": scope[1]}):
             return
         wall_time = int(time.time())
-        sale_session = game_session_id(game_epoch) if self.stall_sale_frame == frame else None
+        session = game_session_id(game_epoch)
+        sale_session = session if self.stall_sale_frame == frame else None
         with event_lock:
             events = [event for target, event, _ in event_buffer
                       if target == scope and wall_time - 86400 <= event["at"] <= wall_time + 75
-                      and (event["kind"] in LIVE_CALLBACK_KINDS
+                      and ((event["kind"] in LIVE_CALLBACK_KINDS and self.allows_callback(event, frame, session))
                            or (event["kind"] == "stall_sale" and sale_session is not None
                                and event.get("sale_session") == sale_session))]
         if not events:
@@ -9290,6 +9310,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     confirmed = (scope, data["at"])
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
+    live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
     live_measurements.guild_name = social_label(data.get("guild"))

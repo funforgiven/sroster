@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 128;
+const SCHEMA_VERSION: i64 = 129;
 
 #[derive(Clone)]
 pub struct App {
@@ -483,6 +483,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_129_keeps_older_level_events_and_durations() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE pending_character_levels;
+            INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','hash',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'Legion','Blade',40,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO character_events(id,character,event_key,at,kind,amount,previous)
+            VALUES(1,1,'report:40:level_up',40,'level_up',52,51);
+            INSERT INTO character_level_times VALUES(1,20);
+            PRAGMA user_version=128;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT e.amount,t.elapsed FROM character_events e JOIN character_level_times t ON t.event=e.id",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))).unwrap(), (52,20));
+        assert!(!db.prepare("SELECT 1 FROM pending_character_levels").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_128_preserves_existing_overlay_sessions_without_inventing_report_anchors() {

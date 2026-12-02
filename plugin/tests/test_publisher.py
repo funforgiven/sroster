@@ -62,13 +62,13 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
             "X-Sroster-Live-Quests": "1", "X-Sroster-Live-Players": "1",
-            "X-Sroster-Party-Regions": "1",
+            "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
-                                                                    party_regions=True))
+                                                                    party_regions=True, level_ups=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -8929,6 +8929,60 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
             self.assertEqual(post.call_args.args[1]["events"], [attempt])
+
+    def test_live_level_up_requires_receiver_support_and_the_captured_login(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        scope, at = plugin.active_game_frame
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        plugin.handle_event(10, "115")
+        self.assertFalse(plugin.event_buffer)
+
+        publisher.level_frame = plugin.active_game_frame
+        plugin.handle_event(10, "too high")
+        plugin.handle_event(10, "256")
+        self.assertFalse(plugin.event_buffer)
+        plugin.handle_event(10, "115")
+        event = plugin.event_buffer[0][1]
+        self.assertEqual(event["kind"], "level_up")
+        self.assertEqual(event["amount"], 115)
+        self.assertEqual(event["level_session"], report["game_session"])
+        self.assertNotIn("label", event)
+
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post") as post:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 10)
+            pending = thread.call_args.kwargs
+            self.assertEqual(pending["args"][-1], [event])
+            post.side_effect = OSError
+            pending["target"](*pending["args"])
+            self.assertEqual(plugin.event_buffer[0][1], event)
+
+            post.side_effect = None
+            newer = dict(report, at=at + 1, level=115)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, newer["at"])
+            publisher.level_frame = None
+            plugin.publish_events(self.config, newer, scope)
+            self.assertEqual(post.call_count, 1)
+            publisher.level_frame = plugin.active_game_frame
+            plugin.publish_events(self.config, newer, scope)
+            self.assertEqual(post.call_args.args[1]["events"], [event])
+
+            plugin.handle_event(10, "116")
+            publisher.tick(self.config, 12)
+            pending = thread.call_args.kwargs
+            plugin.joined_game()
+            pending["target"](*pending["args"])
+            plugin.game_loading = False
+            relog = dict(newer, at=at + 2, game_session=plugin.game_session_id(plugin.game_epoch))
+            plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, relog["at"])
+            publisher.level_frame = plugin.active_game_frame
+            plugin.publish_events(self.config, relog, scope)
+            publisher.tick(self.config, 14)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(thread.call_count, 2)
 
     def test_live_stall_sales_require_the_capable_confirmed_report_and_exact_login(self):
         plugin = self.plugin
