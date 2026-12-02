@@ -290,6 +290,8 @@ An explicit selection binds the Sroster HTTPS connection to the adapter and addr
 
 In **Console → Log → Show**, enable **phBot log**. The publisher sends recognized gold, walking, progression, town, and plugin lifecycle entries from new lines. Use `native_log_characters` to limit this source. The Console honors the character’s current friend grants. To show an embedded plugin’s name in its lifecycle entries, add its display name to the optional `native_log_plugin_names` array in `Config/Sroster.json`. Names matching a `.py` file in phBot’s `Plugins` folder are discovered locally. Raw log text stays on the machine. [Console log contract](docs/api.md#phbot-console-log)
 
+Open **History → Deaths → Death recap** for incoming hits, observed HP, and active buffs captured by a supported vSRO publisher. Owners and friends with current character read access can open it. Use `death_recap_characters` in `Config/Sroster.json` to limit this source, or an empty list to disable it while retaining ordinary death records. [Death recap API](docs/api.md#private-death-recaps)
+
 ### View private stall sale receipts
 
 On supported vSRO layouts, open a fresh in-game stall after the publisher starts observing. **Stall → Sales** shows recorded buyer names and slots. The publisher adds the item, quantity and total gold when it recognized the listing and sale. Use `stall_sale_characters` to limit this source. Character access controls who can read receipts. Market publication has its own consent switch. [Stall sale receipts](docs/api.md#stall-sale-receipts)

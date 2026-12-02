@@ -72,6 +72,7 @@ export function TimeSeriesChart<T extends { at: number }>({
   height = 192,
   toggleable = false,
   tooltipNote,
+  formatTime,
 }: {
   title: string;
   subtitle?: string;
@@ -86,6 +87,7 @@ export function TimeSeriesChart<T extends { at: number }>({
   height?: number;
   toggleable?: boolean;
   tooltipNote?: (item: T) => string | null;
+  formatTime?: (at: number) => string;
 }) {
   const uid = useId().replace(/:/g, "");
   const { ref, width } = useContainerWidth(520);
@@ -268,7 +270,7 @@ export function TimeSeriesChart<T extends { at: number }>({
                 textAnchor={anchor}
                 className="chart-tick-label"
               >
-                {formatTimeTick(items[idx].at, spanSeconds, locale)}
+                {formatTime ? formatTime(items[idx].at) : formatTimeTick(items[idx].at, spanSeconds, locale)}
               </text>
             );
           })}
@@ -346,7 +348,7 @@ export function TimeSeriesChart<T extends { at: number }>({
         {activeItem && (
           <div className="chart-tooltip" style={tooltipStyle(activeX, width)} role="status" aria-live="polite">
             <div className="chart-tooltip-time">
-              {new Date(activeItem.at * 1000).toLocaleString(locale, {
+              {formatTime ? formatTime(activeItem.at) : new Date(activeItem.at * 1000).toLocaleString(locale, {
                 month: "short",
                 day: "numeric",
                 hour: "2-digit",

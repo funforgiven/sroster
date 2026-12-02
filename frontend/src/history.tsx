@@ -30,6 +30,7 @@ import {
 } from "./lib/history-events";
 import { RequestErrorText } from "./request-error-text";
 import { GroupedCharacterSelect } from "./roster-character-choices";
+import { DeathRecapDialog } from "./death-recap";
 
 const journals = {
   Events: {
@@ -90,7 +91,12 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const detail = useCopy(eventDetailCopy);
   const itemType = useCopy(historyItemCopy);
   if (view === "Deaths")
-    return <td>{t("died")}{event.label && <> · {event.label}</>}</td>;
+    return <td>
+      <div className="actions">
+        <span>{t("died")}{event.label && <> · {event.label}</>}</span>
+        {event.has_death_recap && <DeathRecapDialog event={event.id} character={event.character} />}
+      </div>
+    </td>;
   if (view === "Levels")
     return (
       <>

@@ -2,6 +2,81 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn death_recap_is_idempotent_and_requires_the_current_login_and_character_access() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let owner = auth::random();
+    let at = chrono::Utc::now().timestamp() - 5;
+    let (digest, owner_digest) = (auth::digest(&token), auth::digest(&owner));
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let read = async |path: &str, viewer: &str| {
+        let response = api.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 65536).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let current = "a".repeat(32);
+    let previous = "b".repeat(32);
+    let report = |time, account, session: &str| json!({
+        "version":1,"level":114,"server":"Legion","name":"Blade","at":time,
+        "game_account_id":account,"game_session":session,"game_locale":22,
+    });
+    let context = json!({"hits":[{"before_ms":17,"skill":714,"skill_name":"Bite","damage":84,"fatal":true,
+        "attacker":{"kind":"monster","model":1933,"name":"Wolf","native_rank":0}}],
+        "hp":[{"before_ms":500,"hp":84,"max":100},{"before_ms":0,"hp":0,"max":100}],
+        "buffs":[{"id":4,"name":"Shield"}]});
+    let event = |session: &str| json!({"id":uuid::Uuid::new_v4(),"at":at+1,"kind":"death",
+        "death_recap":{"session":session,"context":context}});
+    let batch = |events| json!({"server":"Legion","name":"Blade","at":at+1,"events":events});
+    assert_eq!(post("/v1/report", report(at, 17, &previous)).await, 204);
+    assert_eq!(post("/v1/report", report(at+1, 17, &current)).await, 204);
+    let mut invalid = event(&current);
+    invalid["death_recap"]["context"]["hits"][0]["before_ms"] = json!(30_001);
+    assert_eq!(post("/v1/events", batch(json!([invalid]))).await, 400);
+    let mut transport = event(&current);
+    transport["kind"] = json!("transport_death");
+    assert_eq!(post("/v1/events", batch(json!([transport]))).await, 400);
+    let accepted = batch(json!([event(&previous), event(&current),
+        {"id":uuid::Uuid::new_v4(),"kind":"death","at":at+1}]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+
+    let (status, page) = read("/api/history?kind=death", &friend).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 3);
+    let entries = page["events"].as_array().unwrap();
+    assert_eq!(entries[1]["has_death_recap"], true);
+    assert!(entries[0].get("has_death_recap").is_none() && entries[2].get("has_death_recap").is_none());
+    let path = format!("/api/history/deaths/{}/recap", entries[1]["id"]);
+    assert_eq!(read(&path, &friend).await, (StatusCode::OK, context.clone()));
+    assert_eq!(read(&path, &owner).await, (StatusCode::OK, context));
+    assert_eq!(read(&path, "no_session").await.0, StatusCode::UNAUTHORIZED);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read(&path, &friend).await.0, StatusCode::NOT_FOUND);
+
+    assert_eq!(post("/v1/report", report(at+2, 18, &previous)).await, 204);
+    assert_eq!(read(&path, &owner).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn history_search_keeps_the_native_locale_of_each_accepted_receipt() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

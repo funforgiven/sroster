@@ -85,6 +85,7 @@ export type HistoryEvent = {
   } | null;
   stall_sale?: StallSale | null;
   consignment_sale?: ConsignmentSale | null;
+  has_death_recap?: boolean;
   party_loot?: PartyLoot | null;
 };
 export function levelDuration(seconds: number | null, locale: Locale = "en"): string | null {

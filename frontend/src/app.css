@@ -1191,6 +1191,7 @@ body:has(.stream-page) {
 .history-mark-targets { max-block-size: 12rem; overflow: auto; overflow-wrap: anywhere; }
 .history-mark-targets:focus-visible { outline: 2px solid var(--mint); outline-offset: -2px; }
 .quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+.death-recap-dialog { width: min(52rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
 .layout-sharing-dialog {
   width: min(34rem, calc(100vw - 2rem));
   overflow-wrap: anywhere;

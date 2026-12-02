@@ -399,6 +399,7 @@ fn router(state: db::App) -> Router {
         .route("/api/console/chat", get(chat::console::inbox))
         .route("/api/console/uniques", get(console::uniques))
         .route("/api/history", get(history::list))
+        .route("/api/history/deaths/{event}/recap", get(history::death_recap::detail))
         .route(
             "/api/history/marks",
             get(history::marks::list).post(history::marks::create),

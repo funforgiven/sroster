@@ -1,0 +1,107 @@
+import { useRef, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { useQuery } from "@tanstack/react-query";
+import { TimeSeriesChart } from "./components/charts";
+import { Button } from "./components/ui/button";
+import { api } from "./lib/api";
+import { deathRecapCopy, recapAge } from "./lib/death-recap-copy";
+import { eventDetailCopy } from "./lib/history-copy";
+import { useCopy, useLocale } from "./lib/locale";
+import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
+
+type Hit = {
+  before_ms: number;
+  attacker: { name: string | null; model: number | null } | null;
+  skill: number;
+  skill_name: string | null;
+  damage: number;
+  fatal: boolean;
+};
+type Recap = {
+  hits: Hit[];
+  hp: { before_ms: number; hp: number; max: number | null }[];
+  buffs: { id: number; name: string | null }[] | null;
+};
+
+const windowSeconds = 30;
+
+export function DeathRecapDialog({ event, character }: { event: number; character: string }) {
+  const locale = useLocale();
+  const t = useCopy(deathRecapCopy);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Trigger render={<Button variant="outline" ref={trigger} />} aria-label={t("recapFor", { name: character })}>
+      {t("title")}
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog death-recap-dialog stack" lang={locale}
+        finalFocus={() => trigger.current ?? document.getElementById("dashboard-content")}>
+        <Dialog.Title>{t("recapFor", { name: character })}</Dialog.Title>
+        <Dialog.Description className="muted">{t("description", { seconds: windowSeconds.toLocaleString(locale) })}</Dialog.Description>
+        {open && <DeathRecapDetail event={event} />}
+        <div className="actions">
+          <Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close>
+        </div>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+function DeathRecapDetail({ event }: { event: number }) {
+  const locale = useLocale();
+  const t = useCopy(deathRecapCopy);
+  const detail = useCopy(eventDetailCopy);
+  const scope = useSession().data?.cache_scope ?? null;
+  const recap = useQuery({
+    queryKey: ["death-recap", scope, event],
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<Recap>(`/api/history/deaths/${event}/recap`, { signal, cacheScope: scope }),
+    enabled: scope !== null,
+  });
+  if (recap.isError) return <p role="alert"><RequestErrorText error={recap.error} /></p>;
+  if (scope === null || recap.isPending) return <p role="status">{t("loading")}</p>;
+
+  const { hits, hp, buffs } = recap.data;
+  const hpBySecond = new Map(hp.map((sample) => [Math.ceil(sample.before_ms / 1000), sample.hp]));
+  const samples = Array.from({ length: windowSeconds + 1 }, (_, index) => ({
+    at: index - windowSeconds,
+    hp: hpBySecond.get(windowSeconds - index),
+  }));
+  return <>
+    <TimeSeriesChart title={t("hp")} ariaLabel={t("hp")} locale={locale} items={samples}
+      formatTime={(at) => t("seconds", { seconds: at.toLocaleString(locale) })}
+      series={[{ key: "hp", label: t("hp"), color: "var(--chart-1)", value: (sample) => sample.hp,
+        format: (value) => value?.toLocaleString(locale) ?? "—" }]}
+      emptyMessage={t("noHealth")} scaleOptions={{ zeroFloor: true }} />
+    <section className="stack">
+      <h2>{t("hits")}</h2>
+      {hits.length ? <div className="table-scroll" tabIndex={0} role="region" aria-label={t("hits")}>
+        <table>
+          <thead><tr>
+            <th scope="col">{t("time")}</th>
+            <th scope="col">{t("attacker")}</th>
+            <th scope="col">{t("skill")}</th>
+            <th scope="col">{t("damage")}</th>
+          </tr></thead>
+          <tbody>{hits.map((hit, i) => <tr key={i}>
+            <td>{recapAge(hit.before_ms, locale)}</td>
+            <td>{hit.attacker?.name ?? (hit.attacker?.model == null
+              ? t("unknown") : detail("model", { number: String(hit.attacker.model) }))}</td>
+            <td>{hit.skill_name ?? t("skillId", { id: String(hit.skill) })}</td>
+            <td>{hit.damage.toLocaleString(locale)}{hit.fatal && <> <span className="badge" data-tone="danger">{t("fatal")}</span></>}</td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <p className="muted">{t("noHits")}</p>}
+    </section>
+    <section className="stack">
+      <h2>{t("buffs")}</h2>
+      {buffs?.length ? <ul className="divided-list">{buffs.map(({ id, name }) => (
+        <li key={id}>{name ?? t("skillId", { id: String(id) })}</li>
+      ))}</ul>
+        : <p className="muted">{t(buffs == null ? "buffsUnavailable" : "noBuffs")}</p>}
+    </section>
+  </>;
+}

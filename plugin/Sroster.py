@@ -8145,6 +8145,153 @@ def read_combat_cast(opcode, data):
         return None
 
 
+DEATH_RECAP_SECONDS = 30
+DEATH_RECAP_LIMIT = 64
+
+
+class DeathRecapCapture:
+    """Bounded incoming combat observations for one actor, login and map epoch."""
+
+    def __init__(self):
+        self.bind(None, None)
+
+    def bind(self, context, actor):
+        self.context = context
+        self.actor = actor
+        self.dead = False
+        self.casts = {}
+        self.hits = deque(maxlen=DEATH_RECAP_LIMIT)
+        self.hp = deque(maxlen=DEATH_RECAP_LIMIT)
+
+    def sample(self, me, now):
+        hp = social_int(me.get("hp"), 0, MAX_COMBAT_HP)
+        maximum = social_int(me.get("hp_max"), 1, MAX_COMBAT_HP)
+        if hp is not None and (maximum is None or hp <= maximum):
+            self.hp.append((now, {"hp": hp, "max": maximum}))
+
+    def observe(self, context, me, now):
+        actor = social_int(me.get("player_id"), 1, 2**32 - 1)
+        if actor is None:
+            self.bind(None, None)
+            return
+        if (context, actor) != (self.context, self.actor):
+            self.bind(context, actor)
+        if self.dead and me.get("dead") is False and social_int(me.get("hp"), 1, MAX_COMBAT_HP):
+            self.dead = False
+        if not self.dead:
+            self.sample(me, now)
+
+    def tick(self, config, frame, now):
+        if config and frame is not None and frame[0][2] is not None:
+            me = optional_read("get_character_data")
+            if (isinstance(me, dict) and (me.get("server"), me.get("name"), me.get("account_id")) == frame[0][:3]
+                    and native_pick_locale(me) == VSRO and reports_character(config, me, "death_recap_characters")):
+                self.observe((frame[0], game_epoch, gold_location_epoch), me, now)
+                return
+        if self.context is not None:
+            self.bind(None, None)
+
+    @staticmethod
+    def attacker(uid):
+        for source, kind in (("get_monsters", "monster"), ("get_players", "player")):
+            actors = optional_read(source)
+            row = actors.get(uid) if isinstance(actors, dict) else None
+            if not isinstance(row, dict):
+                continue
+            model = social_int(row.get("model"), 1, 2**32 - 1)
+            rank = social_int(row.get("type"), 0, 255) if kind == "monster" else None
+            return {"kind": kind, "name": social_label(row.get("name")), "model": model, "native_rank": rank}
+        return None
+
+    def capture(self, context, opcode, data, now):
+        if context != self.context or self.dead or not isinstance(data, (bytes, bytearray)):
+            return
+        start = opcode == COMBAT_CAST_START
+        if start and (len(data) < 15 or data[0] != 1 or int.from_bytes(data[7:11], "little") == self.actor):
+            return
+        if not start:
+            if not data or data[0] not in (1, 2):
+                return
+            offset = 1 if data[0] == 1 else 3
+            if len(data) < offset + 4 or int.from_bytes(data[offset:offset + 4], "little") not in self.casts:
+                return
+        cast = read_combat_cast(opcode, data)
+        if cast is None:
+            return
+        while self.casts and now - next(iter(self.casts.values()))[0] > DEATH_RECAP_SECONDS:
+            self.casts.pop(next(iter(self.casts)))
+        prior = self.casts.get(cast.id)
+        if start:
+            if prior is not None:
+                return
+            skill = int.from_bytes(data[3:7], "little")
+            uid = int.from_bytes(data[7:11], "little")
+            if not skill or not uid:
+                return
+            if len(self.casts) >= COMBAT_EVIDENCE_CAST_LIMIT:
+                self.casts.pop(next(iter(self.casts)))
+            if cast.hits is None:
+                self.casts[cast.id] = (now, (skill, self.attacker(uid)))
+                return
+            self.casts[cast.id] = (now, None)
+            incoming = self.incoming(cast)
+            if not incoming:
+                return
+            attacker = self.attacker(uid)
+        else:
+            if prior is None or prior[1] is None:
+                return
+            self.casts[cast.id] = (prior[0], None)
+            if cast.cancelled:
+                return
+            skill, attacker = prior[1]
+            incoming = self.incoming(cast)
+            if not incoming:
+                return
+        native = native_model_record(context[1], "get_skill", skill)
+        skill_name = social_label(native.get("name")) if isinstance(native, dict) else None
+        for hit in incoming:
+            self.hits.append((now, {"attacker": attacker, "skill": skill, "skill_name": skill_name,
+                                   "damage": hit.amount, "fatal": hit.fatal}))
+
+    def incoming(self, cast):
+        return [hit for hit in cast.hits or () if hit.target == self.actor and hit.kind in (0, 4, 5) and hit.amount]
+
+    @staticmethod
+    def buffs():
+        skills = optional_read("get_active_skills")
+        if not isinstance(skills, dict) or len(skills) > 80:
+            return None
+        buffs = []
+        for skill, details in skills.items():
+            if social_int(skill, 1, 2**32 - 1) is None or not isinstance(details, dict):
+                return None
+            buffs.append({"id": skill, "name": social_label(details.get("name"))})
+        return sorted(buffs, key=lambda buff: buff["id"])
+
+    def finish(self, context, me, now):
+        if context != self.context or me.get("player_id") != self.actor or self.dead:
+            return None
+        self.sample(me, now)
+        def window(rows):
+            return [dict(row, before_ms=int(round((now - at) * 1000)))
+                    for at, row in rows if 0 <= now - at <= DEATH_RECAP_SECONDS]
+
+        hits, hp = window(self.hits), window(self.hp)
+        buffs = self.buffs()
+        self.hits.clear()
+        self.hp.clear()
+        for cast, (at, _) in self.casts.items():
+            self.casts[cast] = (at, None)
+        self.dead = True
+        if hits or hp or buffs is not None:
+            return {"session": game_session_id(context[1]), "context": {"hits": hits, "hp": hp, "buffs": buffs}}
+        return None
+
+
+death_recap = DeathRecapCapture()
+
+
 class CombatEvidence:
     """Observed direct player hits for the local diagnostic or private measurements."""
 
@@ -9578,6 +9725,8 @@ def handle_joymax(opcode, data):
         character_inventory.close_chests()
         live_measurements.next_storage_read = 0
     frame = active_game_frame
+    if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
+        death_recap.capture((frame[0], game_epoch, gold_location_epoch), opcode, data, time.monotonic())
     if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
         combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
@@ -10158,6 +10307,11 @@ def handle_event(t, data):
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
         frame = active_game_frame
+        if (kind == "death" and frame is not None and frame[0] == scope
+                and reports_character(config, me, "death_recap_characters")):
+            recap = death_recap.finish((scope, game_epoch, gold_location_epoch), me, time.monotonic())
+            if recap is not None:
+                event["death_recap"] = recap
         if (kind == "transport_death" and frame is not None and frame[0] == scope
                 and isinstance(data, str) and re.fullmatch(r"[0-9]{1,10}", data)
                 and 0 < (uid := int(data)) < 2**32):
@@ -10221,6 +10375,8 @@ def alchemy_update(slot, success, plus):
 
 def deliver_events(config, target, report_at, batch):
     envelope = {"server": target[0], "name": target[1], "at": report_at}
+    if not reports_character(config, envelope, "death_recap_characters"):
+        batch = [{key: value for key, value in event.items() if key != "death_recap"} for event in batch]
     try:
         post(config, dict(envelope, events=batch), "events", expected_credential=target[-1])
     except error.HTTPError as exc:
@@ -14872,6 +15028,7 @@ def event_loop():
     chat_capture.tick(active_config, now)
     combat_evidence.tick(active_config, None if game_loading else active_game_frame, now)
     combat_damage.tick(active_config, None if game_loading else active_game_frame, now)
+    death_recap.tick(active_config, None if game_loading else active_game_frame, now)
     if game_loading or not active_config:
         return
     try:

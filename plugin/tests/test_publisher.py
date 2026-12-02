@@ -606,6 +606,66 @@ class PublisherTests(unittest.TestCase):
         cancelled = plugin.read_combat_cast(plugin.COMBAT_CAST_RESOLVE, struct.pack("<BHI", 2, 64, 11))
         self.assertEqual(cancelled, plugin.CombatCast(11, None, True))
 
+    def test_death_recap_matches_incoming_hits_to_the_actor_and_login(self):
+        plugin = self.plugin
+        capture = plugin.DeathRecapCapture()
+        me = dict(plugin.get_character_data(), player_id=42, hp=100, hp_max=100, dead=False)
+        scope = plugin.event_scope(self.config, me["server"], me["name"], me["account_id"])
+        context = (scope, 9, 1)
+        capture.observe(context, me, 2)
+        plugin.get_monsters.return_value = {
+            70: {"name": "Wolf", "model": 1933, "type": 0},
+            71: {"name": "Wolf", "model": 1934, "type": 1},
+        }
+        plugin.get_active_skills.return_value = {5: {"name": "Shield"}, 4: {"name": "Shield"}}
+
+        def start(cast, caster, flags):
+            return struct.pack("<BHIIIIB", 1, 0x3002, 714, caster, cast, 82, flags)
+
+        def result(target, damage, fatal=False):
+            return bytes((1, 1)) + struct.pack("<IBII", target, 0x80 if fatal else 0, damage << 8, 0)
+
+        def immediate(cast, caster, target, damage, now):
+            capture.capture(context, plugin.COMBAT_CAST_START, start(cast, caster, 1) + result(target, damage), now)
+
+        def delayed(cast, target, damage, now):
+            packet = struct.pack("<BIIB", 1, cast, target, 1) + result(target, damage, True)
+            capture.capture(context, plugin.COMBAT_CAST_RESOLVE, packet, now)
+
+        with patch.object(plugin.phBot, "get_skill", return_value={"name": "Bite"}, create=True):
+            immediate(1, 70, 42, 5, 3)
+            immediate(2, 70, 42, 22, 10)
+            immediate(2, 70, 42, 22, 11)
+            immediate(3, 42, 42, 50, 12)
+            immediate(4, 71, 82, 50, 12)
+            capture.capture(context, plugin.COMBAT_CAST_START, start(5, 71, 0), 31)
+            capture.capture(context, plugin.COMBAT_CAST_START, start(6, 71, 0), 32)
+            capture.capture(context, plugin.COMBAT_CAST_RESOLVE, struct.pack("<BHI", 2, 64, 6), 33)
+            plugin.get_monsters.return_value = {}
+            delayed(5, 42, 78, 34)
+            delayed(6, 42, 90, 34)
+            capture.observe(context, dict(me, hp=78), 34.5)
+            recap = capture.finish(context, dict(me, hp=0, dead=True), 35)
+
+        self.assertEqual(recap["session"], plugin.game_session_id(9))
+        rows = recap["context"]["hits"]
+        self.assertEqual([(row["before_ms"], row["damage"], row["fatal"]) for row in rows],
+                         [(25000, 22, False), (1000, 78, True)])
+        self.assertEqual([row["attacker"]["model"] for row in rows], [1933, 1934])
+        self.assertEqual([row["skill_name"] for row in rows], ["Bite", "Bite"])
+        self.assertEqual(recap["context"]["hp"], [
+            {"before_ms": 500, "hp": 78, "max": 100}, {"before_ms": 0, "hp": 0, "max": 100}])
+        self.assertEqual(recap["context"]["buffs"], [{"id": 4, "name": "Shield"}, {"id": 5, "name": "Shield"}])
+        self.assertIsNone(capture.finish(context, me, 36))
+
+        new_context = (scope, 10, 1)
+        capture.observe(new_context, me, 38)
+        delayed(5, 42, 78, 39)
+        plugin.get_active_skills.return_value = None
+        recap = capture.finish(new_context, dict(me, hp=0, dead=True), 40)
+        self.assertEqual(recap["context"]["hits"], [])
+        self.assertIsNone(recap["context"]["buffs"])
+
     def test_native_combat_evidence_only_counts_own_correlated_hits_in_the_opt_in_window(self):
         plugin = self.plugin
         evidence = plugin.combat_evidence

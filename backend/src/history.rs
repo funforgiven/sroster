@@ -1,3 +1,4 @@
+pub(crate) mod death_recap;
 pub(crate) mod levels;
 pub mod marks;
 pub mod ping;
@@ -125,6 +126,7 @@ struct Event {
     disconnect_session: Option<String>,
     reconnect_session: Option<String>,
     pet_session: Option<String>,
+    death_recap: Option<death_recap::Upload>,
 }
 
 #[derive(Deserialize)]
@@ -362,6 +364,7 @@ pub async fn ingest(
     if batch.events.len() > 128
         || batch.events.iter().any(|e| {
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
+                || e.death_recap.as_ref().is_some_and(|recap| e.kind != "death" || !recap.valid())
                 || message_arrival(&e.kind) != e.message_session.is_some()
                 || e.message_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
@@ -575,6 +578,9 @@ pub async fn ingest(
                 uniques_changed |= e.kind == "unique" && e.label.is_some();
                 overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
+                if let Some(recap) = e.death_recap {
+                    recap.record(&tx, id, target, installation, account)?;
+                }
                 if let Some(session) = disconnect {
                     game_presence_changed = true;
                     crate::alerts::disconnects::attach(&tx, id, target, e.at, chrono::Utc::now().timestamp())?;
@@ -798,12 +804,14 @@ pub async fn list(
     let default_search = (Search::new(&q, None), Search::new(&item, None));
     let turkish_search = (Search::new(&q, Some(TRSRO_LOCALE)), Search::new(&item, Some(TRSRO_LOCALE)));
     let sql=format!("SELECT e.id,e.at,{DROP_EVENT_KIND},e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        p.recipient,p.quantity,p.plus,p.category,a.stone,{},{},e.game_locale AS native_locale
+        p.recipient,p.quantity,p.plus,p.category,a.stone,{},{},e.game_locale AS native_locale,
+        r.event IS NOT NULL AS has_death_recap
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
         LEFT JOIN consignment_sales cs ON cs.event=e.id
         LEFT JOIN party_loot_receipts p ON p.event=e.id
+        LEFT JOIN death_recaps r ON r.event=e.id AND e.account=c.account_id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
         AND e.at>=?2 {page_filter}
@@ -907,6 +915,9 @@ pub async fn list(
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?});
             if let Some(sale) = consignment_sale {
                 entry["consignment_sale"] = json!(sale);
+            }
+            if deaths_only && row.get::<_, bool>("has_death_recap")? {
+                entry["has_death_recap"] = json!(true);
             }
             events.push(entry);
         }

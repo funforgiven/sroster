@@ -19,6 +19,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { travelDescription } from "../src/lib/commands.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
+import { deathRecapCopy, recapAge } from "../src/lib/death-recap-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy } from "../src/lib/feedback.ts";
 import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
@@ -854,6 +855,20 @@ test("the Deaths journal uses localized counts, outcomes, search, and empty text
     assert.equal(alertKindLabel("death", locale), outcomes[locale]);
     assert.notEqual(t("searchDeaths"), t("searchEvents"));
     assert.notEqual(t("noDeaths"), t("noEvents"));
+  }
+});
+
+test("death recap ages, health and unavailable states use all five locales", () => {
+  const expected = {
+    en: "1.25 s before death", tr: "Ölümden 1,25 sn. önce", de: "1,25 s vor dem Tod",
+    es: "1,25 s antes de morir", "pt-BR": "1,25 s antes da morte",
+  } satisfies Record<Locale, string>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(deathRecapCopy, locale);
+    assert.equal(recapAge(1250, locale), expected[locale]);
+    assert.equal(recapAge(0, locale), t("atDeath"));
+    assert.notEqual(t("noBuffs"), t("buffsUnavailable"));
+    assert.ok(t("recapFor", { name: "Rôôf {name}" }).includes("Rôôf {name}"));
   }
 });
 

@@ -1508,6 +1508,11 @@ CREATE TABLE IF NOT EXISTS consignment_sales (
     listed_price TEXT CHECK(length(listed_price) BETWEEN 1 AND 20 AND listed_price NOT GLOB '*[^0-9]*')
 );
 
+CREATE TABLE IF NOT EXISTS death_recaps (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    context TEXT NOT NULL CHECK(json_type(context)='object')
+);
+
 -- Retain the last confirmed guild storage even when phBot cannot currently read it.
 CREATE TABLE IF NOT EXISTS guild_store_observations (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,

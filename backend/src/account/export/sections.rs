@@ -124,6 +124,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM stall_sales WHERE event IN events ORDER BY event", &[]),
     ("consignment_sales", "SELECT event,model,quantity,listed_price
         FROM consignment_sales WHERE event IN events ORDER BY event", &[]),
+    ("death_recaps", "SELECT r.event,r.context FROM death_recaps r
+        JOIN character_events e ON e.id=r.event JOIN owned c ON c.id=e.character AND e.account=c.account_id
+        WHERE r.event IN events ORDER BY r.event", &["context"]),
     ("party_loot", "SELECT p.event,p.recipient,p.quantity,p.plus,p.category FROM party_loot_receipts p
         JOIN character_events e ON e.id=p.event JOIN owned c ON c.id=e.character AND e.account IS c.account_id
         WHERE p.event IN events ORDER BY p.event", &[]),
