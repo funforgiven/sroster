@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ItemCard, ItemIcon, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import type { Item } from "./lib/api";
-import { equipmentSlotCopy } from "./lib/equipment-slot-copy";
+import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
 import type { containerCopy } from "./lib/inventory-copy";
 import { inventoryPickCopy } from "./lib/inventory-pick-copy";
 import { hasInventoryRuleModel } from "./lib/inventory-pick-rules";
@@ -11,27 +11,6 @@ import { useCopy, useLocale } from "./lib/locale";
 export type GridContainerKind = keyof typeof containerCopy;
 
 export const FIRST_CARRIED_SLOT = 13;
-
-const equipmentTopSlots = [
-  { slot: 6, label: "weapon", short: "weaponShort" },
-  { slot: 7, label: "shield", short: "shieldShort" },
-] as const;
-
-const equipmentLeftSlots = [
-  { slot: 0, label: "head", short: "head" },
-  { slot: 1, label: "chest", short: "chest" },
-  { slot: 4, label: "legs", short: "legs" },
-  { slot: 9, label: "earrings", short: "earringsShort" },
-  { slot: 11, label: "leftRing", short: "ringShort" },
-] as const;
-
-const equipmentRightSlots = [
-  { slot: 2, label: "shoulders", short: "shouldersShort" },
-  { slot: 3, label: "hands", short: "hands" },
-  { slot: 5, label: "feet", short: "feet" },
-  { slot: 10, label: "necklace", short: "necklaceShort" },
-  { slot: 12, label: "rightRing", short: "ringShort" },
-] as const;
 
 function SlotTile({
   item,

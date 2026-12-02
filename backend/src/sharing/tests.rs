@@ -624,6 +624,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     let login = "a".repeat(32);
     publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
         "game_session":login,"game_account_id":42,
+        "weapon":"Earlier weapon",
         "region":25000,"zone":"Earlier zone","x":28.5,"y":15.5,"z":7,
         "inventory":[{"name":"Earlier potion","slot":13,"quantity":6,"model":21}]})).await;
     let (link, token) = issue("Guest").await;
@@ -707,6 +708,51 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     assert_eq!(frame(&mut stream, 8).await, durable);
 
     assert_eq!(owner_request("PUT", &section, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await, initial);
+
+    let worn = format!("/api/links/{link}/sections/worn");
+    assert_eq!(owner_request("PUT", &worn, json!({"included":true})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":null}));
+    publish("/v1/containers", json!({"at":at,"server":"Legion","name":"Blade","containers":{
+        "equipment":{"size":13,"items":[
+            {"name":"Saved blade","slot":6,"model":731,"code":"ITEM_FIXTURE_BLADE","quantity":1,"plus":5,"durability":0},
+            {"name":"Private job suit","slot":8,"model":732,"quantity":1}]},
+        "storage":{"size":16,"items":[{"name":"Private storage","slot":0,"quantity":1}]}
+    }})).await;
+    let saved_worn = frame(&mut stream, 2).await;
+    assert_eq!(saved_worn["sections"], json!({"worn":[{"name":"Saved blade","slot":6,"quantity":1,"plus":5,"durability":0}]}));
+    publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
+        "sequence":2,"carried":{"size":16,"items":[{"name":"Private bag","slot":13,"quantity":2}]},
+        "equipment":{"size":13,"items":[
+            {"name":"Native arrows","slot":7,"model":733,"quantity":88,"facts":{"level":1}},
+            {"name":"Private job suit","slot":8,"model":732,"quantity":1}]}})).await;
+    let live_worn = frame(&mut stream, 2).await;
+    assert_eq!(live_worn["sections"], json!({"worn":[{"name":"Native arrows","slot":7,"quantity":88}]}));
+    let current = profile(&token).await;
+    assert_eq!(live_worn, serde_json::from_slice::<Value>(&to_bytes(current.into_body(), 4096).await.unwrap()).unwrap());
+    let legacy = owner_request("POST", "/api/characters/1/links", json!({
+        "label":"Weapon only","sections":["equipment"]
+    })).await;
+    assert_eq!(legacy.status(), StatusCode::CREATED);
+    let legacy: Value = serde_json::from_slice(&to_bytes(legacy.into_body(), 4096).await.unwrap()).unwrap();
+    let legacy_token = legacy["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let legacy = profile(legacy_token).await;
+    let legacy: Value = serde_json::from_slice(&to_bytes(legacy.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(legacy["sections"], json!({"equipment":{"weapon":"Earlier weapon"}}));
+
+    publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
+        "sequence":3,"carried":{"size":16,"items":[]},"equipment":{"size":13,"items":[]}})).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":[]}));
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-6 WHERE character=1 AND kind='equipment'", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(frame(&mut stream, 2).await, saved_worn);
+    publish("/v1/report", json!({"version":1,"at":at+1,"server":"Legion","name":"Blade","level":114,
+        "game_session":"b".repeat(32),"game_account_id":43})).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":null}));
+    assert_eq!(owner_request("PUT", &worn, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
     assert_eq!(frame(&mut stream, 2).await, initial);
     let revoke = format!("/api/links/{link}/revoke");
     assert_eq!(owner_request("POST", &revoke, json!({})).await.status(), StatusCode::NO_CONTENT);

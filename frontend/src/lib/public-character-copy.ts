@@ -1,8 +1,9 @@
-import { inventoryCopy } from "./inventory-copy.ts";
+import { containerCopy, inventoryCopy } from "./inventory-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const publicSectionCopy = {
   equipment: ["Equipment", "Ekipman", "Ausrüstung", "Equipo", "Equipamento"],
+  worn: containerCopy.equipment,
   location: ["Location", "Konum", "Position", "Ubicación", "Localização"],
   inventory: inventoryCopy.inventory,
   activity: ["Activity", "Etkinlik", "Aktivität", "Actividad", "Atividade"],
@@ -18,6 +19,13 @@ export const publicSectionHelp = {
   equipment: [
     "Weapon, shield and lowest durability.", "Silah, kalkan ve en düşük dayanıklılık.", "Waffe, Schild und niedrigste Haltbarkeit.",
     "Arma, escudo y durabilidad más baja.", "Arma, escudo e menor durabilidade.",
+  ],
+  worn: [
+    "Worn items by slot, with enhancement and durability when reported.",
+    "Yuvaya göre takılı eşyalar, varsa güçlendirme ve dayanıklılık bilgileri.",
+    "Angelegte Gegenstände nach Platz, mit Verstärkung und Haltbarkeit, sofern gemeldet.",
+    "Objetos equipados por espacio, con mejora y durabilidad si se han registrado.",
+    "Itens equipados por espaço, com reforço e durabilidade quando informados.",
   ],
   location: [
     "Live zone and coordinates when available.", "Varsa anlık bölge ve koordinatlar.", "Aktuelles Gebiet und Koordinaten, sofern verfügbar.",
@@ -76,6 +84,10 @@ export const publicLinkCopy = {
     "Für diesen Bereich wurden noch keine Daten gemeldet.", "Todavía no hay datos registrados para esta sección.",
     "Ainda não há dados registrados para esta seção.",
   ],
+  wornEmpty: [
+    "No items are equipped.", "Takılı eşya yok.", "Es sind keine Gegenstände angelegt.",
+    "No hay objetos equipados.", "Não há itens equipados.",
+  ],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "On-line"],
   stale: ["Stale report", "Güncel olmayan rapor", "Veraltete Meldung", "Informe desactualizado", "Relatório desatualizado"],
   noMonsters: ["None reported", "Bildirilmedi", "Keine gemeldet", "Ninguno registrado", "Nenhum registrado"],
@@ -97,7 +109,7 @@ export const publicFacts = {
   equipment: ["weapon", "shield", "durability"],
   location: ["zone", "x", "y"],
   activity: ["online", "xp_rate", "mobs"],
-} as const satisfies Record<Exclude<PublicSection, "inventory">, readonly (keyof typeof publicFactCopy)[]>;
+} as const satisfies Record<Exclude<PublicSection, "inventory" | "worn">, readonly (keyof typeof publicFactCopy)[]>;
 
 export function publicFactValue(key: keyof typeof publicFactCopy, value: unknown, locale: Locale): string | null {
   const t = copyFor(publicLinkCopy, locale);

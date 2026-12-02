@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    containers::{BAG_SLOT_LIMIT, BAG_START},
+    containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
     telemetry::label,
@@ -21,7 +21,7 @@ pub(crate) mod permissions;
 pub(crate) mod public_live;
 pub(crate) mod recipients;
 
-const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
+const SECTIONS: [&str; 5] = ["equipment", "worn", "location", "inventory", "activity"];
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Resource unavailable.")
 }
@@ -144,23 +144,43 @@ fn fields(source: &Value, names: &[&str]) -> Value {
     safe
 }
 
-fn public_inventory(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
-    let (raw, expires): (Option<String>, Option<i64>) = db.query_row(
-        "SELECT items,CASE WHEN live=1 THEN at+?2 END FROM current_carried_inventory WHERE character=?1",
-        params![character, crate::containers::live::FRESH_SECONDS],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let Some(raw) = raw else { return Ok((Value::Null, expires)) };
+fn public_items(raw: Option<String>, includes_slot: impl Fn(u64) -> bool) -> Result<Value> {
+    let Some(raw) = raw else { return Ok(Value::Null) };
     let items: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
-    let Some(items) = items.as_array() else { return Ok((Value::Null, expires)) };
-    let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
+    let Some(items) = items.as_array() else { return Ok(Value::Null) };
     let mut rows: Vec<_> = items.iter().filter_map(|item| {
-        let slot = item["slot"].as_u64().filter(|slot| slots.contains(slot))?;
+        let slot = item["slot"].as_u64().filter(|&slot| includes_slot(slot))?;
         let row = fields(item, &["slot", "name", "quantity", "plus", "durability"]);
         Some((slot, row))
     }).collect();
     rows.sort_unstable_by_key(|(slot, _)| *slot);
-    Ok((json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()), expires))
+    Ok(json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()))
+}
+
+fn public_inventory(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
+    let (raw, expires) = db.query_row(
+        "SELECT items,CASE WHEN live=1 THEN at+?2 END FROM current_carried_inventory WHERE character=?1",
+        params![character, crate::containers::live::FRESH_SECONDS],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
+    Ok((public_items(raw, |slot| slots.contains(&slot))?, expires))
+}
+
+fn public_worn(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
+    let (raw, expires) = db.query_row(
+        "SELECT CASE WHEN l.character IS NOT NULL THEN json_extract(l.contents,'$.items')
+                     WHEN json_extract(d.contents,'$.size')=?3 THEN json_extract(d.contents,'$.items') END,
+                l.at+?2
+         FROM sroster_character c
+         LEFT JOIN current_live_inventory l ON l.character=c.id AND l.kind='equipment'
+         LEFT JOIN inventory_containers d ON d.character=c.id AND d.kind='equipment' AND d.at=c.reported_at
+           AND d.installation=c.installation_id AND d.account IS c.account_id
+         WHERE c.id=?1",
+        params![character, crate::containers::live::FRESH_SECONDS, BAG_START],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok((public_items(raw, |slot| slot < u64::from(BAG_START) && slot != u64::from(JOB_SLOT))?, expires))
 }
 
 fn public_digest(token: &str) -> Result<String> {
@@ -231,10 +251,14 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                     }
                     activity
                 }
-                "inventory" => {
-                    let (bag, expires) = public_inventory(&tx, character)?;
+                "inventory" | "worn" => {
+                    let (items, expires) = if section == "inventory" {
+                        public_inventory(&tx, character)?
+                    } else {
+                        public_worn(&tx, character)?
+                    };
                     next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
-                    bag
+                    items
                 }
                 _ => continue,
             };

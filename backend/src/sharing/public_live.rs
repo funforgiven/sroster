@@ -53,7 +53,7 @@ async fn stream(mut socket: WebSocket, app: App) {
             }
             Err(_) => return,
         };
-        let shares_bag = data["sections"].get("inventory").is_some();
+        let shares_items = data["sections"].get("inventory").is_some() || data["sections"].get("worn").is_some();
         let shares_location = data["sections"].get("location").is_some();
         if previous.as_ref() != Some(&data) {
             let frame = json!({"type":"frame","data":data}).to_string();
@@ -74,7 +74,7 @@ async fn stream(mut socket: WebSocket, app: App) {
                 }
                 change = changes.recv() => match change {
                     Ok(Change::PublicProfileLink(id)) if id == link => break false,
-                    Ok(Change::Containers(id)) if shares_bag && id == character => break false,
+                    Ok(Change::Containers(id)) if shares_items && id == character => break false,
                     Ok(Change::Position(id)) if shares_location && id == character => break false,
                     Ok(_) => (),
                     Err(RecvError::Lagged(_)) => break false,

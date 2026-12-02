@@ -25,7 +25,7 @@ const PUBLISHED_KINDS: &[&str] = &[
     "guild",
 ];
 const JOB_EQUIPMENT: &str = "job_equipment";
-const JOB_SLOT: u16 = 8;
+pub(crate) const JOB_SLOT: u16 = 8;
 const AVATAR: &str = "avatar";
 const AVATAR_SLOTS: u16 = 5;
 pub(crate) const BAG_START: u16 = 13;
