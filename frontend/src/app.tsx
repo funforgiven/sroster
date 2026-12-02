@@ -23,6 +23,7 @@ import { ApiError, post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
+import type { DashboardConnection } from "./lib/roster-connection";
 import { LiveViewsContext } from "./lib/live-views";
 import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
 import { LiveRosterContext } from "./lib/party";
@@ -56,24 +57,24 @@ function DashboardLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const scope = user && !publicPage ? session.data?.cache_scope ?? null : null;
-  const { online, views } = useLiveRoster(scope);
+  const { online, connection, views } = useLiveRoster(scope);
   const measurements = useLiveMeasurements(scope);
   return (
     <LiveMeasurementsContext.Provider value={measurements}>
       <LiveRosterContext.Provider value={online}>
         <LiveViewsContext.Provider value={views}>
-          <DashboardContent session={session} pathname={pathname} publicPage={publicPage} online={online} />
+          <DashboardContent session={session} pathname={pathname} publicPage={publicPage} connection={connection} />
         </LiveViewsContext.Provider>
       </LiveRosterContext.Provider>
     </LiveMeasurementsContext.Provider>
   );
 }
 
-function DashboardContent({ session, pathname, publicPage, online }: {
+function DashboardContent({ session, pathname, publicPage, connection }: {
   session: ReturnType<typeof useSession>;
   pathname: string;
   publicPage: boolean;
-  online: boolean;
+  connection: DashboardConnection;
 }) {
   const user = session.data?.user;
   const marketPage = pathname.replace(/\/$/, "") === "/market";
@@ -134,7 +135,7 @@ function DashboardContent({ session, pathname, publicPage, online }: {
   return (
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
-        <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
+        <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} connection={connection}
           iconStyle={appearance.data?.icon_style ?? "standard"}
           signOut={signOut} footer={footer}>
           {content}

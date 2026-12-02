@@ -245,6 +245,13 @@ async fn open_socket_rechecks_grants_and_sessions() {
         );
         req
     };
+    let http_roster = async || {
+        let response = router(app.clone()).oneshot(Request::get("/api/party")
+            .header("cookie", format!("sroster_session={token}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap()
+    };
     assert!(
         connect_async(request("https://other.example"))
             .await
@@ -258,6 +265,8 @@ async fn open_socket_rechecks_grants_and_sessions() {
     assert_eq!(first["data"]["members"][0]["name"], "Blade");
     assert_eq!(first["access_changed"], true);
     assert_eq!(first["visibility_updates"], true);
+    assert_eq!(first["view_subscriptions"], true);
+    assert_eq!(first["data"]["members"], http_roster().await["members"]);
     let visibility = |visible: bool| {
         Message::Text(serde_json::json!({"type":"visibility","visible":visible}).to_string().into())
     };
@@ -265,6 +274,10 @@ async fn open_socket_rechecks_grants_and_sessions() {
     socket.send(Message::Ping(vec![1].into())).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await.unwrap().unwrap().unwrap().is_pong());
+    socket.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
+    let echo = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await.unwrap().unwrap().unwrap();
+    assert_eq!(echo.to_text().unwrap(), r#"{"type":"heartbeat"}"#);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.level',115) WHERE id=1", [])?;
         Ok(())
@@ -320,6 +333,7 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let fresh: Value = serde_json::from_str(fresh.to_text().unwrap()).unwrap();
     assert!(fresh["data"]["members"].as_array().unwrap().is_empty());
     assert_eq!(fresh["access_changed"], true);
+    assert_eq!(fresh["data"]["members"], http_roster().await["members"]);
     drop(reconnect);
     app.db(|db| {
         db.execute("DELETE FROM web_sessions", params![])?;

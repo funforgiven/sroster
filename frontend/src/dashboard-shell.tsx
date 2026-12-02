@@ -22,6 +22,7 @@ import {
 } from "./lib/dashboard-navigation";
 import { useCopy, useLocale } from "./lib/locale";
 import { useParty } from "./lib/party";
+import type { DashboardConnection } from "./lib/roster-connection";
 import { shellCopy } from "./lib/shell-copy";
 import "./dashboard-shell.css";
 
@@ -253,12 +254,16 @@ function AccountMenu({ user, desktop, signOut }: {
   </Menu.Root>;
 }
 
-export function DashboardShell({ children, footer, user, csrf, online, iconStyle, signOut }: {
+const connectionDetails = {
+  connecting: "connectingDetail", live: "liveDetail", refreshing: "refreshingDetail",
+} as const satisfies Record<DashboardConnection, keyof typeof shellCopy>;
+
+export function DashboardShell({ children, footer, user, csrf, connection, iconStyle, signOut }: {
   children: ReactNode;
   footer: ReactNode;
   user: NonNullable<Session["user"]>;
   csrf: string;
-  online: boolean;
+  connection: DashboardConnection;
   iconStyle: NavigationIconStyle;
   signOut: () => Promise<void>;
 }) {
@@ -277,7 +282,7 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
     : current === "/account" ? t("account")
     : current === "feedback" ? t("feedbackInbox")
     : current ? t(entries[current][0]) : "Sroster";
-  const status = t(online ? "live" : "connecting");
+  const connectionDetail = t(connectionDetails[connection]);
 
   useLayoutEffect(() => {
     if (previousDesktop.current !== desktop && document.activeElement === document.body) {
@@ -307,9 +312,10 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
             aria-label={t("backToRoster")} title={t("backToRoster")}><ArrowLeft size={19} aria-hidden="true" /></Link>}
           <span className="dashboard-location">{title}</span>
           <div className="dashboard-utilities">
-            <span className="dashboard-connection" title={status}>
-              <span className="dashboard-status-dot" data-online={online || undefined} aria-hidden="true" />
-              <span>{status}</span>
+            <span className="badge dashboard-connection" data-dot role="status" title={connectionDetail}
+              data-tone={connection === "live" ? "ok" : connection === "refreshing" ? "warn" : undefined}>
+              <span aria-hidden="true">{t(connection)}</span>
+              <span className="sr-only">{connectionDetail}</span>
             </span>
             <InstallApp pathname={pathname} />
             <AlertBell csrf={csrf} locked={user.locked} />

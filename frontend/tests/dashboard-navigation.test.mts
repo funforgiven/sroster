@@ -9,6 +9,9 @@ import {
   primaryPages,
 } from "../src/lib/dashboard-navigation.ts";
 import { galleryOrigin } from "../src/lib/layout-gallery-origin.ts";
+import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { watchRosterSocket } from "../src/lib/roster-connection.ts";
+import { shellCopy } from "../src/lib/shell-copy.ts";
 
 test("desktop and phone offer the same navigation destinations", () => {
   const desktop = desktopGroups.flat();
@@ -65,4 +68,66 @@ test("layout gallery only accepts typed local destinations and valid character I
   assert.equal(galleryOrigin({ page: "preferences", surface: "advanced", scope }, scope), undefined);
   assert.equal(galleryOrigin({ page: "https://example.test", scope }, scope), undefined);
   assert.deepEqual(galleryOrigin({ page: "roster", scope, path: "https://example.test" }, scope), { page: "roster", scope });
+});
+
+test("a roster connection needs a snapshot even if another message arrived", ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const expired = mock.fn();
+  const heartbeat = mock.fn();
+  const watch = watchRosterSocket(expired, heartbeat);
+  mock.timers.tick(14_999);
+  watch.received();
+  assert.equal(expired.mock.callCount(), 0);
+  mock.timers.tick(1);
+  assert.equal(expired.mock.callCount(), 1);
+  watch.confirmRoster(true);
+  mock.timers.tick(60_000);
+  assert.equal(expired.mock.callCount(), 1);
+  assert.equal(heartbeat.mock.callCount(), 0);
+});
+
+test("acknowledged heartbeats reset silence and a retired socket has no pending timer", ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const expired = mock.fn();
+  const heartbeat = mock.fn();
+  const watch = watchRosterSocket(expired, heartbeat);
+  watch.confirmRoster(true);
+  mock.timers.tick(15_000);
+  assert.equal(heartbeat.mock.callCount(), 1);
+  watch.received();
+  mock.timers.tick(39_999);
+  assert.equal(expired.mock.callCount(), 0);
+  mock.timers.tick(1);
+  assert.equal(expired.mock.callCount(), 1);
+  const probes = heartbeat.mock.callCount();
+
+  const replacement = watchRosterSocket(expired, heartbeat);
+  replacement.confirmRoster(true);
+  replacement.stop();
+  replacement.received();
+  mock.timers.tick(60_000);
+  assert.equal(expired.mock.callCount(), 1);
+  assert.equal(heartbeat.mock.callCount(), probes);
+});
+
+test("legacy roster connections work without heartbeat support", ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const expired = mock.fn();
+  const heartbeat = mock.fn();
+  const watch = watchRosterSocket(expired, heartbeat);
+  watch.confirmRoster(false);
+  mock.timers.tick(60_000);
+  assert.equal(expired.mock.callCount(), 0);
+  assert.equal(heartbeat.mock.callCount(), 0);
+  watch.stop();
+});
+
+test("the dashboard distinguishes periodic refresh and live status in every language", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(shellCopy, locale);
+    assert.equal(new Set([t("connecting"), t("live"), t("refreshing")]).size, 3);
+    assert.equal(new Set([t("connectingDetail"), t("liveDetail"), t("refreshingDetail")]).size, 3);
+    assert.ok(t("refreshing").trim());
+    assert.ok(t("refreshingDetail").trim());
+  }
 });

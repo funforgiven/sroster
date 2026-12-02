@@ -189,13 +189,14 @@
   gap: .4rem;
 }
 .dashboard-connection {
-  display: flex;
-  align-items: center;
-  gap: .42rem;
   min-width: 0;
-  padding-inline: .4rem;
-  color: var(--soft);
-  font-size: .78rem;
+  max-width: min(10rem, 30vw);
+}
+.dashboard-connection::before { flex: 0 0 .4rem; }
+.dashboard-connection > [aria-hidden] {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .dashboard-status-dot {
   inline-size: .52rem;
@@ -298,12 +299,5 @@
     padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right));
   }
   .dashboard-utilities { gap: .25rem; }
-  .dashboard-connection { padding-inline: .2rem; }
-  .dashboard-connection > span:last-child {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    clip-path: inset(50%);
-    overflow: hidden;
-  }
+  .dashboard-connection { padding-inline: .4rem; }
 }
