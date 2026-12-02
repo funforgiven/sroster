@@ -95,23 +95,6 @@ pub(super) fn labels(locale: Locale) -> Labels {
     }
 }
 
-pub(super) fn count(value: u64, locale: Locale) -> String {
-    let digits = value.to_string();
-    let minimum = if locale == Locale::Es { 5 } else { 4 };
-    if digits.len() < minimum {
-        return digits;
-    }
-    let separator = if locale == Locale::En { ',' } else { '.' };
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.bytes().enumerate() {
-        if index != 0 && (digits.len() - index) % 3 == 0 {
-            grouped.push(separator);
-        }
-        grouped.push(char::from(digit));
-    }
-    grouped
-}
-
 pub(super) fn item_race(race: ItemRace, locale: Locale) -> &'static str {
     equipment_translation(locale, match race {
         ItemRace::Chinese => ["Chinese", "Çinli", "Chinesisch", "China", "Chinesa"],

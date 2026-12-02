@@ -497,7 +497,10 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
                 (10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45),
                 (12,1,'unknown',100,'drop',NULL,25),(13,1,'literal',100,'drop','Unknown item',26);
             INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons',
-                '{"level":80,"cash_item":true,"blue_options":0,"stat_rolls":{"critical":0},"base_stats":{"physical_attack":[15,18]}}');"#)?;
+                '{"level":80,"cash_item":true,"blue_options":0,"stat_rolls":{"critical":0},"base_stats":{"physical_attack":[15,18]}}');
+            INSERT INTO character_stalls(character,installation,at,received,open,native) VALUES(1,1,10,10,1,1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,total_gold)
+                VALUES(1,2,'Native stack','native stack','other',3,101);"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -571,6 +574,21 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     let unnamed_path = format!("drop/12/picture?expected={}&theme=dark&show_name=false&locale=tr",
         unnamed["fingerprint"].as_str().unwrap());
     assert_eq!(get(&unnamed_path, &friend).await.1["content-language"], "tr");
+    let stall = as_json(&get("stall/2", &friend).await.2);
+    assert_eq!(stall["item"]["quantity"], 3);
+    assert_eq!(stall["item"]["total_gold"], "101");
+    assert!(stall["item"]["unit_gold"].is_null());
+    let stall_picture = format!("stall/2/picture?expected={}&theme=dark&show_name=false&locale=pt-BR",
+        stall["fingerprint"].as_str().unwrap());
+    let (status, headers, bytes) = get(&stall_picture, &friend).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-language"], "pt-BR");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    app.db(|db| {
+        db.execute("UPDATE stall_items SET total_gold=100 WHERE character=1 AND slot=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(get(&stall_picture, &friend).await.0, 409);
     assert_eq!(get("storage/1", "").await.0, 401);
     let picture = |theme: &str, name: bool| {
         format!(
