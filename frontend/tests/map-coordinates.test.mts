@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("cave pins and captures use unique native bands for their own heights", () => {
   const focus = { server: "Legion", region: 32769, z: -10 };
@@ -33,6 +34,54 @@ test("equal WebSocket frames keep stable references while a missing character is
   assert.notEqual(next, previous);
   assert.equal(next.get(1)?.position, frame.position);
   assert.equal(shareLiveFrames(next, new Map()).size, 0);
+});
+
+test("private telemetry fallback uses the focused endpoint and replaces its whole frame", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  const current: LiveFrame = { id: 7, reported_at: 20, position: null, values: { hp: 0, shield: "Native arrows" } };
+  let rows: unknown = [current];
+  context.mock.method(globalThis, "fetch", async (path: string, options: RequestInit) => {
+    assert.equal(path, "/api/telemetry?focus=7");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.cache, "no-store");
+    return Response.json(rows);
+  });
+  const options = telemetryFallbackOptions("viewer", 7);
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  context.after(unsubscribe);
+  assert.deepEqual((await observer.refetch()).data, new Map([[7, current]]));
+  assert.equal(client.getQueryData(telemetryFallbackOptions("other session", 7).queryKey), undefined);
+  assert.equal(client.getQueryData(telemetryFallbackOptions("viewer", 8).queryKey), undefined);
+  rows = [];
+  assert.equal((await observer.refetch()).data?.size, 0);
+  rows = [null];
+  assert.equal((await observer.refetch()).isError, true);
+});
+
+test("detaching the telemetry fallback cancels its pending request and discards a late response", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  let requested: AbortSignal | undefined;
+  let respond: ((value: Response) => void) | undefined;
+  const fetch = context.mock.method(globalThis, "fetch", (_path: string, options: RequestInit) => {
+    requested = options.signal ?? undefined;
+    return new Promise<Response>((resolve) => { respond = resolve; });
+  });
+  const options = telemetryFallbackOptions("viewer");
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  context.after(unsubscribe);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(requested?.aborted, false);
+  observer.setOptions(telemetryFallbackOptions(null));
+  assert.equal(requested?.aborted, true);
+  respond?.(Response.json([{ id: 7, position: null, values: { hp: 10 } }]));
+  await Promise.resolve();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  assert.equal(client.getQueryData(options.queryKey), undefined);
 });
 
 test("party member telemetry updates independently of map position and preserves an observed empty list", () => {

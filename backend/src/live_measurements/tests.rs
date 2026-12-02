@@ -746,7 +746,15 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     }).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(axum::serve(listener, router(app.clone())).into_future());
+    let api = router(app.clone());
+    let server = tokio::spawn(axum::serve(listener, api.clone()).into_future());
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
     let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live").into_client_request().unwrap();
     request.headers_mut().insert("origin", app.origin.parse().unwrap());
     request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
@@ -809,6 +817,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(equipment[0]["reported_at"], at);
     assert_eq!(equipment[0]["values"].get("weapon"), Some(&Value::Null));
     assert_eq!(equipment[0]["values"]["shield"], "Native arrows");
+    assert_eq!(read("/api/telemetry").await, equipment);
 
     let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1").into_client_request().unwrap();
     request.headers_mut().insert("origin", app.origin.parse().unwrap());
@@ -819,7 +828,13 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     moving.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,
         "players":[{"name":"Visitor","region":25000,"x":10.0,"y":9.0}],"monsters":[]})).unwrap());
     app.live_measurements.record(1, moving);
-    assert_eq!(frame(&mut actors, 650).await[0]["nearby"]["players"][0]["x"], 10.0);
+    let focused = frame(&mut actors, 650).await;
+    assert_eq!(focused[0]["nearby"]["players"][0]["x"], 10.0);
+    assert_eq!(read("/api/telemetry?focus=1").await, focused);
+    let general = frame(&mut socket, 650).await;
+    assert!(general[0].get("nearby").is_none());
+    assert!(general[0]["values"].get("shield").is_none());
+    assert_eq!(read("/api/telemetry").await, general);
     let mut empty = sample(8, json!([]), Some(4));
     empty.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,"players":[]})).unwrap());
     app.live_measurements.record(1, empty);
@@ -837,9 +852,19 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     let cleared = frame(&mut actors, 650).await;
     assert_eq!(cleared[0]["nearby_objects"]["drops"], json!([]));
     assert!(cleared[0]["nearby_objects"].get("npcs").is_none());
+
+    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
+    assert_eq!(read("/api/telemetry?focus=1").await, json!([]));
+    assert_eq!(frame(&mut socket, 1500).await, json!([]));
+    assert_eq!(frame(&mut actors, 1500).await, json!([]));
+    app.live_measurements.record(1, sample(11, json!([]), Some(4)));
+    assert_eq!(frame(&mut socket, 650).await[0]["values"]["hp"], 38);
+    assert_eq!(frame(&mut actors, 650).await[0]["values"]["hp"], 38);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert_eq!(frame(&mut socket, 1500).await, json!([]));
     assert_eq!(frame(&mut actors, 1500).await, json!([]));
+    assert_eq!(read("/api/telemetry").await, json!([]));
+    assert_eq!(read("/api/telemetry?focus=1").await, json!([]));
     server.abort();
 }
