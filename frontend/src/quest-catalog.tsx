@@ -31,8 +31,10 @@ type CatalogPage<Row = CatalogQuest> = {
   script_choices: { id: string; label: string }[] | null;
   script_version: string | null;
   bulk_selection: boolean;
+  search_locale?: "tr" | null;
 };
-type CatalogMarker = Pick<CatalogPage, "status" | "revision" | "rules_revision" | "fresh" | "edit_profile" | "script_version" | "bulk_selection">;
+type CatalogMarker = Pick<CatalogPage, "status" | "revision" | "rules_revision" | "fresh" | "edit_profile" | "script_version"
+  | "bulk_selection" | "search_locale">;
 const catalogPageKeys = ["quest-catalog"] as const;
 const columns = ["id", "name", "npc", "monster", "level", "enabled", "return_scroll", "script"] as const;
 type Sort = (typeof columns)[number];
@@ -71,7 +73,8 @@ export function questNpcLabel(observed: ActiveQuestNpc[] | undefined, definition
 
 function currentPage(page: CatalogPage | undefined, marker: CatalogMarker | undefined) {
   if (!page || !marker || page.status !== marker.status || page.revision !== marker.revision
-      || page.rules_revision !== marker.rules_revision) return undefined;
+      || page.rules_revision !== marker.rules_revision
+      || (page.search_locale ?? null) !== (marker.search_locale ?? null)) return undefined;
   const fresh = page.fresh && marker.fresh;
   const profile = fresh && page.edit_profile === marker.edit_profile ? page.edit_profile : null;
   return {
@@ -116,7 +119,7 @@ export function useQuestRuleSave({ id, character, csrf, canWrite }: QuestEditorP
     && page.revision === character.quest_catalog_revision && page.rules_revision === character.quest_rules_revision
     ? page.edit_profile : null;
   const scope = editProfile != null && page?.revision && page.rules_revision
-    ? JSON.stringify([editProfile, page.revision, page.rules_revision]) : null;
+    ? JSON.stringify([editProfile, page.revision, page.rules_revision, page.search_locale ?? null]) : null;
   const bulkSelection = scope !== null && page?.bulk_selection === true;
 
   useEffect(() => {
@@ -219,7 +222,8 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
         `/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      if (!results.bulk_selection || JSON.stringify([results.edit_profile, results.revision, results.rules_revision]) !== scope) {
+      if (!results.bulk_selection
+          || JSON.stringify([results.edit_profile, results.revision, results.rules_revision, results.search_locale ?? null]) !== scope) {
         setSelectionLoad({ key: listing, error: "catalogChanged" });
         return;
       }

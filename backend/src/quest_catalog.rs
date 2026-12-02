@@ -15,6 +15,7 @@ use crate::{
 
 pub(crate) mod rules;
 const MAX_QUESTS: usize = 8192;
+const TRSRO_LOCALE: i64 = 56;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -106,6 +107,7 @@ struct Catalog {
     edit_profile: Option<String>,
     bulk_selection: bool,
     script_catalog: Option<String>,
+    game_locale: Option<i64>,
 }
 
 impl Catalog {
@@ -118,6 +120,10 @@ impl Catalog {
     fn script_version(&self) -> Option<String> {
         self.script_catalog.as_deref().map(auth::digest)
     }
+
+    fn search_locale(&self) -> Option<&'static str> {
+        (self.game_locale == Some(TRSRO_LOCALE)).then_some("tr")
+    }
 }
 
 fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: bool) -> Result<Catalog> {
@@ -128,7 +134,8 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
             f.at IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND {GAME_DISCONNECTED_AT} IS NULL,
             CASE WHEN {edit_scope} AND c.latest->>'quest_rules_edit'=1 THEN c.latest->>'profile' END,
             coalesce(c.latest->>'quest_rules_bulk',0),
-            CASE WHEN r.script_catalog->>'profile'=c.latest->>'profile' THEN r.script_catalog END
+            CASE WHEN r.script_catalog->>'profile'=c.latest->>'profile' THEN r.script_catalog END,
+            c.latest->>'game_locale'
         FROM sroster_character c
         LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
         LEFT JOIN quest_catalog_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -143,7 +150,7 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
         let bulk_selection = edit_profile.is_some() && row.get::<_, bool>(7)?;
         let script_catalog = if edit_profile.is_some() { row.get(8)? } else { None };
         Ok(Catalog { revision: row.get(0)?, at: row.get(1)?, quests: row.get(2)?, rules_revision, rules: row.get(4)?,
-            fresh, edit_profile, bulk_selection, script_catalog })
+            fresh, edit_profile, bulk_selection, script_catalog, game_locale: row.get(9)? })
     })?)
 }
 
@@ -151,7 +158,7 @@ pub(crate) fn marker(db: &Connection, viewer: i64, character: i64) -> Result<Val
     let catalog = current_catalog(db, viewer, character, false)?;
     Ok(json!({"status":catalog.status(),"revision":catalog.revision,"fresh":catalog.fresh,
         "rules_revision":catalog.rules_revision,"edit_profile":catalog.edit_profile,"bulk_selection":catalog.bulk_selection,
-        "script_version":catalog.script_version()}))
+        "script_version":catalog.script_version(),"search_locale":catalog.search_locale()}))
 }
 
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -189,11 +196,22 @@ fn targets_label(targets: &[Target]) -> String {
         .collect::<Vec<_>>().join(", ").to_lowercase()
 }
 
-fn matches(quest: &Quest, term: &str) -> bool {
-    term.is_empty() || [quest.name.as_str(), quest.code.as_str()]
-        .into_iter().chain(quest.npcs.iter().chain(&quest.monsters).flat_map(|target| {
-            [Some(target.code.as_str()), target.name.as_deref()].into_iter().flatten()
-        })).any(|name| name.to_lowercase().contains(term)) || quest.id.to_string().contains(term)
+fn lower_label(label: &str, turkish: bool) -> String {
+    if turkish && label.contains(['I', 'İ']) {
+        // Preserve the two Turkish case pairs, including a decomposed capital dotted I.
+        label.replace("I\u{0307}", "i").replace('I', "ı").replace('İ', "i").to_lowercase()
+    } else {
+        label.to_lowercase()
+    }
+}
+
+fn matches(quest: &Quest, term: &str, label_term: &str, turkish: bool) -> bool {
+    term.is_empty() || lower_label(&quest.name, turkish).contains(label_term)
+        || quest.code.to_lowercase().contains(term) || quest.id.to_string().contains(term)
+        || quest.npcs.iter().chain(&quest.monsters).any(|target| {
+            target.code.to_lowercase().contains(term)
+                || target.name.as_deref().is_some_and(|name| lower_label(name, turkish).contains(label_term))
+        })
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(filter): Query<Filter>) -> Result<Json<Value>> {
@@ -207,7 +225,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid quest catalog filter."));
     }
-    let term = term.to_lowercase();
+    let term = term.to_owned();
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
@@ -215,7 +233,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let Some(raw) = catalog.quests.as_deref() else {
             return Ok(Json(json!({"status":catalog.status(),"at":null,"fresh":false,"revision":catalog.revision,
                 "total":0,"rows":[],"next_offset":null,"rules_revision":null,"edit_profile":null,
-                "script_choices":null,"script_version":null,"bulk_selection":false})));
+                "script_choices":null,"script_version":null,"bulk_selection":false,"search_locale":catalog.search_locale()})));
         };
         if selection && !catalog.bulk_selection {
             return Err(ApiError(StatusCode::CONFLICT, "Full quest selection is unavailable."));
@@ -233,7 +251,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             }).collect();
             quests.retain(|quest| active.contains(&(quest.id, quest.code.as_str())));
         }
-        quests.retain(|quest| filter.quest_id.is_none_or(|id| quest.id == id) && matches(quest, &term));
+        let turkish = catalog.search_locale().is_some();
+        let label_term = lower_label(&term, turkish);
+        let term = term.to_lowercase();
+        quests.retain(|quest| {
+            filter.quest_id.is_none_or(|id| quest.id == id) && matches(quest, &term, &label_term, turkish)
+        });
         if selection {
             quests.retain(|quest| rule_for(quest).is_some_and(|rule| {
                 rule.enabled.is_some() || rule.return_scroll.is_some()
@@ -268,7 +291,8 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let next_offset = (offset + rows.len() < total).then_some(offset + rows.len());
         Ok(Json(json!({"status":catalog.status(),"at":catalog.at,"fresh":catalog.fresh,"revision":catalog.revision,"total":total,
             "rows":rows,"next_offset":next_offset,"rules_revision":catalog.rules_revision,"edit_profile":catalog.edit_profile,
-            "script_choices":script_choices,"script_version":catalog.script_version(),"bulk_selection":catalog.bulk_selection})))
+            "script_choices":script_choices,"script_version":catalog.script_version(),"bulk_selection":catalog.bulk_selection,
+            "search_locale":catalog.search_locale()})))
     }).await
 }
 
