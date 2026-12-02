@@ -4467,6 +4467,17 @@ def post(config, data, route="report", expected_credential=None):
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
     body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "consignment_details" in data:
+        # The same complete revision can travel on the standalone upload.
+        data = {**data, "consignment_revision": 0}
+        data.pop("consignment_details")
+        data.pop("consignment", None)
+        body = payload_bytes(data)
+    if route == "telemetry/consignment" and len(body) > 262144 and "details" in data:
+        details = without_item_facts(data["details"], "requirements", "base_stats")
+        body = payload_bytes(dict(data, details=without_inventory_source_fields(details, "blue_attributes", "stat_values")))
+        if len(body) > 262144:
+            body = payload_bytes({key: value for key, value in data.items() if key != "details"})
     if route == "telemetry/live" and len(body) > 32 * 1024:
         optional_fields = ("town_shops", "nearby", "nearby_objects", "pets", "taxi", "guild", "academy", "quests", "players")
         core = {key: value for key, value in data.items() if key not in optional_fields}
@@ -6649,7 +6660,7 @@ CONSIGNMENT_UPDATE = 0x350D
 CONSIGNMENT_OPCODES = {CONSIGNMENT_LIST, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
                        CONSIGNMENT_SETTLE, CONSIGNMENT_UPDATE}
 CONSIGNMENT_LIST_ROW = struct.Struct("<IBIIQ16xI")
-CONSIGNMENT_SINGLE_REQUEST = struct.Struct("<BBHHI4xQ")
+CONSIGNMENT_REQUEST_ROW = struct.Struct("<BHHI4xQ")
 CONSIGNMENT_REGISTER_ROW = struct.Struct("<BBII16xI")
 CONSIGNMENT_QUOTE_SECONDS = 10
 CONSIGNMENT_SETTLE_ROW = struct.Struct("<I")
@@ -6718,19 +6729,33 @@ class ConsignmentObserver:
         self.revision += 1
         self.observation = self.revision, int(time.time()), rows
 
-    def report(self):
+    def report(self, catalog=None):
         session, observation = self.session, self.observation
         if session is None or observation is None:
-            return 0, None
+            return 0, None, []
         revision, at, rows = observation
-        frame = None if rows is None else {
-            "game_session": game_session_id(session[1]), "observed_at": at, "items": [
-                {"id": listing, **item, "name": item_model(item["model"]).get("name")}
-                for listing, item in sorted(rows.items())
-            ]}
+        items, details = [], []
+        for listing, item in sorted((rows or {}).items()):
+            model = item["model"]
+            native = item_model(model)
+            record = {key: value for key, value in item.items() if key != "registered_gear"}
+            items.append({"id": listing, **record, "name": native.get("name")})
+            code = native.get("code")
+            if not code:
+                continue
+            detail = {"id": listing, "model": model, "code": code,
+                      **{key: native[key] for key in ("tid1", "tid2") if key in native}}
+            if facts := item_facts(model, native, code, catalog):
+                detail["facts"] = facts
+            gear = item.get("registered_gear")
+            if gear is not None and gear.code == code and gear.family == native.get("tid2") and native.get("tid1") == 1:
+                detail["plus"] = gear.effective_plus if gear.effective_plus is not None else gear.plus
+                detail["roll_source"] = equipment_instance_source(gear, catalog)
+            details.append(detail)
+        frame = None if rows is None else {"game_session": game_session_id(session[1]), "observed_at": at, "items": items}
         if self.session != session or self.observation is not observation:
-            return 0, None
-        return revision, frame
+            return 0, None, []
+        return revision, frame, details
 
     def snapshot(self):
         return self.report()[1]
@@ -6740,8 +6765,8 @@ class ConsignmentObserver:
         return self.session, observation[0] if observation is not None else 0
 
     def publisher_frame(self, config, server):
-        revision, observation = self.report()
-        return revision, {"observation": observation}
+        revision, observation, details = self.report(read_item_catalog(config, server))
+        return revision, {"observation": observation, **({"details": details} if details else {})}
 
     def register_request(self, session, data):
         if self.session is None or self.session != session:
@@ -6751,14 +6776,17 @@ class ConsignmentObserver:
         # Overlapping requests stay unattributed even if one is later refused.
         if self.registration_outstanding != 1 or not isinstance(data, (bytes, bytearray)):
             return
-        if len(data) != CONSIGNMENT_SINGLE_REQUEST.size:
+        records = consignment_records(data, 1, CONSIGNMENT_REQUEST_ROW)
+        if records is None or not 1 <= data[0] <= 8:
             return
-        count, slot, quantity, reserved, model, price = CONSIGNMENT_SINGLE_REQUEST.unpack(data)
-        if count == 1 and slot >= BAG_START and quantity and reserved == 0 and model:
-            self.registration_quote = (slot, model, quantity, str(price),
-                                       time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
+        quotes = {}
+        for slot, quantity, reserved, model, price in records:
+            if not BAG_START <= slot < 0xFE or slot in quotes or not quantity or reserved != 0 or not model:
+                return
+            quotes[slot] = (model, quantity, str(price))
+        self.registration_quote = (quotes, time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
 
-    def capture(self, session, opcode, data, transfers=None):
+    def capture(self, session, opcode, data, transfers=None, source_gear=None):
         if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
             return
         quote = None
@@ -6769,9 +6797,18 @@ class ConsignmentObserver:
         if opcode != CONSIGNMENT_UPDATE and data[:1] != b"\x01":
             return  # A refused request leaves the last successful observation in place.
         if opcode == CONSIGNMENT_LIST:
-            self.observe(self.listed(data))
+            previous = self.observation[2] if self.observation is not None else None
+            rows = self.listed(data)
+            if rows is not None and previous:
+                for listing, item in rows.items():
+                    remembered = previous.get(listing)
+                    if (remembered is not None and remembered["model"] == item["model"] and item["quantity"] == 1
+                            and remembered["expires_at"] == item["expires_at"]
+                            and "registered_gear" in remembered):
+                        item["registered_gear"] = remembered["registered_gear"]
+            self.observe(rows)
         elif self.observation is not None and (rows := self.observation[2]) is not None:
-            self.observe(self.changed(rows, opcode, data, quote, transfers))
+            self.observe(self.changed(rows, opcode, data, quote, transfers, source_gear))
 
     @staticmethod
     def listed(data):
@@ -6786,20 +6823,25 @@ class ConsignmentObserver:
                              "state": state, "expires_at": expires or None}
         return rows
 
-    def changed(self, rows, opcode, data, quote, transfers):
+    def changed(self, rows, opcode, data, quote, transfers, source_gear):
         rows = rows.copy()
         if opcode == CONSIGNMENT_REGISTER:
             if transfers is None:
                 return None
+            quoted = {}
+            if quote is not None and time.monotonic() < quote[1]:
+                asked = {slot: model for slot, (model, _, _) in quote[0].items()}
+                accepted = {slot: model for slot, _, _, model, _ in transfers}
+                if len(accepted) == len(transfers) and accepted == asked:
+                    quoted = quote[0]
             for slot, state, listing, model, expires in transfers:
                 if listing in rows and rows[listing]["model"] != model:
                     return None
-                quantity = price = None
-                if (data[1] == 1 and quote is not None and (slot, model) == quote[:2]
-                        and time.monotonic() < quote[4]):
-                    quantity, price = quote[2:4]
-                rows.setdefault(listing, {"model": model, "state": state, "quantity": quantity, "price": price,
-                                          "expires_at": expires or None})
+                _, quantity, price = quoted.get(slot, (None, None, None))
+                item = {"model": model, "state": state, "quantity": quantity, "price": price, "expires_at": expires or None}
+                if quantity == 1 and (gear := (source_gear or {}).get(slot)) is not None and gear.model == model:
+                    item["registered_gear"] = gear
+                rows.setdefault(listing, item)
             return rows if len(rows) <= 255 else None
         if opcode == CONSIGNMENT_SETTLE:
             records = consignment_records(data, 2, CONSIGNMENT_SETTLE_ROW)
@@ -8428,11 +8470,13 @@ def observe_consignment(opcode, data, frame):
     session = consignment_packet_session(opcode, data, frame)
     observe_list = session is not None and session == consignment.session
     transfers = None
+    source_gear = None
     if opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN) and data[:1] == b"\x01":
         update_bag = False
         native = native_economy_session() if character_inventory.roll_state is not None else None
         if native is not None:
-            (scope, _), config, me = native
+            native_session, config, me = native
+            scope, _ = native_session
             update_bag = (scope[2] is not None and native_pick_locale(me) == VSRO
                           and reports_character(config, me, "equipment_roll_characters")
                           and (frame is None or frame[0] == scope)
@@ -8441,9 +8485,12 @@ def observe_consignment(opcode, data, frame):
             transfers = (consignment_registrations(data) if opcode == CONSIGNMENT_REGISTER
                          else consignment_returns(data))
         if update_bag:
+            if (observe_list and opcode == CONSIGNMENT_REGISTER and native_session == session
+                    and character_inventory.epoch == game_epoch and character_inventory.roll_state is not None):
+                source_gear = character_inventory.roll_state.player
             character_inventory.capture_rolls(opcode, data, consignment_transfers=transfers)
     if observe_list:
-        consignment.capture(session, opcode, data, transfers)
+        consignment.capture(session, opcode, data, transfers, source_gear)
 
 
 def item_watch_context(frame):
@@ -12852,12 +12899,14 @@ def event_loop():
                         native_vip.reset()
                     payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
                     if payload["consignment_observation"]:
-                        revision, consignment_stock = consignment.report()
+                        revision, consignment_stock, details = consignment.report(read_item_catalog(active_config, me["server"]))
                         if consignment_stock is not None and consignment_stock["observed_at"] > payload["at"]:
                             revision, consignment_stock = 0, None
                         payload["consignment_revision"] = revision
                         if consignment_stock is not None:
                             payload["consignment"] = consignment_stock
+                            if details:
+                                payload["consignment_details"] = details
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
                     payload["stall_stock_observation"] = stall_sales.stock_enabled
                     if stall_sales.stock_enabled:

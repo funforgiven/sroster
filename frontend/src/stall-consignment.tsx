@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ItemCard } from "./item-card";
+import { ItemCard, type CardItem } from "./item-card";
 import { api } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { stallCopy } from "./lib/stall-copy";
@@ -16,12 +16,14 @@ type Listing = {
   state: "listed" | "sold" | "expired" | "removed" | "unknown";
   native_state: number;
   expires_at: number | null;
+  details?: Omit<CardItem, "name" | "name_known" | "model" | "quantity" | "total_gold">;
 };
 
 type Consignment = {
   status: "ready" | "waiting" | "unavailable";
   observed_at: number | null;
   fresh: boolean;
+  cards?: boolean;
   items: Listing[];
 };
 
@@ -42,7 +44,7 @@ const copy = {
   waiting: ["Waiting for phBot to observe this character’s consignment list.", "phBot’un bu karakterin konsinye listesini okuması bekleniyor.", "Warten auf die Kommissionsliste dieses Charakters von phBot.", "Esperando a que phBot lea la lista de consignación de este personaje.", "Aguardando o phBot ler a lista de consignação deste personagem."],
   empty: ["No items on consignment.", "Konsinyede eşya yok.", "Keine Waren im Kommissionshandel.", "No hay artículos en consignación.", "Nenhum item em consignação."],
   lastSeen: ["Observed {time}", "{time} tarihinde gözlemlendi", "Beobachtet am {time}", "Observado el {time}", "Observado em {time}"],
-  stale: ["The publisher is stale. Showing the last observed list.", "Yayıncı güncel değil. Son gözlemlenen liste gösteriliyor.", "Die Meldungen sind veraltet. Die letzte beobachtete Liste wird angezeigt.", "Los datos del publicador están desactualizados. Se muestra la última lista observada.", "O publicador está desatualizado. A última lista observada é exibida."],
+  stale: ["Showing the last observed list.", "Son gözlemlenen liste gösteriliyor.", "Die letzte beobachtete Liste wird angezeigt.", "Se muestra la última lista observada.", "A última lista observada é exibida."],
   expires: ["Expires {time}", "Bitiş {time}", "Läuft ab am {time}", "Caduca el {time}", "Expira em {time}"],
 } satisfies Record<string, Translation>;
 
@@ -72,8 +74,13 @@ export function StallConsignment({ id }: { id: number }) {
           <thead><tr><th scope="col">{t("item")}</th><th scope="col">{t("price")}</th><th scope="col">{t("state")}</th></tr></thead>
           <tbody>{frame.items.map((item) => (
             <tr key={item.id}>
-              <th scope="row"><ItemCard item={{ name: item.name ?? t("model", { id: String(item.model) }),
-                model: item.model, quantity: item.quantity ?? undefined }} /></th>
+              <th scope="row"><ItemCard
+                item={{ ...item.details, name: item.name ?? t("model", { id: String(item.model) }),
+                  name_known: item.name === null ? false : undefined,
+                  model: item.model, quantity: item.quantity ?? undefined, total_gold: item.price }}
+                label={item.name ?? t("model", { id: String(item.model) })}
+                target={frame.cards ? { character: id, source: "consignment", index: item.id } : undefined}
+              /></th>
               <td>{item.price == null ? t("unknownPrice") : BigInt(item.price).toLocaleString(locale)}</td>
               <td>{item.state === "unknown" ? t("unknownState", { code: String(item.native_state) }) : t(item.state)}
                 {item.state === "listed" && item.expires_at !== null && <div>

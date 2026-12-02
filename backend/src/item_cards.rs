@@ -86,6 +86,8 @@ type Target = (i64, String, i64);
 pub(crate) fn valid_slot(source: &str, index: i64) -> bool {
     if source == "drop" {
         index > 0
+    } else if source == "consignment" {
+        u32::try_from(index).is_ok()
     } else {
         index >= 0 && (matches!(source, "carried" | "stall") || containers::is_kind(source))
     }
@@ -101,6 +103,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
         &format!("SELECT c.name,c.owner_id,c.installation_id,c.account_id,c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
         params![viewer,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     )?;
+    let mut source_session = None;
     let raw:String=match source.as_str() {
         "carried" => db.query_row(
             "SELECT item.value FROM current_carried_inventory bag,json_each(bag.items) item
@@ -125,6 +128,11 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
                 crate::market::private_item()),
             params![id,index,installation,account],|r|r.get(0),
         )?,
+        "consignment" => {
+            let (item, session) = crate::consignment::item_for_card(db, viewer, *id, *index)?;
+            source_session = Some(session);
+            item
+        },
         kind if containers::is_kind(kind) => db.query_row(
             "SELECT item.value FROM inventory_display_containers c,json_each(c.contents,'$.items') item
              WHERE c.character=?1 AND item.value->>'slot'=?2 AND c.installation=?3 AND c.account IS ?4 AND c.kind=?5",
@@ -134,8 +142,11 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     };
     let item: Item = serde_json::from_str(&raw)
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Item details unavailable."))?;
-    let fingerprint =
-        auth::digest(&json!([id, source, index, owner, installation, account, item]).to_string());
+    let mut identity = json!([id, source, index, owner, installation, account, item]);
+    if let (Some(fields), Some(session)) = (identity.as_array_mut(), source_session) {
+        fields.push(json!(session));
+    }
+    let fingerprint = auth::digest(&identity.to_string());
     Ok(Card {
         item,
         character,

@@ -341,9 +341,10 @@ impl View {
             }
             (Self::PickRuleCatalog { character }, Change::PickRuleCatalog(id)) => *character == id,
             (Self::ItemCard { character, source, .. }, Change::Containers(id)) => {
-                *character == id && !matches!(source.as_str(), "drop" | "stall")
+                *character == id && !matches!(source.as_str(), "drop" | "stall" | "consignment")
             }
             (Self::ItemCard { character, source, .. }, Change::StallStock(id)) => *character == id && source == "stall",
+            (Self::ItemCard { character, source, .. }, Change::Consignment(id)) => *character == id && source == "consignment",
             (Self::ItemCard { character, source, .. }, Change::HistoryEvents(id)) => *character == id && source == "drop",
             (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
                 data["commands"].as_array().is_some_and(|commands| {
