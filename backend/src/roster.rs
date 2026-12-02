@@ -33,6 +33,12 @@ const LIVE_JOB_GOODS: &str = "(SELECT json_group_object(
     CASE kind WHEN 'job_pouch' THEN 'pouch_units' ELSE 'transport_units' END,json(job_units))
     FROM current_live_inventory WHERE character=c.id AND kind IN ('job_pouch','transport')
         AND job_units IS NOT NULL) AS live_job_goods";
+const PERSONAL_STORAGE_GOLD: &str = "(SELECT CASE
+    WHEN s.contents IS NULL AND s.at>c.reported_at THEN 'null'
+    ELSE s.contents->'bank_gold' END
+    FROM inventory_containers s WHERE s.character=c.id AND s.kind='storage'
+        AND s.installation=c.installation_id AND s.account IS c.account_id AND s.at>=c.reported_at
+    ) AS storage_gold";
 
 fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let raw: String = row.get(3)?;
@@ -45,6 +51,9 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
     record["reported_at"] = json!(row.get::<_, i64>("reported_at")?);
+    if let Some(gold) = row.get::<_, Option<String>>("storage_gold")? {
+        record["bank_gold"] = json!(gold.parse::<u64>().ok());
+    }
     let publisher_fresh = now - seen <= ONLINE_SECONDS;
     let disconnected: Option<i64> = row.get("game_disconnected_at")?;
     record["publisher_fresh"] = json!(publisher_fresh);
@@ -125,7 +134,7 @@ fn training_summary(online: &[&Value]) -> Value {
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{GAME_DISCONNECTED_AT} AS game_disconnected_at
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},{GAME_DISCONNECTED_AT} AS game_disconnected_at
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
@@ -167,7 +176,7 @@ pub async fn detail(
 
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{GAME_DISCONNECTED_AT} AS game_disconnected_at,
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},{GAME_DISCONNECTED_AT} AS game_disconnected_at,
                 (SELECT c.account_id FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL) AS ping_account
          FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
     );

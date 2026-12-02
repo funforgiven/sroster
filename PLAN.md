@@ -3476,6 +3476,12 @@ PartyStats groups trained mastery levels, skill points and active buffs in the s
 
 Written regressions cover the phBot reader, normal and live API validation, and the browser merge across matching and retired report times. During final verification, compare the Blade’s masteries, SP and active skill labels in PartyStats, phBot and Sroster. Observe a buff appearing or expiring between full reports. Exercise an empty list, an unavailable sample, socket reconnect, and a confirmed native disconnect while the panel is open.
 
+#### Live personal storage balance — 2026-12-02
+
+The personal storage snapshot carries the native phBot balance from the same qualified chest read as its items. A deposit or withdrawal can update Storage and Overview → Supplies between full reports, including a change to zero or an unavailable reading. The private character projection uses matching observation order. Personal and guild transfer attribution still reconciles against the accepted full-report balances. [Legacy supply readout](../infra/deployments/homelab/cluster/apps/legion-party/app.js) · [phBot inventory reader](https://plugins.phbot.org/phbot-api/inventory#get_storage) · [API contract](docs/api.md#live-personal-and-guild-storage)
+
+Regressions cover a gold-only change in the publisher, an open character stream, scoped inventory and roster reads, old publishers, zero, null, a delayed full report, and relog. During final verification, compare the Blade’s phBot chest, PartyStats and both Sroster views during a reversible deposit and withdrawal. Check the first empty visit with roll collection disabled, the display after closing the chest, grant revocation, and the settled Gold History receipt.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

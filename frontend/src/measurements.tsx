@@ -154,6 +154,7 @@ export function CharacterInventory({
 }) {
   const t = useCopy(inventoryCopy);
   const tab = useCopy(containerTabCopy);
+  const labels = useCopy(characterCopy);
   const locale = useLocale();
   const [kind, setKind] = useCharacterTab(id, "inventory");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -330,6 +331,13 @@ export function CharacterInventory({
                     <span className="sro-gold-chip">
                       <Coins aria-hidden="true" />
                       {character.gold.toLocaleString(locale)}
+                    </span>
+                  )}
+                  {kind === "storage" && !query.isError && (
+                    <span className="sro-gold-chip">
+                      <Coins aria-hidden="true" />
+                      {labels("storageGold")}{" "}
+                      {display(character.bank_gold, locale)}
                     </span>
                   )}
                   {carried && bag && (

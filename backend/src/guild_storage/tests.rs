@@ -13,17 +13,21 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
 use tower::ServiceExt;
 
 async fn guild_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    view_frame(socket, json!({"topic":"guild_storage","character":1,"same_guild":true})).await
+}
+
+async fn view_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, view: Value) -> Value {
     tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(message) = socket.next().await {
             if let Message::Text(text) = message.unwrap() {
                 let wire: Value = serde_json::from_str(text.as_str()).unwrap();
                 if wire["type"] == "view" {
-                    assert_eq!(wire["view"], json!({"topic":"guild_storage","character":1,"same_guild":true}));
+                    assert_eq!(wire["view"], view);
                     return wire["data"].clone();
                 }
             }
         }
-        panic!("Guild storage subscription closed");
+        panic!("Storage subscription closed");
     }).await.unwrap()
 }
 
@@ -260,27 +264,44 @@ async fn live_storage_updates_private_views_and_keeps_only_the_newest_observatio
         frame["storage_observation"] = json!({"at":observed,"game_session":login,"guild":guild});
         frame
     };
-    let stock = json!({"storage":{"size":4,"items":[{"slot":1,"name":"Personal blade","quantity":1}]},
+    let stock = json!({"storage":{"size":4,"bank_gold":900,"items":[{"slot":1,"name":"Personal blade","quantity":1}]},
         "guild":{"size":4,"items":[{"slot":2,"name":"Guild elixir","quantity":3}],"observed":true,"gold":42}});
     let unavailable = json!({"storage":null,"guild":null});
     let containers = "/api/characters/1/containers";
+    let character = "/api/characters/1";
     let history = "/api/history/guild-storage?character=1&same_guild=true";
 
-    let accepted = send("/v1/report", report(at, &old)).await;
+    let mut first_report = report(at, &old);
+    first_report["bank_gold"] = json!(73);
+    let accepted = send("/v1/report", first_report).await;
     assert_eq!(accepted.status(), 204);
     assert_eq!(accepted.headers()["x-sroster-live-storage"], "1");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let service = api.clone();
     let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
-    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
-    request.headers_mut().insert("origin", app.origin.parse().unwrap());
-    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
-    let (mut socket, _) = connect_async(request).await.unwrap();
-    socket.send(Message::Text(r#"{"type":"subscribe","views":[{"topic":"guild_storage","character":1,"same_guild":true}]}"#.into())).await.unwrap();
+    let subscribe = async |view: Value| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let roster = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap().unwrap().unwrap();
+        let initial: Value = serde_json::from_str(roster.to_text().unwrap()).unwrap();
+        assert_eq!(initial["type"], "roster");
+        socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+        socket
+    };
+    let mut socket = subscribe(json!({"topic":"guild_storage","character":1,"same_guild":true})).await;
+    let character_view = json!({"topic":"character","character":1});
+    let mut character_socket = subscribe(character_view.clone()).await;
     assert_eq!(guild_frame(&mut socket).await["guilds"], json!([]));
+    assert_eq!(view_frame(&mut character_socket, character_view.clone()).await["character"]["bank_gold"], 73);
 
     let upload = "/v1/containers";
+    assert_eq!(send(upload, regular(at, json!({"storage":{"size":4,"items":[]}}))).await.status(), 204);
+    assert_eq!(read(character).await["character"]["bank_gold"], 73);
+    assert_eq!(send(upload, regular(at, json!({"equipment":{"size":13,"items":[],"bank_gold":0}}))).await.status(), 400);
+    assert_eq!(send(upload, regular(at, json!({"storage":{"size":4,"items":[],"bank_gold":9_007_199_254_740_992_u64}}))).await.status(), 400);
     assert_eq!(send(upload, live(at, at, &old, "Birch", stock.clone())).await.status(), 400);
     assert_eq!(send(upload, live(at, at+2, &new, "Birch", stock.clone())).await.status(), 409);
     assert_eq!(send(upload, live(at, at+2, &old, "Different guild", stock.clone())).await.status(), 409);
@@ -289,6 +310,14 @@ async fn live_storage_updates_private_views_and_keeps_only_the_newest_observatio
     assert_eq!(first, read(history).await);
     assert_eq!(first["guilds"][0]["observers"][0]["contents"]["gold"], 42);
     assert_eq!(read(containers).await["containers"]["storage"]["at"], at + 2);
+    assert_eq!(read(containers).await["containers"]["storage"]["contents"]["bank_gold"], 900);
+    let live_character = view_frame(&mut character_socket, character_view.clone()).await;
+    assert_eq!(live_character, read(character).await);
+    assert_eq!(live_character["character"]["bank_gold"], 900);
+    let settled_gold = app.db(|db| Ok(db.query_row(
+        "SELECT latest->>'bank_gold' FROM sroster_character WHERE id=1", [], |row| row.get::<_,i64>(0),
+    )?)).await.unwrap();
+    assert_eq!(settled_gold, 73);
     assert_eq!(read("/api/items?source=storage").await["items"][0]["item"]["name"], "Personal blade");
     assert_eq!(read("/api/items?source=guild").await["items"][0]["item"]["name"], "Guild elixir");
 
@@ -297,8 +326,9 @@ async fn live_storage_updates_private_views_and_keeps_only_the_newest_observatio
     assert_eq!(send(upload, regular(at+1, unavailable.clone())).await.status(), 204);
     assert_eq!(read(history).await, first);
     assert_eq!(read(containers).await["containers"]["storage"]["changed_at"], at+2);
+    assert_eq!(read("/api/party").await["members"][0]["bank_gold"], 900);
 
-    let observed_empty = json!({"storage":{"size":4,"items":[]},
+    let observed_empty = json!({"storage":{"size":4,"items":[],"bank_gold":0},
         "guild":{"size":4,"items":[],"observed":true,"gold":0}});
     assert_eq!(send(upload, live(at+1, at+3, &old, "Birch", observed_empty)).await.status(), 204);
     let empty = guild_frame(&mut socket).await;
@@ -307,17 +337,31 @@ async fn live_storage_updates_private_views_and_keeps_only_the_newest_observatio
     assert_eq!(observer["available"], true);
     assert_eq!(observer["contents"]["gold"], 0);
     assert_eq!(read(containers).await["containers"]["storage"]["contents"]["items"], json!([]));
+    assert_eq!(read(character).await["character"]["bank_gold"], 0);
     assert_eq!(read("/api/items?source=guild").await["items"], json!([]));
 
-    assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at+1,"events":[{
-        "id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+4,"disconnect_session":old
+    let mut unknown_balance = regular(at+1, json!({"storage":{"size":4,"items":[],"bank_gold":null}}));
+    unknown_balance["storage_observation"] = json!({"at":at+4,"game_session":old,"guild":null});
+    assert_eq!(send(upload, unknown_balance).await.status(), 204);
+    let storage = read(containers).await["containers"]["storage"].clone();
+    assert_eq!(storage["contents"].get("bank_gold"), Some(&Value::Null));
+    assert_eq!(storage["changed_at"], at+4);
+    assert_eq!(read(character).await["character"].get("bank_gold"), Some(&Value::Null));
+    let mut newer_report = report(at+5, &old);
+    newer_report["bank_gold"] = json!(55);
+    assert_eq!(send("/v1/report", newer_report).await.status(), 204);
+    assert_eq!(read(character).await["character"]["bank_gold"], 55);
+
+    assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at+5,"events":[{
+        "id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+6,"disconnect_session":old
     }]})).await.status(), 204);
     assert_eq!(guild_frame(&mut socket).await["guilds"][0]["observers"][0]["available"], false);
-    assert_eq!(send(upload, live(at+1, at+4, &old, "Birch", stock.clone())).await.status(), 409);
-    assert_eq!(send("/v1/report", report(at+5, &new)).await.status(), 204);
+    assert_eq!(send(upload, live(at+5, at+6, &old, "Birch", stock.clone())).await.status(), 409);
+    assert_eq!(send("/v1/report", report(at+7, &new)).await.status(), 204);
     assert_eq!(read(containers).await["containers"]["storage"], Value::Null);
+    assert!(read(character).await["character"].get("bank_gold").is_none());
     assert_eq!(read(history).await["guilds"][0]["observers"][0]["available"], false);
-    assert_eq!(send(upload, live(at+5, at+6, &new, "Birch", stock)).await.status(), 204);
+    assert_eq!(send(upload, live(at+7, at+8, &new, "Birch", stock)).await.status(), 204);
     assert_eq!(guild_frame(&mut socket).await["guilds"][0]["observers"][0]["available"], true);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;

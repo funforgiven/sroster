@@ -177,6 +177,7 @@ pub(super) enum View {
 pub(crate) enum Change {
     Admissions(i64),
     Containers(i64),
+    PersonalStorage(i64),
     Pets(i64),
     ActiveQuests(i64),
     TownShops(i64),
@@ -344,6 +345,7 @@ impl View {
                 })
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
+            | (Self::Character { character }, Change::PersonalStorage(id))
             | (Self::Pets { character }, Change::Pets(id))
             | (Self::ActiveQuests { character }, Change::ActiveQuests(id))
             | (Self::TownShops { character }, Change::TownShops(id))

@@ -93,6 +93,7 @@ export interface Character {
   free_slots?: number | null;
   durability?: number | null;
   buffs?: string[] | null;
+  bank_gold?: number | null;
   potions?: Record<string, number> | null;
   scrolls?: number | null;
   inventory?: Item[];

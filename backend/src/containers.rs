@@ -63,6 +63,8 @@ struct Slot {
 struct Container {
     #[serde(skip_serializing_if = "Option::is_none")]
     gold: Option<u64>,
+    #[serde(default, deserialize_with = "tracked_bank_gold", skip_serializing_if = "Option::is_none")]
+    bank_gold: Option<Option<u64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     observed: bool,
     #[serde(default, skip_serializing)]
@@ -71,10 +73,16 @@ struct Container {
     items: Vec<Slot>,
 }
 
+// An omitted field belongs to a legacy snapshot. A present null clears the balance.
+fn tracked_bank_gold<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Option<Option<u64>>, D::Error> {
+    Option::<u64>::deserialize(input).map(Some)
+}
+
 impl Container {
     fn valid(&self, kind: &str) -> bool {
         let mut slots = BTreeSet::new();
         (kind == "guild" || (self.gold.is_none() && !self.observed))
+            && (self.bank_gold.is_none() || (kind == "storage" && self.size > 0))
             && (!self.job_slot_observed || (kind == "equipment" && self.size == 13
                 && self.items.iter().all(|item| item.slot != JOB_SLOT || item.model.is_some())))
             && (kind != AVATAR || (self.size == AVATAR_SLOTS
@@ -82,6 +90,7 @@ impl Container {
                     && item.quantity == Some(1) && item.plus.is_none_or(|plus| plus <= 255)
                     && item.durability.is_none())))
             && self.gold.is_none_or(|g| g <= 9_007_199_254_740_991)
+            && self.bank_gold.flatten().is_none_or(|g| g <= 9_007_199_254_740_991)
             && self.size <= 2048
             && self.items.len() <= usize::from(self.size)
             && self.items.iter().all(|item| {
@@ -97,6 +106,7 @@ impl Container {
             .map(|index| self.items.remove(index)).into_iter().collect();
         Some(Self {
             gold: None,
+            bank_gold: None,
             observed: false,
             job_slot_observed: false,
             size: JOB_SLOT + 1,
@@ -230,7 +240,7 @@ pub async fn ingest(
     }) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live storage observation."));
     }
-    let (character, changed, guild_changed) = app.db(move |db| {
+    let (character, changed, storage_changed, guild_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let at = if let Some(observation) = report.storage_observation {
@@ -259,6 +269,7 @@ pub async fn ingest(
             containers.insert(JOB_EQUIPMENT.to_owned(), job);
         }
         let mut changed = false;
+        let mut storage_changed = false;
         let mut guild_changed = false;
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
@@ -266,6 +277,7 @@ pub async fn ingest(
             let contents = container.map(|container| container.contents(&kind, publish_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, at, contents.as_deref())?;
             changed |= accepted;
+            storage_changed |= accepted && kind == "storage";
             guild_changed |= accepted && kind == "guild";
             if accepted && observed_guild {
                 tx.execute(
@@ -280,10 +292,13 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok((character, changed, guild_changed))
+        Ok((character, changed, storage_changed, guild_changed))
     }).await?;
     if changed {
         let _ = app.view_changes.send(crate::live::Change::Containers(character));
+    }
+    if storage_changed {
+        let _ = app.view_changes.send(crate::live::Change::PersonalStorage(character));
     }
     if guild_changed {
         let _ = app.view_changes.send(crate::live::Change::GuildStorage(character));

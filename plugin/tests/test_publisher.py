@@ -8755,8 +8755,10 @@ class PublisherTests(unittest.TestCase):
         def thread(*, target, args, daemon):
             return SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False)
 
+        storage = plugin.phBot.get_storage.return_value
         guild = {"size": 2, "items": [None, {"name": "Willow", "quantity": 4}], "gold": 0}
         with patch.object(plugin, "post") as post, \
+             patch.object(plugin.phBot, "get_storage", return_value=storage) as read_storage, \
              patch.object(plugin.phBot, "get_guild_storage", create=True, return_value=guild) as read_guild, \
              patch.object(plugin.threading, "Thread", side_effect=thread), \
              patch.object(plugin.time, "time", return_value=100) as clock:
@@ -8773,6 +8775,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(payload["at"], 100)
             self.assertEqual(payload["storage_observation"], {"at": 101, "game_session": session, "guild": "Birch"})
             self.assertEqual(payload["containers"]["storage"]["items"][0]["name"], "Stored potion")
+            self.assertEqual(payload["containers"]["storage"]["bank_gold"], 1000)
             self.assertEqual(payload["containers"]["guild"], {"size": 2, "items": [
                 {"slot": 1, "name": "Willow", "quantity": 4}], "gold": 0, "observed": True})
             self.assertEqual(post.call_args.args[2:], ("containers", scope[-1]))
@@ -8780,9 +8783,15 @@ class PublisherTests(unittest.TestCase):
             clock.return_value = 102
             publisher.publish_storage(self.config, me, confirmed, session, 4)
             self.assertEqual(post.call_count, 1)
-            read_guild.reset_mock()
+            read_storage.return_value = dict(storage, gold=0)
             clock.return_value = 103
-            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 5)
+            publisher.publish_storage(self.config, me, confirmed, session, 5)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(post.call_args.args[1]["containers"]["storage"]["bank_gold"], 0)
+
+            read_guild.reset_mock()
+            clock.return_value = 104
+            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 6)
             payload = post.call_args.args[1]
             self.assertEqual(set(payload["containers"]), {"storage"})
             self.assertIsNone(payload["storage_observation"]["guild"])
@@ -8790,7 +8799,7 @@ class PublisherTests(unittest.TestCase):
 
             plugin.game_epoch += 1
             publisher.send_storage(self.config, confirmed, plugin.game_epoch - 1, payload)
-            self.assertEqual(post.call_count, 2)
+            self.assertEqual(post.call_count, 3)
             self.assertIsNone(publisher.last_storage)
 
     def test_personal_storage_requires_a_current_visit_to_show_empty_slots_and_zero_balance(self):
@@ -8825,9 +8834,9 @@ class PublisherTests(unittest.TestCase):
             open_empty(5)
             self.assertEqual(read(empty), (None, None))
             open_empty(4)
-            self.assertEqual(read(empty), ({"size": 4, "items": []}, 0))
+            self.assertEqual(read(empty), ({"size": 4, "items": [], "bank_gold": 0}, 0))
             self.assertEqual(read(None), (None, None))
-            self.assertEqual(read(dict(empty, items=[])), ({"size": 4, "items": []}, 0))
+            self.assertEqual(read(dict(empty, items=[])), ({"size": 4, "items": [], "bank_gold": 0}, 0))
             self.assertEqual(read(dict(empty, items=[None])), (None, None))
             self.assertEqual(read(dict(empty, items=[None, {"model": 5}, None, None])), (None, None))
             self.assertEqual(read(empty, dict(me, account_id=18)), (None, None))
@@ -8840,8 +8849,10 @@ class PublisherTests(unittest.TestCase):
             full = dict(empty, items=[None, {"name": "Native potion", "quantity": 2}, None, None], gold=7)
             contents, balance = read(full)
             self.assertEqual(contents["items"], [{"slot": 1, "name": "Native potion", "quantity": 2}])
+            self.assertEqual(contents["bank_gold"], 7)
             self.assertEqual(balance, 7)
-            self.assertEqual(read(empty), ({"size": 4, "items": []}, 0))
+            self.assertEqual(read(dict(empty, gold=None)), ({"size": 4, "items": [], "bank_gold": None}, None))
+            self.assertEqual(read(empty), ({"size": 4, "items": [], "bank_gold": 0}, 0))
             plugin.disconnected()
             plugin.joined_game()
             self.assertEqual(read(empty), (None, None))

@@ -4097,9 +4097,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         listed_capacity = social_int(capacity, BAG_START, 256) or len(slots)
         data["inventory"] = carried_items(slots, listed_capacity, catalog)
         data.update(carried_supplies(slots, capacity, locale))
-    native_storage = optional_read("get_storage")
-    storage = character_inventory.snapshot_personal_storage(me, native_storage, catalog)
-    if storage is not None and (balance := social_int(native_storage.get("gold"), 0, 2**53 - 1)) is not None:
+    storage = character_inventory.snapshot_personal_storage(me, optional_read("get_storage"), catalog)
+    if storage is not None and (balance := storage["bank_gold"]) is not None:
         data["bank_gold"] = balance
     if containers is not None:
         pets = optional_read("get_pets") if native_pets is UNREAD_PETS else native_pets
@@ -5675,10 +5674,11 @@ class CharacterInventory:
         if occupied:
             if target is not None:
                 self.observed_storage = target, capacity
-            return contents
-        # phBot may also return a sized, empty array before storage has been opened.
-        if self.observed_storage == (target, capacity) and (not slots or len(slots) == capacity):
-            return contents
+        elif self.observed_storage != (target, capacity) or (slots and len(slots) != capacity):
+            # phBot may return a sized, empty array before storage has been opened.
+            return None
+        contents["bank_gold"] = social_int(native.get("gold"), 0, 2**53 - 1)
+        return contents
 
     def chest_target(self, me, kind):
         target = self.storage_target(me)
