@@ -8,6 +8,8 @@ const cancelReview: Translation = ["Cancel review", "İncelemeyi iptal et", "Pr�
 
 export const trainingScriptCopy = {
   title: ["Training walk script", "Antrenman yürüyüş betiği", "Laufskript fürs Training", "Script de recorrido de entrenamiento", "Script de caminhada do treino"],
+  changeNamed: ["Change walk script for {area}", "{area} için yürüyüş betiğini değiştir", "Laufskript für {area} ändern", "Cambiar el script de recorrido de {area}", "Alterar script de caminhada de {area}"],
+  localHelp: ["PC-local scripts stay on the phBot computer. Choose No script to clear an assignment.", "Yerel betikler phBot bilgisayarında kalır. Atamayı kaldırmak için Betik yok seçeneğini kullan.", "Lokale Skripte bleiben auf dem phBot-Rechner. Wähle Kein Skript, um eine Zuweisung zu entfernen.", "Los scripts locales se quedan en el equipo de phBot. Elige Sin script para quitar una asignación.", "Os scripts locais ficam no computador do phBot. Escolha Sem script para remover uma atribuição."],
   target: ["{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}", "{server} · {profile} · {area}"],
   loadingAreas: ["Loading saved areas…", "Kayıtlı alanlar yükleniyor…", "Gespeicherte Gebiete werden geladen…", "Cargando zonas guardadas…", "Carregando áreas salvas…"],
   unavailable: ["Script changes are unavailable for this area.", "Bu alanda betik değiştirilemiyor.", "Das Skript dieses Gebiets kann derzeit nicht geändert werden.", "No se puede cambiar el script de esta zona.", "Não é possível alterar o script desta área."],

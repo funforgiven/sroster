@@ -15,7 +15,7 @@ export type AreaManagementTarget = TrainingAreaTarget & {
 export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent, onChooseMonster, enable }: {
   area: SavedTrainingArea; editable: boolean; canDelete: boolean; busy: boolean;
   onEdit: () => void; onManage: (operation: AreaManagementTarget["operation"]) => void;
-  onScript?: () => void;
+  onScript?: (origin: HTMLButtonElement) => void;
   onCurrent?: () => void;
   onChooseMonster?: () => void;
   enable?: (() => void) | null;
@@ -46,7 +46,8 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
         onClick={onEdit}>{t("setCoordinates")}</Button>}
       {onCurrent && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCurrent}>{t("useCurrent")}</Button>}
       {onChooseMonster && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onChooseMonster}>{t("chooseMonster")}</Button>}
-      {onScript && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onScript}>{t("changeScript")}</Button>}
+      {onScript && <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
+        onClick={(event) => onScript(event.currentTarget)}>{t("changeScript")}</Button>}
       {management && <>
         <Button type="button" size="sm" variant="outline" disabled={busy || management.unresolved_reference}
           onClick={() => onManage("rename")}>{t("rename")}</Button>

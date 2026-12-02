@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type Ref } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -21,10 +22,11 @@ type Request = { action: "assign_training_script"; request_id: string; parameter
 type Source = { kind: "remove" } | { kind: "copy" | "assign"; name: string };
 type Review = { assignment: Assignment; source: Source; character: Pick<Character, "id" | "name"> };
 
-export function TrainingScript({ id, character, csrf, canWrite, target, onClose }: {
+export function TrainingScript({ id, character, csrf, canWrite, target, picker }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
-  target?: TrainingScriptTarget; onClose?: () => void;
+  target?: TrainingScriptTarget; picker?: Ref<HTMLSelectElement>;
 }) {
+  const heading = useId();
   const locale = useLocale();
   const t = useCopy(trainingScriptCopy);
   const [areaName, setAreaName] = useState<string>();
@@ -95,8 +97,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   const confirmed = current ? prior : undefined;
   const [beforeMap, afterMap] = t("noScripts").split("{map}");
 
-  return <section className="panel stack" aria-labelledby="training-script-heading">
-    <h2 id="training-script-heading">{t("title")}</h2>
+  return <section className={target ? "stack" : "panel stack"} aria-labelledby={target ? undefined : heading}>
+    {!target && <h2 id={heading}>{t("title")}</h2>}
     {eligible ? <p>{t("target", { server: character.server, profile: profileLabel(profile, locale), area: camp })}</p>
       : saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : <p>{t(saved && canWrite && query.isFetching ? "loadingAreas" : "unavailable")}</p>}
@@ -112,9 +114,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     </label>}
     {eligible && <>
       {saved && !assignedName && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
-      {(area?.has_script === true || libraryScripts.length > 0 || localChoices.length > 0
-        || savedAreaChoices.length > 0) && <label>{t("walkScript")}{" "}
-        <select autoFocus={!!target} value={currentSelection} disabled={save.blocked} onChange={(event) => {
+      <label>{t("walkScript")}{" "}
+        <select ref={picker} value={currentSelection} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
@@ -132,7 +133,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
             {libraryScripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </optgroup>}
         </select>
-      </label>}
+      </label>
       {library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
         : !library.data ? <p role="status">{t("loadingScripts")}</p>
           : library.data.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
@@ -167,7 +168,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
       }}>
         {t(clear ? "reviewRemoval" : "reviewAssignment")}
       </Button>}
-      {onClose && <Button type="button" variant="outline" onClick={onClose}>{t("close")}</Button>}
+      {target && <Dialog.Close render={<Button type="button" variant="outline" />}>{t("close")}</Dialog.Close>}
     </div>
     {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
   </section>;

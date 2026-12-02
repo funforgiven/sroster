@@ -9,7 +9,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     map::coordinates::{coordinate, native_region, outdoor_region},
-    roster::ONLINE_SECONDS,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
     sharing::permissions,
     telemetry::{hex_revision, label, profile_name},
 };
@@ -71,7 +71,7 @@ pub(super) fn script_choices(db: &Connection, viewer: i64, character: i64) -> Re
          JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
          WHERE c.id=?2 AND {edit_scope} AND f.profile=json_extract(c.latest,'$.profile')
            AND f.area_revision=json_extract(c.latest,'$.saved_training_script_revision')
-           AND unixepoch(c.received_at)>=unixepoch()-90",
+           AND {GAME_DISCONNECTED_AT} IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}",
         edit_scope=permissions::write_scope(&[permissions::TRAINING])),
         params![viewer, character], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?.unwrap_or_default();

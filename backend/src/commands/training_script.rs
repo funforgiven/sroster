@@ -284,8 +284,10 @@ mod tests {
                 .to_string())).unwrap()).await.unwrap().status();
         let saved = "a".repeat(64);
         let next = "b".repeat(64);
+        let login = "9".repeat(32);
         let report = |at, revision: &str, camp: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
-            "level":114,"profile":"Hunt","camp":camp,"bot_controls":true,"saved_training_script_revision":revision});
+            "level":114,"profile":"Hunt","camp":camp,"bot_controls":true,"game_session":login,
+            "saved_training_script_revision":revision});
         let areas = json!([
             {"name":"Field","enabled":true,"has_script":false},
             {"name":"Hill","enabled":false,"has_script":true},
@@ -451,7 +453,7 @@ mod tests {
         let claim = send("/v1/commands/next", target.clone()).await;
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert!(result["command"].is_null());
-        assert_eq!(queue(ACTION, from_pc).await, 409);
+        assert_eq!(queue(ACTION, from_pc.clone()).await, 409);
         assert_eq!(queue(ACTION, from_area).await, 409);
 
         assert_eq!(queue(ACTION, parameters("Hill", None)).await, 202);
@@ -459,6 +461,32 @@ mod tests {
         let claim = send("/v1/commands/next", target).await;
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert!(result["command"].is_null());
+
+        refresh_named_support(at + 6, true).await;
+        assert_eq!(read_training().await["local_scripts"], choices);
+        assert_eq!(send("/v1/events", json!({"server":"Legion","name":"Blade","at":at+6,"events":[
+            {"id":uuid::Uuid::new_v4(),"at":at+6,"kind":"game_disconnect","disconnect_session":login}
+        ]})).await.status(), 204);
+        let disconnected = read_training().await;
+        assert!(disconnected["local_scripts"].is_null());
+        assert!(disconnected["saved_area_scripts"].is_null());
+        assert_eq!(disconnected["areas"][1]["has_script"], true);
+        assert_eq!(queue(ACTION, from_pc.clone()).await, 409);
+
+        let mut reconnected = report(at + 7, &next, "Field");
+        reconnected["game_session"] = json!("8".repeat(32));
+        assert_eq!(send("/v1/report", reconnected).await.status(), 204);
+        assert!(read_training().await["local_scripts"].is_null());
+        let new_id = "e".repeat(64);
+        let new_choices = json!([{"id":new_id,"label":"Walk scripts / Kuzey geçidi"}]);
+        let mut current_frame = frame(at + 7, new_choices.clone());
+        current_frame["area_revision"] = json!(next);
+        assert_eq!(send("/v1/training", current_frame).await.status(), 204);
+        assert_eq!(read_training().await["local_scripts"], new_choices);
+        from_pc["expected_revision"] = json!(next);
+        assert_eq!(queue(ACTION, from_pc.clone()).await, 409);
+        from_pc["local_script_id"] = json!(new_id);
+        assert_eq!(queue(ACTION, from_pc).await, 202);
     }
 
     #[test]
