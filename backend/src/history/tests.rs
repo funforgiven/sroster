@@ -1285,15 +1285,18 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     };
     let disconnect_count = |rows: &Value| rows.as_array().unwrap().iter()
         .filter(|row| row["kind"] == "game_disconnect").count();
+    let stop_count = |rows: &Value| rows.as_array().unwrap().iter()
+        .filter(|row| row["kind"] == "observed_bot_stop").count();
     let first = "a".repeat(32);
     let second = "b".repeat(32);
-    let report = |offset, session: &str, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","level":114,
-        "at":at+offset,"game_account_id":17,"game_session":session,"guild":guild,"bot_controls":true,"disconnect_controls":true});
+    let report = |offset, session: &str, guild: &str, botting| json!({"version":1,"server":"Legion","name":"Blade","level":114,
+        "at":at+offset,"game_account_id":17,"game_session":session,"guild":guild,"botting":botting,
+        "bot_controls":true,"disconnect_controls":true});
     let lost = |offset, session: &str| json!({"id":Uuid::new_v4(),"at":at+offset,"kind":"game_disconnect","disconnect_session":session});
     let batch = |offset, event: Value| json!({"server":"Legion","name":"Blade","at":at+offset,"events":[event]});
     let claim = json!({"server":"Legion","name":"Blade","game_session":first,"authorize_dispatch":true});
 
-    assert_eq!(publish("/v1/report", report(0, &first, "Original guild")).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(0, &first, "Original guild", true)).await.status(), 204);
     let before = read("/api/party").await;
     assert_eq!(before["online"], 1);
     assert_eq!(before["members"][0]["publisher_fresh"], true);
@@ -1333,9 +1336,11 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     assert_eq!(disconnect_count(&read("/api/history").await["events"]), 1);
     assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 1);
 
-    assert_eq!(publish("/v1/report", report(2, &first, "New guild")).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(2, &first, "New guild", false)).await.status(), 204);
     assert_eq!(read("/api/party").await["online"], 0);
-    assert_eq!(publish("/v1/report", report(4, &second, "New guild")).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/history").await["events"]), 0);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 0);
+    assert_eq!(publish("/v1/report", report(4, &second, "New guild", false)).await.status(), 204);
     assert_eq!(publish("/v1/events", batch(4, json!({"id":Uuid::new_v4(),"at":at+4,"kind":"game_disconnect"}))).await.status(), 204);
     let next_note = arm_offline().await;
     let mut replay = lost(15, &second);
@@ -1350,7 +1355,14 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     assert_eq!(read("/api/notifications").await["unread"], 1);
     assert_eq!(queue("start_bot").await.status(), 202);
 
-    assert_eq!(publish("/v1/events", batch(4, lost(15, &second))).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(5, &second, "New guild", false)).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 0);
+    assert_eq!(publish("/v1/report", report(6, &second, "New guild", true)).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(7, &second, "New guild", false)).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/history").await["events"]), 1);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 1);
+
+    assert_eq!(publish("/v1/events", batch(7, lost(15, &second))).await.status(), 204);
     assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 3);
     let notifications = read("/api/notifications").await;
     assert_eq!(notifications["unread"], 2);

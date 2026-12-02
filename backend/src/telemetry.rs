@@ -643,6 +643,7 @@ pub struct Previous {
     pub job_xp: Option<i64>,
     pub job_max_xp: Option<i64>,
     pub game_session: Option<String>,
+    pub game_disconnected_at: Option<i64>,
     pub overview_since: Option<i64>,
     pub xp: Option<f64>,
     pub max_xp: Option<f64>,
@@ -702,10 +703,11 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
     let (install, owner) = (publisher.id, publisher.owner);
     let stored = tx.query_row(
-        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest,installation_id,
-         (SELECT f.session FROM social_frames f WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id),c.id
-         FROM sroster_character c
-         WHERE owner_id=?1 AND server=?2 AND name=?3",
+        "SELECT c.reported_at,unixepoch(c.received_at),c.xp_samples,c.account_id,c.latest,c.installation_id,
+         f.session,c.id,f.game_disconnected_at
+         FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
+             AND f.installation=c.installation_id AND f.account IS c.account_id
+         WHERE c.owner_id=?1 AND c.server=?2 AND c.name=?3",
         params![owner,report.server,report.name], |r| {
             let raw:String=r.get(4)?;
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
@@ -714,7 +716,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
                 tracing:latest["tracing"].as_bool(),
                 bank_gold:latest["bank_gold"].as_i64(),
                 guild:latest["guild"].as_str().map(str::to_owned),
-                game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
+                game_session:r.get(6)?,game_disconnected_at:r.get(8)?,overview_since:latest["overview_since"].as_i64(),
                 ..Previous::measured(r.get(0)?,&latest)}))
         }
     ).optional()?;
@@ -803,7 +805,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     }
     let same_run = continuous.filter(|_| session.is_some());
     let stop_started = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
-        && let Some(previous) = continuous
+        && let Some(previous) = continuous.filter(|old| old.game_disconnected_at.is_none())
         && let Some(id) = previous_id
     {
         let live_botting = match live.filter(|_| same_run.is_some()) {
