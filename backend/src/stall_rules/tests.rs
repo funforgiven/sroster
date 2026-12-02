@@ -221,6 +221,68 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
 }
 
 #[tokio::test]
+async fn stall_inventory_search_follows_the_reporting_game_locale() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let items = json!([
+        {"slot":13,"model":905,"code":"ITEM_FIXTURE_BLADE","name":"IŞIK Blade","quantity":1},
+        {"slot":14,"model":906,"code":"ITEM_FIXTURE_SILK","name":"İpek Blade","quantity":2},
+        {"slot":15,"model":907,"code":"ITEM_FIXTURE_PEARL","name":"I\u{0307}NCİ Blade","quantity":3}
+    ]);
+    let publish = async |at: i64, game_locale: Option<i64>| {
+        let mut report = json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at,"inventory":items});
+        if let Some(locale) = game_locale { report["game_locale"] = json!(locale); }
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(report.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async |query: &str| {
+        let query: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("q", query).finish();
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/stall-inventory?{query}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap()
+    };
+    publish(at, None).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut handshake = format!("ws://{address}/api/live").into_client_request().unwrap();
+    handshake.headers_mut().insert("origin", app.origin.parse().unwrap());
+    handshake.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(handshake).await.unwrap();
+    let view = json!({"topic":"stall_inventory","character":1,"filter":{"q":"ışık","sort":"slot","descending":false}});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let original = inventory_view(&mut socket).await;
+    assert_eq!(original["data"], read("ışık").await);
+    assert_eq!(original["data"]["search_locale"], Value::Null);
+    assert_eq!(original["data"]["rows"], json!([]));
+
+    publish(at + 1, Some(crate::native_labels::TRSRO_LOCALE)).await;
+    let turkish = inventory_view(&mut socket).await;
+    assert_eq!(turkish["data"], read("ışık").await);
+    assert_eq!(turkish["data"]["search_locale"], "tr");
+    assert_eq!(turkish["data"]["total"], 3);
+    assert_eq!(turkish["data"]["rows"][0]["item"]["name"], "IŞIK Blade");
+    assert_eq!(read("işik").await["rows"], json!([]));
+    assert_eq!(read("ipek").await["rows"][0]["item"]["slot"], 14);
+    assert_eq!(read("inci").await["rows"][0]["item"]["slot"], 15);
+    assert_eq!(read("item_fixture_blade").await["rows"][0]["item"]["model"], 905);
+    assert_eq!(read("906").await["rows"][0]["item"]["model"], 906);
+    server.abort();
+}
+
+#[tokio::test]
 async fn stall_filter_pages_exact_prices_and_is_scoped_to_current_access_and_report() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

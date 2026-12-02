@@ -5,7 +5,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
+use crate::{auth, db::{ApiError, App, Result}, native_labels, roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
     saved_item_rules::Catalog, telemetry::label};
 
 use super::{Rule, decode, price};
@@ -88,7 +88,7 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
     if !filter.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Use up to 120 characters for the stall inventory search."));
     }
-    let term = filter.term().to_lowercase();
+    let term = filter.term();
     let model = term.parse::<u64>().ok().filter(|model| model.to_string() == term);
     let (latest, bag, at, report_at, live, fresh): (Option<String>, Option<String>, i64, i64, bool, bool) = db.query_row(
         &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
@@ -111,10 +111,9 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
     let frame = Catalog::StallRules.read(db, viewer, id, bag.is_some())?;
     let rows = if let Some(items) = bag {
         let rules = frame.raw.as_deref().map(decode).transpose()?.unwrap_or_default();
+        let search = native_labels::Search::new(term, frame.game_locale);
         let mut rows: Vec<_> = items.iter().filter(|item| {
-            term.is_empty()
-                || ["name", "code"].iter().any(|&key| item[key].as_str()
-                    .is_some_and(|name| name.to_lowercase().contains(&term)))
+            search.matches(item["name"].as_str(), item["code"].as_str())
                 || model.is_some_and(|id| item["model"].as_u64() == Some(id))
         }).map(|item| Row { item, rule: matching_rule(item, &rules) }).collect();
         let descending = filter.descending;
@@ -142,6 +141,7 @@ pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64, filter: &Filter) -
     };
     Ok(json!({
         "status":if bag.is_some() { "ready" } else { "unavailable" },
+        "search_locale":native_labels::search_locale(frame.game_locale),
         "at":bag.map(|_| at),"report_at":bag.map(|_| report_at),"live":bag.is_some() && live,
         "fresh":bag.is_some() && fresh,"profile":latest["profile"].as_str(),
         "item_settings":{"stall":map_state("items"),"consignment":map_state("consignment")},
