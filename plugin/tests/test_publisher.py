@@ -8789,6 +8789,81 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(report()["alchemy_queue"], [])
             self.plugin.phBot.reset_alchemy.assert_called_once_with()
 
+    def test_alchemy_reviews_follow_confirmed_carried_slot_changes(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        me["locale"] = plugin.VSRO
+        target = {"server": me["server"], "name": me["name"]}
+        config = {**self.config, "command_characters": [{**target, "actions": list(plugin.ALCHEMY_ACTIONS)}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        session = scope, plugin.game_epoch
+        plugin.active_game_frame = scope, int(time.time())
+        slots = plugin.get_inventory.return_value["items"]
+        sword = {"model": 100, "servername": "ITEM_TEST_SWORD", "name": "Sword", "plus": 3, "quantity": 1}
+        slots[14], slots[15] = sword.copy(), sword.copy()
+        alchemy = plugin.remote_alchemy
+
+        def report():
+            return alchemy.report(config, me, session)
+
+        def execute(action, parameters):
+            return alchemy.execute(config, me, {"action": action, "parameters": parameters, "_local_session": session})
+
+        def add(revision):
+            return execute("add_alchemy_plus", {"slot": 14, "expected_revision": revision, "target": 5,
+                "success_ms": 2000, "failure_ms": 5000, "attempts": 100, "powder_from": None,
+                "astral_from": None, "steady_from": None, "immortal_from": None, "lucky_from": None,
+                "skip_failure": False, "stop_destroyed": True})
+
+        def move(source, destination):
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, source, destination, 1, 0))
+
+        with patch.multiple(plugin.phBot, create=True, get_item=MagicMock(return_value={"tid1": 1, "tid2": 6}),
+                            add_alchemy=MagicMock(return_value=True), start_alchemy=MagicMock(return_value=True),
+                            reset_alchemy=MagicMock(return_value=True)):
+            first = report()["alchemy_plus_items"]["14"]
+            plugin.next_report = 10 ** 10
+            move(7, 13)
+            plugin.handle_joymax(0xB034, b"\x02\x00")  # Native refusal.
+            self.assertEqual(report()["alchemy_plus_items"]["14"], first)
+            self.assertEqual(plugin.next_report, 10 ** 10)
+            slots[14], slots[15] = slots[15], slots[14]
+            move(14, 15)
+            self.assertLess(plugin.next_report, 10 ** 10)
+            self.assertFalse(add(first))
+            plugin.phBot.add_alchemy.assert_not_called()
+            self.assertTrue(add(report()["alchemy_plus_items"]["14"]))
+            start = {"expected_revision": report()["alchemy_start_revision"]}
+            move(7, 13)
+            self.assertEqual(report()["alchemy_start_revision"], start["expected_revision"])
+
+            # Its second move affects the queued slot while every reported item field stays the same.
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHBBBBH", 1, 0, 7, 13, 1, 1, 0, 15, 14, 1))
+            changed = report()
+            self.assertFalse(changed["alchemy_queue"][0]["ready"])
+            self.assertNotIn("alchemy_start_revision", changed)
+            self.assertFalse(execute("start_alchemy", start))
+            plugin.phBot.start_alchemy.assert_not_called()
+            self.assertTrue(execute("clear_alchemy_queue", {"expected_revision": changed["alchemy_clear_revision"]}))
+
+            self.assertTrue(add(report()["alchemy_plus_items"]["14"]))
+            self.assertTrue(execute("start_alchemy", {"expected_revision": report()["alchemy_start_revision"]}))
+            slots[14]["plus"] = 4
+            plugin.alchemy_update(14, True, 4)
+            self.assertTrue(report()["alchemy_queue"][0]["ready"])
+            # An unreadable successful player-inventory change withholds identity for the whole bag.
+            plugin.handle_joymax(0xB034, b"\x01\x00\x0e")
+            plugin.alchemy_update(14, True, 4)
+            self.assertFalse(report()["alchemy_queue"][0]["ready"])
+            self.assertNotIn("model", plugin.event_buffer[-1][1]["alchemy_attempt"])
+            self.assertIsNone(plugin.event_buffer[-1][1]["label"])
+
+            plugin.game_epoch += 1
+            rebound = alchemy.report(config, me, (scope, plugin.game_epoch))
+            self.assertEqual(rebound["alchemy_queue"], [])
+            self.assertNotEqual(rebound["alchemy_plus_items"]["14"], first)
+
     def test_auto_trade_rechecks_profile_and_login_and_keeps_native_state_independent(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}

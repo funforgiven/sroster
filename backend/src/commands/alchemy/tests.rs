@@ -18,7 +18,9 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     let start = "b".repeat(64);
     let report = json!({"bot_controls":true,"alchemy_plus_items":{"13":revision,"012":revision},
         "alchemy_start_revision":start,"inventory":[{"slot":13,"name":"Blade","model":14,"plus":3},
-            {"slot":14,"name":"Carried potion fixture","model":98,"plus":0}]});
+            {"slot":14,"name":"Carried potion fixture","model":98,"plus":0},
+            {"slot":15,"name":"Blade","model":14,"plus":3}],
+        "alchemy_queue":[{"slot":15,"name":"Blade","target":5,"ready":true}]});
     let latest = crate::telemetry::clean(114, report.as_object().unwrap());
     assert_eq!(latest["alchemy_plus_items"], json!({"13":revision}));
     let at: i64 = app.db(move |db| {
@@ -62,14 +64,25 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     assert_eq!(queue("add_alchemy_plus", malformed).await, 400);
     assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 202);
     assert_eq!(queue("start_alchemy", json!({"expected_revision":revision})).await, 409);
+    assert_eq!(queue("start_alchemy", json!({"expected_revision":start})).await, 202);
     app.db(|db| {
-        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.alchemy_plus_items') WHERE id=1", [])?;
+        db.execute("UPDATE sroster_character SET latest=json_set(json_remove(latest,'$.alchemy_start_revision'),
+            '$.alchemy_plus_items',json(?1),'$.alchemy_queue',json(?2)) WHERE id=1", [
+                json!({"13":"c".repeat(64)}).to_string(),
+                json!([{"slot":15,"name":"Blade","target":5,"ready":false}]).to_string(),
+            ])?;
         Ok(())
     }).await.unwrap();
     let claimed = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     assert_eq!(claimed.status(), 200);
     let claimed: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 8192).await.unwrap()).unwrap();
     assert!(claimed["command"].is_null());
+    assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 409);
+    assert_eq!(queue("start_alchemy", json!({"expected_revision":start})).await, 409);
+    let detail: Value = serde_json::from_slice(&to_bytes(read("/api/characters/1").await.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(detail["character"]["alchemy_queue"][0]["ready"], false);
+    assert_eq!(detail["character"]["alchemy_plus_items"]["13"], "c".repeat(64));
+    assert_eq!(detail["character"]["inventory"][0]["model"], 14);
 
     let attempt = |plus, success| json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt",
         "label":"Blade","amount":plus,"alchemy_attempt":{"slot":13,"success":success}});

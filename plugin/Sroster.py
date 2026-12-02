@@ -5813,6 +5813,13 @@ def avatar_moves(data):
         return moves
 
 
+def player_inventory_moves(data):
+    # The final flag introduces a second ordinary move, for example when equipping ammo.
+    if (len(data) == 7 and data[6] == 0) or (len(data) == 12 and data[6:8] == b"\x01\x00"):
+        offsets = (2, 8) if len(data) == 12 else (2,)
+        return [struct.unpack_from("<BBH", data, offset) for offset in offsets]
+
+
 class CharacterInventory:
     def __init__(self):
         self.reset()
@@ -6244,12 +6251,11 @@ class CharacterInventory:
 
     @staticmethod
     def move_rolls(rolls, data):
-        # The final flag introduces a second ordinary move, for example when equipping ammo.
-        if not ((len(data) == 7 and data[6] == 0) or (len(data) == 12 and data[6:8] == b"\x01\x00")):
+        moves = player_inventory_moves(data)
+        if moves is None:
             rolls.clear()
             return
-        for offset in (2, 8) if len(data) == 12 else (2,):
-            source, destination, amount = struct.unpack_from("<BBH", data, offset)
+        for source, destination, amount in moves:
             CharacterInventory.move_slot_rolls(rolls, source, destination, amount, inventory_slots)
 
     @staticmethod
@@ -8657,6 +8663,8 @@ def handle_joymax(opcode, data):
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
     frame = active_game_frame
+    if opcode in ALCHEMY_INVENTORY_CHANGES:
+        remote_alchemy.inventory_changed(frame, opcode, data)
     if opcode in (ENTITY_STATE, ENTITY_DESPAWN) and frame is not None:
         pet_deaths.packet(frame, opcode, data)
     if opcode in PARTY_OBSERVATION_OPCODES:
@@ -9240,6 +9248,8 @@ def alchemy_update(slot, success, plus):
             return
         slots = inventory_slots()
         item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
+        if remote_alchemy.displaced_during_run(scope, slot):
+            item = {}
         result = social_int(plus, 0, 255)
         tracked = remote_alchemy.attempt(scope, slot, slots, item, result)
         attempt = {"slot": slot, "success": bool(success)}
@@ -11457,7 +11467,10 @@ ALCHEMY_THRESHOLDS = {
     "powder_from": "powder", "astral_from": "astral", "steady_from": "steady",
     "immortal_from": "immortal", "lucky_from": "lucky",
 }
-AlchemyItem = namedtuple("AlchemyItem", "identity name target revision")
+ALCHEMY_INVENTORY_CHANGES = INVENTORY_ROLL_BAG_CHANGES | {
+    0xB034, 0x3040, 0xB04C, CONSIGNMENT_BUY_RESULT, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
+}
+AlchemyItem = namedtuple("AlchemyItem", "identity name target revision slot_version")
 
 
 def alchemy_revision(value):
@@ -11465,7 +11478,7 @@ def alchemy_revision(value):
     return hashlib.blake2s(encoded, key=ALCHEMY_KEY).hexdigest()
 
 
-def alchemy_item(slots, slot, epoch):
+def alchemy_item(slots, slot, epoch, slot_version):
     item = slots[slot] if BAG_START <= slot < len(slots) else None
     identity = item_identity(item)
     if identity is None or social_label(item.get("name")) is None:
@@ -11473,8 +11486,57 @@ def alchemy_item(slots, slot, epoch):
     plus = social_int(item.get("plus"), 0, 255)
     if plus is None or item.get("quantity") != 1:
         return None
-    return alchemy_revision((game_session_id(epoch), slot, identity, item["name"], plus,
+    return alchemy_revision((game_session_id(epoch), slot, slot_version, identity, item["name"], plus,
                              social_int(item.get("durability"), 0, 2**32 - 1)))
+
+
+def alchemy_changed_slots(opcode, data):
+    # None means the acknowledgement cannot identify the affected carried slots.
+    if not isinstance(data, (bytes, bytearray)):
+        return ()
+    if opcode == 0x3040:
+        return (data[0],) if len(data) == 3 else None
+    if opcode in (EXCHANGE_COMPLETED, 0xB152):
+        return None
+    if not data or data[0] != 1:
+        return ()
+    if opcode == 0xB04C:
+        return (data[1],) if len(data) >= 2 else None
+    if opcode == CONSIGNMENT_BUY_RESULT:
+        return (data[5],) if len(data) >= 6 and BAG_START <= data[5] < 0xFE else None
+    if opcode in (CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN):
+        if opcode == CONSIGNMENT_REGISTER:
+            transfers = consignment_registrations(data)
+            return None if transfers is None else tuple(transfer[0] for transfer in transfers)
+        transfers = consignment_returns(data)
+        return None if transfers is None else tuple(transfer[1] for transfer in transfers)
+    if opcode != 0xB034 or len(data) < 2:
+        return None
+    operation = data[1]
+    if operation == 0:
+        moves = player_inventory_moves(data)
+        return None if moves is None else tuple(
+            slot for source, target, _ in moves if source != target for slot in (source, target)
+        )
+    if operation in CHEST_MOVES:
+        direction = CHEST_MOVES[operation][1]
+        if direction == "within":
+            return ()
+        return (data[3 if direction == "withdraw" else 2],) if len(data) == 4 else None
+    if operation in (PET_TO_PLAYER, PLAYER_TO_PET):
+        return (data[7 if operation == PET_TO_PLAYER else 6],) if len(data) == 8 else None
+    if operation in (BAG_TO_AVATAR, AVATAR_TO_BAG):
+        moves = avatar_moves(data)
+        return None if moves is None else tuple(source if operation == BAG_TO_AVATAR else target for source, target in moves)
+    if operation in (NPC_BUY, NPC_BUYBACK, NPC_TOKEN_BUY, ITEM_MALL_BUY):
+        purchase = shop_purchase_slots(data)
+        return None if purchase is None else purchase[0]
+    if operation in NON_PLAYER_INVENTORY_MOVES or operation in PET_INVENTORY_OPERATIONS:
+        return ()
+    offset = {PICKUP_TO_BAG: 2, PARTY_PICKUP_TO_BAG: 6, SERVER_ADD_ITEM: 2}.get(operation)
+    if offset is None:
+        offset = INVENTORY_ROLL_MOVE_OFFSETS.get(operation)
+    return (data[offset],) if offset is not None and len(data) > offset and data[offset] < 0xFE else None
 
 
 def plus_gear(item):
@@ -11515,6 +11577,10 @@ class RemoteAlchemy:
         self.queue = {}
         self.running = None
         self.revision = 0
+        self.observe_slots = False
+        self.bag_version = 0
+        self.slot_versions = Counter()
+        self.plus_slots = set()
 
     def bind(self, session):
         if session != self.session:
@@ -11522,10 +11588,36 @@ class RemoteAlchemy:
             self.queue.clear()
             self.running = None
             self.revision = 0
+            self.observe_slots = False
+            self.bag_version = 0
+            self.slot_versions.clear()
+            self.plus_slots.clear()
+
+    def slot_version(self, slot):
+        return self.bag_version, self.slot_versions[slot]
+
+    def item_revision(self, slots, slot):
+        return alchemy_item(slots, slot, self.session[1], self.slot_version(slot))
+
+    def inventory_changed(self, frame, opcode, data):
+        global next_report
+        if not self.observe_slots or frame is None or self.session != (frame[0], game_epoch):
+            return
+        changed = alchemy_changed_slots(opcode, data)
+        if changed is None:
+            self.bag_version += 1
+            self.slot_versions.clear()
+            review_changed = bool(self.queue or self.plus_slots)
+        else:
+            changed = {slot for slot in changed if BAG_START <= slot <= 255}
+            self.slot_versions.update(changed)
+            review_changed = not changed.isdisjoint(self.queue) or not changed.isdisjoint(self.plus_slots)
+        if review_changed:
+            next_report = min(next_report, time.monotonic() + 1)
 
     def tracked(self, slots):
         return [{"slot": slot, "name": row.name, "target": row.target,
-                 "ready": row.revision == alchemy_item(slots, slot, self.session[1])}
+                 "ready": row.revision == self.item_revision(slots, slot)}
                 for slot, row in self.queue.items()]
 
     def start_revision(self, slots, profile):
@@ -11538,7 +11630,11 @@ class RemoteAlchemy:
 
     def report(self, config, me, session):
         self.bind(session)
+        self.plus_slots.clear()
         actions = {action for action in ALCHEMY_ACTIONS if action_enabled(config, me, action)}
+        if not self.observe_slots and actions and native_pick_locale(me) == VSRO:
+            self.observe_slots = True
+            self.bag_version += 1
         if not actions:
             return {}
         slots = inventory_slots()
@@ -11556,9 +11652,10 @@ class RemoteAlchemy:
                 for slot in range(BAG_START, len(slots)):
                     if slot in self.queue:
                         continue
-                    revision = alchemy_item(slots, slot, session[1])
+                    revision = self.item_revision(slots, slot)
                     if revision is not None and plus_gear(slots[slot]):
                         choices[str(slot)] = revision
+                        self.plus_slots.add(slot)
             report["alchemy_plus_items"] = choices
         if "start_alchemy" in actions:
             revision = self.start_revision(slots, get_profile())
@@ -11578,13 +11675,13 @@ class RemoteAlchemy:
                 return False
             slots = inventory_slots()
             slot = native["slot"]
-            revision = alchemy_item(slots, slot, self.session[1])
+            revision = self.item_revision(slots, slot)
             if (slot in self.queue or revision is None or revision != parameters["expected_revision"]
                     or native["stop"] <= slots[slot]["plus"] or not plus_gear(slots[slot])):
                 return False
             item = slots[slot]
-            tracked = AlchemyItem(item_identity(item), social_label(item["name"]), native["stop"], revision)
-            if alchemy_item(inventory_slots(), slot, self.session[1]) != revision or phBot.add_alchemy(native) is not True:
+            tracked = AlchemyItem(item_identity(item), social_label(item["name"]), native["stop"], revision, self.slot_version(slot))
+            if self.item_revision(inventory_slots(), slot) != revision or phBot.add_alchemy(native) is not True:
                 return False
             self.queue[slot] = tracked
             self.revision += 1
@@ -11619,15 +11716,22 @@ class RemoteAlchemy:
             self.revision += 1
             next_report = time.monotonic() + 1
 
+    def displaced_during_run(self, scope, slot):
+        pending = self.queue.get(slot)
+        return (self.session == (scope, game_epoch) and self.running is True and pending is not None
+                and pending.slot_version != self.slot_version(slot))
+
     def attempt(self, scope, slot, slots, item, result):
         if self.session != (scope, game_epoch) or slot not in self.queue:
             return None
         pending = self.queue[slot]
+        if pending.slot_version != self.slot_version(slot):
+            return None
         if not item:
             return pending if self.running is True else None
         if item_identity(item) != pending.identity:
             return None
-        revision = alchemy_item(slots, slot, game_epoch)
+        revision = self.item_revision(slots, slot)
         if revision is not None and result is not None and item.get("plus") == result:
             self.queue[slot] = pending._replace(revision=revision)
         return pending
