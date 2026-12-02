@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { alertGroupCopy } from "./lib/alert-copy";
 import { api } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -21,11 +22,13 @@ export function GroupAlertSettings({ csrf, disabled, label, kinds, enabled }: {
   const t = useCopy(alertGroupCopy);
   const id = useRouterState({ select: (s) => s.location.hash.replace(/^#/, "") });
   const client = useQueryClient();
-  const scope = useSession().data?.cache_scope;
+  const scope = useSession(false).data?.cache_scope ?? null;
   const key = ["alert-groups", scope];
+  const live = useLiveView({ topic: "alert_groups" }, key, scope !== null);
   const groups = useQuery({
     queryKey: key,
-    enabled: !!scope,
+    enabled: scope !== null && !live,
+    refetchInterval: scope !== null && !live ? 10000 : false,
     queryFn: ({ signal }) => api<{ groups: Group[] }>(path, { signal }),
   });
   const save = useMutation({
@@ -34,7 +37,7 @@ export function GroupAlertSettings({ csrf, disabled, label, kinds, enabled }: {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify({ muted }),
     }),
-    onError: () => client.invalidateQueries({ queryKey: ["alert-settings"] }),
+    onError: () => client.invalidateQueries({ queryKey: ["alert-settings", scope] }),
     onSettled: () => client.invalidateQueries({ queryKey: key }),
   });
   const rows = groups.data?.groups ?? [];

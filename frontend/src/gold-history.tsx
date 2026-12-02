@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -9,6 +9,7 @@ import { formatHistoryDay } from "./lib/history-day";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
 import { useLiveView, type GoldHistoryFilter } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
+import { useRosterOrganization } from "./lib/roster-organization";
 import { RequestErrorText } from "./request-error-text";
 
 type Summary = {
@@ -107,36 +108,36 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   const [group, setGroup] = useState("");
   const [start, setStart] = useState("00:00");
   const [draftStart, setDraftStart] = useState(start);
-  const org = useQuery({
-    meta: { characterAccess: true },
-    enabled: character === undefined,
-    queryKey: ["roster-organization"],
-    queryFn: () =>
-      api<{ groups: { id: string; name: string }[] }>(
-        "/api/roster/organization",
-      ),
-  });
+  const { query: org, scope } = useRosterOrganization(character === undefined);
+  const groups = org.isSuccess ? org.data.groups : [];
+  const groupError = character === undefined ? org.error : null;
+  const activeGroup = character === undefined && groups.some((saved) => saved.id === group) ? group : "";
+  useEffect(() => {
+    if (character === undefined && org.isSuccess && group && !activeGroup) setGroup("");
+  }, [activeGroup, character, group, org.isSuccess]);
   const params = new URLSearchParams({
     timezone,
     days: String(period),
     basis,
     start,
   });
-  const activeGroup = org.data?.groups.some((g) => g.id === group) ? group : "";
   if (character !== undefined) params.set("character", String(character));
   else if (activeGroup) params.set("group", activeGroup);
-  const queryKey = ["gold-history", timezone, period, start, activeGroup, basis, character];
+  const enabled = scope !== null && (character === undefined
+    ? group === "" || org.isSuccess : Number.isSafeInteger(character) && character > 0);
+  const queryKey = ["gold-history", scope, timezone, period, start, activeGroup, basis, character];
   const live = useLiveView({
     topic: "gold_history",
     filter: { timezone, days: period, basis, start, character: character ?? null, group: activeGroup || null },
-  }, queryKey, character === undefined || (Number.isSafeInteger(character) && character > 0));
+  }, queryKey, enabled);
   const result = useQuery({
     meta: { characterAccess: true },
     queryKey,
-    queryFn: () => api<GoldHistory>("/api/history/gold?" + params),
-    refetchInterval: live ? false : 15000,
+    queryFn: ({ signal }) => api<GoldHistory>("/api/history/gold?" + params, { signal }),
+    enabled: (query) => enabled && (!live || query.state.data === undefined),
+    refetchInterval: enabled && !live ? 15000 : false,
   });
-  const data = result.data;
+  const data = enabled ? result.data : undefined;
   const today = data?.days.at(-1)?.components;
   const fields: [keyof Summary, string][] = [
     ["today", t("todaySoFar")],
@@ -172,9 +173,9 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           <>
             <label>
               {t("rosterGroup")}{" "}
-              <select value={activeGroup} onChange={(e) => setGroup(e.target.value)}>
+              <select value={activeGroup} disabled={!org.isSuccess} onChange={(e) => setGroup(e.target.value)}>
                 <option value="">{t("allIncluded")}</option>
-                {org.data?.groups.map((g) => (
+                {groups.map((g) => (
                   <option value={g.id} key={g.id}>{g.name}</option>
                 ))}
               </select>
@@ -216,11 +217,11 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           {start} · {timezone}
         </small>
       </div>
-      {org.error && <p role="alert"><RequestErrorText error={org.error} /></p>}
-      {result.error ? (
+      {groupError && <p role="alert"><RequestErrorText error={groupError} /></p>}
+      {enabled && result.error ? (
         <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : !data ? (
-        <p role="status">{t("loadingGold")}</p>
+        (!group || !groupError) && <p role="status">{t("loadingGold")}</p>
       ) : (
         <>
           <section className="panel">
@@ -241,7 +242,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
             </p>
             {basis === "selected" && today && (
               <dl className="gold-summary" aria-label={t("observedComponents")}>
-                {goldComponents.map((key) => (
+                {goldComponents.filter((key) => Object.hasOwn(today, key)).map((key) => (
                   <div key={key}>
                     <dt>{t(key)}</dt>
                     <dd>{amount(today[key], locale)}</dd>

@@ -4,7 +4,7 @@ use super::{
     scope, subscription,
     wire,
 };
-use super::super::{ITEM_WATCH, delivery::{Content, label}};
+use super::super::{ITEM_WATCH, delivery::{Content, disconnect_heading, label}};
 use crate::{db::App, locale::Locale};
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
@@ -23,6 +23,11 @@ fn payload(content: &Content, locale: Locale) -> Value {
             "title":locale.text(["Sroster reminder","Sroster hatırlatıcısı","Sroster-Erinnerung","Recordatorio de Sroster","Lembrete do Sroster"]),
             "body":locale.text(["A reminder is due.","Bir hatırlatıcının zamanı geldi.","Eine Erinnerung ist fällig.","Hay un recordatorio pendiente.","Um lembrete está pendente."]),
             "path":"/notifications",
+        }),
+        Content::Disconnects(_) => json!({
+            "title":locale.text(["Sroster alert","Sroster uyarısı","Sroster-Warnung","Alerta de Sroster","Alerta do Sroster"]),
+            "body":disconnect_heading(locale),
+            "path":"/alerts",
         }),
         Content::Event { character, kind, .. } => json!({
             "title":locale.text(["Sroster alert","Sroster uyarısı","Sroster-Warnung","Alerta de Sroster","Alerta do Sroster"]),
@@ -106,6 +111,20 @@ pub(crate) async fn run(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_disconnect_preview_excludes_names_and_servers() {
+        use crate::alerts::delivery::DisconnectedCharacter;
+
+        let notification = payload(&Content::Disconnects(vec![
+            DisconnectedCharacter { name: "Private Blade".into(), server: "Private server".into() },
+            DisconnectedCharacter { name: "Private Wizard".into(), server: "Private server".into() },
+        ]), Locale::Tr);
+        assert_eq!(notification["body"], "Birden fazla karakterin bağlantısı kesildi");
+        assert_eq!(notification["lang"], "tr");
+        assert_eq!(notification["path"], "/alerts");
+        assert!(!notification.to_string().contains("Private"));
+    }
 
     #[test]
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {

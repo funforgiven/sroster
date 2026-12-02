@@ -85,7 +85,7 @@ export function GoldSettings() {
             <tr><th scope="col">{t("count")}</th><th scope="col" className="gold-preference-amount">{t("today")}</th></tr>
           </thead>
           <tbody>
-            {goldComponents.map((key) => <tr key={key}>
+            {goldComponents.filter((key) => !data || Object.hasOwn(data.components, key)).map((key) => <tr key={key}>
               <th scope="row">
                 <label className="gold-preference-choice">
                   <input type="checkbox" aria-describedby={`gold-${key}-help`} checked={selection?.components[key] ?? false}

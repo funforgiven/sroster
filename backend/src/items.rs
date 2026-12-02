@@ -132,6 +132,8 @@ pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRol
 
 #[derive(Default, Serialize)]
 pub(crate) struct EquipmentInstance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub stat_rolls: EquipmentRolls,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -143,7 +145,7 @@ pub(crate) struct EquipmentInstance {
 }
 
 impl EquipmentInstance {
-    fn read(source: &Value, stat_rolls: EquipmentRolls) -> Self {
+    fn read(source: &Value, stat_rolls: EquipmentRolls, include_expiry: bool) -> Self {
         let stat_values = instance_stat_values(&source["stat_values"], &stat_rolls);
         let blue_options = source["blue_options"].as_u64().and_then(|count| u8::try_from(count).ok());
         let blue_attributes: Vec<BlueAttribute> = source["blue_attributes"].as_array()
@@ -151,7 +153,9 @@ impl EquipmentInstance {
             .and_then(|entries| serde_json::from_value(Value::Array(entries.clone())).ok())
             .filter(|entries: &Vec<BlueAttribute>| valid_blue_attributes(blue_options, entries))
             .unwrap_or_default();
-        Self { stat_rolls, stat_values, blue_options, blue_attributes }
+        let expires_at = source["expires_at"].as_u64()
+            .filter(|&time| include_expiry && time <= u64::from(u32::MAX));
+        Self { expires_at, stat_rolls, stat_values, blue_options, blue_attributes }
     }
 
     pub(crate) fn reported(source: &Value) -> Self {
@@ -159,7 +163,7 @@ impl EquipmentInstance {
         let stat_rolls = source["variance"].as_u64()
             .map(|variance| equipment_rolls(family, variance))
             .unwrap_or_default();
-        Self::read(source, stat_rolls)
+        Self::read(source, stat_rolls, family == Some(14))
     }
 
     pub(crate) fn stored(item: &Value) -> Self {
@@ -168,7 +172,7 @@ impl EquipmentInstance {
             let percent = value.as_u64().filter(|percent| *percent <= 100)?;
             Some((key, percent as u8))
         }).collect();
-        Self::read(item, stat_rolls)
+        Self::read(item, stat_rolls, true)
     }
 }
 

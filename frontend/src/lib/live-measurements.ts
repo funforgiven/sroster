@@ -37,6 +37,7 @@ type LiveNearbyObjects = {
 export type LiveFrame = {
   id: number;
   reported_at?: number;
+  position_snapshot_at?: number;
   position: LivePosition | null;
   map_observer?: Omit<LivePosition, "motion">;
   party?: { name: string; region: number; x: number; y: number }[];
@@ -44,7 +45,8 @@ export type LiveFrame = {
   nearby?: LiveNearby;
   nearby_objects?: LiveNearbyObjects;
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp"
-    | "potions" | "scrolls" | "free_slots" | "weapon" | "shield" | "durability" | "buffs" | "session_events">>
+    | "potions" | "scrolls" | "free_slots" | "weapon" | "shield" | "durability" | "buffs" | "session_events"
+    | "reverse_scrolls" | "reverse_busy" | "reverse_party_targets">>
     & { trace_targets?: string[] | null; trace_targets_source?: Character["trace_targets_source"] }
     & Record<string, Measurement | undefined>;
 };
@@ -160,9 +162,17 @@ export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "rep
   if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
 }
 
+export function matchingLiveMapFrame(report: Character, frame: LiveFrame | undefined) {
+  const exact = matchingLiveFrame(report, frame);
+  if (exact) return exact;
+  if (!report.online || !frame?.position || frame.id !== report.id || frame.position.region !== report.region) return;
+  const source = frame.position_snapshot_at ?? frame.reported_at;
+  if (source !== undefined && (source === report.previous_snapshot_at || source === report.reported_at)) return frame;
+}
+
 export function currentCharacterPosition(character: Character, frame: LiveFrame | undefined) {
   if (!character.online) return;
-  const { region, x, y, z } = matchingLiveFrame(character, frame)?.position ?? character;
+  const { region, x, y, z } = matchingLiveMapFrame(character, frame)?.position ?? character;
   const coordinate = (value: unknown): value is number => typeof value === "number" && Math.abs(value) <= 1_000_000;
   if (typeof region !== "number" || !Number.isInteger(region) || region < 1 || region > 65_535
     || !coordinate(x) || !coordinate(y)) return;
@@ -176,10 +186,11 @@ export function useCharacterPosition(character: Character) {
 
 export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {
   const frame = matchingLiveFrame(character, candidate);
-  if (!frame && character.trace_targets_live !== true && character.job_suit_live !== true) return character;
+  if (!frame && !character.trace_targets_live && !character.job_suit_live && !character.reverse_controls_live) return character;
   const snapshot: LiveFrame["values"] = frame?.values ?? {};
   const { trace_targets, trace_targets_source,
-    job_suit_worn, job_suit_name, job_suit_on_revision, job_suit_off_revision, ...live } = snapshot;
+    job_suit_worn, job_suit_name, job_suit_on_revision, job_suit_off_revision,
+    reverse_scrolls, reverse_busy, reverse_party_targets, ...live } = snapshot;
   const values: Character = { ...character, ...live };
   if (character.trace_targets_live === true) {
     values.trace_targets = trace_targets ?? undefined;
@@ -190,6 +201,11 @@ export function withLiveMeasurements(character: Character, candidate: LiveFrame 
     values.job_suit_name = job_suit_name;
     values.job_suit_on_revision = job_suit_on_revision;
     values.job_suit_off_revision = job_suit_off_revision;
+  }
+  if (character.reverse_controls_live === true) {
+    values.reverse_scrolls = reverse_scrolls;
+    values.reverse_busy = reverse_busy;
+    values.reverse_party_targets = reverse_party_targets;
   }
   const levelChanged = values.level !== character.level;
   if (levelChanged || live.xp !== undefined || live.max_xp !== undefined || live.xp_percent !== undefined) {

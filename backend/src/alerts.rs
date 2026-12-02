@@ -1,5 +1,6 @@
 mod credentials;
 mod delivery;
+pub(crate) mod disconnects;
 pub mod discord;
 pub mod groups;
 pub(crate) mod no_progress;
@@ -7,6 +8,9 @@ pub mod presence;
 pub mod push;
 pub mod quiet;
 pub mod telegram;
+
+pub(crate) use delivery::cancel_without_grant;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -146,16 +150,24 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
 }
 
 pub async fn settings(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let player = auth::user(&app, &headers).await?;
-    let prefs = app.db(move |db| preferences(db, player.id)).await?;
-    Ok(Json(json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
+    let player = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| settings_snapshot(db, player)).await?))
 }
+
+pub(crate) fn settings_snapshot(db: &Connection, player: i64) -> Result<Value> {
+    preferences(db, player).map(options)
+}
+
+fn options(prefs: Preferences) -> Value {
+    json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})
+}
+
 pub async fn save(
     State(app): State<App>,
     headers: HeaderMap,
     Json(mut prefs): Json<Preferences>,
 ) -> Result<Json<Value>> {
-    let user = auth::writer(&app, &headers).await?;
+    let player = auth::writer(&app, &headers).await?.id;
     let mut unique = HashSet::new();
     if prefs
         .kinds
@@ -173,19 +185,28 @@ pub async fn save(
     prefs.watch_terms = prefs.watch_terms.take().map(normalize_watch_terms).transpose()?;
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous=preferences(&tx,user.id)?;
-        if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
-        prefs.revision+=1;
+        let previous = preferences(&tx, player)?;
+        if previous.revision != prefs.revision {
+            return Err(ApiError(StatusCode::CONFLICT, "Alert settings changed in another session."));
+        }
+        let delivery_changed = prefs.shared != previous.shared || prefs.kinds != previous.kinds
+            || prefs.watch_terms.as_ref().is_some_and(|terms| Some(terms) != previous.watch_terms.as_ref());
+        prefs.revision += 1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
         prefs.watch_terms = prefs.watch_terms.or(previous.watch_terms);
         tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms) VALUES(?1,?2,?3,?4,?5,?6,?7)
             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,
                 kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms",
-            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
+            params![player,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
                 json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
-        tx.commit()?;Ok(prefs)
+        if delivery_changed {
+            delivery::cancel_withdrawn_rules(&tx, player, &prefs)?;
+        }
+        tx.commit()?;
+        Ok(prefs)
     }).await?;
-    Ok(Json(json!({"settings":saved,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
+    let _ = app.view_changes.send(Change::AlertSettings(player));
+    Ok(Json(options(saved)))
 }
 
 /// Run inside the transaction that first accepted the source event.
@@ -275,9 +296,10 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
         AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
     ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
-    discord::enqueue_event(db, event, kind, watch_label)?;
-    push::enqueue_event(db, event, kind, watch_label)?;
-    telegram::enqueue_event(db, event, kind, watch_label)?;
+    let due = if kind == "game_disconnect" { disconnects::delivery_due(db, event)? } else { None };
+    discord::enqueue_event(db, event, kind, watch_label, due)?;
+    push::enqueue_event(db, event, kind, watch_label, due)?;
+    telegram::enqueue_event(db, event, kind, watch_label, due)?;
     Ok(inserted > 0)
 }
 
@@ -287,7 +309,9 @@ fn visible() -> String {
             AND (c.owner_id=?1 OR e.account IS c.account_id)))"
     )
 }
-const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event LEFT JOIN sroster_character c ON c.id=e.character";
+const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event
+    LEFT JOIN sroster_character c ON c.id=e.character
+    LEFT JOIN alert_disconnect_events d ON d.event=e.id AND a.kind='game_disconnect'";
 
 pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
@@ -299,14 +323,23 @@ pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
 
 pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
     let scope = visible();
+    let groups = format!("WITH allowed AS (
+            SELECT a.id,a.at,a.read_at,d.batch,c.id AS character,c.name,c.server {SOURCES} WHERE {scope}
+        ), entries AS (
+            SELECT min(id) AS id,max(at) AS at,min(read_at IS NOT NULL) AS is_read,batch,count(*) AS members
+            FROM allowed GROUP BY batch,CASE WHEN batch IS NULL THEN id END
+        )");
     let unread: i64 = db.query_row(
-        &format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),
+        &format!("{groups} SELECT count(*) FROM entries WHERE NOT is_read"),
         [viewer], |row| row.get(0),
     )?;
-    let mut query = db.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
-            p.region,p.x,p.y,p.zone,{} {SOURCES}
+    let mut query = db.prepare(&format!("{groups}
+        SELECT a.id,a.kind,g.at,g.is_read,c.id,c.name,c.server,e.label,e.amount,p.region,p.x,p.y,p.zone,
+            CASE WHEN g.members>1 THEN (SELECT json_group_array(json_object('character',member.character,'name',member.name,'server',member.server))
+                FROM (SELECT character,name,server FROM allowed WHERE batch=g.batch ORDER BY server,name,character) member) END,
+            {} {SOURCES} JOIN entries g ON g.id=a.id
             LEFT JOIN map_event_positions p ON p.event=e.id LEFT JOIN stall_sales s ON s.event=e.id AND a.kind='stall_sale'
-            WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS))?;
+            ORDER BY g.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS))?;
     let rows = query.query_map([viewer], |r| {
         let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
             (Some(region), Some(x), Some(y)) => {
@@ -318,10 +351,13 @@ pub(crate) fn inbox_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
             }
             _ => None,
         };
-        let stall_sale = StallSale::from_row(r, 13)?;
+        let characters = r.get::<_, Option<String>>(13)?.map(|raw| serde_json::from_str::<Value>(&raw)
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(error))))
+            .transpose()?;
+        let stall_sale = StallSale::from_row(r, 14)?;
         Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
             "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
-            "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
+            "characters":characters,"label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
             "stall_sale":stall_sale.as_ref().map(StallSale::view)}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"unread":unread,"alerts":rows}))
@@ -334,11 +370,13 @@ pub async fn read(
 ) -> Result<StatusCode> {
     let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
+        let scope = visible();
         let changed = db.execute(
             &format!(
-                "UPDATE gameplay_alerts SET read_at=coalesce(read_at,unixepoch()) WHERE id IN (
-            SELECT a.id {SOURCES} WHERE a.id=?2 AND {})",
-                visible()
+                "WITH requested AS (SELECT d.batch {SOURCES} WHERE a.id=?2 AND {scope})
+                UPDATE gameplay_alerts SET read_at=coalesce(read_at,unixepoch()) WHERE id IN (
+                    SELECT a.id {SOURCES} WHERE {scope} AND (a.id=?2 OR d.batch=(SELECT batch FROM requested))
+                )"
             ),
             params![viewer, id],
         )?;

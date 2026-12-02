@@ -337,13 +337,16 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
         db.execute_batch("INSERT INTO sroster_gameaccount VALUES(10,'Legion',10,1),(11,'Legion',11,1);
             UPDATE sroster_character SET account_id=10 WHERE id=1;")?;
         let mark=id.to_string();
-        let at=chrono::Utc::now().timestamp()-600;
+        // The first two gold reads fall in one chart bucket and separate wallet storage buckets.
+        let at = (chrono::Utc::now().timestamp() - 600).div_euclid(300) * 300 - 30;
         db.execute("INSERT INTO history_marks VALUES(?1,2,'Hunt',?2)",rusqlite::params![mark,at])?;
         db.execute("INSERT INTO history_mark_targets(mark,character,account,last_report) VALUES(?1,1,10,?2)",rusqlite::params![mark,at+2])?;
         db.execute("INSERT INTO progress_intervals(character,account,at,since,level,levels_gain,sp_change,kills) VALUES
             (1,10,?1+2,?1-59,50,3.0,1000,101),(1,10,?1+22,?1-10,50,1.0,12,13),
+            (1,10,?1+25,NULL,49,NULL,NULL,NULL),(1,11,?1+26,NULL,99,NULL,NULL,NULL),
             (1,10,?1+90,?1+30,51,0.05,10,3),(1,11,?1+91,?1+30,100,2.0,1000,100)",[at])?;
-        db.execute("INSERT INTO gold_samples VALUES(1,10,?1+40,400)",[at])?;
+        db.execute("INSERT INTO gold_samples VALUES
+            (1,10,?1+3,600),(1,10,?1+40,400),(1,11,?1+48,900),(1,10,?1+340,0)",[at])?;
         db.execute("INSERT INTO game_ping_samples VALUES
             (1,10,?1+2,30,'game_host_icmp'),(1,10,?1+22,68,'game_host_icmp'),
             (1,11,?1+23,440,'game_host_icmp')",[at])?;
@@ -351,10 +354,11 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
             (1,10,'same',?1,'rare_drop'),(1,10,'old',?1+10,'death'),(1,11,'foreign',?1+20,'death')",[at])?;
         db.execute("INSERT INTO history_mark_existing SELECT ?1,id FROM character_events WHERE event_key='old'",[mark])?;
         let live = super::read_series(db, &crate::live_measurements::Measurements::default(), 1, 1, None, super::Window {
-            start: at, end: at + 120, step: 3600, current_account_only: true,
+            start: at, end: at + 360, step: 3600, current_account_only: true,
         })?;
-        assert_eq!(live["buckets"][0]["samples"], 3);
+        assert_eq!(live["buckets"][0]["samples"], 4);
         assert_eq!(live["buckets"][0]["level"], 51);
+        assert_eq!(live["buckets"][0]["gold"], 0);
         assert_eq!(live["buckets"][0]["deaths"], 1);
         Ok(())
     }).await.unwrap();
@@ -383,7 +387,8 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
     assert_eq!(buckets[0]["ping_ms"], 68.0);
     assert_eq!(buckets[0]["ping_max_ms"], 68);
     assert_eq!(buckets[0]["ping_samples"], 1);
-    assert_eq!(buckets[0]["samples"], 1);
+    assert_eq!(buckets[0]["samples"], 2);
+    assert_eq!(buckets[0]["level"], 49);
     assert_eq!(buckets[0]["gold"], 400);
     assert_eq!(buckets[0]["sp_per_hour"], Value::Null);
     assert_eq!(buckets[0]["kills"], Value::Null);
@@ -394,7 +399,9 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
     assert_eq!(buckets[1]["xp_percent_per_hour"], json!(300.0));
     assert_eq!(buckets[1]["sp_per_hour"], json!(600.0));
     assert_eq!(buckets[1]["kills"], 3);
+    assert_eq!(buckets[2]["gold"], Value::Null);
     assert_eq!(buckets[2]["deaths"], Value::Null);
+    assert_eq!(buckets[5]["gold"], 0);
     for (range, size) in [("6h", 72), ("24h", 96), ("7d", 84), ("30d", 120)] {
         assert_eq!(
             get(&format!("range={range}")).await.1["buckets"]

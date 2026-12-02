@@ -290,7 +290,7 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
     let state: &[&str] = match action {
         "start_trade" | "stop_trade" => &["trading", "dead"],
         "set_trade_options" if actions::is_trade_loop_edit(action, parameters) => &["trading"],
-        "start_trace" | "job_suit_on" | "job_suit_off" => &["dead"],
+        "start_trace" | "job_suit_on" | "job_suit_off" | "reverse_return" => &["dead"],
         _ => return Ok(actions::enabled(action, parameters, &report)),
     };
     if let Some(fields) = report.as_object_mut() {
@@ -301,18 +301,18 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
                 fields.insert(key.into(), Value::Bool(value));
             }
         }
-        if action == "start_trace" && fields.get("trace_targets_live") == Some(&Value::Bool(true)) {
-            fields.remove("trace_targets");
-            if let Some(targets) = values.and_then(|values| values.get("trace_targets")) {
-                fields.insert("trace_targets".into(), targets.clone());
-            }
-        }
-        if matches!(action, "job_suit_on" | "job_suit_off") && fields.get("job_suit_live") == Some(&Value::Bool(true)) {
-            for key in crate::live_measurements::JOB_SUIT_FIELDS {
-                fields.remove(key);
-                if let Some(value) = values.and_then(|values| values.get(key)) {
-                    fields.insert(key.into(), value.clone());
-                }
+        let scoped_fields: &[&str] = match action {
+            "start_trace" if fields.get("trace_targets_live") == Some(&Value::Bool(true)) => &["trace_targets"],
+            "job_suit_on" | "job_suit_off" if fields.get("job_suit_live") == Some(&Value::Bool(true)) =>
+                &crate::live_measurements::JOB_SUIT_FIELDS,
+            "reverse_return" if fields.get("reverse_controls_live") == Some(&Value::Bool(true)) =>
+                &crate::live_measurements::REVERSE_LIVE_FIELDS,
+            _ => &[],
+        };
+        for &key in scoped_fields {
+            fields.remove(key);
+            if let Some(value) = values.and_then(|values| values.get(key)) {
+                fields.insert(key.into(), value.clone());
             }
         }
     }
@@ -479,6 +479,8 @@ pub async fn next(
                 result["authorize_dispatch"] = json!(true);
                 if action == "return_to_town" {
                     result["observe_return_arrival"] = json!(true);
+                } else if action == "reverse_return" && result["parameters"]["mode"] == "party_member" {
+                    result["observe_party_reverse_arrival"] = json!(true);
                 }
             }
             if let Some(script) = script {
@@ -561,7 +563,8 @@ pub async fn ack(
                 AND (?1='failed' OR NOT EXISTS(SELECT 1 FROM command_dispatch d WHERE d.command=?2 AND d.authorized=0))
                 AND (NOT ?7 OR (expires>unixepoch() AND (
                     (action='reverse_return' AND json_extract(parameters,'$.mode')='place')
-                    OR (action='return_to_town' AND EXISTS(
+                    OR ((action='return_to_town' OR (action='reverse_return' AND json_extract(parameters,'$.mode')='party_member'))
+                        AND EXISTS(
                         SELECT 1 FROM command_dispatch d
                         JOIN social_frames f ON f.character=?3 AND f.installation=?4 AND f.session=d.game_session
                         JOIN sroster_character c ON c.id=f.character AND c.account_id IS f.account

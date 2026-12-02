@@ -84,6 +84,39 @@ async fn webhook_lifecycle_uses_private_revisioned_settings_and_an_explicit_test
 }
 
 #[tokio::test]
+async fn grouped_disconnect_retry_rechecks_each_member_and_shares_one_provider_attempt() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = Utc::now().timestamp();
+        db.execute("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00')", [])?;
+        let due = super::super::tests::seed_outbound_disconnect_group(db, now, now)?;
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=3", [])?;
+        assert!(queue::claim(db, due-1)?.is_none());
+        let claimed = queue::claim(db, due)?.expect("one grouped webhook send");
+        assert_eq!(claimed.ids.len(), 2);
+        assert!(queue::claim(db, due)?.is_none());
+        let payload = worker::payload(&claimed.content, "https://sroster.example", claimed.locale);
+        assert_eq!(payload["content"], "Characters disconnected from Legion\nBlade\nWizard\n<https://sroster.example/alerts>");
+        assert_eq!(payload["allowed_mentions"]["parse"], json!([]));
+
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2 AND character_id=1", [])?;
+        super::super::delivery::cancel_without_grant(&tx, 1, 2)?;
+        tx.commit()?;
+        queue::finish(db,&claimed,queue::Outcome::Throttled { seconds:4,global:false },due)?;
+        assert!(queue::claim(db, due+3)?.is_none());
+        let retry = queue::claim(db, due+4)?.expect("one remaining character");
+        assert_eq!(retry.ids.as_slice(), &claimed.ids[1..]);
+        let payload = worker::payload(&retry.content, "https://sroster.example", retry.locale);
+        assert_eq!(payload["content"], "Disconnected from the game · Wizard · Legion\n<https://sroster.example/characters/2>");
+        queue::finish(db,&retry,queue::Outcome::Sent { pause:0 },due+4)?;
+        assert!(queue::claim(db, due+4)?.is_none());
+        assert_eq!(db.query_row("SELECT count(*) FROM discord_alert_deliveries WHERE state='sent'", [], |r| r.get::<_, i64>(0))?, 1);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_sharing() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
@@ -120,7 +153,7 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
         db.execute("UPDATE appearance_preferences SET locale='es' WHERE player=2",[])?;
         assert!(queue::claim(db,now+4)?.is_none());
         let retry = queue::claim(db,now+5)?.expect("eligible retry");
-        assert_eq!(job.id,retry.id);
+        assert_eq!(job.ids,retry.ids);
         assert_eq!(retry.locale, crate::locale::Locale::Es);
         queue::finish(db,&retry,queue::Outcome::Sent { pause:0 },now+5)?;
         create_death(db,"three")?;

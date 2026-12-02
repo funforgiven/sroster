@@ -53,7 +53,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     let session = "1".repeat(32);
     let report = |at, revision: Option<&str>| json!({
         "server":"Legion","name":"Blade","at":at,"version":1,"level":114,"quest_catalog_revision":revision,
-        "game_session":session,
+        "game_session":session,"game_locale":56,
         "profile":"Hunt","bot_controls":true,"quest_rules_revision":revision.map(|_| rule_rev.as_str()),
         "quest_rules_edit":true,"quest_rules_bulk":true,
         "activity":{"quests":[
@@ -64,9 +64,9 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     });
     let quests = json!([
         {"id":0,"code":"Q_GACHA","name":"Zulu fixture","level":0,"npcs":[],"monsters":[]},
-        {"id":44,"code":"Q_ALPHA","name":"Alpha fixture","level":120,
-            "npcs":[{"code":"NPC_TEST","name":"Quest Manager"}],
-            "monsters":[{"code":"MOB_TEST","name":"Test Shade"}],
+        {"id":44,"code":"Q_ALPHA","name":"Alpha fixture İZCİ","level":120,
+            "npcs":[{"code":"NPC_TEST_I","name":"Quest Manager IŞIK"}],
+            "monsters":[{"code":"MOB_TEST","name":"Test Shade I\u{0307}NCİ"}],
             "notice":"◆ Objective\nFind the fixture.\n\n◆ Reward\n100 gold"},
         {"id":71,"code":"Q_LOCAL","name":"Third fixture","level":115,"npcs":[],"monsters":[]}
     ]);
@@ -91,7 +91,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"quest_catalog","character":1}]}).to_string().into()))
         .await.unwrap();
     assert_eq!(next_marker(&mut socket).await, json!({"status":"waiting","revision":rev,"fresh":false,
-        "rules_revision":null,"edit_profile":null,"bulk_selection":false,"script_version":null}));
+        "rules_revision":null,"edit_profile":null,"bulk_selection":false,"script_version":null,"search_locale":"tr"}));
 
     assert_eq!(publish("/v1/quest-catalog", frame(now, &"b".repeat(64), quests.clone())).await, 409);
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests.clone())).await, 204);
@@ -107,6 +107,24 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(read("?limit=2").await.1["rows"][0]["id"], 0);
     assert_eq!(read("?q=quest%20manager").await.1["total"], 1);
     assert_eq!(read("?q=TEST%20SHADE").await.1["total"], 1);
+    assert_eq!(read("?q=izci").await.1["rows"][0]["name"], "Alpha fixture İZCİ");
+    assert_eq!(read("?q=%C4%B1%C5%9F%C4%B1k").await.1["rows"][0]["npcs"][0]["name"], "Quest Manager IŞIK");
+    assert_eq!(read("?q=i%C5%9Fik").await.1["total"], 0);
+    assert_eq!(read("?q=inci").await.1["rows"][0]["monsters"][0]["name"], "Test Shade I\u{0307}NCİ");
+    assert_eq!(read("?q=npc_test_i").await.1["total"], 1);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.game_locale',22) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(next_marker(&mut socket).await["search_locale"].is_null());
+    assert_eq!(read("?q=i%C5%9Fik").await.1["total"], 1);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.game_locale',56) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(next_marker(&mut socket).await["search_locale"], "tr");
     let active = read("?active=true").await.1;
     assert_eq!(active["total"], 1);
     assert_eq!(active["rows"][0]["id"], 44);
@@ -195,6 +213,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(selection["rows"][1]["id"], 0);
     assert!(selection["rows"][0].get("npcs").is_none());
     assert_eq!(read("?selection=true&q=Quest%20Manager").await.1["total"], 1);
+    assert_eq!(read("?selection=true&q=izci").await.1["rows"][0]["id"], 44);
     assert_eq!(queue(json!([{"id":71,"code":"Q_LOCAL"}])).await, 409);
     assert_eq!(queue(json!([{"id":0,"code":"Q_GACHA"},{"id":0,"code":"Q_GACHA"}])).await, 400);
     assert_eq!(queue(targets.clone()).await, 202);

@@ -30,7 +30,6 @@ type Installation = {
   name: string;
   created_at: number;
   revoked_at: number | null;
-  last_report_at?: number | null;
   status?: InstallationStatus;
   rotation_expires: number | null;
   rotation_id?: string | null;
@@ -250,10 +249,10 @@ function InstallationSettings({ csrf, scope, canWrite }: {
     installation.id === issue.data?.id && installation.revoked_at === null && installation.rotated_at == null);
   const elapsed = Math.max(0, Math.floor((clock - list.dataUpdatedAt) / 1000));
   const now = list.data?.now === undefined ? Math.floor(clock / 1000) : list.data.now + elapsed;
-  function installationTime(label: "created" | "lastReport", timestamp: number) {
+  function installationTime(timestamp: number) {
     const date = new Date(timestamp * 1000);
     return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
-      {t(label, { time: relativeAge(timestamp, now, locale) })}
+      {t("created", { time: relativeAge(timestamp, now, locale) })}
     </time>;
   }
   return (
@@ -291,9 +290,7 @@ function InstallationSettings({ csrf, scope, canWrite }: {
                             {statusLabel(status)}
                           </span>
                         </div>
-                        <small>{installationTime("created", installation.created_at)}
-                          {installation.last_report_at != null && <> · {installationTime("lastReport", installation.last_report_at)}</>}
-                        </small>
+                        <small>{installationTime(installation.created_at)}</small>
                       </div>
                       {installation.revoked_at === null && (
                         <div className="actions">
@@ -323,6 +320,7 @@ function InstallationSettings({ csrf, scope, canWrite }: {
           <section className="panel" lang={locale}>
             <h2>{t("connect")}</h2>
             <p>{t("setup")}</p>
+            <p>{t("enrollmentData")}</p>
             <form className="stack" onSubmit={create}>
               <label>
                 {t("pcName")} <input type="text" name="name" required maxLength={100} disabled={!canWrite} />
@@ -352,11 +350,6 @@ function InstallationSettings({ csrf, scope, canWrite }: {
                 ))}
               </ul>
             ) : <p>{t("chatKeysWaiting")}</p>}
-          </section>
-          <section className="panel" aria-labelledby="publisher-network-heading">
-            <h2 id="publisher-network-heading">{t("publisherNetwork")}</h2>
-            <p>{t("networkSetup")}</p>
-            <p>{t("networkMissing")}</p>
           </section>
         </div>
       </div>

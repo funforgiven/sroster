@@ -25,6 +25,13 @@ export const dailyCopy = {
   oneReport: ["{count} report · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldung · {first} – {last}", "{count} informe · {first} – {last}", "{count} relatório · {first} – {last}"],
   multipleReports: ["{count} reports · {first} – {last}", "{count} rapor · {first} – {last}", "{count} Meldungen · {first} – {last}", "{count} informes · {first} – {last}", "{count} relatórios · {first} – {last}"],
   eventsOnly: ["Event history only", "Yalnızca olay geçmişi", "Nur Ereignisverlauf", "Solo historial de eventos", "Apenas histórico de eventos"],
+  botTimeAfterMidnight: [
+    "Botting time comes from a report after midnight.",
+    "Botun çalışma süresi gece yarısından sonraki bir rapordan geliyor.",
+    "Die Bot-Laufzeit stammt aus einer Meldung nach Mitternacht.",
+    "El tiempo del bot procede de un informe posterior a la medianoche.",
+    "O tempo de execução do bot vem de um relatório após a meia-noite.",
+  ],
   unavailable: ["Unavailable", "Kullanılamıyor", "Nicht verfügbar", "No disponible", "Indisponível"],
   loadingSummary: historyCopy.loadingSummary,
 } satisfies Record<string, Translation>;
@@ -65,6 +72,7 @@ export const goldHistoryCopy = {
   observedComponents: ["Today’s observed components", "Bugün gözlenen bileşenler", "Heute beobachtete Komponenten", "Componentes observados hoy", "Componentes observados hoje"],
   picked_up: ["Picked up", "Toplanan", "Aufgesammelt", "Recogido", "Coletado"],
   stall_sales: ["Stall sales", "Tezgâh satışları", "Standverkäufe", "Ventas del puesto", "Vendas da banca"],
+  exchange: ["Exchange", "Takas", "Handel", "Intercambio", "Troca"],
   town_sales: ["Sales in town (estimate)", "Şehirdeki satışlar (tahmini)", "Verkäufe in der Stadt (geschätzt)", "Ventas en la ciudad (estimación)", "Vendas na cidade (estimativa)"],
   town_spend: ["Spent in town (estimate)", "Şehirde harcanan (tahmini)", "Ausgaben in der Stadt (geschätzt)", "Gastos en la ciudad (estimación)", "Gastos na cidade (estimativa)"],
   other: ["Other", "Diğer", "Sonstiges", "Otros", "Outros"],

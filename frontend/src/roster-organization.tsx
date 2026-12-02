@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { GrantForm } from "./management";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ColumnPicker,
   useRosterColumns,
@@ -16,6 +16,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform } from "./lib/grant-permissions";
 import { groupReviewScope } from "./lib/roster-group-actions";
+import { rosterOrganizationPath, useRosterOrganization, type Organization, type RosterGroup } from "./lib/roster-organization";
 import { RequestErrorText } from "./request-error-text";
 import { RosterGroupActions } from "./roster-group-actions";
 
@@ -23,16 +24,6 @@ const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
 );
 const MarkButton = lazy(() => import("./history-mark"));
-
-type Group = {
-  id: string;
-  name: string;
-  members: number[];
-  collapsed: boolean;
-};
-export type Organization = { revision: number; order: number[]; groups: Group[] };
-const path = "/api/roster/organization";
-const queryKey = ["roster-organization"];
 
 type Selection = {
   picked: ReadonlySet<number>;
@@ -154,51 +145,51 @@ function RosterTable({
 function GroupEditor({
   group,
   members,
+  edit,
   save,
   cancel,
   disabled,
+  stale,
 }: {
-  group: Group;
+  group: RosterGroup;
   members: Character[];
-  save: (group: Group) => void;
+  edit: (change: Partial<RosterGroup>) => void;
+  save: (group: RosterGroup) => void;
   cancel: () => void;
   disabled: boolean;
+  stale: boolean;
 }) {
   const t = useCopy(rosterTableCopy);
-  const [name, setName] = useState(group.name);
-  const [selected, setSelected] = useState(group.members);
   return (
     <form
       aria-label={t("groupEditor")}
       className="panel roster-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim())
-          save({ ...group, name: name.trim(), members: selected });
+        if (!disabled && !stale && group.name.trim())
+          save({ ...group, name: group.name.trim() });
       }}
     >
       <label>
         {t("groupName")}{" "}
         <input
-          value={name}
+          value={group.name}
           maxLength={80}
           required
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => edit({ name: event.target.value })}
         />
       </label>
       <fieldset>
         <legend>{t("characters")}</legend>
         {members.map((m) => (
-          <label key={m.id}>
+          <label className="checkbox-option" key={m.id}>
             <input
               type="checkbox"
-              checked={selected.includes(m.id)}
+              checked={group.members.includes(m.id)}
               onChange={(event) =>
-                setSelected(
-                  event.target.checked
-                    ? [...selected, m.id]
-                    : selected.filter((id) => id !== m.id),
-                )
+                edit({ members: event.target.checked
+                  ? [...group.members, m.id]
+                  : group.members.filter((id) => id !== m.id) })
               }
             />
             {m.name} · {m.server}
@@ -206,8 +197,9 @@ function GroupEditor({
         ))}
       </fieldset>
       <p>{t("moveHelp")}</p>
+      {stale && <p role="status">{t("groupReviewChanged")}</p>}
       <div className="actions">
-        <Button type="submit" disabled={disabled || !name.trim()}>
+        <Button type="submit" disabled={disabled || stale || !group.name.trim()}>
           {t("saveGroup")}
         </Button>
         <Button type="button" variant="outline" onClick={cancel}>
@@ -231,13 +223,12 @@ export function OrganizedRoster({
   const locale = useLocale();
   const queries = useQueryClient();
   const controls = useRosterColumns(csrf);
-  const current = useQuery({
-    meta: { characterAccess: true },
-    queryKey,
-    queryFn: () => api<Organization>(path),
-  });
+  const { query: current, key: queryKey, live } = useRosterOrganization();
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
   const [sharing, setSharing] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const [editor, setEditor] = useState<{ group: RosterGroup; revision: number } | null>(null);
+  const [remove, setRemove] = useState<{ id: string; revision: number } | null>(null);
   const selected = members.filter((m) => picked.has(m.id));
   const allOwned =
     selected.length > 0 && selected.every((m) => m.access === "owner");
@@ -248,6 +239,10 @@ export function OrganizedRoster({
         ? old
         : new Set([...old].filter((id) => visible.has(id))),
     );
+    setEditor((draft) => {
+      if (!draft || draft.group.members.every((id) => visible.has(id))) return draft;
+      return { ...draft, group: { ...draft.group, members: draft.group.members.filter((id) => visible.has(id)) } };
+    });
   }, [members]);
   function toggle(rows: Character[], checked: boolean) {
     setSharing(false);
@@ -261,32 +256,30 @@ export function OrganizedRoster({
     });
   }
   const selection = { picked, toggle };
-  const [arranging, setArranging] = useState(false);
-  const [editor, setEditor] = useState<{
-    group: Group;
-    revision: number;
-  } | null>(null);
-  const [remove, setRemove] = useState<string | null>(null);
   const store = useMutation({
     mutationFn: (data: Organization) =>
-      api<Organization>(path, {
+      api<Organization>(rosterOrganizationPath, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(data),
       }),
-    onSuccess: (next) => {
-      queries.setQueryData(queryKey, next);
+    onSuccess: async () => {
       void queries.invalidateQueries({ queryKey: ["daily-summary"] });
       void queries.invalidateQueries({ queryKey: ["gold-history"] });
       void queries.invalidateQueries({ queryKey: ["alert-groups"] });
       setEditor(null);
       setRemove(null);
+      if (!live) await queries.invalidateQueries({ queryKey, exact: true });
     },
   });
-  const org = current.data;
+  const org = current.isError ? undefined : current.data;
+  const markAction = <Suspense key="roster-mark" fallback={null}>
+    <MarkButton targets={org ? selected : []} csrf={csrf} draft="roster" />
+  </Suspense>;
   if (!org)
     return (
       <>
+        {markAction}
         {current.error && <p role="alert"><RequestErrorText error={current.error} /></p>}
         <RosterTable controls={controls} members={members} now={now} />
       </>
@@ -308,8 +301,10 @@ export function OrganizedRoster({
     [order[a], order[b]] = [order[b], order[a]];
     store.mutate({ ...org, order });
   }
-  function saveGroup(group: Group) {
-    if (!org || !editor) return;
+  function saveGroup(group: RosterGroup) {
+    if (!org || !editor || editor.revision !== org.revision) return;
+    const participating = new Set(members.map(({ id }) => id));
+    group = { ...group, members: group.members.filter((id) => participating.has(id)) };
     const existing = org.groups.some((g) => g.id === group.id);
     const picked = new Set(group.members);
     const groups = org.groups.map((g) =>
@@ -413,15 +408,7 @@ export function OrganizedRoster({
             />
           </Suspense>
         )}
-      {selected.length > 0 && (
-        <Suspense fallback={null}>
-          <MarkButton
-            key={selected.map((c) => c.id).join(",")}
-            characters={selected.map((c) => c.id)}
-            csrf={csrf}
-          />
-        </Suspense>
-      )}
+      {markAction}
       {sharing && allOwned && (
         <GrantForm
           scope="character"
@@ -452,6 +439,8 @@ export function OrganizedRoster({
           group={editor.group}
           members={ordered}
           disabled={store.isPending}
+          stale={editor.revision !== org.revision}
+          edit={(change) => setEditor((draft) => draft && { ...draft, group: { ...draft.group, ...change } })}
           save={saveGroup}
           cancel={() => setEditor(null)}
         />
@@ -508,16 +497,18 @@ export function OrganizedRoster({
                 >
                   {t("editGroup")}
                 </Button>
-                {remove === group.id ? (
+                {remove?.id === group.id ? (
                   <>
-                    <span>{t("removeQuestion")}</span>
+                    {remove.revision === org.revision ? <span>{t("removeQuestion")}</span>
+                      : <span role="status">{t("groupReviewChanged")}</span>}
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={store.isPending}
+                      disabled={store.isPending || !!editor || remove.revision !== org.revision}
                       onClick={() =>
                         store.mutate({
                           ...org,
+                          revision: remove.revision,
                           groups: org.groups.filter((g) => g.id !== group.id),
                         })
                       }
@@ -533,7 +524,7 @@ export function OrganizedRoster({
                     variant="outline"
                     size="sm"
                     disabled={!!editor || store.isPending}
-                    onClick={() => setRemove(group.id)}
+                    onClick={() => setRemove({ id: group.id, revision: org.revision })}
                   >
                     {t("remove")}
                   </Button>

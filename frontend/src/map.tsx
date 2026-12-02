@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Layers as LayersIcon, Route as RouteIcon } from "lucide-react";
@@ -24,12 +24,12 @@ import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { characterCopy } from "./lib/character-copy";
 import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
-import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
+import { matchingLiveMapFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
-import type { Organization } from "./roster-organization";
-import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
+import { useRosterOrganization, type Organization } from "./lib/roster-organization";
+import { MapViewerSettings, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 import { RequestErrorText } from "./request-error-text";
 
 type Point = { x: number; y: number };
@@ -194,8 +194,8 @@ function Scene({
     (focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region) && typeof focus.z === "number";
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
-    enabled: canInspectRoutes,
-    queryFn: () => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`),
+    enabled: !paused && canInspectRoutes,
+    queryFn: ({ signal }) => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`, { signal }),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
@@ -219,7 +219,6 @@ function Scene({
     setPreview((current) => current?.source ? null : current);
   }
   const [hidden, setHidden] = useState<number[]>([]);
-  const cache = useQueryClient();
   const updateLayer = useMutation({
     mutationFn: ({ layer, visible }: { layer: MapLayer; visible: boolean }) =>
       api<MapPreferences>("/api/map/preferences/" + layer, {
@@ -230,10 +229,7 @@ function Scene({
         },
         body: JSON.stringify({ visible }),
       }),
-    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
-    onSettled: () => {
-      void cache.invalidateQueries({ queryKey: mapPreferencesKey });
-    },
+    onSettled: viewer.refreshPreferences,
   });
   const eventSettings = worldEvents ? preferences.data?.events : undefined;
   const updateEvents = useMutation({
@@ -242,8 +238,7 @@ function Scene({
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
       body: JSON.stringify(change),
     }),
-    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
-    onSettled: () => { void cache.invalidateQueries({ queryKey: mapPreferencesKey }); },
+    onSettled: viewer.refreshPreferences,
   });
   const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
@@ -265,7 +260,7 @@ function Scene({
   const group = radar?.selected ?? "";
   const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
   const actorFrames = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id);
-  const actorFrame = matchingLiveFrame(reportedFocus, actorFrames.get(focus.id));
+  const actorFrame = matchingLiveMapFrame(reportedFocus, actorFrames.get(focus.id));
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true
@@ -919,7 +914,7 @@ function Scene({
             {plottedTriggers.map(({ line, point, name }) => (
               <path key={line} className="map-route-trigger" d="M 0 -6 L 6 0 L 0 6 L -6 0 Z"
                 transform={`translate(${projectX(point.x)} ${projectY(point.y)})`}>
-                <title>{t("walkOnPortal")} · {name} · {portalCoordinates(point)}</title>
+                <title>{t("walkOnPortalAt", { name, point: portalCoordinates(point) })}</title>
               </path>
             ))}
             {plottedArrivals.map(({ line, point, name }) => (
@@ -1041,6 +1036,8 @@ function Scene({
             character={focus.id}
             reporter={focus.name}
             region={focus.region}
+            active={!paused}
+            isActive={isActive}
             origin={origin}
             editor={editor}
             style={waypointStyle}
@@ -1108,7 +1105,7 @@ function Scene({
                   <th>{t("position")}</th>
                   <th>{t("trainingCenter")}</th>
                   <th>{t("radius")}</th>
-                  <th>{t("lastReport")}</th>
+                  <th>{t("updated")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1293,13 +1290,7 @@ function FleetMap({
   const [planningFor, setPlanningFor] = useState<number>();
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
-  const organization = useQuery({
-    queryKey: ["roster-organization"],
-    queryFn: ({ signal }) => api<Organization>("/api/roster/organization", { signal }),
-    meta: { characterAccess: true },
-    enabled: !embedded && !viewer.paused,
-    refetchInterval: embedded ? false : 10000,
-  });
+  const { query: organization } = useRosterOrganization(!embedded && !viewer.paused);
   if (roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
   if (!roster.data) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>

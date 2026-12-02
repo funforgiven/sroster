@@ -1,4 +1,4 @@
-use super::{Item, Theme, labels::{base_stats, count, equipment_stat, item_gender, item_race, labels, stat_rolls, stat_values}};
+use super::{Item, Theme, labels::{base_stats, equipment_stat, item_gender, item_race, labels, stat_rolls, stat_values}};
 use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
@@ -31,7 +31,7 @@ fn escape(text: &str) -> String {
 
 fn stat_number(value: f64, locale: Locale) -> String {
     let scaled = (value * 10_000.0).round() as u64;
-    let whole = count(scaled / 10_000, locale);
+    let whole = locale.grouped_unsigned(u128::from(scaled / 10_000));
     let fraction = scaled % 10_000;
     if fraction == 0 {
         return whole;
@@ -48,6 +48,20 @@ fn stat_range(stat: crate::items::EquipmentStat, [low, high]: [f64; 2], locale: 
     }
     value.push_str(stat.unit());
     value
+}
+
+fn unit_from_stack(total: u128, quantity: u128, locale: Locale) -> String {
+    let whole = total / quantity;
+    let rest = total % quantity;
+    if rest == 0 {
+        return locale.grouped_unsigned(whole);
+    }
+    let (mut divisor, mut remainder) = (quantity, rest);
+    while remainder != 0 {
+        (divisor, remainder) = (remainder, divisor % remainder);
+    }
+    let fraction = format!("{}/{}", locale.grouped_unsigned(rest / divisor), locale.grouped_unsigned(quantity / divisor));
+    if whole == 0 { fraction } else { format!("{} + {fraction}", locale.grouped_unsigned(whole)) }
 }
 
 // Long unbroken names occur in untranslated game data, too.
@@ -107,7 +121,11 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
     if has_icon {
         y = y.max(184);
     }
-    let number = |value| count(value, locale);
+    let number = |value: u64| locale.grouped_unsigned(u128::from(value));
+    let quantity = item.quantity.filter(|&quantity| quantity > 0).map(u128::from);
+    let total = item.total_gold.as_deref().and_then(|value| value.parse::<u128>().ok());
+    let per_item = item.unit_gold.map(number).or_else(|| Some(unit_from_stack(total?, quantity?, locale)));
+    let stack_gold = total.or_else(|| Some(u128::from(item.unit_gold?) * quantity?));
     let rarity_value = |is_rare| if is_rare { text.rare } else { text.standard }.to_owned();
     let model_rarity = item.facts.as_ref().and_then(|facts| facts.seal_grade.clone())
         .or_else(|| rarity.map(rarity_value));
@@ -130,8 +148,8 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
         (text.rarity, model_rarity),
         (text.blue_options, item.blue_options.map(|value| number(u64::from(value)))),
-        (text.gold_per_item, item.unit_gold.map(number)),
-        (text.total_gold, item.total_gold.as_deref().and_then(|total| total.parse::<u64>().ok()).map(number)),
+        (text.gold_per_item, per_item),
+        (text.total_gold, stack_gold.map(|value| locale.grouped_unsigned(value))),
         (text.drop, item.rare.map(rarity_value)),
     ];
     let mastery_rows = requirements.into_iter().flat_map(|values| &values.masteries).map(|mastery| {
@@ -163,9 +181,11 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(heading)));
         y += 34;
         for (&stat, &roll) in &item.stat_rolls {
-            let value = item.stat_values.get(&stat).map_or_else(|| format!("{roll}%"), |&bounds| {
-                format!("{} (+{roll}%)", stat_range(stat, bounds, locale))
-            });
+            let percent = locale.whole_percent(roll);
+            let value = match item.stat_values.get(&stat) {
+                Some(&bounds) => format!("{} (+{percent})", stat_range(stat, bounds, locale)),
+                None => percent,
+            };
             body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#,
                 y - 25, escape(equipment_stat(stat, locale)), escape(&value)));
             y += 34;
@@ -246,9 +266,9 @@ mod tests {
         let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr, false);
         assert!(picture.contains("Bilinmeyen eşya"));
         assert!(!picture.contains("Ébène"));
-        assert_eq!(count(1_234, Locale::Es), "1234");
-        assert_eq!(count(12_345, Locale::Es), "12.345");
-        assert_eq!(count(0, Locale::En), "0");
+        assert_eq!(Locale::Es.grouped_unsigned(1_234), "1234");
+        assert_eq!(Locale::Es.grouped_unsigned(12_345), "12.345");
+        assert_eq!(Locale::En.grouped_unsigned(0), "0");
     }
 
     #[test]
@@ -345,5 +365,49 @@ mod tests {
             assert!(picture.contains(value), "Expected {value}");
         }
         assert!(!picture.contains(">100–231</text>"));
+    }
+
+    #[test]
+    fn renders_gold_quotes_with_the_same_exact_values_as_the_item_card() {
+        for (quote, locale, expected) in [
+            (r#""quantity":3,"total_gold":"101""#, Locale::En, ["33 + 2/3", "101"]),
+            (r#""quantity":4,"total_gold":"2""#, Locale::Tr, ["1/2", "2"]),
+            (r#""quantity":6,"total_gold":"12345""#, Locale::De, ["2.057 + 1/2", "12.345"]),
+            (r#""quantity":6,"total_gold":"12345""#, Locale::Es, ["2057 + 1/2", "12.345"]),
+            (r#""quantity":1,"total_gold":"9007199254740993""#, Locale::PtBr, ["9.007.199.254.740.993", "9.007.199.254.740.993"]),
+            (r#""quantity":10000,"unit_gold":9007199254740991"#, Locale::En, ["9,007,199,254,740,991", "90,071,992,547,409,910,000"]),
+            (r#""quantity":7,"total_gold":"0""#, Locale::En, ["0", "0"]),
+        ] {
+            let item: Item = serde_json::from_str(&format!(r#"{{"name":"Stall stack",{quote}}}"#)).unwrap();
+            for theme in [Theme::Dark, Theme::Light] {
+                let (picture, _) = svg(&item, None, theme, locale, false);
+                let text = labels(locale);
+                for (caption, value) in [text.gold_per_item, text.total_gold].into_iter().zip(expected) {
+                    let caption_end = format!(">{caption}</text>");
+                    let (_, row) = picture.split_once(caption_end.as_str()).unwrap();
+                    let (displayed, _) = row.split_once("</text>").unwrap();
+                    assert_eq!(displayed.rsplit_once('>').unwrap().1, value, "{caption}");
+                }
+            }
+        }
+
+        let item: Item = serde_json::from_str(r#"{"name":"Unpriced item","quantity":4}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::En, false);
+        assert!(!picture.contains("Gold per item"));
+        assert!(!picture.contains("Total gold"));
+    }
+
+    #[test]
+    fn applies_each_locale_percent_pattern_to_fixed_values_and_rolls() {
+        let item: Item = serde_json::from_str(r#"{"name":"Mirage Bow","stat_rolls":{"critical":100,"attack_rate":0},
+            "stat_values":{"critical":[15,15]}}"#).unwrap();
+        for (locale, zero, full) in [
+            (Locale::En, "0%", "100%"), (Locale::Tr, "%0", "%100"), (Locale::De, "0\u{00a0}%", "100\u{00a0}%"),
+            (Locale::Es, "0\u{00a0}%", "100\u{00a0}%"), (Locale::PtBr, "0%", "100%"),
+        ] {
+            let (picture, _) = svg(&item, None, Theme::Light, locale, false);
+            assert!(picture.contains(format!(">{zero}</text>").as_str()));
+            assert!(picture.contains(format!(">15 (+{full})</text>").as_str()));
+        }
     }
 }

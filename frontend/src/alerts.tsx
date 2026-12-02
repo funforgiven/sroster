@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { GroupAlertSettings } from "./alert-groups";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
-import { api, post } from "./lib/api";
-import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, type AlertPosition } from "./lib/alert-copy";
+import { api, ApiError, post } from "./lib/api";
+import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, alertUnreadBadge, disconnectAlertContent,
+  type AlertCharacter, type AlertPosition } from "./lib/alert-copy";
 import { describeStallSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
@@ -35,6 +36,7 @@ type Alert = {
   character: number | null;
   name: string | null;
   server: string | null;
+  characters?: AlertCharacter[] | null;
   label: string | null;
   amount: number | null;
   position?: AlertPosition | null;
@@ -68,8 +70,24 @@ function useAlertRead(csrf: string) {
     mutationFn: (id: number | "all") => post(
       id === "all" ? "/api/alerts/read-all" : `/api/alerts/${id}/read`, csrf,
     ),
-    onSuccess: () => cache.invalidateQueries({ queryKey: inboxKey }),
+    onSettled: (_, error) => {
+      if (!error || (error instanceof ApiError && error.status === 404)) {
+        return cache.invalidateQueries({ queryKey: inboxKey });
+      }
+    },
   });
+}
+
+function AlertSummary({ alert, titleId, linked = false }: { alert: Alert; titleId: string; linked?: boolean }) {
+  const locale = useLocale();
+  const grouped = disconnectAlertContent(alert.characters, locale);
+  const title = grouped?.title ?? alertTitle(alert.kind, alert.amount, locale);
+  return <>
+    {linked ? <h3 id={titleId}>{title}</h3> : <strong id={titleId}>{title}</strong>}
+    {grouped && <p>{grouped.parts.map((part) => linked && part.character !== null
+      ? <Link key={part.character} to="/characters/$id" params={{ id: String(part.character) }}>{part.text}</Link>
+      : part.text)}</p>}
+  </>;
 }
 
 export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
@@ -77,10 +95,14 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const t = useCopy(alertCopy);
   const locale = useLocale();
   const [open, setOpen] = useState(false);
+  const titlePrefix = useId();
+  const markAll = useRef<HTMLButtonElement>(null);
   const query = useAlerts();
   const read = useAlertRead(csrf);
   const unread = query.data?.unread;
   const disabled = locked || !csrf || read.isPending;
+  const markAllDisabled = disabled || !unread;
+  const badge = alertUnreadBadge(unread, locale);
   const recent = query.data?.alerts.slice(0, 10) ?? [];
   const now = Math.floor(Date.now() / 1000);
   return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
@@ -88,13 +110,14 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
       aria-label={unread === undefined ? copy("notifications")
         : copy("unreadNotifications", { count: unread.toLocaleString(locale) })}>
       <Bell aria-hidden="true" />
-      {!!unread && <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
+      {badge && <span aria-hidden="true">{badge}</span>}
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="alert-bell-position" side="bottom" align="end" sideOffset={8} collisionPadding={8}>
         <Popover.Popup className="alert-bell-popup" lang={locale}>
           <Popover.Title>{t("notifications")}</Popover.Title>
-          <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
+          <Button ref={markAll} variant="outline" className="aria-disabled:opacity-50" disabled={markAllDisabled}
+            focusableWhenDisabled onClick={() => read.mutate("all")}>
             {t("markAll")}
           </Button>
           {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
@@ -103,17 +126,21 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
             : recent.length ? <ul className="alert-bell-rows">
               {recent.map((alert) => <li key={alert.id}>
                 <div className="row">
-                  <strong>{alertTitle(alert.kind, alert.amount, locale)}</strong>
-                  {!alert.read && <small>{t("unread")}</small>}
+                  <div><AlertSummary alert={alert} titleId={`${titlePrefix}-${alert.id}`} /></div>
+                  {!alert.read && <small className="badge" data-tone="primary" data-dot>{t("unread")}</small>}
                 </div>
                 {alert.label && <p>{alert.label}</p>}
                 {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}
                 <small>
-                  {alert.character && `${alert.name} · ${alert.server} · `}
+                  {alert.character && !alert.characters && `${alert.name} · ${alert.server} · `}
                   <time dateTime={new Date(alert.at * 1000).toISOString()}>{alertAge(alert.at, now, locale)}</time>
                 </small>
                 {alert.position && <p>{alertLocation(alert.position, locale)}</p>}
-                {!alert.read && <Button variant="ghost" disabled={disabled} onClick={() => read.mutate(alert.id)}>
+                {!alert.read && <Button variant="ghost" disabled={disabled} aria-describedby={`${titlePrefix}-${alert.id}`}
+                  onClick={() => {
+                    markAll.current?.focus({ preventScroll: true });
+                    read.mutate(alert.id);
+                  }}>
                   {t("markRead")}
                 </Button>}
               </li>)}
@@ -134,10 +161,17 @@ export function Alerts({ csrf }: { csrf: string }) {
   const label = (kind: string) => alertKindLabel(kind, locale);
   const client = useQueryClient();
   const session = useSession();
+  const scope = session.data?.cache_scope ?? null;
+  const key = [...settingsKey, scope];
+  const live = useLiveView({ topic: "alert_settings" }, key, scope !== null);
   const [watchTerm, setWatchTerm] = useState("");
+  const titlePrefix = useId();
+  const markAll = useRef<HTMLButtonElement>(null);
   const settings = useQuery({
-    queryKey: settingsKey,
-    queryFn: () => api<Options>("/api/alerts/settings"),
+    queryKey: key,
+    queryFn: ({ signal }) => api<Options>("/api/alerts/settings", { signal }),
+    enabled: scope !== null && !live,
+    refetchInterval: scope !== null && !live ? 10000 : false,
   });
   const inbox = useAlerts();
   const save = useMutation({
@@ -147,7 +181,10 @@ export function Alerts({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(data),
       }),
-    onSuccess: (data) => client.setQueryData(settingsKey, data),
+    onSuccess: (data) => {
+      if (!live) client.setQueryData<Options>(key, (current) =>
+        current && current.settings.revision > data.settings.revision ? current : data);
+    },
   });
   const update = () => client.invalidateQueries({ queryKey: inboxKey });
   const test = useMutation({
@@ -158,6 +195,7 @@ export function Alerts({ csrf }: { csrf: string }) {
   const prefs = settings.data?.settings;
   const terms = prefs?.watch_terms ?? [];
   const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
+  const markAllDisabled = disabled || read.isPending || !inbox.data?.unread;
   return (
     <>
       <div className="page-header">
@@ -313,8 +351,8 @@ export function Alerts({ csrf }: { csrf: string }) {
                   <> <span className="badge" data-tone="warn">{t("unreadCount", { count: inbox.data.unread.toLocaleString(locale) })}</span></>
                 )}
               </h2>
-              <Button size="sm" variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
-                onClick={() => read.mutate("all")}>{t("markAll")}</Button>
+              <Button ref={markAll} size="sm" variant="outline" className="aria-disabled:opacity-50" disabled={markAllDisabled}
+                focusableWhenDisabled onClick={() => read.mutate("all")}>{t("markAll")}</Button>
             </div>
             {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
             {inbox.error ? (
@@ -328,8 +366,8 @@ export function Alerts({ csrf }: { csrf: string }) {
                 {inbox.data.alerts.map((a) => (
                   <article className="alert-recent-item" key={a.id}>
                     <div>
-                      <h3>{alertTitle(a.kind, a.amount, locale)}</h3>
-                      {a.character && (
+                      <AlertSummary alert={a} titleId={`${titlePrefix}-${a.id}`} linked />
+                      {a.character && !a.characters && (
                         <p>
                           <Link
                             to="/characters/$id"
@@ -352,7 +390,11 @@ export function Alerts({ csrf }: { csrf: string }) {
                         size="sm"
                         variant="outline"
                         disabled={disabled || read.isPending}
-                        onClick={() => read.mutate(a.id)}
+                        aria-describedby={`${titlePrefix}-${a.id}`}
+                        onClick={() => {
+                          markAll.current?.focus({ preventScroll: true });
+                          read.mutate(a.id);
+                        }}
                       >
                         {t("markRead")}
                       </Button>

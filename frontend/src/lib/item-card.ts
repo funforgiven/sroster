@@ -1,6 +1,8 @@
 import type { BlueAttribute, ItemFacts } from "./api";
 import type { EquipmentRanges, EquipmentRolls } from "./equipment-stats";
 import type { ItemCategory } from "./item-categories";
+import { inventoryCopy } from "./inventory-copy.ts";
+import { copyFor, type Locale } from "./locale.ts";
 
 export type CardItem = {
   name: string;
@@ -8,6 +10,7 @@ export type CardItem = {
   quantity?: number | null;
   plus?: number | null;
   durability?: number | null;
+  expires_at?: number | null;
   model?: number | null;
   code?: string | null;
   category?: Exclude<ItemCategory, "all"> | null;
@@ -29,6 +32,19 @@ export type CardDetails = {
   can_share: boolean;
   fingerprint: string;
 };
+
+export function itemExpiryLines(expiresAt: number, now: number, locale: Locale) {
+  const t = copyFor(inventoryCopy, locale);
+  const left = expiresAt - now;
+  if (left <= 0) return [t("itemExpired")];
+  const [unit, seconds] = left >= 86400 ? ["day", 86400] as const
+    : left >= 3600 ? ["hour", 3600] as const
+    : left >= 60 ? ["minute", 60] as const : ["second", 1] as const;
+  const remaining = new Intl.RelativeTimeFormat(locale).format(Math.ceil(left / seconds), unit);
+  const rounded = Math.ceil(expiresAt / 600) * 600;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(rounded * 1000);
+  return [t("itemExpiresIn", { remaining }), t("itemExpiryApproximate", { date })];
+}
 
 export function sameCardModel(visible: CardItem, current: CardItem) {
   if (visible.model != null && current.model != null) {

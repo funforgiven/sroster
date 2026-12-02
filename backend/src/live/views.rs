@@ -1,9 +1,9 @@
 use crate::{
-    activity, admissions, alerts, auth, chat, commands, consignment, console, containers, guild_storage,
-    db::{ApiError, App, Result},
+    activity, admissions, alerts, appearance, auth, chat, combat, commands, consignment, console, containers, guild_storage,
+    db::{ApiError, App, Result}, expiry_warnings,
     gold, history::{self, AlchemyRange}, installations, item_cards,
     map, market, notes, overlays, profile_settings::{self, area_map}, progress, reminders, roster, saved_item_rules::Catalog,
-    organization::gallery::Surface,
+    organization::{self, gallery::{Device, Surface}},
     schedules, sharing, social, stall_rules,
 };
 use axum::http::StatusCode;
@@ -19,11 +19,12 @@ pub(super) const TOPICS: &[&str] = &[
     "history_head", "history_marks", "note_list", "note_detail", "note_characters", "character_choices", "gold_history", "gold_today", "gold_preferences", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "party_roster", "taxi", "guild_roster", "academy", "active_quests", "quest_catalog", "masteries", "town_shops", "nearby_players",
     "admissions", "admission_review_count", "installations",
-    "statistics_today", "statistics_history",
+    "statistics_today", "statistics_history", "combat",
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
-    "layout_settings", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
-    "overlay_preview",
+    "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
+    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
+    "map_preferences", "expiry_warning_preferences",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -35,6 +36,7 @@ pub(super) enum View {
     GrantsGiven {},
     GrantsReceived {},
     LayoutSettings { surface: Surface },
+    LayoutPublicationPreview { surface: Surface, source: Uuid, device: Device },
     GoldToday { character: Option<i64>, timezone: String },
     GoldPreferences {},
     ChatPreferences {},
@@ -46,6 +48,14 @@ pub(super) enum View {
         schedule: Uuid,
     },
     AlertInbox {},
+    AlertSettings {},
+    AlertGroups {},
+    AlertQuietHours {},
+    RosterOrganization {},
+    RosterColumns {},
+    Appearance {},
+    MapPreferences {},
+    ExpiryWarningPreferences {},
     ReminderInbox {},
     NoteList { filter: notes::Filter },
     NoteDetail { note: Uuid },
@@ -126,6 +136,7 @@ pub(super) enum View {
         character: i64,
         selection: history::statistics::HistorySelection,
     },
+    Combat { character: i64 },
     Containers {
         character: i64,
         carried_and_worn: bool,
@@ -206,6 +217,7 @@ pub(crate) enum Change {
     SavedItemRules(i64, Catalog),
     PickRuleCatalog(i64),
     Overview(i64),
+    Combat(i64),
     ProfileSettings(i64, profile_settings::Panel),
     Social(i64),
     Map(i64),
@@ -237,6 +249,14 @@ pub(crate) enum Change {
     LayoutPublication(Uuid),
     LayoutGallery,
     AlertInbox(Option<i64>),
+    AlertSettings(i64),
+    AlertGroups(i64),
+    AlertQuietHours(i64),
+    RosterOrganization(i64),
+    RosterColumns(i64),
+    Appearance(i64),
+    MapPreferences(i64),
+    ExpiryWarningPreferences(i64),
     ReminderInbox(Option<i64>),
     Notes(i64, Uuid),
     RouteLibrary(i64),
@@ -254,10 +274,12 @@ impl View {
         match *self {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::Installations {} | Self::AlertInbox {} | Self::ReminderInbox {}
+            | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {} | Self::RosterOrganization {}
             | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
-            | Self::LayoutSettings { .. }
-            | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {}
+            | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
+            | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
+            | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
             | Self::TrainingSummary {} | Self::OverlayPreview {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
@@ -293,6 +315,7 @@ impl View {
             | Self::RecentEvents { character }
             | Self::Containers { character, .. }
             | Self::Overview { character, .. }
+            | Self::Combat { character }
             | Self::ProfileSettings { character, .. }
             | Self::SavedItemRules { character, .. }
             | Self::PickRuleCatalog { character }
@@ -319,7 +342,17 @@ impl View {
                     .is_some_and(|characters| characters.iter().any(|character| character.as_i64() == Some(id)))
             }
             (Self::ChatPreferences {}, Change::ChatPreferences(player)) => player == viewer,
+            (Self::AlertSettings {}, Change::AlertSettings(player))
+            | (Self::AlertGroups {}, Change::AlertGroups(player))
+            | (Self::AlertQuietHours {}, Change::AlertQuietHours(player)) => player == viewer,
+            (Self::RosterOrganization {} | Self::AlertGroups {} | Self::GoldToday { .. }
+                | Self::GoldHistory { .. } | Self::GoldPreferences {} | Self::Radar { .. },
+                Change::RosterOrganization(player)) => player == viewer,
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
+            (Self::Appearance {}, Change::Appearance(player))
+            | (Self::RosterColumns {}, Change::RosterColumns(player))
+            | (Self::ExpiryWarningPreferences {}, Change::ExpiryWarningPreferences(player))
+            | (Self::MapPreferences {}, Change::MapPreferences(player)) => player == viewer,
             (Self::AlertInbox {}, Change::AlertInbox(recipient))
             | (Self::ReminderInbox {} | Self::NoteList { .. } | Self::NoteDetail { .. }, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
@@ -335,7 +368,7 @@ impl View {
             (Self::Admissions {} | Self::AdmissionReviewCount {}, Change::Admissions(owner)) => owner == viewer,
             (Self::Installations {}, Change::Installations(owner)) => owner == viewer,
             (Self::GrantsGiven {} | Self::GrantsReceived {}, Change::SharingNames) => true,
-            (Self::LayoutSettings { surface }, Change::LayoutSettings(player, changed)) => {
+            (Self::LayoutSettings { surface } | Self::LayoutPublicationPreview { surface, .. }, Change::LayoutSettings(player, changed)) => {
                 player == viewer && *surface == changed
             }
             (Self::LayoutSettings { .. }, Change::LayoutPublication(id)) => previous.is_none_or(|snapshot| {
@@ -391,6 +424,7 @@ impl View {
             | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::RecentEvents { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
+            | (Self::Combat { character }, Change::Combat(id))
             | (Self::StatisticsToday { character, .. }, Change::Overview(id) | Change::HistoryEvents(id))
             | (Self::StatisticsHistory { character, .. }, Change::HistoryEvents(id))
             | (Self::Social { character }, Change::Social(id))
@@ -443,7 +477,7 @@ impl View {
         if matches!(self, Self::RouteCalculation { .. }) {
             return matches!(previous.and_then(|data| data["status"].as_str()), Some("queued" | "running"));
         }
-        if matches!(self, Self::RecentEvents { .. }) {
+        if matches!(self, Self::RecentEvents { .. } | Self::AlchemyHistory { .. }) {
             return previous.and_then(|data| data["expires_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
         }
@@ -515,6 +549,7 @@ impl View {
                 | Self::GuildStorage { .. }
                 | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
+                | Self::Combat { .. }
                 | Self::Nearby { .. }
                 | Self::MapEvents { .. }
                 | Self::Radar { .. }
@@ -539,7 +574,17 @@ impl View {
             Self::GrantsGiven {} => sharing::outgoing_snapshot(db, viewer),
             Self::GrantsReceived {} => sharing::received::snapshot(db, viewer),
             Self::LayoutSettings { surface } => surface.snapshot(db, viewer),
+            Self::LayoutPublicationPreview { surface, source, device } =>
+                organization::gallery::preview_snapshot(db, viewer, surface, source, device),
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
+            Self::AlertSettings {} => alerts::settings_snapshot(db, viewer),
+            Self::AlertGroups {} => alerts::groups::snapshot(db, viewer).map(|groups| serde_json::json!(groups)),
+            Self::AlertQuietHours {} => alerts::quiet::snapshot(db, viewer, chrono::Utc::now().timestamp()),
+            Self::RosterOrganization {} => organization::snapshot(db, viewer).map(|data| serde_json::json!(data)),
+            Self::RosterColumns {} => organization::columns::snapshot(db, viewer),
+            Self::Appearance {} => appearance::snapshot(db, viewer).map(|data| serde_json::json!(data)),
+            Self::MapPreferences {} => map::preferences::snapshot(db, viewer),
+            Self::ExpiryWarningPreferences {} => expiry_warnings::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
             Self::OverlayPreview {} => overlays::preview_snapshot(db, app, viewer),
             Self::NoteList { ref filter } => notes::list_snapshot(db, viewer, filter),
@@ -581,6 +626,7 @@ impl View {
                 history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
             }
             Self::StatisticsHistory { character, ref selection } => history::statistics::history_marker(db, viewer, character, selection),
+            Self::Combat { character } => combat::snapshot(db, app, viewer, character),
             Self::Containers {
                 character,
                 carried_and_worn,
@@ -609,7 +655,9 @@ impl View {
             Self::CommandReceipts { ref ids } => commands::batch::snapshot(db, viewer, ids),
             Self::ChatOutgoing { character } => chat::outgoing::snapshot(db, viewer, character),
             Self::AlchemySummary { character } => commands::alchemy::summary_snapshot(db, viewer, character),
-            Self::AlchemyHistory { character, range } => history::alchemy_history_version(db, viewer, character, range),
+            Self::AlchemyHistory { character, range } => {
+                history::alchemy_history_version(db, viewer, character, range, chrono::Utc::now().timestamp())
+            }
         };
         match result {
             Ok(data) => Ok(Some(data)),

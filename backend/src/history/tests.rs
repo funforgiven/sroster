@@ -52,6 +52,80 @@ async fn finite_history_pages_refresh_when_a_row_or_the_next_cursor_expires() {
 }
 
 #[tokio::test]
+async fn alchemy_pages_and_markers_share_the_inclusive_period_boundary() {
+    use super::{AlchemyRange, alchemy_history_version};
+    use crate::{db::ApiError, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+    use rusqlite::params;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, viewer) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 86_400;
+    let oldest = now - day + 120;
+    app.db(move |db| {
+        let add = |key: &str, at, private_owner: Option<i64>| -> rusqlite::Result<()> {
+            db.execute("INSERT INTO character_events(character,account,event_key,at,kind,label,private_owner)
+                SELECT id,account_id,?1,?2,'alchemy_attempt',?1,?3 FROM sroster_character WHERE id=1",
+                params![key, at, private_owner])?;
+            db.execute("INSERT INTO alchemy_attempts(event,slot,success) VALUES(last_insert_rowid(),13,1)", [])?;
+            Ok(())
+        };
+        add("First attempt at cutoff", oldest, None)?;
+        add("Second attempt at cutoff", oldest, None)?;
+        for offset in 0..49 {
+            add(&format!("Recent attempt {offset}"), now - offset, None)?;
+        }
+        add("Weekly attempt", now - 7 * day + 120, None)?;
+        add("Monthly attempt", now - 30 * day + 120, None)?;
+        add("Owner-only attempt", oldest - 12, Some(1))?;
+
+        let at_cutoff = alchemy_history_version(db, 2, 1, AlchemyRange::Day, oldest + day)?;
+        assert_eq!(at_cutoff["count"], 51);
+        assert_eq!(at_cutoff["expires_at"], oldest + day + 1);
+        let after = alchemy_history_version(db, 2, 1, AlchemyRange::Day, oldest + day + 1)?;
+        assert_eq!(after["count"], 49);
+        assert_eq!(after["latest_id"], at_cutoff["latest_id"]);
+        assert_eq!(after["expires_at"], now - 48 + day + 1);
+        let empty = alchemy_history_version(db, 2, 1, AlchemyRange::Day, now + day + 1)?;
+        assert_eq!(empty, json!({"count":0,"latest_id":null,"expires_at":null}));
+        for (range, count) in [(AlchemyRange::Week, 52), (AlchemyRange::Month, 53)] {
+            let marker = alchemy_history_version(db, 2, 1, range, now)?;
+            assert_eq!(marker["count"], count);
+            assert_eq!(marker["expires_at"], now + 121);
+        }
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?character=1&kind=alchemy_attempt&{query}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+    };
+    let page = read("range=24h").await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 50);
+    assert_eq!(page["events"][49]["label"], "Second attempt at cutoff");
+    assert_eq!(page["expires_at"], oldest + day + 1);
+    let older = read(&format!("range=24h&before={}", page["next"].as_str().unwrap())).await;
+    assert_eq!(older["events"].as_array().unwrap().len(), 1);
+    assert_eq!(older["events"][0]["label"], "First attempt at cutoff");
+    assert_eq!(older["expires_at"], page["expires_at"]);
+
+    app.db(move |db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        assert!(matches!(alchemy_history_version(db, 2, 1, AlchemyRange::Day, now),
+            Err(ApiError(StatusCode::NOT_FOUND, _))));
+        Ok(())
+    }).await.unwrap();
+    let revoked = read("range=24h").await;
+    assert_eq!(revoked["events"], json!([]));
+    assert_eq!(revoked["expires_at"], Value::Null);
+}
+
+#[tokio::test]
 async fn live_job_levels_and_full_reports_share_one_durable_history() {
     use crate::{auth, live::Change, router, tests::fixture};
     use axum::{Router, body::{Body, to_bytes}, http::Request};
@@ -1211,15 +1285,18 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     };
     let disconnect_count = |rows: &Value| rows.as_array().unwrap().iter()
         .filter(|row| row["kind"] == "game_disconnect").count();
+    let stop_count = |rows: &Value| rows.as_array().unwrap().iter()
+        .filter(|row| row["kind"] == "observed_bot_stop").count();
     let first = "a".repeat(32);
     let second = "b".repeat(32);
-    let report = |offset, session: &str, guild: &str| json!({"version":1,"server":"Legion","name":"Blade","level":114,
-        "at":at+offset,"game_account_id":17,"game_session":session,"guild":guild,"bot_controls":true,"disconnect_controls":true});
+    let report = |offset, session: &str, guild: &str, botting| json!({"version":1,"server":"Legion","name":"Blade","level":114,
+        "at":at+offset,"game_account_id":17,"game_session":session,"guild":guild,"botting":botting,
+        "bot_controls":true,"disconnect_controls":true});
     let lost = |offset, session: &str| json!({"id":Uuid::new_v4(),"at":at+offset,"kind":"game_disconnect","disconnect_session":session});
     let batch = |offset, event: Value| json!({"server":"Legion","name":"Blade","at":at+offset,"events":[event]});
     let claim = json!({"server":"Legion","name":"Blade","game_session":first,"authorize_dispatch":true});
 
-    assert_eq!(publish("/v1/report", report(0, &first, "Original guild")).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(0, &first, "Original guild", true)).await.status(), 204);
     let before = read("/api/party").await;
     assert_eq!(before["online"], 1);
     assert_eq!(before["members"][0]["publisher_fresh"], true);
@@ -1259,9 +1336,11 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     assert_eq!(disconnect_count(&read("/api/history").await["events"]), 1);
     assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 1);
 
-    assert_eq!(publish("/v1/report", report(2, &first, "New guild")).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(2, &first, "New guild", false)).await.status(), 204);
     assert_eq!(read("/api/party").await["online"], 0);
-    assert_eq!(publish("/v1/report", report(4, &second, "New guild")).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/history").await["events"]), 0);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 0);
+    assert_eq!(publish("/v1/report", report(4, &second, "New guild", false)).await.status(), 204);
     assert_eq!(publish("/v1/events", batch(4, json!({"id":Uuid::new_v4(),"at":at+4,"kind":"game_disconnect"}))).await.status(), 204);
     let next_note = arm_offline().await;
     let mut replay = lost(15, &second);
@@ -1276,7 +1355,14 @@ async fn a_native_disconnect_updates_presence_and_controls_for_only_the_matching
     assert_eq!(read("/api/notifications").await["unread"], 1);
     assert_eq!(queue("start_bot").await.status(), 202);
 
-    assert_eq!(publish("/v1/events", batch(4, lost(15, &second))).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(5, &second, "New guild", false)).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 0);
+    assert_eq!(publish("/v1/report", report(6, &second, "New guild", true)).await.status(), 204);
+    assert_eq!(publish("/v1/report", report(7, &second, "New guild", false)).await.status(), 204);
+    assert_eq!(stop_count(&read("/api/history").await["events"]), 1);
+    assert_eq!(stop_count(&read("/api/alerts").await["alerts"]), 1);
+
+    assert_eq!(publish("/v1/events", batch(7, lost(15, &second))).await.status(), 204);
     assert_eq!(disconnect_count(&read("/api/alerts").await["alerts"]), 3);
     let notifications = read("/api/notifications").await;
     assert_eq!(notifications["unread"], 2);

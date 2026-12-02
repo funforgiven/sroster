@@ -55,6 +55,7 @@ export interface Item {
   quantity?: number;
   plus?: number;
   durability?: number;
+  expires_at?: number;
   avatar_kind?: "hat" | "dress" | "attachment" | "flag" | "spirit";
   facts?: ItemFacts;
   stat_rolls?: EquipmentRolls;
@@ -88,6 +89,7 @@ export interface Character {
   level: number;
   received_at: number;
   reported_at?: number;
+  previous_snapshot_at?: number;
   online: boolean;
   publisher_fresh?: boolean;
   game_disconnected_at?: number | null;
@@ -114,6 +116,11 @@ export interface Character {
   trace_targets_source?: "nearby" | "spawns" | "party";
   trace_targets_live?: boolean;
   job_suit_live?: boolean;
+  reverse_controls_live?: boolean;
+  reverse_scrolls?: number;
+  reverse_busy?: boolean;
+  reverse_party_targets?: string[];
+  reverse_places?: string[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   trade_loop?: TradeLoop;
@@ -143,11 +150,11 @@ export interface CharacterDetails {
 }
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 export async function api<T>(

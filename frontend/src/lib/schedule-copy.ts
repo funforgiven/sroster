@@ -39,6 +39,11 @@ export const scheduleCopy = {
   zone: ["Time zone", "Saat dilimi", "Zeitzone", "Zona horaria", "Fuso horário"],
   enabled: ["Enabled", "Etkin", "Aktiv", "Activado", "Ativado"],
   pausedState: ["Paused", "Duraklatıldı", "Pausiert", "En pausa", "Pausado"],
+  timezoneUnavailable: ["Time zone unavailable", "Saat dilimi kullanılamıyor", "Zeitzone nicht verfügbar",
+    "Zona horaria no disponible", "Fuso horário indisponível"],
+  repairTimezone: ["Edit this schedule to choose a supported time zone.", "Desteklenen bir saat dilimi seçmek için bu zamanlamayı düzenle.",
+    "Bearbeite diesen Zeitplan und wähle eine unterstützte Zeitzone.", "Edita esta programación y elige una zona horaria compatible.",
+    "Edite este agendamento e escolha um fuso horário compatível."],
   saveChanges: ["Save changes", "Değişiklikleri kaydet", "Änderungen speichern", "Guardar cambios", "Salvar alterações"],
   addSchedule: ["Add schedule", "Zamanlama ekle", "Zeitplan hinzufügen", "Añadir programación", "Adicionar agendamento"],
   cancelEdit: ["Cancel edit", "Düzenlemeyi iptal et", "Bearbeitung abbrechen", "Cancelar edición", "Cancelar edição"],
@@ -94,4 +99,25 @@ export function scheduleClock(time: string, locale: Locale) {
   const [hours, minutes] = time.split(":").map(Number);
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: "UTC" })
     .format(Date.UTC(2024, 0, 1, hours, minutes));
+}
+
+export function scheduleOccurrence(
+  at: number, timezone: string, locale: Locale, offsetSeconds?: number | null,
+) {
+  const format = {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    day: "numeric",
+  } as const;
+  if (offsetSeconds != null) {
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: "UTC" }).format((at + offsetSeconds) * 1000);
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: timezone }).format(at * 1000);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return new Intl.DateTimeFormat(locale, { ...format, timeZone: "UTC", timeZoneName: "short" }).format(at * 1000);
+  }
 }

@@ -22,10 +22,12 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
 
 type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox"
+  | "alert_settings" | "alert_groups" | "alert_quiet_hours" | "roster_organization" | "roster_columns" | "appearance"
   | "schedule_list" | "grants_given" | "grants_received" | "history_marks" | "note_characters" | "character_choices" | "gold_preferences"
-  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" }
+  | "chat_preferences" | "browser_sessions" | "training_summary" | "overlay_preview" | "map_preferences" | "expiry_warning_preferences" }
   | { topic: "command_receipts"; ids: readonly string[] }
   | { topic: "layout_settings"; surface: "overview" | "roster" }
+  | { topic: "layout_publication_preview"; surface: "overview" | "roster"; source: string; device: "computer" | "phone" }
   | { topic: "schedule_run"; schedule: string }
   | { topic: "note_detail"; note: string }
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
@@ -47,7 +49,7 @@ type View = { topic: "admissions" | "admission_review_count" | "installations" |
   | { topic: "route_library" | "picture_links" | "public_links" }
   | { topic: "route_calculation"; request: string }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
-  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "masteries" | "town_shops" | "nearby_players" | "recent_events" }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "party_roster" | "taxi" | "guild_roster" | "academy" | "active_quests" | "masteries" | "town_shops" | "nearby_players" | "recent_events" | "combat" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }
@@ -58,6 +60,7 @@ const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "co
 function identity(view: View): string {
   if (view.topic === "command_receipts") return JSON.stringify([view.topic, view.ids.map((id) => id.toLowerCase())]);
   if (view.topic === "layout_settings") return JSON.stringify([view.topic, view.surface]);
+  if (view.topic === "layout_publication_preview") return JSON.stringify([view.topic, view.surface, view.source.toLowerCase(), view.device]);
   if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
   if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);
   if (view.topic === "note_list") {

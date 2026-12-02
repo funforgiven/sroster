@@ -54,15 +54,21 @@ impl Locale {
     }
 
     pub(crate) fn grouped_integer(self, number: i64) -> String {
-        let digits = number.unsigned_abs().to_string();
+        let digits = self.grouped_unsigned(u128::from(number.unsigned_abs()));
+        if number < 0 {
+            format!("-{digits}")
+        } else {
+            digits
+        }
+    }
+
+    pub(crate) fn grouped_unsigned(self, number: u128) -> String {
+        let digits = number.to_string();
         if self == Self::Es && digits.len() == 4 {
-            return number.to_string();
+            return digits;
         }
         let separator = if self == Self::En { ',' } else { '.' };
-        let mut text = String::new();
-        if number < 0 {
-            text.push('-');
-        }
+        let mut text = String::with_capacity(digits.len() + digits.len() / 3);
         for (position, digit) in digits.bytes().enumerate() {
             if position > 0 && (digits.len() - position) % 3 == 0 {
                 text.push(separator);
@@ -70,5 +76,13 @@ impl Locale {
             text.push(char::from(digit));
         }
         text
+    }
+
+    pub(crate) fn whole_percent(self, number: u8) -> String {
+        match self {
+            Self::Tr => format!("%{number}"),
+            Self::De | Self::Es => format!("{number}\u{00a0}%"),
+            Self::En | Self::PtBr => format!("{number}%"),
+        }
     }
 }

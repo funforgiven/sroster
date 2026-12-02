@@ -6,9 +6,10 @@ import { api } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
 import { useLiveView } from "./lib/live-views";
-import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
 import {
-  scheduleClock, scheduleClockPattern, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
+  scheduleClock, scheduleClockPattern, scheduleCopy, scheduleOccurrence, schedulePresets, schedulePresetIds,
+  schedulePreset, scheduleRecurrence, weekdayName,
 } from "./lib/schedule-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -29,9 +30,12 @@ interface Schedule {
   time: string;
   days: number[];
   timezone: string;
+  timezone_supported?: boolean;
   enabled: boolean;
   next_at: number | null;
+  next_utc_offset_seconds?: number | null;
   last_at: number | null;
+  last_utc_offset_seconds?: number | null;
   last_count: number | null;
 }
 interface SchedulePreview {
@@ -87,17 +91,6 @@ function scheduleFields(draft: Draft) {
     timezone: draft.timezone,
     enabled: draft.enabled,
   };
-}
-
-function when(at: number, timezone: string, locale: Locale) {
-  return new Intl.DateTimeFormat(locale, {
-    timeZone: timezone,
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    day: "numeric",
-  }).format(at * 1000);
 }
 
 function LocalClock() {
@@ -392,7 +385,8 @@ export function Schedules({ csrf }: { csrf: string }) {
           {completeDraft && <p role="status" className="schedule-item-meta">
             {previewReady && preview.isError ? <RequestErrorText error={preview.error} /> : previewData ? <>
               {previewTarget} · {previewData.next_at === null ? t("pausedState") : t("nextRun", {
-                time: `${when(previewData.next_at + (previewData.utc_offset_seconds ?? 0), "UTC", locale)} (${previewData.timezone})`,
+                time: `${scheduleOccurrence(previewData.next_at, previewData.timezone, locale,
+                  previewData.utc_offset_seconds)} (${previewData.timezone})`,
               })}<br />
               {t("eligibleNow", {
                 count: previewData.eligible_now.toLocaleString(locale), total: previewData.selected_count.toLocaleString(locale),
@@ -437,6 +431,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           ) : (
             <div className="divided-list">
               {result.data.schedules.map((s) => {
+                const timezoneUnavailable = s.timezone_supported === false;
                 const c = result.data.characters.find(
                   (c) => c.id === s.character,
                 );
@@ -452,18 +447,21 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <div className="actions">
                           <strong>{Object.hasOwn(commandActionCopy, s.action)
                             ? actionLabel(s.action as keyof typeof commandActionCopy) : t("unknownAction")}</strong>
-                          <span className="badge" data-tone={s.enabled ? "ok" : undefined}>
-                            {t(s.enabled ? "enabled" : "pausedState")}
+                          <span className="badge" data-tone={timezoneUnavailable ? "warn" : s.enabled ? "ok" : undefined}>
+                            {t(timezoneUnavailable ? "timezoneUnavailable" : s.enabled ? "enabled" : "pausedState")}
                           </span>
                         </div>
                         <p className="schedule-item-meta">
                           {name} · {t("runTime", { time: scheduleClock(s.time, locale), days: scheduleRecurrence(s.days, locale), zone: s.timezone })}
-                          {s.next_at !== null && <> · {t("nextRun", { time: when(s.next_at, s.timezone, locale) })}</>}
+                          {s.next_at !== null && <> · {t("nextRun", {
+                            time: scheduleOccurrence(s.next_at, s.timezone, locale, s.next_utc_offset_seconds),
+                          })}</>}
                         </p>
+                        {timezoneUnavailable && <p className="schedule-item-meta">{t("repairTimezone")}</p>}
                         <p className={s.last_at !== null ? "schedule-item-run" : "schedule-item-meta"}>
                           {s.last_at === null
                             ? t("notRun")
-                            : t("lastRun", { time: when(s.last_at, s.timezone, locale) })}
+                            : t("lastRun", { time: scheduleOccurrence(s.last_at, s.timezone, locale, s.last_utc_offset_seconds) })}
                           {s.last_count !== null && s.last_at !== null && <> · {t("queued", { count: s.last_count.toLocaleString(locale) })}</>}
                         </p>
                       </div>
@@ -495,7 +493,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!canWrite || (!s.enabled && !s.available) || change.isPending}
+                          disabled={!canWrite || (!s.enabled && (!s.available || timezoneUnavailable)) || change.isPending}
                           onClick={() =>
                             change.mutate({ kind: "toggle", data: s })
                           }

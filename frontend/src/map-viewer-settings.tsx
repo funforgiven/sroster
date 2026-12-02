@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "r
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { defaultMapIdleMinutes, remainingMapActivity } from "./lib/map-idle";
 import { useSession } from "./lib/session";
@@ -25,9 +26,16 @@ const copy = {
 } as const;
 
 export function useMapViewer() {
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const client = useQueryClient();
+  const queryKey = [...mapPreferencesKey, scope];
+  const live = useLiveView({ topic: "map_preferences" }, queryKey, scope !== null);
   const preferences = useQuery({
-    queryKey: mapPreferencesKey,
+    queryKey,
     queryFn: ({ signal }) => api<MapPreferences>("/api/map/preferences", { signal }),
+    enabled: scope !== null && !live,
+    refetchInterval: scope !== null && !live ? 10000 : false,
+    refetchOnWindowFocus: !live,
   });
   const minutes = preferences.data?.idle?.minutes ?? defaultMapIdleMinutes;
   const lastActive = useRef<number | null>(null);
@@ -71,6 +79,9 @@ export function useMapViewer() {
 
   return {
     preferences,
+    refreshPreferences: () => {
+      if (!live) return client.invalidateQueries({ queryKey, exact: true });
+    },
     paused,
     isActive,
     resume: () => { lastActive.current = Date.now(); setPaused(false); },
@@ -85,7 +96,6 @@ export function MapViewerSettings({ viewer }: { viewer: ReturnType<typeof useMap
   const locale = useLocale();
   const t = useCopy(copy);
   const session = useSession().data;
-  const cache = useQueryClient();
   const input = useRef<HTMLSelectElement>(null);
   const idle = viewer.preferences.data?.idle;
   const save = useMutation({
@@ -94,8 +104,7 @@ export function MapViewerSettings({ viewer }: { viewer: ReturnType<typeof useMap
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session?.csrf_token ?? "" },
       body: JSON.stringify({ minutes }),
     }),
-    onSuccess: (settings) => cache.setQueryData(mapPreferencesKey, settings),
-    onSettled: () => { void cache.invalidateQueries({ queryKey: mapPreferencesKey }); },
+    onSettled: viewer.refreshPreferences,
   });
   return <div className="map-viewer-settings" lang={locale}>
     {idle && <label className="inline">

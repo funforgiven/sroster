@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
 };
 use axum::{
     Json,
@@ -114,14 +115,19 @@ fn preserve_muted(db: &Connection, player: i64, previous: &Settings) -> Result<(
     Ok(())
 }
 
-fn response(settings: Settings) -> Result<Json<Value>> {
-    let quiet_now = !settings.permits("", [Utc::now().timestamp()])?;
-    Ok(Json(json!({"settings":settings,"available_exceptions":EXCEPTIONS,"quiet_now":quiet_now})))
+fn projection(settings: &Settings, now: i64) -> Result<Value> {
+    let quiet_now = !settings.permits("", [now])?;
+    Ok(json!({"settings":settings,"available_exceptions":EXCEPTIONS,"quiet_now":quiet_now}))
+}
+
+pub(crate) fn snapshot(db: &Connection, player: i64, now: i64) -> Result<Value> {
+    projection(&read(db, player)?, now)
 }
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?.id;
-    response(app.db(move |db| read(db, player)).await?)
+    let data = app.db(move |db| snapshot(db, player, Utc::now().timestamp())).await?;
+    Ok(Json(data))
 }
 
 pub async fn save(
@@ -155,7 +161,8 @@ pub async fn save(
         tx.commit()?;
         Ok(edit)
     }).await?;
-    response(edit)
+    let _ = app.view_changes.send(Change::AlertQuietHours(player));
+    Ok(Json(projection(&edit, Utc::now().timestamp())?))
 }
 
 #[cfg(test)]

@@ -11,12 +11,16 @@ test("a Reverse target must match the exact name in every reporter's choices", (
   assert.deepEqual(sharedReverseChoices([["Izmir"], ["izmir"]]), []);
 });
 
-test("missing catalog reports stay distinct from a known empty set of shared places", () => {
+test("missing destination reports stay distinct from a known empty shared set", () => {
   assert.equal(sharedReverseChoices([]), undefined);
   assert.equal(sharedReverseChoices([["West Gate"], undefined]), undefined);
   assert.equal(sharedReverseChoices([[], null]), undefined);
   assert.deepEqual(sharedReverseChoices([["West Gate"], []]), []);
   assert.deepEqual(sharedReverseChoices([["West Gate"], ["East Gate"]]), []);
+  const partyName = "İzmir {Captain}";
+  assert.equal(sharedReverseChoices([[partyName], undefined, []]), undefined);
+  assert.deepEqual(sharedReverseChoices([[partyName], [partyName]]), [partyName]);
+  assert.deepEqual(sharedReverseChoices([[partyName], []]), []);
 });
 
 test("place search folds case and returns the original names for command targets", () => {

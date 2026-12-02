@@ -217,9 +217,12 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
     assert!(initial["view_topics"].as_array().unwrap().contains(&json!("alchemy_history")));
     let summary = json!({"topic":"alchemy_summary","character":1});
     let history = json!({"topic":"alchemy_history","character":1,"range":"7d"});
+    let week = 7 * 86_400;
     socket.send(Message::Text(json!({"type":"subscribe","views":[summary,history]}).to_string().into())).await.unwrap();
     assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":summary,"data":{"items":[]}}));
-    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{"count":0,"latest_id":null}}));
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{
+        "count":0,"latest_id":null,"expires_at":null
+    }}));
 
     let publish = async |event: &Value| {
         let batch = json!({"at":at,"server":"Legion","name":"Blade","events":[event]});
@@ -249,7 +252,7 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
     assert_eq!(updated["data"]["items"][0]["attempts"], 1);
     assert!(http["items"][0]["current_plus"].is_null());
     assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{
-        "count":1,"latest_id":http["items"][0]["latest_event_id"]
+        "count":1,"latest_id":http["items"][0]["latest_event_id"],"expires_at":at + 1 + week + 1
     }}));
 
     assert_eq!(publish(&elixir).await, 204);
@@ -261,6 +264,7 @@ async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them
     assert_eq!(changed["view"], history);
     assert_eq!(changed["data"]["count"], 2);
     assert_ne!(changed["data"]["latest_id"], http["items"][0]["latest_event_id"]);
+    assert_eq!(changed["data"]["expires_at"], at - 1 + week + 1);
 
     let fast = |sequence, observed_at: Option<i64>, items: Value| json!({"server":"Legion","name":"Blade",
         "at":at,"game_session":login,"sequence":sequence,"observed_at":observed_at,

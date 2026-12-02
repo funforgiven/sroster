@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
+import { useLiveView } from "./live-views";
 import type { Locale } from "./locale";
+import { latestPreferenceRevision } from "./preference-revision";
 import { useSession } from "./session";
 
 export type CharacterPageStyle = "full" | "simple";
@@ -22,11 +24,18 @@ const appearanceKey = (scope: string | null) => ["appearance-preferences", scope
 
 export function useAppearance(enabled = true) {
   const { data: session } = useSession();
+  const scope = session?.cache_scope ?? null;
+  const queryKey = appearanceKey(scope);
+  const active = enabled && !!session?.user && scope !== null;
+  const live = useLiveView({ topic: "appearance" }, queryKey, active);
   return useQuery({
-    queryKey: appearanceKey(session?.cache_scope ?? null),
+    queryKey,
     queryFn: ({ signal }) => api<Appearance>(appearancePath, { signal }),
-    enabled: enabled && !!session?.user,
-    refetchInterval: 30000,
+    enabled: active,
+    refetchInterval: active && !live ? 30000 : false,
+    refetchOnWindowFocus: !live,
+    structuralSharing: (previous, incoming) =>
+      latestPreferenceRevision(previous as Appearance | undefined, incoming as Appearance),
   });
 }
 
@@ -41,9 +50,7 @@ export function useSaveAppearance() {
     onSuccess: async (next, { scope }) => {
       const queryKey = appearanceKey(scope);
       await cache.cancelQueries({ queryKey });
-      cache.setQueryData<Appearance>(queryKey, (current) =>
-        current && current.revision > next.revision ? current : next,
-      );
+      cache.setQueryData<Appearance>(queryKey, (current) => latestPreferenceRevision(current, next));
     },
     onError: (error, { scope }) => {
       if (error instanceof ApiError && error.status === 409) {

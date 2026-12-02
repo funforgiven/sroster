@@ -298,6 +298,32 @@ async fn expires_codes_rejects_reuse_of_another_destination_and_rechecks_the_ori
 }
 
 #[tokio::test]
+async fn mixed_server_disconnect_delivery_omits_members_inside_quiet_hours() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = Utc::now().timestamp();
+        let first_event = now.div_euclid(60)*60 - 120;
+        let quiet_minute = first_event.div_euclid(60).rem_euclid(1440);
+        db.execute_batch("INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+            VALUES(2,1,123456,X'11',X'22','[\"game_disconnect\"]');")?;
+        db.execute("INSERT INTO alert_quiet_hours VALUES(2,1,1,'UTC',?1,?2,'[]')",
+            params![quiet_minute,(quiet_minute+1)%1440])?;
+        let due = super::super::tests::seed_outbound_disconnect_group(db, now, first_event)?;
+        assert!(queue::claim(db, due-1, 123456)?.is_none());
+        let claimed = queue::claim(db, due, 123456)?.expect("two unmuted characters");
+        assert_eq!(claimed.ids.len(), 2);
+        assert!(matches!(&claimed.content, super::super::delivery::Content::Disconnects(members) if members.len()==2));
+        assert!(queue::claim(db, due, 123456)?.is_none());
+        queue::finish(db, &claimed, queue::Outcome::Sent, due)?;
+        let muted: i64 = db.query_row("SELECT e.character FROM telegram_alert_deliveries q
+            JOIN character_events e ON e.id=q.event WHERE q.state='muted'", [], |row| row.get(0))?;
+        assert_eq!(muted, 1);
+        assert_eq!(db.query_row("SELECT count(*) FROM telegram_alert_deliveries WHERE state='sent'", [], |r| r.get::<_, i64>(0))?, 2);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn queue_requires_the_telegram_opt_in_current_grant_and_quiet_hours() {
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
@@ -331,7 +357,7 @@ async fn queue_requires_the_telegram_opt_in_current_grant_and_quiet_hours() {
         queue::finish(db,&job,queue::Outcome::Throttled(7),now+2)?;
         assert!(queue::claim(db,now+8,123456)?.is_none());
         let retry=queue::claim(db,now+9,123456)?.expect("explicit rate limit retry");
-        assert_eq!(retry.id,job.id);
+        assert_eq!(retry.ids,job.ids);
         queue::finish(db,&retry,queue::Outcome::Blocked,now+9)?;
         assert!(read(db,2,Some(123456))?["connected"]==false);
         Ok(())

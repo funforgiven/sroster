@@ -20,6 +20,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM character_admissions WHERE owner=?1 ORDER BY first_seen,id", &[]),
     ("characters", "SELECT id,server,name,account_id,installation_id,reported_at,received_at,latest AS measurements,xp_samples
         FROM sroster_character WHERE owner_id=?1 ORDER BY id", &["measurements","xp_samples"]),
+    ("combat_encounters", "SELECT e.character,e.sequence,e.observation FROM combat_encounters e
+        JOIN owned c ON c.id=e.character JOIN sroster_character live ON live.id=c.id AND e.run=live.latest->>'combat_run'
+        JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+        ORDER BY e.character,e.sequence", &["observation"]),
     ("inventory", "SELECT i.character,i.kind,i.at,i.changed_at,i.contents FROM inventory_containers i
         JOIN owned c ON c.id=i.character AND c.installation_id=i.installation AND c.account_id IS i.account ORDER BY i.character,i.kind", &["contents"]),
     ("guild_storage", "SELECT g.character,g.guild,g.at,g.changed_at,g.contents FROM guild_store_observations g
@@ -130,10 +134,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
     ("gold_wallet_observations", "SELECT character,account,at,balance FROM gold_wallet_observations
         WHERE character IN (SELECT id FROM owned) AND account IN accounts ORDER BY character,at", &[]),
-    ("gold_town_estimates", "SELECT character,account,at,change,balance FROM gold_town_estimates WHERE character IN (SELECT id FROM owned)
+    ("gold_town_estimates", "SELECT character,account,at,change,balance,from_at FROM gold_town_estimates WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
-    ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain
-        FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
+    ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain,botting_spans
+        FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &["botting_spans"]),
     ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,
         CASE WHEN c.id IS NOT NULL THEN json_remove(g.parameters,'$.password_proof') END AS parameters,
         RECEIPT_STATUS AS status,g.created,g.expires,g.completed,CASE WHEN c.id IS NOT NULL THEN

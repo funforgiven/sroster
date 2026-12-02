@@ -1,6 +1,40 @@
-use super::{ITEM_WATCH, normalized_term, preferences, quiet};
+use super::{ITEM_WATCH, Preferences, normalized_term, preferences, quiet};
 use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde_json::json;
+
+#[derive(Clone, Copy)]
+pub(super) enum Channel {
+    Discord,
+    Push,
+    Telegram,
+}
+
+const CHANNELS: [Channel; 3] = [Channel::Discord, Channel::Push, Channel::Telegram];
+
+impl Channel {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Discord => "discord_alert_deliveries",
+            Self::Push => "push_alert_deliveries",
+            Self::Telegram => "telegram_alert_deliveries",
+        }
+    }
+
+    fn recipient_filter(self) -> &'static str {
+        match self {
+            Self::Discord | Self::Telegram => "q.recipient=?1",
+            Self::Push => "q.device IN (SELECT id FROM push_devices WHERE player=?1)",
+        }
+    }
+
+    fn same_destination(self) -> &'static str {
+        match self {
+            Self::Discord | Self::Telegram => "q.recipient=anchor.recipient AND q.revision=anchor.revision",
+            Self::Push => "q.device=anchor.device",
+        }
+    }
+}
 
 pub(super) struct Source {
     pub(super) player: i64,
@@ -14,6 +48,7 @@ pub(super) struct Source {
 pub(super) enum Content {
     Test,
     Reminder,
+    Disconnects(Vec<DisconnectedCharacter>),
     Event {
         character: i64,
         name: String,
@@ -22,6 +57,120 @@ pub(super) enum Content {
         amount: Option<i64>,
         stall_sale: Option<StallSale>,
     },
+}
+
+pub(super) struct DisconnectedCharacter {
+    pub(super) name: String,
+    pub(super) server: String,
+}
+
+fn follows_watch_list(rules: &Preferences, label: Option<&str>) -> bool {
+    label.map(normalized_term).is_some_and(|label| {
+        rules.watch_terms.as_deref().unwrap_or_default().iter()
+            .any(|term| !term.is_empty() && label.contains(term.as_str()))
+    })
+}
+
+pub(super) fn cancel_withdrawn_rules(tx: &Transaction<'_>, player: i64, rules: &Preferences) -> Result<()> {
+    for channel in CHANNELS {
+        let (table, recipient) = (channel.table(), channel.recipient_filter());
+        let mut query = tx.prepare(&format!(
+            "SELECT q.id,q.kind,e.label,c.owner_id FROM {table} q
+             JOIN character_events e ON e.id=q.event JOIN sroster_character c ON c.id=e.character
+             WHERE {recipient} AND q.state='queued'",
+        ))?;
+        let mut withdrawn = Vec::new();
+        for row in query.query_map([player], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?,
+        )))? {
+            let (id, kind, label, owner) = row?;
+            let enabled = if kind == ITEM_WATCH {
+                follows_watch_list(rules, label.as_deref())
+            } else {
+                rules.kinds.contains(&kind)
+            };
+            if !enabled || (owner != player && !rules.shared) {
+                withdrawn.push(id);
+            }
+        }
+        let mut update = tx.prepare(&format!("UPDATE {table} SET state='cancelled' WHERE id=?1 AND state='queued'"))?;
+        for id in withdrawn {
+            update.execute([id])?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn cancel_without_grant(tx: &Transaction<'_>, owner: i64, player: i64) -> Result<()> {
+    for channel in CHANNELS {
+        let (table, recipient) = (channel.table(), channel.recipient_filter());
+        tx.execute(&format!(
+            "UPDATE {table} AS q
+             SET state=CASE WHEN q.state='queued' THEN 'cancelled' ELSE q.state END, retry_cancelled=1
+             WHERE {recipient} AND q.state IN ('queued','sending') AND q.retry_cancelled=0
+             AND EXISTS(SELECT 1 FROM character_events e JOIN sroster_character c ON c.id=e.character
+                 WHERE e.id=q.event AND c.owner_id=?2 AND c.owner_id!=?1
+                 AND (e.account IS NOT c.account_id OR NOT {VISIBLE}))",
+        ), params![player, owner])?;
+    }
+    Ok(())
+}
+
+pub(super) fn claim_attempt(
+    tx: &Transaction<'_>, channel: Channel, id: i64, source: &Source, mut message: Content, now: i64, window: i64,
+) -> Result<(Vec<i64>, Content)> {
+    let mut ids = vec![id];
+    let table = channel.table();
+    if source.kind == "game_disconnect" && let Content::Event { name, server, .. } = &message {
+        let mut statement = tx.prepare(&format!(
+            "SELECT q.id,q.event,q.occurred_at,q.created FROM {table} anchor
+             JOIN alert_disconnect_events d ON d.event=anchor.event
+             JOIN alert_disconnect_events other ON other.batch=d.batch AND other.event!=d.event
+             JOIN {table} q ON q.event=other.event AND {}
+             WHERE anchor.id=?1 AND q.kind='game_disconnect' AND q.state='queued'
+               AND q.due<=?2 AND q.created>?3 AND q.attempts=anchor.attempts AND q.retry_cancelled=0
+             ORDER BY q.id", channel.same_destination(),
+        ))?;
+        let candidates = statement.query_map(params![id, now, now - window], |row| Ok((
+            row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?,
+        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut members = vec![DisconnectedCharacter { name: name.clone(), server: server.clone() }];
+        for (other_id, event, occurred_at, created) in candidates {
+            let other = Source { player: source.player, event: Some(event), note: None, reminder: None,
+                kind: source.kind.clone(), occurred_at };
+            let suppressed = match content(tx, &other)? {
+                Some(Content::Event { name, server, .. }) if audible(tx, &other, created, now)? => {
+                    ids.push(other_id);
+                    members.push(DisconnectedCharacter { name, server });
+                    continue;
+                }
+                Some(_) => "muted",
+                None => "cancelled",
+            };
+            tx.execute(&format!("UPDATE {table} SET state=?2 WHERE id=?1"), params![other_id, suppressed])?;
+        }
+        if members.len() > 1 {
+            members.sort_by(|a, b| a.server.cmp(&b.server).then_with(|| a.name.cmp(&b.name)));
+            message = Content::Disconnects(members);
+        }
+    }
+    tx.execute(&format!(
+        "UPDATE {table} SET state='sending',attempts=attempts+1,attempted_at=?2
+         WHERE id IN (SELECT value FROM json_each(?1)) AND state='queued'",
+    ), params![json!(&ids).to_string(), now])?;
+    Ok((ids, message))
+}
+
+pub(super) fn finish_attempt(
+    tx: &Transaction<'_>, channel: Channel, ids: &[i64], state: &str, due: i64,
+) -> Result<()> {
+    // A rate limit requests a new attempt. Other outcomes describe the claimed send.
+    tx.execute(&format!(
+        "UPDATE {} SET state=CASE WHEN ?2='queued' AND retry_cancelled=1 THEN 'cancelled' ELSE ?2 END,
+         due=?3 WHERE id IN (SELECT value FROM json_each(?1)) AND state='sending'", channel.table(),
+    ), params![json!(ids).to_string(), state, due])?;
+    Ok(())
 }
 
 pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content>> {
@@ -70,12 +219,8 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                     stall_sale: StallSale::from_row(r, 5)?,
                 }, r.get::<_, Option<String>>(4)?)),
             ).optional()?;
-            Ok(matched.filter(|(_, label)| {
-                kind != ITEM_WATCH || label.as_deref().map(normalized_term).is_some_and(|label| {
-                    rules.watch_terms.as_deref().unwrap_or_default().iter()
-                        .any(|term| !term.is_empty() && label.contains(term.as_str()))
-                })
-            }).map(|(content, _)| content))
+            Ok(matched.filter(|(_, label)| kind != ITEM_WATCH || follows_watch_list(&rules, label.as_deref()))
+                .map(|(content, _)| content))
         }
     }
 }
@@ -83,6 +228,43 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
 pub(super) fn audible(db: &Connection, source: &Source, created: i64, now: i64) -> Result<bool> {
     Ok(source.kind == "test"
         || quiet::permits(db, source.player, &source.kind, [source.occurred_at, created, now])?)
+}
+
+pub(super) fn disconnect_heading(locale: Locale) -> &'static str {
+    locale.text(["Several characters disconnected", "Birden fazla karakterin bağlantısı kesildi",
+        "Mehrere Charaktere wurden getrennt", "Varios personajes se desconectaron", "Vários personagens foram desconectados"])
+}
+
+pub(super) fn disconnect_message(members: &[DisconnectedCharacter], locale: Locale,
+    escape: impl Fn(&str) -> String, limit: usize) -> String {
+    let shared_server = members.first().map(|member| member.server.as_str())
+        .filter(|server| members.iter().all(|member| member.server == *server));
+    let mut text = match shared_server {
+        Some(server) => locale.text(["Characters disconnected from {server}", "Karakterlerin {server} sunucusuyla bağlantısı kesildi",
+            "Charaktere wurden von {server} getrennt", "Varios personajes se desconectaron de {server}",
+            "Personagens foram desconectados de {server}"]).replace("{server}", &escape(server)),
+        None => disconnect_heading(locale).to_owned(),
+    };
+    let mut units = text.encode_utf16().count();
+    let remaining = |count: usize| locale.text(["See {count} more in Sroster", "{count} karakter daha Sroster’da",
+        "{count} weitere in Sroster ansehen", "Consulta {count} más en Sroster", "Veja mais {count} no Sroster"])
+        .replace("{count}", &locale.grouped_integer(count as i64));
+    for (index, member) in members.iter().enumerate() {
+        let name = escape(&member.name);
+        let line = if shared_server.is_some() { name } else { format!("{name} ({})", escape(&member.server)) };
+        let line_units = 1 + line.encode_utf16().count();
+        let after = members.len() - index - 1;
+        let reserved = if after > 0 { 1 + remaining(after).encode_utf16().count() } else { 0 };
+        if units + line_units + reserved > limit {
+            text.push('\n');
+            text.push_str(&remaining(after + 1));
+            break;
+        }
+        text.push('\n');
+        text.push_str(&line);
+        units += line_units;
+    }
+    text
 }
 
 pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
@@ -123,6 +305,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disconnect_messages_use_locale_and_keep_native_names_within_the_delivery_limit() {
+        let name = "Bıçak {name} $&";
+        let server = "Legion {server}";
+        let make = |name: &str, server: &str| DisconnectedCharacter { name:name.to_owned(), server:server.to_owned() };
+        let shared = [make(name, server), make("Wizard", server)];
+        let mixed = [make(name, server), make("Wizard", "Other server")];
+        for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
+            let text = disconnect_message(&shared, locale, str::to_owned, 1600);
+            assert!(text.lines().next().unwrap().contains(server));
+            assert!(text.ends_with(&format!("\n{name}\nWizard")));
+            let text = disconnect_message(&mixed, locale, str::to_owned, 1600);
+            assert!(text.starts_with(disconnect_heading(locale)));
+            assert!(text.ends_with(&format!("\n{name} ({server})\nWizard (Other server)")));
+        }
+        let crowded: Vec<_> = (0..30).map(|index| make(&format!("{index}{}", "🌙".repeat(100)), server)).collect();
+        let text = disconnect_message(&crowded, Locale::De, str::to_owned, 300);
+        assert!(text.encode_utf16().count() <= 300);
+        assert!(text.ends_with("29 weitere in Sroster ansehen"));
+    }
+
+    #[test]
     fn supported_event_kinds_have_specific_labels_in_every_language() {
         for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
             let fallback = label("unknown_kind", locale);
@@ -130,5 +333,213 @@ mod tests {
                 assert_ne!(label(kind, locale), fallback, "{kind} ({})", locale.tag());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn withdrawing_general_rules_cancels_pending_sends_without_replaying_them() {
+        use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        let (_temp, app, recipient) = crate::tests::fixture().await;
+        let queues = [
+            ("discord_alert_deliveries", "recipient=2", "recipient=1", "recipient,revision", "2,1"),
+            ("push_alert_deliveries", "device='recipient'", "device='other'", "device", "'recipient'"),
+            ("telegram_alert_deliveries", "recipient=2", "recipient=1", "recipient,revision", "2,1"),
+        ];
+        app.db(move |db| {
+            db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+                    VALUES(2,'Second PC','second',CURRENT_TIMESTAMP,2);
+                INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                    VALUES(2,'Owned reporter','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+                INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'01'),(2,1,1,X'02');
+                INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                    VALUES('other',1,'other-endpoint','other-browser','fixture',X'01','vapid','First device',unixepoch()),
+                          ('recipient',2,'endpoint','browser','fixture',X'02','vapid','Second device',unixepoch());
+                INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                    VALUES(1,1,10,X'01',X'02','[\"death\"]'),
+                          (2,1,10,X'03',X'04','[\"death\",\"unique\",\"item_watch\",\"reminder\"]');
+                INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms)
+                    VALUES(2,1,1,1,'[\"death\",\"unique\"]','[\"élixir\",\"élixir potion\",\"astral\"]');
+                INSERT INTO notes VALUES('note',2,'Note','Body',0,'[]',1,1);
+                INSERT INTO note_reminders(note,id,kind,threshold) VALUES('note','reminder','time',1);
+                UPDATE note_reminders SET fired=unixepoch() WHERE note='note';")?;
+
+            for (character, key, kind, label) in [
+                (1, "shared-death", "death", None),
+                (1, "shared-unique", "unique", None),
+                (2, "owned-death", "death", None),
+                (2, "owned-unique", "unique", None),
+                (2, "still-watched", "item_pickup", Some("ÉLIXIR  Potion")),
+                (2, "removed-watch", "item_pickup", Some("Astral Token")),
+                (2, "already-sent", "death", None),
+                (2, "already-claimed", "death", None),
+            ] {
+                let id = db.query_row("INSERT INTO character_events(character,at,event_key,kind,label)
+                    VALUES(?1,unixepoch(),?2,?3,?4) RETURNING id", params![character,key,kind,label], |row| row.get(0))?;
+                super::super::event(db, id, kind)?;
+            }
+            for (table, scope, _, target, values) in queues {
+                db.execute(&format!("INSERT INTO {table}({target},kind,occurred_at,created,due)
+                    VALUES({values},'test',unixepoch(),unixepoch(),unixepoch())"), [])?;
+                assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table} WHERE {scope} AND state='queued'"),
+                    [], |row| row.get::<_, i64>(0))?, 10);
+                for (key, state) in [("already-sent", "sent"), ("already-claimed", "sending")] {
+                    db.execute(&format!("UPDATE {table} SET state=?1 WHERE {scope} AND event=(
+                        SELECT id FROM character_events WHERE event_key=?2)"), params![state,key])?;
+                }
+            }
+            Ok(())
+        }).await.unwrap();
+
+        let api = crate::router(app.clone());
+        let save = async |revision, shared, kinds: &[&str], watch: &[&str]| {
+            api.clone().oneshot(Request::put("/api/alerts/settings")
+                .header("cookie", format!("sroster_session={recipient}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(json!({"revision":revision,"in_app":true,"shared":shared,
+                    "kinds":kinds,"watch_terms":watch}).to_string())).unwrap()).await.unwrap().status()
+        };
+        assert_eq!(save(1, false, &["unique"], &[" ÉLIXIR   potion "]).await, StatusCode::OK);
+        assert_eq!(save(1, false, &[], &[]).await, StatusCode::CONFLICT);
+        assert_eq!(save(2, true, &["death", "unique"], &["élixir", "astral"]).await, StatusCode::OK);
+
+        app.db(move |db| {
+            let new_event = db.query_row("INSERT INTO character_events(character,at,event_key,kind)
+                VALUES(2,unixepoch(),'new-death','death') RETURNING id", [], |row| row.get(0))?;
+            super::super::event(db, new_event, "death")?;
+            for (table, scope, other, _, _) in queues {
+                let mut state = db.prepare(&format!("SELECT state FROM {table} WHERE {scope}
+                    AND event=(SELECT id FROM character_events WHERE event_key=?1)"))?;
+                for (key, expected) in [
+                    ("shared-death", "cancelled"), ("owned-death", "cancelled"),
+                    ("shared-unique", "cancelled"), ("owned-unique", "queued"),
+                    ("still-watched", "queued"), ("removed-watch", "cancelled"),
+                    ("already-sent", "sent"), ("already-claimed", "sending"), ("new-death", "queued"),
+                ] {
+                    assert_eq!(state.query_row([key], |row| row.get::<_, String>(0))?, expected, "{table} {key}");
+                }
+                let untouched: i64 = db.query_row(&format!("SELECT count(*) FROM {table}
+                    WHERE state='queued' AND (({scope} AND kind IN ('test','reminder')) OR ({other} AND kind='death'))"),
+                    [], |row| row.get(0))?;
+                assert_eq!(untouched, 3, "{table}");
+            }
+            Ok(())
+        }).await.unwrap();
+        let inbox = api.oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={recipient}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(inbox.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&to_bytes(inbox.into_body(), 16_384).await.unwrap()).unwrap();
+        assert_eq!(body["alerts"].as_array().unwrap().len(), 9);
+    }
+
+    #[tokio::test]
+    async fn revoking_or_renewing_shares_does_not_replay_old_outbound_alerts() {
+        use axum::{body::{Body, to_bytes}, http::{Request, StatusCode}};
+        use rusqlite::TransactionBehavior;
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        let (_temp, app, friend) = crate::tests::fixture().await;
+        let owner_session = crate::auth::random();
+        let owner_digest = crate::auth::digest(&owner_session);
+        let code = uuid::Uuid::new_v4().simple().to_string();
+        let friend_code = code.clone();
+        let account_grant = app.db(move |db| {
+            db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+            db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2", [friend_code])?;
+            db.execute_batch("INSERT INTO sroster_gameaccount VALUES(7,'Legion',10,1);
+                UPDATE sroster_character SET account_id=7 WHERE id=1;
+                INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+                    VALUES(2,'Second PC','second',CURRENT_TIMESTAMP,2);
+                INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples,account_id)
+                    VALUES(2,'Wizard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]',7),
+                          (3,'Own reporter','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]',NULL);
+                INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'01');
+                INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                    VALUES('friend-device',2,'endpoint','browser','fixture',X'02','vapid','Push device',unixepoch());
+                INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                    VALUES(2,1,10,X'03',X'04','[\"unique\"]');
+                INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+                    VALUES(2,1,1,1,'[\"unique\"]');")?;
+            let grant = db.query_row("INSERT INTO sroster_friendgrant(access,account_id,grantee_id)
+                VALUES('read',7,2) RETURNING id", [], |row| row.get::<_, i64>(0))?;
+            for (character, key) in [(1, "overlap"), (1, "throttled"), (1, "in-flight"),
+                (2, "account-only"), (3, "owned")] {
+                enqueue_unique(db, character, key)?;
+            }
+            for channel in CHANNELS {
+                db.execute(&format!("UPDATE {} SET state='sending',attempts=1,attempted_at=unixepoch()
+                    WHERE event IN (SELECT id FROM character_events WHERE event_key IN ('throttled','in-flight'))",
+                    channel.table()), [])?;
+            }
+            Ok(grant)
+        }).await.unwrap();
+
+        let api = crate::router(app.clone());
+        let post = async |path: &str, body: Value| {
+            let response = api.clone().oneshot(Request::post(path)
+                .header("cookie", format!("sroster_session={owner_session}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        };
+        post(&format!("/api/grants/{account_grant}/revoke"), json!({})).await;
+        let inbox = api.clone().oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(inbox.status(), StatusCode::OK);
+        let inbox: Value = serde_json::from_slice(&to_bytes(inbox.into_body(), 16_384).await.unwrap()).unwrap();
+        let receipts = inbox["alerts"].as_array().unwrap();
+        assert!(receipts.iter().any(|alert| alert["label"] == "overlap"));
+        assert!(receipts.iter().all(|alert| alert["label"] != "account-only"));
+        app.db(|db| {
+            for channel in CHANNELS {
+                assert_eq!(delivery_state(db, channel, "account-only")?, ("cancelled".to_owned(), true));
+                assert_eq!(delivery_state(db, channel, "overlap")?, ("queued".to_owned(), false));
+                assert_eq!(delivery_state(db, channel, "throttled")?, ("sending".to_owned(), false));
+            }
+            db.execute("INSERT INTO friend_grant_expirations(grant_id,expires_at)
+                SELECT id,unixepoch() FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+            Ok(())
+        }).await.unwrap();
+        post("/api/grants", json!({"scope":"character","access":"read","targets":[1],
+            "friend_code":code,"duration_seconds":null})).await;
+        post("/api/grants", json!({"scope":"account","access":"read","targets":[7],"friend_code":code})).await;
+
+        app.db(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            enqueue_unique(&tx, 2, "new-share")?;
+            let now = chrono::Utc::now().timestamp();
+            for channel in CHANNELS {
+                for (key, outcome) in [("throttled", "queued"), ("in-flight", "sent")] {
+                    let id: i64 = tx.query_row(&format!("SELECT q.id FROM {} q JOIN character_events e ON e.id=q.event
+                        WHERE e.event_key=?1", channel.table()), [key], |row| row.get(0))?;
+                    assert_eq!(delivery_state(&tx, channel, key)?, ("sending".to_owned(), true));
+                    finish_attempt(&tx, channel, &[id], outcome, now + 5)?;
+                }
+                for (key, state, cancelled) in [
+                    ("account-only", "cancelled", true), ("overlap", "cancelled", true),
+                    ("throttled", "cancelled", true), ("in-flight", "sent", true),
+                    ("owned", "queued", false), ("new-share", "queued", false),
+                ] {
+                    assert_eq!(delivery_state(&tx, channel, key)?, (state.to_owned(), cancelled), "{} {key}", channel.table());
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+    }
+
+    fn enqueue_unique(db: &Connection, character: i64, key: &str) -> Result<()> {
+        let event = db.query_row("INSERT INTO character_events(character,account,at,event_key,kind,label)
+            SELECT id,account_id,unixepoch(),?2,'unique',?2 FROM sroster_character WHERE id=?1 RETURNING id",
+            params![character, key], |row| row.get(0))?;
+        super::super::event(db, event, "unique")?;
+        Ok(())
+    }
+
+    fn delivery_state(db: &Connection, channel: Channel, key: &str) -> Result<(String, bool)> {
+        Ok(db.query_row(&format!("SELECT q.state,q.retry_cancelled FROM {} q JOIN character_events e ON e.id=q.event
+            WHERE e.event_key=?1", channel.table()), [key], |row| Ok((row.get(0)?, row.get(1)?)))?)
     }
 }

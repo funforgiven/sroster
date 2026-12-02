@@ -13,6 +13,7 @@ use crate::{
     alerts::presence,
     auth,
     db::{ApiError, App, Result},
+    gold::storage::ExactStorage,
 };
 
 fn bad() -> ApiError {
@@ -62,6 +63,7 @@ fn trade_transport_choices(input: &Value) -> Option<Vec<Value>> {
 }
 
 type Sample = (i64, i64, f64, Option<f64>, f64);
+const XP_RATE_WINDOW_SECONDS: i64 = 330;
 pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
 #[derive(Deserialize)]
@@ -261,6 +263,14 @@ fn clean_with_instances(
     {
         out.insert("trade_transport_choices".into(), json!(choices));
     }
+    if out.get("game_locale").and_then(Value::as_u64) == Some(22)
+        && input.get("combat_live").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("combat_live".into(), json!(true));
+        if let Some(run) = input.get("combat_run").and_then(Value::as_str).filter(|run| crate::social::valid_session(run)) {
+            out.insert("combat_run".into(), json!(run));
+        }
+    }
     if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
         let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();
         if !known.is_empty() {
@@ -301,6 +311,7 @@ fn clean_with_instances(
         "botting",
         "tracing",
         "trading",
+        "continuous_snapshot",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
@@ -373,10 +384,12 @@ fn clean_with_instances(
             out.insert("training_area_revision".into(), json!(revision));
         }
     }
-    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
-        && input.get("trace_targets_live").and_then(Value::as_bool) == Some(true)
-    {
-        out.insert("trace_targets_live".into(), Value::Bool(true));
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
+        for key in ["trace_targets_live", "reverse_controls_live"] {
+            if input.get(key).and_then(Value::as_bool) == Some(true) {
+                out.insert(key.into(), Value::Bool(true));
+            }
+        }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && let Some(names) = input.get("trace_targets").and_then(Value::as_array)
@@ -579,13 +592,11 @@ fn clean_with_instances(
 }
 
 fn experience(samples: &mut Vec<Sample>, report: &Report, values: &mut Map<String, Value>) {
+    // Accepted timestamps advance in whole seconds, bounding this window to 331 samples.
+    samples.retain(|(at, ..)| report.at.saturating_sub(*at) <= XP_RATE_WINDOW_SECONDS);
     let Some(xp) = values.get("xp").and_then(Value::as_f64) else {
         return;
     };
-    samples.retain(|(at, ..)| report.at.saturating_sub(*at) <= 330);
-    if samples.len() > 39 {
-        samples.drain(0..samples.len() - 39);
-    }
     let mut total = 0.0;
     if let Some(&(_, prev_level, prev_xp, prev_max, prev_total)) = samples.last() {
         let gain = if report.level == prev_level {
@@ -640,6 +651,7 @@ pub struct Previous {
     pub job_xp: Option<i64>,
     pub job_max_xp: Option<i64>,
     pub game_session: Option<String>,
+    pub game_disconnected_at: Option<i64>,
     pub overview_since: Option<i64>,
     pub xp: Option<f64>,
     pub max_xp: Option<f64>,
@@ -699,10 +711,11 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
     let (install, owner) = (publisher.id, publisher.owner);
     let stored = tx.query_row(
-        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest,installation_id,
-         (SELECT f.session FROM social_frames f WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id),c.id
-         FROM sroster_character c
-         WHERE owner_id=?1 AND server=?2 AND name=?3",
+        "SELECT c.reported_at,unixepoch(c.received_at),c.xp_samples,c.account_id,c.latest,c.installation_id,
+         f.session,c.id,f.game_disconnected_at
+         FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
+             AND f.installation=c.installation_id AND f.account IS c.account_id
+         WHERE c.owner_id=?1 AND c.server=?2 AND c.name=?3",
         params![owner,report.server,report.name], |r| {
             let raw:String=r.get(4)?;
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
@@ -711,7 +724,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
                 tracing:latest["tracing"].as_bool(),
                 bank_gold:latest["bank_gold"].as_i64(),
                 guild:latest["guild"].as_str().map(str::to_owned),
-                game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
+                game_session:r.get(6)?,game_disconnected_at:r.get(8)?,overview_since:latest["overview_since"].as_i64(),
                 ..Previous::measured(r.get(0)?,&latest)}))
         }
     ).optional()?;
@@ -725,6 +738,9 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     }
     if let Some(old) = &previous {
         if report.at == old.at {
+            if publisher.is_replacement() {
+                return Err(ApiError(StatusCode::CONFLICT, "A newer report is required to activate the replacement credential."));
+            }
             return Ok(ReportOutcome::Duplicate);
         }
         if report.at < old.at {
@@ -799,8 +815,18 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("ping".into(), json!(ping));
     }
     let same_run = continuous.filter(|_| session.is_some());
+    if measurements.get("continuous_snapshot").and_then(Value::as_bool) == Some(true)
+        && let Some(previous) = same_run.filter(|old| old.game_disconnected_at.is_none() && report.at - old.at == 1)
+    {
+        measurements.insert("previous_snapshot_at".into(), json!(previous.at));
+    }
+    let progress_prior = continuous.filter(|prior| prior.game_disconnected_at.is_none());
+    let botting_spans = match (live, previous_id, progress_prior.and_then(|prior| prior.botting)) {
+        (Some(live), Some(id), Some(running)) => live.settled_botting_spans(&tx, id, report.at, running)?,
+        _ => None,
+    };
     let stop_started = if measurements.get("botting").and_then(Value::as_bool) == Some(false)
-        && let Some(previous) = continuous
+        && let Some(previous) = continuous.filter(|old| old.game_disconnected_at.is_none())
         && let Some(id) = previous_id
     {
         let live_botting = match live.filter(|_| same_run.is_some()) {
@@ -885,19 +911,37 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         previous.as_ref(),
         &measurements,
     )?;
+    if let Some(((account, session), settlements)) = account.zip(session).zip(report.measurements.get("gold_exchange_events"))
+        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE)) {
+        crate::gold::exchange::record(&tx, (target, install, account), session, report.at, settlements,
+            same_run, measurements["gold"].as_i64())?;
+    }
     let native_prior = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90);
+    let pending_storage = report.measurements.get("storage_transfer_events");
+    let exact_storage = if let Some((account, session)) = account.zip(session)
+        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE))
+        && !previous_state.is_some_and(|old| old.game_session.as_deref() == Some(session) && old.game_disconnected_at.is_some())
+    {
+        crate::gold::storage::record(&tx, (target,install,account), session, report.at, same_run, &measurements, pending_storage)?
+    } else if pending_storage.is_some() {
+        ExactStorage::UNCONFIRMED
+    } else {
+        ExactStorage::Absent
+    };
     if let Some(prior) = native_prior {
-        if let Some(candidate) = report.measurements.get("storage_deposit") {
+        if !matches!(exact_storage, ExactStorage::Present { personal: true, .. })
+            && let Some(candidate) = report.measurements.get("storage_deposit") {
             crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
         }
         if let Some(evidence) = report.measurements.get("gold_pickup") {
             crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
         }
     }
-    let storage_confirmed = if let Some((prior, evidence)) = same_run.zip(report.measurements.get("storage_movement")) {
-        crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?
-    } else {
-        false
+    let storage_confirmed = match (exact_storage, same_run.zip(report.measurements.get("storage_movement"))) {
+        (ExactStorage::Present { complete, .. }, _) => complete,
+        (ExactStorage::Absent, Some((prior, evidence))) =>
+            crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?,
+        (ExactStorage::Absent, None) => !report.measurements.contains_key("storage_movement"),
     };
     let stall_sales = crate::gold::stall::record(&tx, (target, install, account), &report, &measurements, same_run)?;
     crate::gold::town::record(
@@ -909,9 +953,10 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         target,
         account,
         report.at,
-        previous_state.filter(|p| now - p.received <= 90),
+        progress_prior,
         &measurements,
-        crate::progress::job_progress(same_run, &measurements),
+        crate::progress::job_progress(progress_prior.filter(|_| session.is_some()), &measurements),
+        botting_spans.as_deref(),
     )?;
     if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
         crate::gold::sample(&tx, target, account, report.at, balance)?;
@@ -1031,6 +1076,7 @@ pub async fn ingest(
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
         ("x-sroster-live-storage", "1"),
+        ("x-sroster-live-storage-same-second", "1"),
         ("x-sroster-live-avatar", "1"),
         ("x-sroster-condition-functions", "1"),
         ("x-sroster-condition-job-suit", "1"),
@@ -1044,5 +1090,10 @@ pub async fn ingest(
         ("x-sroster-party-regions", "1"),
         ("x-sroster-live-level-ups", "1"),
         ("x-sroster-live-alchemy-attempts", "1"),
+        ("x-sroster-live-combat", "1"),
+        ("x-sroster-live-combat-archive", "1"),
+        ("x-sroster-live-combat-hit-metrics", "1"),
+        ("x-sroster-live-combat-target", "1"),
+        ("x-sroster-live-direct-dps", "1"),
     ]))
 }

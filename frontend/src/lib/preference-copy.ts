@@ -23,5 +23,12 @@ export const preferenceCopy = {
   simpleHelp: ["Show common panels first and place the rest in More.", "Sık kullanılan panelleri başta, diğerlerini Diğer menüsünde göster.", "Häufig genutzte Bereiche zuerst und die übrigen unter „Mehr“ anzeigen.", "Muestra primero los paneles habituales y el resto en Más.", "Exibe os painéis mais usados primeiro e os demais em Mais."],
   save: ["Save appearance", "Görünümü kaydet", "Darstellung speichern", "Guardar apariencia", "Salvar aparência"],
   reload: ["Discard and reload", "Vazgeç ve yeniden yükle", "Verwerfen und neu laden", "Descartar y recargar", "Descartar e recarregar"],
+  concurrentAppearance: [
+    "A setting in this draft changed in another session. Discard and reload to review the saved choices.",
+    "Bu taslaktaki bir ayar başka bir oturumda değişti. Kayıtlı seçimleri görmek için vazgeçip yeniden yükle.",
+    "Eine Einstellung in diesem Entwurf wurde in einer anderen Sitzung geändert. Verwirf den Entwurf und lade neu, um die gespeicherten Einstellungen zu sehen.",
+    "Un ajuste de este borrador cambió en otra sesión. Descarta el borrador y recarga para revisar los ajustes guardados.",
+    "Uma configuração deste rascunho mudou em outra sessão. Descarte o rascunho e recarregue para revisar as escolhas salvas.",
+  ],
   saved: ["Appearance saved.", "Görünüm kaydedildi.", "Darstellung gespeichert.", "Apariencia guardada.", "Aparência salva."],
 } satisfies Record<string, Translation>;

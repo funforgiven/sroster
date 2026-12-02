@@ -7,6 +7,40 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn private_png_rejects_a_change_between_card_read_and_render_completion() {
+    use super::{Target, read, render_current_picture};
+    use crate::db::ApiError;
+    use axum::http::{HeaderMap, StatusCode, header};
+
+    for (during_draw, expected_status) in [
+        (r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Blade","model":19,"plus":7}]}' WHERE id=1"#,
+            StatusCode::CONFLICT),
+        ("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", StatusCode::NOT_FOUND),
+        ("DELETE FROM web_sessions WHERE player=2", StatusCode::UNAUTHORIZED),
+    ] {
+        let (_tmp, app, viewer) = fixture().await;
+        app.db(|db| {
+            db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Blade","model":19,"plus":6}]}' WHERE id=1"#, [])?;
+            Ok(())
+        }).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, format!("sroster_session={viewer}").parse().unwrap());
+        let target: Target = (1, "carried".to_owned(), 13);
+        let card = read(&app, &headers, target.clone()).await.unwrap();
+        let app = &app;
+        let result = render_current_picture(app, &headers, target, &card.fingerprint, |initial| async move {
+            assert_eq!(initial.item.plus, Some(6));
+            app.db(move |db| {
+                assert_eq!(db.execute(during_draw, [])?, 1);
+                Ok(())
+            }).await?;
+            Ok(vec![1, 2, 3])
+        }).await;
+        assert!(matches!(result, Err(ApiError(status, _)) if status == expected_status), "{during_draw}");
+    }
+}
+
+#[tokio::test]
 async fn open_item_picture_details_follow_live_slots_expiry_and_access() {
     use crate::auth;
     use futures_util::{SinkExt, StreamExt};
@@ -233,7 +267,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     app.db(move|db|{
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)",[hash])?;
         db.execute("UPDATE sroster_friendgrant SET access='play'",[])?;
-        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Bracelet","model":19,"quantity":1,"plus":2}]}'"#,[])?;
+        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Native spirit","model":19,"quantity":1,"plus":2,"expires_at":1800000000}]}'"#,[])?;
         Ok(())
     }).await.unwrap();
     let service = router(app.clone());
@@ -285,6 +319,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let collection = "/api/characters/1/picture-links";
     let issue_path = format!("{base}/links");
     let card = data(&call("GET", base, &owner, "", Value::Null).await.2);
+    assert_eq!(card["item"]["expires_at"], 1_800_000_000);
     let request = json!({"theme":"dark","show_name":false,"locale":"de","expected":card["fingerprint"],"request_id":uuid::Uuid::new_v4()});
     assert_eq!(
         call(
@@ -314,6 +349,10 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let url = url::Url::parse(raw_url).unwrap();
     let image_path = url.path();
     let id = link["id"].as_i64().unwrap();
+    let stored_expiry: Option<String> = app.db(move |db| {
+        Ok(db.query_row("SELECT json_type(item,'$.expires_at') FROM item_picture_links WHERE id=?1", [id], |row| row.get(0))?)
+    }).await.unwrap();
+    assert!(stored_expiry.is_none());
     let manage = format!("/api/picture-links/{id}");
     assert_eq!(
         call("POST", &issue_path, &owner, "csrf", request.clone())
@@ -458,7 +497,10 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
                 (10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45),
                 (12,1,'unknown',100,'drop',NULL,25),(13,1,'literal',100,'drop','Unknown item',26);
             INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons',
-                '{"level":80,"cash_item":true,"blue_options":0,"stat_rolls":{"critical":0},"base_stats":{"physical_attack":[15,18]}}');"#)?;
+                '{"level":80,"cash_item":true,"blue_options":0,"stat_rolls":{"critical":0},"base_stats":{"physical_attack":[15,18]}}');
+            INSERT INTO character_stalls(character,installation,at,received,open,native) VALUES(1,1,10,10,1,1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,total_gold)
+                VALUES(1,2,'Native stack','native stack','other',3,101);"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -532,6 +574,21 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     let unnamed_path = format!("drop/12/picture?expected={}&theme=dark&show_name=false&locale=tr",
         unnamed["fingerprint"].as_str().unwrap());
     assert_eq!(get(&unnamed_path, &friend).await.1["content-language"], "tr");
+    let stall = as_json(&get("stall/2", &friend).await.2);
+    assert_eq!(stall["item"]["quantity"], 3);
+    assert_eq!(stall["item"]["total_gold"], "101");
+    assert!(stall["item"]["unit_gold"].is_null());
+    let stall_picture = format!("stall/2/picture?expected={}&theme=dark&show_name=false&locale=pt-BR",
+        stall["fingerprint"].as_str().unwrap());
+    let (status, headers, bytes) = get(&stall_picture, &friend).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-language"], "pt-BR");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    app.db(|db| {
+        db.execute("UPDATE stall_items SET total_gold=100 WHERE character=1 AND slot=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(get(&stall_picture, &friend).await.0, 409);
     assert_eq!(get("storage/1", "").await.0, 401);
     let picture = |theme: &str, name: bool| {
         format!(

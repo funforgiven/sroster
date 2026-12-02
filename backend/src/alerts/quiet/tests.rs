@@ -24,6 +24,18 @@ fn overnight_quiet_hours_apply_to_both_dst_occurrences_and_honor_exceptions() {
         utc("2026-10-31T23:16:00-04:00"),
         utc("2026-11-01T02:31:00-05:00"),
     ]).unwrap());
+    for (at, active) in [
+        ("2026-10-31T23:14:59-04:00", false),
+        ("2026-10-31T23:15:00-04:00", true),
+        ("2026-11-01T01:15:00-04:00", true),
+        ("2026-11-01T01:15:00-05:00", true),
+        ("2026-11-01T02:30:00-05:00", false),
+    ] {
+        let view = projection(&policy, utc(at)).unwrap();
+        assert_eq!(view["quiet_now"], active);
+        assert_eq!(view["settings"]["revision"], policy.revision);
+        assert_eq!(view["available_exceptions"], json!(EXCEPTIONS));
+    }
 
     let daytime = Settings { starts: 10 * 60, ends: 15 * 60, ..policy };
     assert!(!daytime.permits("unique", [utc("2026-11-02T12:00:00-05:00")]).unwrap());
@@ -66,6 +78,98 @@ async fn quiet_hours_api_validates_rules_and_rejects_stale_updates() {
     invalid["exceptions"] = json!(["death","death"]);
     assert_eq!(api(Some(invalid), "fixture-csrf").await.0,400);
     assert_eq!(api(None, "").await.1["settings"],saved["settings"]);
+}
+
+#[tokio::test]
+async fn open_quiet_hours_follow_the_players_committed_settings_and_reconnect() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+    async fn next_view(socket: &mut Socket) -> Value {
+        while let Some(Ok(message)) = socket.next().await {
+            if let Ok(text) = message.to_text() {
+                let frame: Value = serde_json::from_str(text).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"], json!({"topic":"alert_quiet_hours"}));
+                    return frame["data"].clone();
+                }
+            }
+        }
+        panic!("quiet hours subscription ended before an update");
+    }
+
+    let (_temp, app, browser) = crate::tests::fixture().await;
+    let writer = auth::random();
+    let other = auth::random();
+    let digests = [auth::digest(&writer), auth::digest(&other)];
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,2,'fixture-csrf',unixepoch()+600),
+            (?2,1,'fixture-csrf',unixepoch()+600)", digests)?;
+        Ok(())
+    }).await.unwrap();
+    let service = crate::router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server_app = service.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, server_app).await.unwrap() });
+    let open = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let initial = socket.next().await.unwrap().unwrap();
+        let roster: Value = serde_json::from_str(initial.to_text().unwrap()).unwrap();
+        assert!(roster["view_topics"].as_array().unwrap().contains(&json!("alert_quiet_hours")));
+        socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"alert_quiet_hours"}]}).to_string().into()))
+            .await.unwrap();
+        socket
+    };
+    let call = async |session: &str, settings: Option<Value>| {
+        let request = if settings.is_some() { Request::put("/api/alerts/quiet-hours") }
+            else { Request::get("/api/alerts/quiet-hours") };
+        let response = service.clone().oneshot(request
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(settings.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap())
+            .await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let expect = async |socket: &mut Socket| tokio::time::timeout(Duration::from_secs(2), next_view(socket)).await.unwrap();
+    let mut watch = open(&browser).await;
+    let mut unrelated = open(&other).await;
+    assert_eq!(expect(&mut watch).await, call(&browser, None).await.1);
+    let other_settings = expect(&mut unrelated).await;
+    assert_eq!(other_settings, call(&other, None).await.1);
+
+    let now = Utc::now();
+    let minute = now.hour() * 60 + now.minute();
+    let input = json!({"revision":0,"enabled":true,"timezone":"UTC",
+        "starts":(minute + 1435) % 1440,"ends":(minute + 5) % 1440,"exceptions":["death"]});
+    let (status, saved) = call(&writer, Some(input.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["quiet_now"], true);
+    assert_eq!(expect(&mut watch).await, saved);
+    assert_eq!(call(&browser, None).await.1, saved);
+    assert_eq!(call(&browser, Some(input)).await.0, StatusCode::CONFLICT);
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_view(&mut unrelated)).await.is_err());
+    assert_eq!(call(&other, None).await.1, other_settings);
+
+    drop(watch);
+    let mut off = saved["settings"].clone();
+    off["enabled"] = json!(false);
+    let (status, latest) = call(&writer, Some(off)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(latest["quiet_now"], false);
+    let mut reconnected = open(&browser).await;
+    assert_eq!(expect(&mut reconnected).await, latest);
+    assert_eq!(call(&browser, None).await.1, latest);
+    server.abort();
 }
 
 #[tokio::test]

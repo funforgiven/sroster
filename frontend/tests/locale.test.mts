@@ -3,13 +3,17 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
 import { activityCopy } from "../src/lib/activity-copy.ts";
+import { appearanceDraftUpdate, type AppearanceDraft } from "../src/lib/appearance-draft.ts";
+import type { Appearance } from "../src/lib/appearance.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
-import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
+import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle,
+  alertUnreadBadge, disconnectAlertContent, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
+import { combatCopy, combatModelLabel, combatTargetHealth } from "../src/lib/combat-copy.ts";
 import { commerceCopy } from "../src/lib/commerce-copy.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { travelDescription } from "../src/lib/commands.ts";
@@ -24,7 +28,7 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inventory-copy.ts";
-import { equipmentHandValue, equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
+import { equipmentHandValue, equipmentSlotCopy, equipmentSlotItemLabel } from "../src/lib/equipment-slot-copy.ts";
 import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
 import { admissionCopy, installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
@@ -34,6 +38,7 @@ import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/local
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { masteryCopy } from "../src/lib/mastery-copy.ts";
+import { notesCopy, reminderDescription } from "../src/lib/notes-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-filter-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
@@ -45,12 +50,14 @@ import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
-import { formatRouteDuration, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { formatRouteDuration, formatRouteFareCount, routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
-import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
+import { scheduleClock, scheduleCopy, scheduleOccurrence, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { stallCategoryCopy, stallCopy } from "../src/lib/stall-copy.ts";
+import { standaloneConditionCopy } from "../src/lib/standalone-condition-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
+import { shellCopy } from "../src/lib/shell-copy.ts";
 import { guildDonationCopy, guildInviteCopy, guildReceiptKey, partyListCopy,
   partyMemberActionCopy } from "../src/lib/social-action-copy.ts";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "../src/lib/social-copy.ts";
@@ -188,9 +195,33 @@ test("layout copy keeps titles, block identity and audiences available in every 
   const t = copyFor(layoutCopy, "tr");
   assert.equal(t("previewTitle", { name: "Legion {name}" }), "Legion {name} düzenini önizle");
   assert.equal(t("linkOnly"), "Yalnızca bağlantıyla");
+  const labelError = "Use a title and a public author name of 1 to 80 characters.";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const sharing = copyFor(layoutCopy, locale);
+    assert.equal(new Set([sharing("sharingChanged"), sharing("reviewLatestSharing"), sharing("sourceUnavailable")]).size, 3);
+    assert.deepEqual(requestErrorText(labelError, locale), {
+      text: copyFor(requestErrorCopy, locale)(labelError), locale,
+    });
+  }
   assert.equal(copyFor(overviewBlockCopy, "pt-BR")("now"), "Agora");
   assert.deepEqual(Object.keys(layoutLabels(rosterBlockCopy, "tr")), Object.keys(layoutLabels(rosterBlockCopy, "de")));
   assert.equal(copyFor(layoutEditorCopy, "es")("copiedOverview", { name: "Legion" }), "Copia de Legion");
+});
+
+test("standalone condition picker labels and row validation cover every locale", () => {
+  const numberedKeys = ["conditionNumber", "actionNumber", "missingTime", "missingPredicate",
+    "missingAction", "missingScript", "missingFunction"] as const;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(standaloneConditionCopy, locale);
+    const number = (12).toLocaleString(locale);
+    const messages = numberedKeys.map((key) => t(key, { number }));
+    assert.equal(new Set(messages).size, messages.length);
+    assert.ok(messages.every((message) => message.includes(number) && !message.includes("{number}")));
+    const field = t("conditionNumber", { number });
+    assert.ok(t("searchOptions", { field }).includes(field));
+    assert.ok(t("noMatchingOptions").trim());
+    assert.notEqual(t("ruleChoicesChanged"), t("changed"));
+  }
 });
 
 test("Pick Filter localizes all backend facet and EZ group labels and keeps unknown labels intact", () => {
@@ -284,6 +315,18 @@ test("character command copy localizes confirmations and receipts while keeping 
   assert.equal(copyFor(gameplayCopy, "pt-BR")("changeProfile", { name: "Trader {name}" }), "Alterar perfil para Trader {name}");
 });
 
+test("Reverse Return distinguishes unavailable party data and keeps native place names in accessible labels", () => {
+  const place = "İzmir {Bölge}";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const copy = copyFor(reverseCopy, locale);
+    assert.notEqual(copy("partyUnavailable"), copy("noParty"), locale);
+    assert.notEqual(copy("scrollStatusUnavailable"), copy("noScroll"), locale);
+    assert.ok(copy("changePlace", { place }).includes(place), locale);
+  }
+  assert.equal(copyFor(reverseCopy, "de")("changePlace", { place }), `Ort ändern: ${place}`);
+  assert.equal(copyFor(reverseCopy, "pt-BR")("partyUnavailable"), "Os destinos de grupo estão indisponíveis.");
+});
+
 test("stall rules and publication copy cover the current backend category identifiers", () => {
   const category = readFileSync(new URL("../../backend/src/stall_rules.rs", import.meta.url), "utf8")
     .match(/enum Category \{([^}]+)\}/)?.[1] ?? "";
@@ -363,7 +406,26 @@ test("schedule copy localizes recurrence and display times while keeping ISO day
   assert.equal(weekdayName(7, "pt-BR", "long"), "domingo");
   assert.equal(scheduleClock("18:30", "de"), "18:30");
   assert.match(scheduleClock("18:30", "en"), /6:30\s*PM/);
+  assert.equal(copyFor(scheduleCopy, "tr")("timezoneUnavailable"), "Saat dilimi kullanılamıyor");
+  assert.equal(copyFor(scheduleCopy, "pt-BR")("repairTimezone"), "Edite este agendamento e escolha um fuso horário compatível.");
 });
+
+test("schedule occurrences use the server offset and label UTC if the zone is unavailable", () => {
+  const first = Date.parse("2026-11-01T05:30:00Z") / 1000;
+  const next = Date.parse("2026-11-08T06:30:00Z") / 1000;
+  const format = {
+    weekday: "short", hour: "2-digit", minute: "2-digit", month: "short", day: "numeric", timeZone: "UTC",
+  } as const;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const utc = new Intl.DateTimeFormat(locale, format);
+    assert.equal(scheduleOccurrence(first, "Legacy/Unavailable", locale, -14_400), utc.format(Date.UTC(2026, 10, 1, 1, 30)));
+    assert.equal(scheduleOccurrence(next, "America/New_York", locale, -18_000), utc.format(Date.UTC(2026, 10, 8, 1, 30)));
+    assert.equal(scheduleOccurrence(first, "Legacy/Unavailable", locale, 0), utc.format(first * 1000));
+  }
+  assert.equal(scheduleOccurrence(first, "America/New_York", "de"), scheduleOccurrence(first, "America/New_York", "de", -14_400));
+  assert.match(scheduleOccurrence(first, "Legacy/Unavailable", "en", null), /05:30.*(?:UTC|GMT)/);
+});
+
 test("request error text resolves against the current language and preserves diagnostics", () => {
   for (const [source, entries] of Object.entries(requestErrorCopy)) {
     assert.equal(entries[0], source);
@@ -385,6 +447,12 @@ test("request error text resolves against the current language and preserves dia
     { text: "Anfrage fehlgeschlagen.", locale: "de" });
   assert.deepEqual(requestErrorText(new Error("Monster location unavailable."), "tr"),
     { text: "Canavar konumu kullanılamıyor.", locale: "tr" });
+  const staleReplacement = "A newer report is required to activate the replacement credential.";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    assert.deepEqual(requestErrorText(staleReplacement, locale), {
+      text: copyFor(requestErrorCopy, locale)(staleReplacement), locale,
+    });
+  }
   assert.deepEqual(requestErrorText(new Error("Select a character to browse its guild storage."), "es"),
     { text: "Selecciona un personaje para ver el almacén de su gremio.", locale: "es" });
 });
@@ -466,8 +534,40 @@ test("roster, character navigation and appearance keep five translations and sta
   assert.equal(copyFor(rosterCopy, "tr")("onlineCount", { online: "3", total: "6" }),
     "6 karakterden 3 tanesi çevrimiçi");
   assert.equal(copyFor(characterCopy, "de")("lastReport", { time: "2.12.2026, 14:03:12" }),
-    "Letzter Bericht: 2.12.2026, 14:03:12");
+    "Aktualisiert 2.12.2026, 14:03:12");
 });
+
+test("navigation drafts retain their edits across locale, theme and unrelated navigation changes", () => {
+  const original: Appearance = {
+    revision: 1, character_page: "full", icon_style: "standard", locale: "en", theme: "system",
+  };
+  const draft: AppearanceDraft = { base: original, changes: { icon_style: "color_badge" } };
+  const latest: Appearance = { ...original, revision: 4, character_page: "simple", locale: "de", theme: "dark" };
+  assert.deepEqual(appearanceDraftUpdate(latest, draft), { revision: 4, icon_style: "color_badge" });
+  assert.deepEqual(appearanceDraftUpdate({ ...latest, icon_style: "color_badge" }, draft),
+    { revision: 4, icon_style: "color_badge" });
+  assert.equal(appearanceDraftUpdate({ ...latest, icon_style: "soft_color" }, draft), null);
+  assert.equal(appearanceDraftUpdate(latest, { ...draft, changes: { ...draft.changes, character_page: "full" } }), null);
+  assert.deepEqual(draft.changes, { icon_style: "color_badge" });
+});
+
+test("navigation count labels identify online characters and unread reminders in every language", () => {
+  const expected = {
+    en: ["Roster: 0 of 6 online", "Reminders: 12,345 unread"],
+    tr: ["Karakterler: 6 karakterden 0 tanesi çevrimiçi", "Hatırlatıcılar: 12.345 okunmamış"],
+    de: ["Charaktere: 0 von 6 online", "Erinnerungen: 12.345 ungelesen"],
+    es: ["Personajes: 0 de 6 en línea", "Recordatorios: 12.345 sin leer"],
+    "pt-BR": ["Personagens: 0 de 6 online", "Lembretes não lidos: 12.345"],
+  } satisfies Record<Locale, [string, string]>;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(shellCopy, locale);
+    assert.deepEqual([
+      t("rosterOnline", { online: (0).toLocaleString(locale), total: (6).toLocaleString(locale) }),
+      t("remindersUnread", { count: (12345).toLocaleString(locale) }),
+    ], expected[locale]);
+  }
+});
+
 
 test("inventory and item search localize containers, results, accessibility and sort receipts", () => {
   for (const dictionary of [containerCopy, containerTabCopy, equipmentSlotCopy, inventorySortCopy, itemSearchCopy]) {
@@ -487,6 +587,24 @@ test("inventory and item search localize containers, results, accessibility and 
   }), "1.028 Gegenstände an 1 Fundstelle");
   assert.equal(copyFor(equipmentSlotCopy, "es")("emptySlot", { slot: "Espacio 0" }), "Espacio 0: vacío");
   assert.equal(copyFor(inventorySortCopy, "tr")("failed"), "phBot düzenlemeyi reddetti.");
+});
+
+test("filled inventory slots announce localized quantities and enhancement with the native name", () => {
+  const name = "龍の弓 $& {slot}";
+  const expected: Record<Locale, string> = {
+    en: `Slot 13: ${name}. Enhancement +9. Quantity 12,345`,
+    tr: `Yuva 13: ${name}. Güçlendirme +9. Miktar 12.345`,
+    de: `Platz 13: ${name}. Verstärkung +9. Menge 12.345`,
+    es: `Espacio 13: ${name}. Mejora +9. Cantidad 12.345`,
+    "pt-BR": `Espaço 13: ${name}. Melhoria +9. Quantidade 12.345`,
+  };
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const slot = copyFor(equipmentSlotCopy, locale)("slot", { number: "13" });
+    assert.equal(equipmentSlotItemLabel(slot, { name, plus: 9, quantity: 12345 }, locale), expected[locale]);
+  }
+  assert.equal(equipmentSlotItemLabel("Waffe", { name }, "de"), `Waffe: ${name}`);
+  assert.equal(equipmentSlotItemLabel("Waffe", { name, plus: 0, quantity: 0 }, "de"), `Waffe: ${name}. Menge 0`);
+  assert.equal(equipmentSlotItemLabel("Waffe", { name, quantity: 1 }, "de"), `Waffe: ${name}. Menge 1`);
 });
 
 test("overlay settings and OBS output translate complete labels with matching placeholders", () => {
@@ -610,18 +728,19 @@ test("installation phases and rotation deadlines follow the viewer's language", 
       }
     }
   }
-  assert.equal(copyFor(installationStatusCopy, "de")("awaiting_report"), "Erste Meldung ausstehend");
+  assert.equal(copyFor(installationStatusCopy, "de")("awaiting_report"), "Warte auf Verbindung");
+  assert.equal(copyFor(installationStatusCopy, "tr")("reporting"), "Canlı");
   const t = copyFor(installationCopy, "es");
-  assert.equal(t("lastReport", { time: relativeAge(70, 100, "es") }), "Último informe hace 30 segundos");
+  assert.equal(t("created", { time: relativeAge(70, 100, "es") }), "Creada hace 30 segundos");
   assert.match(t("pending", { time: "14:05:09" }), /14:05:09/);
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventFilterCopy, eventKindCopy, eventDetailCopy,
-    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
+    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy, combatCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
-    alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy,
+    alertCopy, alertGroupCopy, alertKindCopy, notesCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
     goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy, routeCopy, routeStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
@@ -638,6 +757,66 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     "guild_storage_deposit", "guild_storage_withdrawal", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("gold exchange receipts have separate localized outcomes for debits and credits", () => {
+  const event = { kind: "exchange_gold", amount: 1200 } as HistoryEvent;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const result = describe(event, locale);
+    const sent = describe({ ...event, amount: -1200 }, locale);
+    assert.ok(result.includes((1200).toLocaleString(locale)));
+    assert.ok(sent.includes((1200).toLocaleString(locale)));
+    assert.notEqual(result, sent);
+  }
+});
+
+test("note reminders display complete localized threshold messages", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  assert.deepEqual(locales.map((locale) => reminderDescription("level", 42, locale)), [
+    "Reaches level 42", "42. seviyeye ulaşınca", "Erreicht Stufe 42", "Alcanza el nivel 42", "Alcança o nível 42",
+  ]);
+  assert.deepEqual(locales.map((locale) => reminderDescription("gold", 12_345, locale)), [
+    "Gold above 12,345", "Altın 12.345 değerini aşınca", "Gold über 12.345", "Oro por encima de 12.345",
+    "Ouro acima de 12.345",
+  ]);
+  for (const locale of locales) {
+    const t = copyFor(notesCopy, locale);
+    assert.equal(reminderDescription("gold", 0, locale), t("goldThreshold", { value: "0" }));
+    assert.equal(reminderDescription("gold", null, locale), t("gold"));
+    assert.equal(reminderDescription("game_disconnect", null, locale), t("game_disconnect"));
+    assert.equal(reminderDescription("report_timeout", null, locale), t("report_timeout"));
+  }
+});
+
+test("combat tables localize native encounter outcomes and preserve model identity", () => {
+  const source = readFileSync(new URL("../../backend/src/combat.rs", import.meta.url), "utf8");
+  const variants = source.match(/enum End \{([^}]+)\}/)?.[1].match(/\b[A-Z][a-zA-Z]+(?=,)/g) ?? [];
+  assert.ok(variants.length > 0);
+  const outcomes = variants.map((variant) => variant.replace(/[A-Z]/g,
+    (letter, offset) => `${offset ? "_" : ""}${letter.toLowerCase()}`));
+  const locales = Object.keys(localeNames) as Locale[];
+  const nativeName = "Taoísta {model} $&";
+  assert.deepEqual(locales.map((locale) => combatModelLabel(null, 12345, locale)), [
+    "Monster model 12345", "Canavar modeli 12345", "Monstermodell 12345", "Modelo de monstruo 12345", "Modelo de monstro 12345",
+  ]);
+  for (const locale of locales) {
+    const t = copyFor(combatCopy, locale);
+    assert.equal(combatModelLabel(nativeName, 12345, locale), nativeName);
+    assert.equal(new Set([t("archiveOnly"), t("awaiting"), t("disabled")]).size, 3);
+    assert.notEqual(t("monsterTotals"), t("encounterViews"));
+    assert.notEqual(t("noMonsterTotals"), t("noCompletedEncounters"));
+    assert.equal(new Set([t("highestHit"), t("criticalHits"), t("blockedAttacks"), t("hits"), t("directDamage")]).size, 5);
+    assert.equal(new Set([t("averageDirectDps"), t("recentDirectDps"), t("measuringDirectDps"), t("directDamage")]).size, 4);
+    assert.equal(combatTargetHealth(null, 2_000, locale), t("targetHpUnavailable"));
+    assert.equal(combatTargetHealth(0, null, locale), t("targetHpOnly", { current: (0).toLocaleString(locale) }));
+    assert.equal(combatTargetHealth(1_200, 2_000, locale), t("targetHp", {
+      current: (1_200).toLocaleString(locale), max: (2_000).toLocaleString(locale),
+    }));
+    for (const outcome of outcomes) {
+      assert.ok(Object.hasOwn(combatCopy, outcome), outcome);
+      assert.notEqual(t(outcome as keyof typeof combatCopy), t("observed"));
+    }
+  }
 });
 
 test("route text localizes calculation and library feedback while preserving server names and zeroes", () => {
@@ -661,6 +840,28 @@ test("route duration localizes complete units at the second, minute and hour bou
   assert.equal(formatRouteDuration(65, "en"), "1m 05s");
   assert.equal(formatRouteDuration(3660, "pt-BR"), "1 h 01 min");
   assert.equal(formatRouteDuration(3600000, "de"), "1.000 Std. 00 Min.");
+});
+
+test("route fare counts and contextual portal labels use the selected language", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  const name = "Donwhang $& {point}";
+  assert.deepEqual(locales.map((locale) => formatRouteFareCount(12345, locale)), [
+    "Teleport fares (12,345)", "Işınlanma ücretleri (12.345)", "Teleportkosten (12.345)",
+    "Costes de teletransporte (12.345)", "Custos de teleporte (12.345)",
+  ]);
+  assert.equal(formatRouteFareCount(0, "tr"), "Işınlanma ücretleri (0)");
+  assert.deepEqual(locales.map((locale) => {
+    const point = mapPointFormatter(locale, true)({ x: 1.5, y: 0, z: -2.25 });
+    return copyFor(routeCopy, locale)("viewPortalArrivalAt", { area: name, point });
+  }), [
+    `View arrival on map · ${name} · X 1.5 · Y 0 · Z -2.25`,
+    `Varışı haritada göster · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ankunft auf der Karte anzeigen · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ver llegada en el mapa · ${name} · X 1,5 · Y 0 · Z -2,25`,
+    `Ver chegada no mapa · ${name} · X 1,5 · Y 0 · Z -2,25`,
+  ]);
+  assert.equal(copyFor(mapCopy, "de")("walkOnPortalAt", { name, point: "X 0 · Y 0 · Z 0" }),
+    `Portal zum Durchlaufen · ${name} · X 0 · Y 0 · Z 0`);
 });
 
 test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {
@@ -711,6 +912,39 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
   assert.equal(alertAge(1200, 1100, "de"), "jetzt");
+});
+
+test("The alert bell caps the visible badge and exposes the full count in every language", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    assert.equal(alertUnreadBadge(undefined, locale), null);
+    assert.equal(alertUnreadBadge(0, locale), null);
+    assert.equal(alertUnreadBadge(99, locale), (99).toLocaleString(locale));
+    assert.equal(alertUnreadBadge(1234, locale), `${(99).toLocaleString(locale)}+`);
+    const count = (1234).toLocaleString(locale);
+    const name = copyFor(shellCopy, locale)("unreadNotifications", { count });
+    assert.ok(name.includes(count));
+    assert.ok(!name.includes("{count}"));
+    assert.equal(requestErrorText("Alert unavailable.", locale).text, copyFor(requestErrorCopy, locale)("Alert unavailable."));
+  }
+});
+
+test("grouped disconnects retain the exact visible characters in all five languages", () => {
+  const server = "Legion {server} $&";
+  const first = { character: 17, name: "Taoísta {name}", server };
+  const second = { ...first, character: 26, name: "Bıçak $&" };
+  assert.equal(disconnectAlertContent([first], "en"), null);
+  assert.equal(disconnectAlertContent(null, "tr"), null);
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const names = new Intl.ListFormat(locale);
+    const same = disconnectAlertContent([first, second], locale)!;
+    assert.ok(same.title.includes(server));
+    assert.equal(same.parts.map((part) => part.text).join(""), names.format([first.name, second.name]));
+    assert.deepEqual(same.parts.flatMap((part) => part.character ?? []), [17, 26]);
+    const mixed = disconnectAlertContent([first, { ...second, server: "Other server" }], locale)!;
+    assert.equal(mixed.title, copyFor(alertCopy, locale)("disconnectGroup"));
+    assert.equal(mixed.parts.map((part) => part.text).join(""),
+      names.format([`${first.name} (${server})`, `${second.name} (Other server)`]));
+  }
 });
 
 test("Delivery receipts cover both queues and distinguish push provider acceptance", () => {
@@ -770,6 +1004,12 @@ test("History localizes coverage without rewriting the observer or counted amoun
   const day = copyFor(dailyCopy, "pt-BR");
   assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
   assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
+  const midnightLabels = (Object.keys(localeNames) as Locale[]).map((locale) => {
+    const summary = copyFor(dailyCopy, locale);
+    assert.notEqual(summary("botTimeAfterMidnight"), summary("eventsOnly"));
+    return summary("botTimeAfterMidnight");
+  });
+  assert.equal(new Set(midnightLabels).size, 5);
 });
 
 test("Gold preferences preserve native names in the character picker label", () => {

@@ -36,7 +36,7 @@ export const characterCopy = {
   guildInvitations: ["Guild invitations", "Lonca davetleri", "Gildeneinladungen", "Invitaciones del gremio", "Convites da guilda"],
   levelBadge: ["Level {level}", "Seviye {level}", "Stufe {level}", "Nivel {level}", "Nível {level}"],
   stale: ["Stale", "Rapor eski", "Bericht veraltet", "Informe desactualizado", "Relatório desatualizado"],
-  lastReport: ["Last report: {time}", "Son rapor: {time}", "Letzter Bericht: {time}", "Último informe: {time}", "Último relatório: {time}"],
+  lastReport: ["Updated {time}", "{time} tarihinde güncellendi", "Aktualisiert {time}", "Actualizado {time}", "Atualizado em {time}"],
   share: ["Share", "Paylaş", "Teilen", "Compartir", "Compartilhar"],
   panelUnavailable: ["That panel is unavailable for this character.", "Bu panel bu karakter için kullanılamıyor.", "Dieser Bereich ist für diesen Charakter nicht verfügbar.", "Este panel no está disponible para este personaje.", "Este painel está indisponível para este personagem."],
   type: ["Type", "Tür", "Art", "Tipo", "Tipo"],

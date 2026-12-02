@@ -82,18 +82,25 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
   const [label, Icon, tone] = entries[page];
   const name = t(mobile && page === "/map" ? "shortMap" : label);
   const active = page === current || (page === "/" && current === "character");
-  const total = party?.members.length ?? 0;
-  const count = page === "/" && party
-    ? `${party.online.toLocaleString(locale)}/${total.toLocaleString(locale)}`
-    : page === "/notifications" && unreadReminders ? unreadReminders.toLocaleString(locale) : undefined;
-  const accessibleName = count ? `${name}, ${count}${page === "/" ? ` ${t("online")}` : ""}` : name;
+  let count: string | undefined;
+  let accessibleName = name;
+  if (page === "/" && party) {
+    const online = party.online.toLocaleString(locale);
+    const total = party.members.length.toLocaleString(locale);
+    count = `${online}/${total}`;
+    accessibleName = t("rosterOnline", { online, total });
+  } else if (page === "/notifications" && unreadReminders) {
+    count = unreadReminders.toLocaleString(locale);
+    accessibleName = t("remindersUnread", { count });
+  }
   return <Link to={page} activeOptions={{ exact: true, includeSearch: false }}
     inactiveProps={active ? { "aria-current": "location" } : undefined}
     className="dashboard-nav-link" data-current={active || undefined}
     title={collapsed ? accessibleName : undefined} aria-label={accessibleName} onClick={onClick}>
     <NavigationIcon icon={Icon} tone={tone} />
     <span className="dashboard-nav-label">{name}</span>
-    {count && !collapsed && <span className="dashboard-roster-count" aria-hidden="true">{count}</span>}
+    {count && !collapsed && <span className="badge dashboard-nav-count" data-tone={page === "/" ? "ok" : undefined}
+      aria-hidden="true">{count}</span>}
   </Link>;
 }
 

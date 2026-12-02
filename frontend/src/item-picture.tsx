@@ -30,6 +30,7 @@ export default function ItemPicture({
   const image = useQuery({
     queryKey: ["item-picture", path, query.toString()],
     meta: { characterAccess: true },
+    retry: (attempt, error) => attempt < 3 && !(error instanceof ApiError && error.status < 500),
     queryFn: async ({ signal }) => {
       const response = await fetch(path + "/picture?" + query, {
         credentials: "same-origin",
@@ -87,9 +88,9 @@ export default function ItemPicture({
         {t("includeName")}
       </label>
       {changed ? (
-        <p role="alert">{t("changed")}</p>
+        <p role="status">{t("changed")}</p>
       ) : error ? (
-        <p role="alert" lang={error instanceof ApiError ? "en" : undefined}>
+        <p role="alert">
           {error instanceof ApiError ? <RequestErrorText error={error} /> : t("unavailable")}
         </p>
       ) : available ? (

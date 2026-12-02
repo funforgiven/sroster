@@ -8,6 +8,105 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn roster_grouping_stream_matches_the_current_private_http_scope() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next_organization(socket: &mut Socket) -> Value {
+        while let Some(Ok(message)) = socket.next().await {
+            if let Ok(text) = message.to_text() {
+                let frame: Value = serde_json::from_str(text).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"], json!({"topic":"roster_organization"}));
+                    return frame["data"].clone();
+                }
+            }
+        }
+        panic!("roster organization subscription ended without an update");
+    }
+    let (_temp, app, viewer) = fixture().await;
+    let owner = auth::random();
+    let peer = auth::random();
+    let digests = [auth::digest(&owner), auth::digest(&peer)];
+    let grant = app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600),
+            (?2,2,'fixture-csrf',unixepoch()+600)", digests)?;
+        Ok(db.query_row("SELECT id FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2",
+            [], |row| row.get::<_, i64>(0))?)
+    }).await.unwrap();
+    let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"roster_organization"}]}).to_string().into()))
+            .await.unwrap();
+        socket
+    };
+    let path = "/api/roster/organization";
+    let call = async |method: &str, path: &str, session: &str, data: Value| {
+        let reply = api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap();
+        let status = reply.status().as_u16();
+        let bytes = to_bytes(reply.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    let expect = async |socket: &mut Socket, session: &str| {
+        let projected = tokio::time::timeout(Duration::from_secs(2), next_organization(socket)).await.unwrap();
+        assert_eq!(projected, call("GET", path, session, Value::Null).await.1);
+        projected
+    };
+    let mut watch = open(&viewer).await;
+    let mut unrelated = open(&owner).await;
+    assert_eq!(expect(&mut watch, &viewer).await["revision"], 0);
+    assert_eq!(expect(&mut unrelated, &owner).await["groups"], json!([]));
+
+    let group = Uuid::new_v4();
+    let draft = json!({"revision":0,"order":[1],"groups":[{"id":group,"name":"Party","members":[1],"collapsed":false}]});
+    assert_eq!(call("PUT", path, &peer, draft).await.0, 200);
+    let first = expect(&mut watch, &viewer).await;
+    let mut edit = first.clone();
+    edit["groups"][0]["name"] = json!("Camp");
+    edit["groups"][0]["collapsed"] = json!(true);
+    edit["groups"][0]["members"] = json!([]);
+    edit["groups"].as_array_mut().unwrap()
+        .push(json!({"id":Uuid::new_v4(),"name":"Reserve","members":[1],"collapsed":false}));
+    assert_eq!(call("PUT", path, &peer, edit).await.0, 200);
+    let current = expect(&mut watch, &viewer).await;
+    assert_eq!(current["groups"][0]["name"], "Camp");
+    assert_eq!(current["groups"][0]["collapsed"], true);
+    assert_eq!(current["groups"][0]["members"], json!([]));
+    assert_eq!(current["groups"][1]["members"], json!([1]));
+    let stale_remove = json!({"revision":first["revision"],"order":[1],"groups":[]});
+    assert_eq!(call("PUT", path, &viewer, stale_remove).await.0, 409);
+    assert!(tokio::time::timeout(Duration::from_millis(150), next_organization(&mut unrelated)).await.is_err());
+
+    assert_eq!(call("POST", &format!("/api/grants/{grant}/revoke"), &owner, json!({})).await.0, 204);
+    let revoked = expect(&mut watch, &viewer).await;
+    assert_eq!(revoked["revision"], current["revision"]);
+    assert_eq!(revoked["groups"][1]["members"], json!([]));
+    assert_eq!(revoked["order"], json!([]));
+    let mut replay = open(&viewer).await;
+    assert_eq!(expect(&mut replay, &viewer).await, revoked);
+    let removed = json!({"revision":revoked["revision"],"order":[],"groups":[]});
+    assert_eq!(call("PUT", path, &peer, removed).await.0, 200);
+    assert_eq!(expect(&mut watch, &viewer).await["groups"], json!([]));
+    assert_eq!(expect(&mut replay, &viewer).await["groups"], json!([]));
+    server.abort();
+}
+
+#[tokio::test]
 async fn advanced_layout_previews_are_private_and_match_saved_placements() {
     let (_tmp, app, editor) = fixture().await;
     let other = auth::random();

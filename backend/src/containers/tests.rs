@@ -578,15 +578,22 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
         "at":time,"game_account_id":17,"game_session":session,"avatar":avatar});
     let avatar_path = "/api/characters/1/containers";
     let card_path = "/api/characters/1/cards/avatar/3";
+    let spirit_path = "/api/characters/1/cards/avatar/4";
+    let expires = at + 3601;
     let dress = json!({"slot":3,"name":"Native avatar","model":31,"quantity":1,"plus":7,"avatar_kind":"dress"});
+    let spirit = json!({"slot":4,"name":"Native spirit","model":32,"quantity":1,"plus":0,"avatar_kind":"spirit"});
     let label = json!([{"id":321,"label":"Strength 7 Increase"}]);
     let mut observed = dress.clone();
-    observed["roll_source"] = json!({"family":13,"variance":31,"blue_options":2,"blue_attributes":label});
-    let frame = json!({"size":5,"items":[observed]});
+    observed["roll_source"] = json!({"family":13,"variance":31,"blue_options":2,"blue_attributes":label,"expires_at":expires});
+    let mut observed_spirit = spirit.clone();
+    observed_spirit["roll_source"] = json!({"family":14,"expires_at":expires});
+    let frame = json!({"size":5,"items":[observed,observed_spirit]});
     let mut projected = dress.clone();
     projected["blue_options"] = json!(2);
     projected["blue_attributes"] = label;
-    let contents = json!({"size":5,"items":[projected]});
+    let mut projected_spirit = spirit;
+    projected_spirit["expires_at"] = json!(expires);
+    let contents = json!({"size":5,"items":[projected,projected_spirit]});
 
     assert_eq!(send("/v1/report", report(at, &first, frame.clone())).await, StatusCode::NO_CONTENT);
     let (_, body) = read(avatar_path, &friend).await;
@@ -596,13 +603,17 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     assert_eq!(card["item"]["name"], "Native avatar");
     assert_eq!(card["item"]["blue_attributes"], contents["items"][0]["blue_attributes"]);
     assert_eq!(card["item"].get("durability"), Some(&Value::Null));
-    for field in ["stat_rolls", "roll_source"] {
+    for field in ["stat_rolls", "roll_source", "expires_at"] {
         assert!(card["item"].get(field).is_none());
     }
     assert_eq!(read(card_path, "").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(read(spirit_path, &friend).await.1["item"]["expires_at"], expires);
+    assert_eq!(read(spirit_path, "").await.0, StatusCode::UNAUTHORIZED);
     let search = read("/api/items?q=avatar&source=on_character", &friend).await.1;
     assert_eq!(search["items"][0]["source"], "avatar");
     assert_eq!(search["items"][0]["item"]["blue_options"], 2);
+    let search = read("/api/items?q=spirit&source=avatar", &friend).await.1;
+    assert_eq!(search["items"][0]["item"]["expires_at"], expires);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "containers":{"avatar":null}})).await, StatusCode::BAD_REQUEST);
     assert_eq!(send("/v1/report", report(at+1, &first, frame.clone())).await, StatusCode::NO_CONTENT);
@@ -645,11 +656,14 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     assert_eq!(send(upload, live(at+7, at+9, 1, &first, empty.clone())).await, 409);
     let mut upgraded = frame.clone();
     upgraded["items"][0]["plus"] = json!(8);
+    upgraded["items"][1]["roll_source"]["expires_at"] = json!(0);
     assert_eq!(send(upload, live(at+7, at+8, 1, &second, upgraded)).await, 204);
     let equipped = avatar_view(&mut socket).await;
     assert_eq!(equipped["containers"]["avatar"]["contents"]["items"][0]["plus"], 8);
+    assert_eq!(equipped["containers"]["avatar"]["contents"]["items"][1]["expires_at"], 0);
+    assert_eq!(read(spirit_path, &friend).await.1["item"]["expires_at"], 0);
     assert_eq!(read(card_path, &friend).await.1["item"]["blue_options"], 2);
-    assert_eq!(read("/api/items?source=avatar", &friend).await.1["items"][0]["item"]["plus"], 8);
+    assert_eq!(read("/api/items?q=avatar&source=avatar", &friend).await.1["items"][0]["item"]["plus"], 8);
     assert_eq!(send(upload, live(at+7, at+9, 2, &second, empty.clone())).await, 204);
     let unequipped = avatar_view(&mut socket).await;
     assert_eq!(unequipped["containers"]["avatar"]["contents"], empty);
@@ -677,6 +691,7 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     assert!(avatar_view(&mut socket).await.is_null());
     assert_eq!(read(avatar_path, &friend).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(card_path, &friend).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(spirit_path, &friend).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read("/api/items?q=avatar&source=avatar", &friend).await.1["items"], json!([]));
     server.abort();
 }

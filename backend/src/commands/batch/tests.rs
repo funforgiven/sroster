@@ -8,7 +8,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
-async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login() {
+async fn town_and_party_reverse_arrival_require_authorized_dispatch_and_current_native_login() {
     let (_tmp, app, viewer) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
     let digest = auth::digest(&credential);
@@ -18,7 +18,8 @@ async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login(
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1",
-            [json!({"bot_controls":true,"return_controls":true}).to_string()])?;
+            [json!({"bot_controls":true,"return_controls":true,"reverse_scrolls":3,"reverse_busy":false,
+                "reverse_party_targets":["Bard"]}).to_string()])?;
         db.execute("INSERT INTO social_frames(character,installation,account,session)
             SELECT id,installation_id,account_id,?1 FROM sroster_character WHERE id=1", [bound])?;
         Ok(())
@@ -36,16 +37,24 @@ async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login(
     );
     let dispatch = json!({"server":"Legion","name":"Blade","game_session":session,"authorize_dispatch":true});
     let readback = json!({"server":"Legion","name":"Blade","success":true,"arrival_observed":true});
-    for retired in [false, true] {
-        let response = browser("/api/characters/1/commands", Some(
-            json!({"action":"return_to_town","request_id":Uuid::new_v4()}))).await.unwrap();
+    for (action, flag, retired) in [
+        ("return_to_town", "observe_return_arrival", false),
+        ("reverse_return", "observe_party_reverse_arrival", false),
+        ("return_to_town", "observe_return_arrival", true),
+        ("reverse_return", "observe_party_reverse_arrival", true),
+    ] {
+        let mut request = json!({"action":action,"request_id":Uuid::new_v4()});
+        if action == "reverse_return" {
+            request["parameters"] = json!({"mode":"party_member","target":"Bard","expected_scrolls":3});
+        }
+        let response = browser("/api/characters/1/commands", Some(request)).await.unwrap();
         assert_eq!(response.status(), 202);
         let receipt: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         let id = receipt["id"].as_str().unwrap();
         let response = native("/v1/commands/next", dispatch.clone()).await.unwrap();
         let claim: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(claim["command"]["id"], id);
-        assert_eq!(claim["command"]["observe_return_arrival"], true);
+        assert_eq!(claim["command"][flag], true);
         let acknowledge = format!("/v1/commands/{id}/ack");
         assert_eq!(native(&acknowledge, readback.clone()).await.unwrap().status(), 404);
         let authorize = format!("/v1/commands/{id}/authorize");
@@ -62,6 +71,13 @@ async fn town_arrival_ack_requires_authorized_dispatch_and_current_native_login(
         let response = browser(&format!("/api/commands/receipts?ids={id}"), None).await.unwrap();
         let receipts: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(receipts["commands"][0]["arrival_observed"], !retired);
+        if retired {
+            let accepted = session.clone();
+            app.db(move |db| {
+                db.execute("UPDATE social_frames SET session=?1 WHERE character=1", [accepted])?;
+                Ok(())
+            }).await.unwrap();
+        }
     }
 }
 

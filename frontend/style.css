@@ -1206,6 +1206,10 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   border-radius: 0;
 }
 
+.data-card > .table-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
 .data-card-empty {
   padding: 1.5rem 1.1rem;
   color: var(--soft);

@@ -6,7 +6,8 @@ import { Button } from "./components/ui/button";
 import { ExpiryWarningSettings } from "./expiry-warning-settings";
 import { GoldSettings } from "./gold-settings";
 import { useSession } from "./lib/session";
-import { useAppearance, useSaveAppearance, type Appearance } from "./lib/appearance";
+import { useAppearance, useSaveAppearance } from "./lib/appearance";
+import { appearanceDraftUpdate, type AppearanceDraft, type NavigationAppearance } from "./lib/appearance-draft";
 import { useCopy } from "./lib/locale";
 import { preferenceCopy } from "./lib/preference-copy";
 import { shellCopy } from "./lib/shell-copy";
@@ -66,10 +67,24 @@ function AppearanceSettings() {
   const t = useCopy(preferenceCopy);
   const { data: session } = useSession();
   const query = useAppearance();
-  const [draft, setDraft] = useState<Appearance>();
+  const [draft, setDraft] = useState<AppearanceDraft>();
   const save = useSaveAppearance();
-  const value = draft ?? query.data;
-  const readOnly = session?.user?.locked || save.isPending;
+  const saved = query.data;
+  const value = saved && { ...saved, ...draft?.changes };
+  const update = saved && draft ? appearanceDraftUpdate(saved, draft) : null;
+  const conflict = !!saved && !!draft && update === null;
+  const readOnly = !session?.csrf_token || session.user?.locked || save.isPending;
+  function edit(changes: Partial<NavigationAppearance>) {
+    if (!saved) return;
+    if (save.isError) save.reset();
+    setDraft((current) => ({
+      base: {
+        character_page: current?.changes.character_page === undefined ? saved.character_page : current.base.character_page,
+        icon_style: current?.changes.icon_style === undefined ? saved.icon_style : current.base.icon_style,
+      },
+      changes: { ...current?.changes, ...changes },
+    }));
+  }
   return (
     <section className="panel" aria-labelledby="character-page-preference">
       <h2 id="character-page-preference">{t("navigationAppearance")}</h2>
@@ -79,10 +94,9 @@ function AppearanceSettings() {
       {value && (
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();
-          if (draft && !readOnly && session?.csrf_token) {
-            const { revision, character_page, icon_style } = draft;
+          if (update && !readOnly && session?.csrf_token) {
             save.mutate({
-              update: { revision, character_page, icon_style },
+              update,
               csrf: session.csrf_token,
               scope: session.cache_scope ?? null,
             }, { onSuccess: () => setDraft(undefined) });
@@ -94,7 +108,7 @@ function AppearanceSettings() {
               {iconStyles.map(([style, label, description]) => (
                 <label key={style} className="icon-style-option" data-icon-style={style}>
                   <input type="radio" name="icon-style" checked={value.icon_style === style}
-                    onChange={() => setDraft({ ...value, icon_style: style })} />
+                    onChange={() => edit({ icon_style: style })} />
                   <NavigationIcon icon={Compass} tone="sky" />
                   <span>
                     <strong>{t(label)}</strong>{" "}
@@ -110,17 +124,18 @@ function AppearanceSettings() {
                   ["full", "fullHelp"],
                   ["simple", "simpleHelp"],
                 ] as const).map(([style, description]) => (
-                  <label key={style}>
+                  <label className="checkbox-option" key={style}>
                     <input type="radio" name="character-page" checked={value.character_page === style}
-                      onChange={() => setDraft({ ...value, character_page: style })} />{" "}
+                      onChange={() => edit({ character_page: style })} />{" "}
                     <strong>{t(style)}</strong> · {t(description)}
                   </label>
                 ))}
               </div>
             </fieldset>
           </div>
+          {conflict && <p role="status">{t("concurrentAppearance")}</p>}
           <div className="actions">
-            <Button type="submit" disabled={!draft || readOnly}>{t("save")}</Button>
+            <Button type="submit" disabled={!update || readOnly}>{t("save")}</Button>
             {draft && (
               <Button type="button" variant="outline" disabled={save.isPending} onClick={() => {
                 setDraft(undefined);

@@ -1,4 +1,4 @@
-"""Sroster phBot telemetry publisher. Configure Config/Sroster.json.
+"""Sroster phBot publisher. Enroll with Config/Sroster.token.
 
 The field collection is adapted from PartyStats in funforgiven/infra.
 MIT License
@@ -75,6 +75,8 @@ from phBot import (
 )
 
 CONFIG = Path(get_config_dir()) / "Sroster.json"
+DEFAULT_PUBLISHER_ENDPOINT = "https://sroster.fahrican.com/v1/report"
+DEFAULT_CREDENTIAL_FILE = "Sroster.token"
 publisher_dependencies = str(CONFIG.with_name("SrosterPublisher"))
 sys.path.insert(0, publisher_dependencies)
 try:
@@ -84,8 +86,11 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-DEFAULT_REPORT_INTERVAL_SECONDS = 20
+PUBLISHER_SNAPSHOT_SECONDS = 1
+LIVE_WORK_POLL_SECONDS = 2
+NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
+last_snapshot_at = None
 worker = None
 outcome = None
 last_message = 0
@@ -105,6 +110,7 @@ last_social = None
 last_quest_catalog = None
 observed_guild_scope = None
 event_buffer = deque(maxlen=1024)
+WALLET_REPORT_EVENTS = {"gold_exchange_events": "exchange_gold", "storage_transfer_events": "storage_transfer"}
 event_lock = threading.Lock()
 # phBot can clear native character data before announcing a disconnect.
 # These three values are owned by the native event thread.
@@ -2952,8 +2958,10 @@ def equipment_stat_values(item, catalog):
     return stats
 
 
-def equipment_instance_source(item, catalog):
+def equipment_instance_source(item, catalog, *, include_expiry=False):
     source = {"family": item.family, "blue_options": item.blue_options}
+    if include_expiry and item.expires_at is not None:
+        source["expires_at"] = item.expires_at
     if item.family in ROLL_ITEM_FAMILIES:
         source["variance"] = item.variance
         if (values := equipment_stat_values(item, catalog)):
@@ -4696,6 +4704,14 @@ def trim_inventory_details(container):
 
 PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
+    "telemetry/combat": "combat",
+}
+PUBLISHER_SOCKET_SNAPSHOTS = {
+    "report", "containers", "telemetry/consignment", "telemetry/stall", "map", "events", "social",
+    "protection", "attack", "town", "town-buy", "pick_filter", "pick-rules", "pick-rules/shared",
+    "party", "training", "trace", "auto_configure", "bot_notifications", "pet", "quest_options",
+    "trade_options", "stall_options", "exchange", "academy", "guild", "stall-rules", "trade-items",
+    "quest-catalog", "quest-rules", "chat/messages",
 }
 
 
@@ -4707,17 +4723,21 @@ class PublisherSocket:
         self.retry_at = 0
         self.reported = False
         self.accepted = False
+        self.snapshots = False
 
     def close(self):
         if self.connection is not None:
             self.connection.shutdown()
             self.connection = None
+        self.snapshots = False
 
     def upload(self, config, url, token, route, body):
         kind = PUBLISHER_SOCKET_KINDS.get(route)
-        if kind is None or websocket is None or not config.get("publisher_websocket", True):
+        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_SNAPSHOTS):
             return None
-        if len(body) > (262144 if route == "telemetry/inventory" else 32 * 1024):
+        limit = ({"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
+                 if kind is not None else 262144)
+        if len(body) > limit:
             return None
         if not self.lock.acquire(timeout=0.25):
             return None
@@ -4736,10 +4756,17 @@ class PublisherSocket:
             try:
                 if self.connection is None:
                     self.connection = self.connect(endpoint, url, token, ca_path, source)
-                envelope = b'{"kind":' + payload_bytes(kind) + b',"payload":' + body + b'}'
+                    self.snapshots = (self.connection.getheaders() or {}).get("x-sroster-socket-snapshots") == "1"
+                if kind is None:
+                    if not self.snapshots:
+                        return None
+                    prefix = b'{"kind":"snapshot","route":' + payload_bytes(route)
+                else:
+                    prefix = b'{"kind":' + payload_bytes(kind)
+                envelope = prefix + b',"payload":' + body + b'}'
                 self.connection.send(envelope)
                 raw = self.connection.recv()
-                response = json.loads(raw) if isinstance(raw, str) and len(raw) <= 128 else None
+                response = json.loads(raw) if isinstance(raw, str) and len(raw) <= 2048 else None
                 status = response.get("status") if isinstance(response, dict) else None
                 if type(status) is not int or not (status == 204 or 400 <= status <= 599):
                     raise ValueError("Invalid publisher acknowledgement")
@@ -4747,8 +4774,10 @@ class PublisherSocket:
                     self.close()
                     self.retry_at = time.monotonic() + 15
                 if status == 204:
+                    if route == "report" and not isinstance(response.get("capabilities"), list):
+                        raise ValueError("Missing publisher capabilities")
                     self.accepted = True
-                return status
+                return response
             except (websocket.WebSocketException, OSError, ValueError):
                 # The existing endpoint accepts an identical retry after a lost reply.
                 self.close()
@@ -4789,28 +4818,38 @@ publisher_socket = PublisherSocket()
 class ReportCapabilities(SimpleNamespace):
     @classmethod
     def from_response(cls, response):
+        return cls.from_headers(response.getheader)
+
+    @classmethod
+    def from_headers(cls, get_header):
         # phBot's embedded loader rejects the generated constructor of a
         # namedtuple with this many fields.
         return cls(
-            console=response.getheader("X-Sroster-Native-Console") == "1",
-            stall_sales=response.getheader("X-Sroster-Live-Stall-Sales") == "1",
-            cargo=response.getheader("X-Sroster-Live-Cargo") == "1",
-            guild=response.getheader("X-Sroster-Live-Guild") == "1",
-            academy=response.getheader("X-Sroster-Live-Academy") == "1",
-            quests=response.getheader("X-Sroster-Live-Quests") == "1",
-            players=response.getheader("X-Sroster-Live-Players") == "1",
-            party_regions=response.getheader("X-Sroster-Party-Regions") == "1",
-            level_ups=response.getheader("X-Sroster-Live-Level-Ups") == "1",
-            alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
-            town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
-            console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
-            storage=response.getheader("X-Sroster-Live-Storage") == "1",
-            avatar=response.getheader("X-Sroster-Live-Avatar") == "1",
-            condition_functions=response.getheader("X-Sroster-Condition-Functions") == "1",
-            condition_job_suit=response.getheader("X-Sroster-Condition-Job-Suit") == "1",
-            training_script_assignments=response.getheader("X-Sroster-Training-Script-Assignments") == "1",
-            quest_objectives=response.getheader("X-Sroster-Quest-Objectives") == "1",
-            console_script_teleport=response.getheader("X-Sroster-Console-Script-Teleport") == "1",
+            console=get_header("X-Sroster-Native-Console") == "1",
+            stall_sales=get_header("X-Sroster-Live-Stall-Sales") == "1",
+            cargo=get_header("X-Sroster-Live-Cargo") == "1",
+            guild=get_header("X-Sroster-Live-Guild") == "1",
+            academy=get_header("X-Sroster-Live-Academy") == "1",
+            quests=get_header("X-Sroster-Live-Quests") == "1",
+            players=get_header("X-Sroster-Live-Players") == "1",
+            party_regions=get_header("X-Sroster-Party-Regions") == "1",
+            level_ups=get_header("X-Sroster-Live-Level-Ups") == "1",
+            alchemy_attempts=get_header("X-Sroster-Live-Alchemy-Attempts") == "1",
+            combat=get_header("X-Sroster-Live-Combat") == "1",
+            combat_archive=get_header("X-Sroster-Live-Combat-Archive") == "1",
+            combat_hit_metrics=get_header("X-Sroster-Live-Combat-Hit-Metrics") == "1",
+            combat_target=get_header("X-Sroster-Live-Combat-Target") == "1",
+            direct_dps=get_header("X-Sroster-Live-Direct-DPS") == "1",
+            town_shops=get_header("X-Sroster-Live-Town-Shops") == "1",
+            console_navigation=get_header("X-Sroster-Console-Navigation") == "1",
+            storage=get_header("X-Sroster-Live-Storage") == "1",
+            storage_same_second=get_header("X-Sroster-Live-Storage-Same-Second") == "1",
+            avatar=get_header("X-Sroster-Live-Avatar") == "1",
+            condition_functions=get_header("X-Sroster-Condition-Functions") == "1",
+            condition_job_suit=get_header("X-Sroster-Condition-Job-Suit") == "1",
+            training_script_assignments=get_header("X-Sroster-Training-Script-Assignments") == "1",
+            quest_objectives=get_header("X-Sroster-Quest-Objectives") == "1",
+            console_script_teleport=get_header("X-Sroster-Console-Script-Teleport") == "1",
         )
 
 
@@ -4939,6 +4978,19 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
         data = {**data, "consignment_revision": 0}
         data.pop("consignment")
         body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "storage_transfer_events" in data:
+        # A partial batch cannot establish the whole personal bank movement.
+        data["storage_transfer_events"].clear()
+        data = {key: value for key, value in data.items() if key != "storage_transfer_events"}
+        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "gold_exchange_events" in data:
+        # Trim the caller's sampled list so only receipts actually sent can be acknowledged.
+        exchanges = data["gold_exchange_events"]
+        while exchanges and len(body) > 65536:
+            exchanges.pop()
+            body = payload_bytes(data)
+        if not exchanges:
+            body = payload_bytes({key: value for key, value in data.items() if key != "gold_exchange_events"})
     if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
         observations = data["observations"]
         players = observations["players"]
@@ -4965,11 +5017,14 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
     if route == "containers" and len(body) > 1_048_576:
         trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
-    status = publisher_socket.upload(config, url, token, route, body)
-    if status == 204:
+    receipt = publisher_socket.upload(config, url, token, route, body)
+    if receipt is not None:
+        if receipt["status"] != 204:
+            raise error.HTTPError(endpoint, receipt["status"], "Publisher rejected the frame", {}, None)
+        if route == "report":
+            capabilities = receipt["capabilities"]
+            return ReportCapabilities.from_headers(lambda name: "1" if name.lower() in capabilities else None)
         return None
-    if status is not None:
-        raise error.HTTPError(endpoint, status, "Publisher rejected the frame", {}, None)
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
@@ -5036,8 +5091,18 @@ CHAT_TARGETED = {"private", "note"}
 
 
 def chat_entry(config, target):
-    entries = config.get("chat_characters")
-    if not isinstance(entries, list) or not selected(config, target):
+    if not selected(config, target):
+        return None
+    if "chat_characters" not in config:
+        server, name = target.get("server"), target.get("name")
+        if not all(part and valid_profile_name(part) for part in (server, name)):
+            return None
+        key = Path("SrosterChat") / server / (name + ".key")
+        if (CONFIG.parent / key).is_file():
+            return {"key_file": str(key), "send_channels": list(CHAT_SEND_METHODS)}
+        return None
+    entries = config["chat_characters"]
+    if not isinstance(entries, list):
         return None
     candidates = [entry for entry in entries if matches([entry], target)]
     if len(candidates) == 1:
@@ -5514,7 +5579,7 @@ def handle_chat(t, player, msg):
 
 
 class GoldStorageMoves:
-    # Successful vSRO inventory-operation acknowledgements identify direction.
+    # A vSRO success reply carries the operation and an unsigned gold amount.
     kinds = {0x0B: "storage_withdrawal", 0x0C: "storage_deposit",
              0x20: "guild_storage_deposit", 0x21: "guild_storage_withdrawal"}
 
@@ -5523,14 +5588,23 @@ class GoldStorageMoves:
         self.previous = None
         self.observed = set()
 
-    def capture(self, session, data):
+    def capture(self, session, data, report_at=None):
         if not isinstance(data, (bytes, bytearray)) or len(data) < 2 or data[0] != 1:
             return
         kind = self.kinds.get(data[1])
         if kind is not None:
             with self.lock:
-                if self.previous is not None and self.previous[0] == session:
-                    self.observed.add(kind)
+                prior = self.previous
+                if prior is None or prior[0] != session:
+                    return
+                self.observed.add(kind)
+            if len(data) == 10:
+                amount = social_int(int.from_bytes(data[2:], "little"), 1, 2**53 - 1)
+                if amount is not None:
+                    receipt = connection_event("storage_transfer")
+                    anchor = prior[2] if report_at is None else max(prior[2], report_at)
+                    receipt.update(session=game_session_id(session[1]), movement=kind, amount=amount, from_at=anchor)
+                    buffer_event(session[0], receipt)
 
     def sample(self, session, report, locale, guild):
         identity = report.get("guild")
@@ -5594,8 +5668,12 @@ def read_vsro_item_record(data, offset, *, character_data=False, equipment_optio
         if offset + 13 > len(data):
             return None
         item["plus"] = data[offset]
+        word = int.from_bytes(data[offset + 9:offset + 13], "little")
         if kind != 1 or family != SPIRIT_ITEM_FAMILY:
-            item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
+            item["durability"] = word
+        elif character_data and word != 0xFFFFFFFF and word & 0x80000000:
+            remaining = word & 0x7FFFFFFF
+            item["expires_at"] = int(time.time()) + remaining if remaining else 0
         if (character_data or equipment_options) and kind == 1:
             item["variance"] = int.from_bytes(data[offset + 1:offset + 9], "little")
             item["code"] = social_label(native.get("servername"), 128)
@@ -5927,7 +6005,7 @@ SPIRIT_ITEM_FAMILY = 14
 AVATAR_ITEM_FAMILIES = (13, SPIRIT_ITEM_FAMILY)
 AVATAR_WEARABLE_KINDS = {1: "hat", 2: "dress", 3: "attachment", 4: "flag"}
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
-RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records effective_plus")
+RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records effective_plus expires_at", defaults=(None,))
 AvatarItem = namedtuple("AvatarItem", "model name plus kind instance")
 InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
@@ -5948,6 +6026,7 @@ NPC_CLOSE_RESULT = 0xB04B
 CHEST_FRAME_SECONDS = 15
 BAG_TO_AVATAR, AVATAR_TO_BAG = 0x24, 0x23
 AVATAR_OPTION_RESULT = 0x34AA
+AVATAR_SPIRIT_PERIOD = 0x3078
 
 
 def native_avatar_kind(family, variant):
@@ -5960,7 +6039,8 @@ def native_avatar_kind(family, variant):
 def equipment_observation(item):
     if item and item["tid1"] == 1 and "variance" in item:
         return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"],
-                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())), item.get("effective_plus"))
+                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())), item.get("effective_plus"),
+                          item.get("expires_at"))
 
 
 def rolled_item(item):
@@ -6115,6 +6195,15 @@ class CharacterInventory:
             source = data[1]
             self.pending_equip = (source, time.monotonic(), self.bag_item(source))
 
+    def capture_spirit_expiry(self, data):
+        if (self.epoch != game_epoch or self.slots is None or not isinstance(data, (bytes, bytearray))
+                or len(data) != 2 or data[0] != 3):
+            return
+        slot = data[1]
+        item = self.slots.get(slot)
+        if item is not None and item.kind == "spirit" and item.instance is not None:
+            self.slots = {**self.slots, slot: item._replace(instance=item.instance._replace(expires_at=0))}
+
     def capture_move(self, data):
         if (self.epoch != game_epoch or self.slots is None or not isinstance(data, (bytes, bytearray))
                 or len(data) < 2):
@@ -6170,14 +6259,16 @@ class CharacterInventory:
                 row["plus"] = item.plus
             if item.kind is not None:
                 row["avatar_kind"] = item.kind
-            if detail_allowed and item.instance is not None:
-                instance = item.instance
-                row["roll_source"] = equipment_instance_source(instance, catalog)
+            instance = item.instance
+            if detail_allowed and instance is not None:
+                row["roll_source"] = equipment_instance_source(instance, catalog, include_expiry=True)
                 if instance.code is not None:
                     row["code"] = instance.code
                 facts = item_facts(item.model, item_model(item.model), instance.code, catalog)
                 if facts:
                     row["facts"] = facts
+            elif instance is not None and instance.expires_at is not None:
+                row["roll_source"] = {"family": instance.family, "expires_at": instance.expires_at}
             rows.append(row)
         if self.slots is observed:
             return {"size": AVATAR_SLOTS, "items": rows}
@@ -6226,7 +6317,7 @@ class CharacterInventory:
     @staticmethod
     def roll_sources(config, server, matched):
         catalog = read_item_catalog(config, server) if matched else None
-        return [(row, equipment_instance_source(roll, catalog)) for row, roll in matched]
+        return [(row, equipment_instance_source(roll, catalog, include_expiry=True)) for row, roll in matched]
 
     @staticmethod
     def add_roll_sources(updates):
@@ -6391,6 +6482,7 @@ class CharacterInventory:
                 and (target := self.chest_target(me, kind)) is not None):
             chest = ChestInventoryRolls(target, capacity, parsed[1], count == 0, True)
             self.roll_state = state._replace(chests={**state.chests, kind: chest})
+        return True
 
     def chest_move(self, data, player, chests):
         kind, direction = CHEST_MOVES[data[1]]
@@ -6769,6 +6861,8 @@ native_vip = NativeVip()
 
 GAME_LOGIN_REPLY = 0xA102
 GAME_PING_TIMEOUT_MS = 1000
+GAME_PING_SAMPLE_SECONDS = 2
+GAME_PING_MAX_AGE_SECONDS = 2 * GAME_PING_SAMPLE_SECONDS
 TCP_OWNER_ROW = struct.Struct("<6I")
 
 
@@ -6868,6 +6962,10 @@ class GamePing:
     def __init__(self):
         self.pending = None
         self.target = None
+        self.next_probe = 0
+        self.worker = None
+        self.lock = threading.Lock()
+        self.result = None
 
     def capture_login(self, data):
         self.pending = None
@@ -6885,18 +6983,54 @@ class GamePing:
 
     def joined(self):
         pending, self.pending = self.pending, None
-        self.target = (game_epoch, pending[0]) if pending and time.monotonic() <= pending[1] else None
+        self.set_target((game_epoch, pending[0]) if pending and time.monotonic() <= pending[1] else None)
 
-    def measure(self, config, report, scope):
+    def set_target(self, target):
+        with self.lock:
+            self.target = target
+            self.result = None
+        self.next_probe = 0
+
+    def source(self, config, frame):
         target = self.target
-        if (target is None or target[0] != game_epoch or scope[2] is None
-                or active_game_frame != (scope, report["at"])
-                or not reports_character(config, report, "game_ping_characters")):
+        if not config or frame is None or game_loading or target is None or target[0] != game_epoch:
             return None
+        scope = frame[0]
+        server, name, account = scope[:3]
+        if account is not None and reports_character(config, {"server": server, "name": name}, "game_ping_characters"):
+            return scope, target
+
+    def tick(self, config, frame, now):
+        if now < self.next_probe or (self.worker and self.worker.is_alive()):
+            return
+        source = self.source(config, frame)
+        if source is None:
+            return
+        self.next_probe = now + GAME_PING_SAMPLE_SECONDS
+        self.worker = threading.Thread(target=self.probe, args=(source,), daemon=True)
+        try:
+            self.worker.start()
+        except RuntimeError:
+            self.worker = None
+
+    def probe(self, source):
+        scope, target = source
         millis = windows_game_ping(target[1])
-        if (millis is not None and self.target == target and game_epoch == target[0]
-                and active_game_frame == (scope, report["at"])):
-            return {"ms": millis, "source": "game_host_icmp"}
+        with self.lock:
+            frame = active_game_frame
+            if frame is not None and frame[0] == scope and self.target == target and game_epoch == target[0]:
+                self.result = source, time.monotonic(), millis
+
+    def take(self, config, report, scope):
+        frame = (scope, report["at"])
+        with self.lock:
+            source = self.source(config, frame)
+            if active_game_frame != frame or source is None or self.result is None or self.result[0] != source:
+                return None
+            _, observed, millis = self.result
+            self.result = None
+            if millis is not None and time.monotonic() - observed <= GAME_PING_MAX_AGE_SECONDS:
+                return {"ms": millis, "source": "game_host_icmp"}
 
 
 game_ping = GamePing()
@@ -7452,7 +7586,13 @@ EXCHANGE_ACCEPTED = 0xB081
 EXCHANGE_STARTED = 0x3085
 EXCHANGE_OFFER = 0x308C
 EXCHANGE_COMPLETED = 0x3087
-EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
+EXCHANGE_GOLD_OFFER = 0x3089
+EXCHANGE_PARTNER_CONFIRMED = 0x3086
+EXCHANGE_SELF_CONFIRMED = 0xB082
+EXCHANGE_SELF_GOLD = b"\x01\x0d"
+EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED,
+                    EXCHANGE_GOLD_OFFER, EXCHANGE_PARTNER_CONFIRMED, EXCHANGE_SELF_CONFIRMED, 0x3088, 0xB084}
+MAX_EXCHANGE_GOLD = 2**53 - 1
 EXCHANGE_SLOTS = 12
 SERVER_ADD_ITEM = 0x0E
 PICKUP_TO_BAG = 0x06
@@ -7697,28 +7837,55 @@ class ExchangeAcquisitions:
         self.session = None
         self.partner = None
         self.offer = ()
+        self.incoming_gold = None
+        self.outgoing_gold = 0
+        self.own_reviewed = False
+        self.partner_reviewed = False
 
-    def capture(self, session, opcode, data):
+    def capture(self, session, opcode, data, *, collect_items):
         if session != self.session or opcode in (EXCHANGE_ACCEPTED, EXCHANGE_STARTED):
             self.reset()
+        if not collect_items:
+            self.offer = ()
         if not isinstance(data, (bytes, bytearray)):
             self.reset()
-            return ()
+            return (), None
         if ((opcode == EXCHANGE_ACCEPTED and len(data) == 5 and data[0] == 1)
                 or (opcode == EXCHANGE_STARTED and len(data) == 4)):
             partner = int.from_bytes(data[-4:], "little")
             if partner:
                 self.session, self.partner = session, partner
-        elif self.session is not None and opcode == EXCHANGE_OFFER:
+        elif self.session is None:
+            return (), None
+        elif opcode == EXCHANGE_OFFER and collect_items:
             if len(data) < 4:
                 self.offer = ()
             elif int.from_bytes(data[:4], "little") == self.partner:
                 self.offer = self.read_offer(data)
+        elif opcode == 0xB034 and data[:2] == EXCHANGE_SELF_GOLD:
+            self.outgoing_gold = self.read_gold(data[2:])
+            self.own_reviewed = False
+        elif opcode == EXCHANGE_GOLD_OFFER and data[:1] != b"\x01":
+            self.incoming_gold = self.read_gold(data[1:]) if data[:1] == b"\x02" else None
+            self.partner_reviewed = False
+        elif opcode == EXCHANGE_PARTNER_CONFIRMED:
+            self.partner_reviewed = not data
+        elif opcode == EXCHANGE_SELF_CONFIRMED:
+            self.own_reviewed = data == b"\x01"
         elif opcode in (EXCHANGE_COMPLETED, 0x3088, 0xB084):
             items = self.offer if opcode == EXCHANGE_COMPLETED and not data else ()
+            gold = None
+            if (opcode == EXCHANGE_COMPLETED and not data and self.own_reviewed and self.partner_reviewed
+                    and self.incoming_gold is not None and self.outgoing_gold is not None):
+                gold = self.incoming_gold - self.outgoing_gold
             self.reset()
-            return items
-        return ()
+            return items, gold
+        return (), None
+
+    @staticmethod
+    def read_gold(data):
+        if len(data) == 8:
+            return social_int(int.from_bytes(data, "little"), 0, MAX_EXCHANGE_GOLD)
 
     @staticmethod
     def read_offer(data):
@@ -7904,6 +8071,469 @@ class NativePacketReader:
         if decode:
             encoding = optional_read("get_encoding")
             return raw.decode(encoding if isinstance(encoding, str) and encoding else "ascii")
+
+
+COMBAT_CAST_START, COMBAT_CAST_RESOLVE = 0xB070, 0xB071
+COMBAT_SELECT_RESULT = 0xB045
+NO_MONSTER_SELECTION = (0, 0)
+MAX_COMBAT_HP = 2**53 - 1
+COMBAT_EVIDENCE_SECONDS = 60
+COMBAT_EVIDENCE_CAST_LIMIT = 2048
+COMBAT_EVIDENCE_ENCOUNTER_LIMIT = 64
+COMBAT_ARCHIVE_BATCH = 16
+CombatHit = namedtuple("CombatHit", "target kind amount fatal critical", defaults=(False,))
+CombatCast = namedtuple("CombatCast", "id hits cancelled")
+
+
+def read_combat_cast(opcode, data):
+    """Decode one supported vSRO action result without retaining packet bytes."""
+    reader = NativePacketReader(data, 0)
+    try:
+        result, = reader.unpack("B")
+        if opcode == COMBAT_CAST_RESOLVE and result == 2:
+            _, cast = reader.unpack("HI")
+            if cast and reader.offset == len(data):
+                return CombatCast(cast, None, True)
+            return None
+        if result != 1:
+            return None
+        if opcode == COMBAT_CAST_START:
+            reader.take(10)  # Action kind, skill model and caster UID.
+        elif opcode != COMBAT_CAST_RESOLVE:
+            return None
+        cast, _, flags = reader.unpack("IIB")
+        if not cast or flags not in (0, 1, 2, 3, 8, 9):
+            return None
+        hits = None
+        if flags & 1:
+            hits_per_target, targets = reader.unpack("BB")
+            hits = []
+            for _ in range(targets):
+                target, = reader.unpack("I")
+                if not target:
+                    return None
+                for _ in range(hits_per_target):
+                    raw_kind, = reader.unpack("B")
+                    kind = raw_kind & 0x7F
+                    amount = 0
+                    critical = False
+                    if kind in (0, 4, 5, 7):
+                        packed, = reader.unpack("I")
+                        amount = packed >> 8
+                        critical = bool(packed & 0x02)
+                        reader.take(18 if kind in (4, 5) else 4)  # Status and optional displacement, or wall vitals.
+                    elif kind not in (2, 6, 8):
+                        return None
+                    hits.append(CombatHit(target, kind, amount, bool(raw_kind & 0x80), critical))
+        if flags & 0x0A:
+            reader.take(14)  # The caster's move is independent of each hit.
+        if reader.offset == len(data):
+            return CombatCast(cast, hits, False)
+    except (ValueError, struct.error):
+        return None
+
+
+class CombatEvidence:
+    """Observed direct player hits for the local diagnostic or private measurements."""
+
+    def __init__(self, publish=False):
+        self.publish = publish
+        self.scope = None
+        self.actor = None
+        self.started = 0
+        self.deadline = 0
+        self.motion = None
+        self.casts = {}
+        self.counts = None
+        self.encounters = []
+        self.visible_encounters = {}
+        self.selected_monster = None
+        self.despawn_group = None
+        self.unmatched_hits = 0
+        self.omitted_hits = 0
+        self.encounter_sequence = 0
+        self.run = None
+        self.archive_sequence = 0
+        self.pending_encounters = {}
+        self.rate_hits = deque()
+
+    def bind(self, scope, actor, now):
+        self.scope = scope
+        self.actor = actor
+        self.started = now
+        self.deadline = now + COMBAT_EVIDENCE_SECONDS
+        self.motion = None
+        self.casts.clear()
+        self.counts = dict(instant=0, delayed=0, hits=0, damage=0, unsupported=0, truncated=False)
+        self.reset_rate(now)
+        self.hit_metrics = dict(highest_hit=0, critical_hits=0, blocked_attacks=0)
+        self.encounters.clear()
+        self.visible_encounters.clear()
+        self.selected_monster = None
+        self.despawn_group = None
+        self.unmatched_hits = 0
+        self.omitted_hits = 0
+        self.encounter_sequence = 0
+        self.run = uuid.uuid4().hex if self.publish else None
+        self.archive_sequence = 0
+        self.pending_encounters = {}
+
+    def current(self, scope, now):
+        return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
+
+    def reset_rate(self, now):
+        self.rate_started = now
+        self.rate_start_damage = self.counts["damage"]
+        self.rate_hits.clear()
+        self.rate_damage_10s = 0
+
+    def age_rate_hits(self, elapsed_ms):
+        # Keep the half-open window (elapsed_ms - 10 seconds, elapsed_ms].
+        while self.rate_hits and self.rate_hits[0][0] <= elapsed_ms - 10000:
+            _, damage = self.rate_hits.popleft()
+            self.rate_damage_10s -= damage
+
+    def record_rate_hit(self, damage, now):
+        elapsed_ms = max(0, int((now - self.rate_started) * 1000))
+        self.age_rate_hits(elapsed_ms)
+        if self.rate_hits and self.rate_hits[-1][0] == elapsed_ms:
+            _, same_instant = self.rate_hits.pop()
+            self.rate_hits.append((elapsed_ms, same_instant + damage))
+        else:
+            self.rate_hits.append((elapsed_ms, damage))
+        self.rate_damage_10s += damage
+
+    def snapshot(self, scope, *, include_hit_metrics=False, include_target=False, rate_at=None):
+        if scope != self.scope or self.actor is None:
+            return None
+        encounters = [row.copy() for row in self.encounters]
+        omitted = self.counts["hits"] - self.unmatched_hits - sum(row["hits"] for row in encounters)
+        reading = {"hits": self.counts["hits"], "damage": self.counts["damage"], "unmatched_hits": self.unmatched_hits,
+                   "omitted_hits": omitted, "encounters": encounters}
+        if include_hit_metrics:
+            reading["hit_metrics"] = self.hit_metrics.copy()
+        if include_target and (target := self.target_snapshot()) is not None:
+            reading["target"] = target
+        if rate_at is not None:
+            elapsed_ms = max(0, int((rate_at - self.rate_started) * 1000))
+            self.age_rate_hits(elapsed_ms)
+            reading["direct_rate_window"] = {
+                "elapsed_ms": elapsed_ms, "login_damage": self.counts["damage"] - self.rate_start_damage,
+                "damage_10s": self.rate_damage_10s,
+            }
+        return reading
+
+    def capture_selection(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
+        if opcode == NPC_CLOSE_RESULT:
+            if data[:1] == b"\x01":
+                self.selected_monster = NO_MONSTER_SELECTION
+            return
+        self.selected_monster = None
+        if data[:1] != b"\x01" or len(data) < 5:
+            return
+        uid, = struct.unpack_from("<I", data, 1)
+        if uid == 0:
+            self.selected_monster = NO_MONSTER_SELECTION
+            return
+        monsters = optional_read("get_monsters")
+        if isinstance(monsters, dict):
+            monster = monsters.get(uid)
+            if monster is None:
+                self.selected_monster = NO_MONSTER_SELECTION
+            elif isinstance(monster, dict) and (model := social_int(monster.get("model"), 1, 2**32 - 1)) is not None:
+                self.selected_monster = uid, model
+
+    def target_snapshot(self):
+        selection = self.selected_monster
+        if selection is None:
+            return None
+        if selection == NO_MONSTER_SELECTION:
+            return {"state": "none"}
+        uid, model = selection
+        monsters = optional_read("get_monsters")
+        if not isinstance(monsters, dict):
+            return None
+        monster = monsters.get(uid)
+        native_model = social_int(monster.get("model"), 1, 2**32 - 1) if isinstance(monster, dict) else None
+        if monster is None or (native_model is not None and native_model != model):
+            self.selected_monster = NO_MONSTER_SELECTION
+            return {"state": "none"}
+        if native_model is None:
+            return None
+        hp = social_int(monster.get("hp"), 0, MAX_COMBAT_HP)
+        maximum = social_int(monster.get("max_hp"), 1, MAX_COMBAT_HP)
+        if hp is not None and maximum is not None and hp > maximum:
+            hp = None
+        return {"state": "monster", "model": model, "name": social_label(monster.get("name")),
+                "hp": hp, "max_hp": maximum}
+
+    def seal(self, encounter, outcome, end_ms):
+        if encounter["outcome"] is not None:
+            return
+        encounter.update(outcome=outcome, end_ms=end_ms)
+        if self.publish:
+            self.archive_sequence += 1
+            self.pending_encounters[self.archive_sequence] = encounter.copy()
+
+    def end_encounter(self, uid, outcome, now):
+        if self.selected_monster is not None and self.selected_monster[0] == uid:
+            self.selected_monster = NO_MONSTER_SELECTION
+        encounter = self.visible_encounters.pop(uid, None)
+        if encounter is not None:
+            self.seal(encounter, outcome, round((now - self.started) * 1000))
+
+    def end_visible(self, outcome, now):
+        for uid in tuple(self.visible_encounters):
+            self.end_encounter(uid, outcome, now)
+
+    def set_motion(self, motion, now):
+        if self.motion != motion:
+            self.casts.clear()
+            self.end_visible("scene_changed", now)
+            self.selected_monster = None
+            self.despawn_group = None
+            self.motion = motion
+
+    def observe_encounters(self, hits, now):
+        if not hits:
+            return
+        native = optional_read("get_monsters")
+        if not isinstance(native, dict):
+            self.unmatched_hits += len(hits)
+            return
+        for uid in self.visible_encounters.keys() - native.keys():
+            self.end_encounter(uid, "left_view", now)
+        by_target = {}
+        for hit in hits:
+            by_target.setdefault(hit.target, []).append(hit)
+
+        elapsed_ms = round((now - self.started) * 1000)
+        for uid, target_hits in by_target.items():
+            monster = native.get(uid)
+            model = social_int(monster.get("model"), 1, 2**32 - 1) if isinstance(monster, dict) else None
+            if model is None:
+                self.unmatched_hits += len(target_hits)
+                continue
+            encounter = self.visible_encounters.get(uid)
+            if encounter is not None and encounter["model"] != model:
+                self.end_encounter(uid, "model_changed", now)
+                encounter = None
+            if encounter is None:
+                if len(self.encounters) >= COMBAT_EVIDENCE_ENCOUNTER_LIMIT:
+                    if not self.publish:
+                        self.omitted_hits += len(target_hits)
+                        continue
+                    self.encounters.pop(0)
+                encounter = dict(model=model, first_hit_ms=elapsed_ms, last_hit_ms=elapsed_ms, end_ms=None,
+                                 hits=0, damage=0, outcome=None)
+                if self.publish:
+                    self.encounter_sequence += 1
+                    encounter.update(id=self.encounter_sequence, name=social_label(monster.get("name")))
+                self.encounters.append(encounter)
+                self.visible_encounters[uid] = encounter
+            if encounter["outcome"] is not None:
+                # Wait for a native departure or a new identity before reusing a UID.
+                self.unmatched_hits += len(target_hits)
+                continue
+            encounter["hits"] += len(target_hits)
+            encounter["damage"] += sum(hit.amount for hit in target_hits)
+            encounter["last_hit_ms"] = elapsed_ms
+            if any(hit.fatal for hit in target_hits):
+                self.seal(encounter, "fatal_hit", elapsed_ms)
+
+    def observe_departures(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
+        if opcode == ENTITY_DESPAWN and len(data) == 4:
+            self.end_encounter(int.from_bytes(data, "little"), "despawned", now)
+        elif opcode == ENTITY_GROUP_BEGIN:
+            count = int.from_bytes(data[1:], "little") if data[:1] == b"\x02" and len(data) == 3 else 0
+            self.despawn_group = ((count, bytearray())
+                                  if self.despawn_group is None and 0 < count <= MAX_ENTITY_GROUP_ROWS else None)
+        elif opcode == ENTITY_GROUP_DATA and self.despawn_group is not None:
+            count, payload = self.despawn_group
+            if len(payload) + len(data) <= count * 4:
+                payload.extend(data)
+            else:
+                self.despawn_group = None
+        elif opcode == ENTITY_GROUP_END and self.despawn_group is not None:
+            count, payload = self.despawn_group
+            self.despawn_group = None
+            if not data and len(payload) == count * 4:
+                for uid, in struct.iter_unpack("<I", payload):
+                    self.end_encounter(uid, "despawned", now)
+
+    def capture(self, scope, motion, opcode, data, now):
+        if not self.current(scope, now) or not isinstance(data, (bytes, bytearray)):
+            return
+        self.set_motion(motion, now)
+        start = opcode == COMBAT_CAST_START
+        if start:
+            if len(data) < 15 or data[0] != 1 or int.from_bytes(data[7:11], "little") != self.actor:
+                return
+            cast_id = int.from_bytes(data[11:15], "little")
+            if cast_id in self.casts:
+                return
+            if len(self.casts) >= COMBAT_EVIDENCE_CAST_LIMIT:
+                if not self.publish:
+                    self.counts["truncated"] = True
+                    return
+                self.casts.pop(next(iter(self.casts)))
+        else:
+            if len(data) < 5 or data[0] not in (1, 2):
+                return
+            offset = 1 if data[0] == 1 else 3
+            if len(data) < offset + 4:
+                return
+            cast_id = int.from_bytes(data[offset:offset + 4], "little")
+            if self.casts.get(cast_id) != "pending":
+                return
+        cast = read_combat_cast(opcode, data)
+        self.casts[cast_id] = "resolved"
+        if cast is None:
+            self.counts["unsupported"] += 1
+        elif start and not cast.cancelled and cast.hits is None:
+            self.casts[cast_id] = "pending"
+        elif cast.hits is not None:
+            self.counts["instant" if start else "delayed"] += 1
+            damage_hits = [hit for hit in cast.hits if hit.kind in (0, 4, 5) and hit.amount]
+            self.counts["hits"] += len(damage_hits)
+            damage = sum(hit.amount for hit in damage_hits)
+            self.counts["damage"] += damage
+            if self.publish and damage:
+                self.record_rate_hit(damage, now)
+            self.hit_metrics["blocked_attacks"] += sum(hit.kind == 2 for hit in cast.hits)
+            self.hit_metrics["critical_hits"] += sum(hit.critical for hit in damage_hits)
+            if damage_hits:
+                self.hit_metrics["highest_hit"] = max(self.hit_metrics["highest_hit"], max(hit.amount for hit in damage_hits))
+            self.observe_encounters(damage_hits, now)
+
+    def tick(self, config, frame, now):
+        if self.publish and frame is None and config:
+            self.end_visible("login_changed", now)
+            self.actor = self.despawn_group = None
+            self.selected_monster = None
+            self.casts.clear()
+            return
+        reporter = {"server": frame[0][0], "name": frame[0][1]} if frame is not None else None
+        allowed = False
+        if config and reporter is not None:
+            if self.publish:
+                allowed = combat_damage_enabled(config, reporter)
+            else:
+                allowed = selected(config, reporter) and matches(config.get("combat_evidence_characters"), reporter)
+        if not allowed:
+            self.scope = self.actor = None
+            self.selected_monster = None
+            return
+        scope = (frame[0], game_epoch)
+        if scope != self.scope or self.publish and self.actor is None:
+            me = optional_read("get_character_data")
+            if not isinstance(me, dict):
+                return
+            actor = social_int(me.get("player_id"), 1, 2**32 - 1)
+            account = social_int(me.get("account_id"), 1, 2**63 - 1)
+            if (actor is None or native_pick_locale(me) != VSRO
+                    or self.publish and account is None
+                    or (me.get("server"), me.get("name"), account) != frame[0][:3]):
+                return
+            if self.publish and self.scope is not None and self.scope[0] == scope[0]:
+                self.end_visible("login_changed", now)
+                self.casts.clear()
+                self.despawn_group = None
+                self.selected_monster = None
+                self.scope, self.actor = scope, actor
+                self.reset_rate(now)
+            else:
+                self.bind(scope, actor, now)
+        if self.actor is None:
+            return
+        if self.publish or now < self.deadline:
+            self.set_motion(gold_location_epoch, now)
+            return
+        self.actor = None
+        self.casts.clear()
+        self.end_visible("sample_ended", self.deadline)
+        self.despawn_group = None
+        result = {"totals": self.counts, "hit_metrics": self.hit_metrics, "monsters": self.encounters, "unmatched_hits": self.unmatched_hits,
+                  "omitted_hits": self.omitted_hits}
+        log("Sroster: " + publisher_text("combat_evidence", PUBLISHER_LOCALE) + " " + json.dumps(result))
+
+
+combat_evidence = CombatEvidence()
+combat_damage = CombatEvidence(publish=True)
+
+
+def combat_damage_enabled(config, me):
+    return (reports_character(config, me, "combat_damage_characters")
+            and reports_character(config, me, "live_measurement_characters"))
+
+
+class CombatPublisher:
+    def __init__(self):
+        self.frame = None
+        self.archive_frame = None
+        self.hit_metrics_frame = None
+        self.target_frame = None
+        self.direct_dps_frame = None
+        self.worker = None
+        self.last = None
+        self.next_refresh = 0
+        self.retry_after = 0
+        self.sequence = 0
+
+    def tick(self, config, now):
+        frame = self.frame
+        if (frame is None or frame != active_game_frame or frame != last_confirmed_game_frame
+                or now < self.retry_after or (self.worker and self.worker.is_alive())):
+            return
+        scope, at = frame
+        direct_dps = frame == self.direct_dps_frame
+        reading = combat_damage.snapshot((scope, game_epoch), include_hit_metrics=frame == self.hit_metrics_frame,
+                                         include_target=frame == self.target_frame, rate_at=now if direct_dps else None)
+        if reading is None:
+            return
+        session = game_session_id(game_epoch)
+        identity = frame, session, {key: value for key, value in reading.items() if key != "direct_rate_window"}
+        archived = []
+        if frame == self.archive_frame and combat_damage.run is not None:
+            archived = [dict(sequence=sequence, encounter=row)
+                        for sequence, row in islice(combat_damage.pending_encounters.items(), COMBAT_ARCHIVE_BATCH)]
+        if not archived and identity == self.last and now < self.next_refresh:
+            return
+        self.last = identity
+        self.next_refresh = now + (1 if direct_dps else 3)
+        self.sequence += 1
+        body = dict(server=scope[0], name=scope[1], at=at, game_session=session, observed_at=int(time.time()),
+                    sequence=self.sequence, reading=reading)
+        if archived:
+            body["archive"] = dict(run=combat_damage.run, rows=archived)
+        self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
+        self.worker.start()
+
+    def send(self, config, body, credential):
+        try:
+            post(config, body, "telemetry/combat", credential)
+        except error.HTTPError as exc:
+            self.retry_after = time.monotonic() + {404: 30, 409: 0}.get(exc.code, 2)
+            self.last = None
+            exc.close()
+        except (OSError, ValueError):
+            self.retry_after = time.monotonic() + 2
+            self.last = None
+        else:
+            archive = body.get("archive")
+            pending = combat_damage.pending_encounters
+            if archive and archive["run"] == combat_damage.run:
+                for row in archive["rows"]:
+                    pending.pop(row["sequence"], None)
+
+
+combat_publisher = CombatPublisher()
 
 
 PARTY_MATCHED, PARTY_CREATED, PARTY_UPDATED = 0x3065, 0x3865, 0x3864
@@ -8911,22 +9541,43 @@ def handle_joymax(opcode, data):
     if opcode in GUILD_RANK_OPCODES:
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             guild_ranks.capture(opcode, data)
+            live_measurements.next_guild_read = 0
         return True
     if game_loading:
+        return True
+    if opcode == AVATAR_SPIRIT_PERIOD:
+        character_inventory.capture_spirit_expiry(data)
+        live_measurements.next_detail = 0
         return True
     if shop_purchases.pending and opcode in SHOP_PURCHASE_INTERRUPTS:
         shop_purchases.reset()
     if opcode in INVENTORY_ROLL_OPCODES:
         character_inventory.capture_rolls(opcode, data)
+        live_measurements.next_detail = 0
     if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
+        previous_rolls = character_inventory.roll_state
         character_inventory.capture_pet_roll_frame(opcode, data)
+        if character_inventory.roll_state is not previous_rolls:
+            live_measurements.next_detail = 0
     if opcode in CHEST_DATA_OPCODES:
-        character_inventory.capture_chest_frame(opcode, data)
+        if character_inventory.capture_chest_frame(opcode, data):
+            live_measurements.next_storage_read = 0
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
+        live_measurements.next_storage_read = 0
     frame = active_game_frame
     if opcode in WORLD3D_COMBAT_OPCODES:
         world3d_combat.capture(opcode, data)
+    if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
+        combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+    if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
+                                        ENTITY_GROUP_BEGIN, ENTITY_GROUP_DATA, ENTITY_GROUP_END):
+        for capture in (combat_evidence, combat_damage):
+            if capture.actor is not None:
+                if opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE):
+                    capture.capture((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
+                else:
+                    capture.observe_departures((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if opcode == 0xB04C and town_arrival is not None:
         observe_town_scroll_use(frame, data)
     if opcode in ALCHEMY_INVENTORY_CHANGES:
@@ -8935,6 +9586,7 @@ def handle_joymax(opcode, data):
         pet_deaths.packet(frame, opcode, data)
     if opcode in PARTY_OBSERVATION_OPCODES:
         observe_party_membership(opcode, data, frame)
+        live_measurements.next_detail = 0
     elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
@@ -8942,6 +9594,10 @@ def handle_joymax(opcode, data):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
+        if isinstance(data, (bytes, bytearray)) and len(data) >= 2 and data[0] == 1:
+            live_measurements.next_detail = 0
+            if data[1] in CHEST_MOVES:
+                live_measurements.next_storage_read = 0
         unequipped = character_inventory.capture_move(data)
         pickup, context, pick_pet = None, None, None
         if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
@@ -8957,7 +9613,9 @@ def handle_joymax(opcode, data):
         if shop_purchases.pending or any_reporters_allowed(active_config, "item_watch_characters"):
             shop_purchases.capture(frame, data)
         if frame is not None:
-            gold_storage_moves.capture((frame[0], game_epoch), data)
+            gold_storage_moves.capture((frame[0], game_epoch), data, frame[1])
+            if isinstance(data, (bytes, bytearray)) and data[:2] == EXCHANGE_SELF_GOLD:
+                observe_exchange_acquisitions(opcode, data, frame)
         if context is not None and pickup is not None:
             session, config = context
             if pickup["tid1"] == 1:
@@ -9089,12 +9747,24 @@ def record_item_acquisition(session, kind, model, name, *, at=None):
 
 
 def observe_exchange_acquisitions(opcode, data, frame):
-    session = item_watch_session(frame)
-    if session is None:
+    native = native_economy_session() if frame is not None else None
+    if native is None:
         exchange_acquisitions.reset()
         return
-    for model, name in exchange_acquisitions.capture(session, opcode, data):
-        record_item_acquisition(session, "item_trade", model, name)
+    session, config, me = native
+    locale = native_pick_locale(me)
+    if session[0] != frame[0] or locale != VSRO or social_int(me.get("account_id"), 1, 2**53 - 1) is None:
+        exchange_acquisitions.reset()
+        return
+    watch = item_watch_enabled(config, me, locale)
+    items, gold = exchange_acquisitions.capture(session, opcode, data, collect_items=watch)
+    if watch:
+        for model, name in items:
+            record_item_acquisition(session, "item_trade", model, name)
+    if gold:
+        event = connection_event("exchange_gold")
+        event.update(session=game_session_id(session[1]), amount=gold, from_at=frame[1])
+        buffer_event(session[0], event)
 
 
 def observe_consignment_purchase(data, frame):
@@ -9324,7 +9994,7 @@ def disconnected():
     chat_capture.reset()
     character_inventory.reset()
     native_vip.reset()
-    game_ping.target = None
+    game_ping.set_target(None)
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
@@ -9354,7 +10024,7 @@ def connected():
     chat_capture.reset()
     character_inventory.reset()
     native_vip.reset()
-    game_ping.target = None
+    game_ping.set_target(None)
     guild_donation.reset()
     guild_invite.reset()
     guild_ranks.reset()
@@ -9396,6 +10066,12 @@ def joined_game():
 def teleported():
     global gold_location_epoch, next_report
     gold_location_epoch += 1
+    frame = active_game_frame
+    if frame is not None:
+        now = time.monotonic()
+        for capture in (combat_evidence, combat_damage):
+            if capture.current((frame[0], game_epoch), now):
+                capture.set_motion(gold_location_epoch, now)
     next_report = 0
     stall_sales.close()
     stall_purchases.reset()
@@ -9518,6 +10194,7 @@ def alchemy_update(slot, success, plus):
         scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
         if not active_game_frame or active_game_frame[0] != scope:
             return
+        live_measurements.next_detail = 0
         slots = inventory_slots()
         item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
         if remote_alchemy.displaced_during_run(scope, slot):
@@ -9548,18 +10225,19 @@ def deliver_events(config, target, report_at, batch):
         confirmed = last_confirmed_game_frame
         if (code != 409 or confirmed is None or confirmed[0] != target
                 or confirmed[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
-            return
+            return False
         try:
             post(config, dict(envelope, at=confirmed[1], events=batch), "events", expected_credential=target[-1])
         except (OSError, ValueError):
-            return
+            return False
     except (OSError, ValueError):
-        return
+        return False
     delivered = {e["id"] for e in batch}
     with event_lock:
         kept = [entry for entry in event_buffer if entry[1]["id"] not in delivered]
         event_buffer.clear()
         event_buffer.extend(kept)
+    return True
 
 
 def sample_stall_sales(scope, report):
@@ -9569,6 +10247,14 @@ def sample_stall_sales(scope, report):
                 for target, event, _ in event_buffer
                 if target == scope and event.get("sale_session") == report["game_session"]
                 and at - 86400 <= event["at"] <= at][:128]
+
+
+def sample_wallet_events(scope, report, kind):
+    with event_lock:
+        return [{key: value for key, value in event.items() if key != "kind"}
+                for target, event, _ in event_buffer
+                if target == scope and event["kind"] == kind and event["session"] == report["game_session"]
+                and report["at"] - 86400 <= event["at"] <= report["at"] and event["from_at"] < report["at"]][:64]
 
 
 def sized_event_batch(scope, at, events):
@@ -9602,8 +10288,9 @@ def allows_alchemy_attempt(config, scope, session, event):
 
 def publish_events(config, report=None, target=None):
     now = int(time.time())
+    settled = {event["id"] for field in WALLET_REPORT_EVENTS for event in (report or {}).get(field, ())}
     with event_lock:
-        entries = [entry for entry in event_buffer if event_within_retention(entry[1], now)]
+        entries = [entry for entry in event_buffer if entry[1]["id"] not in settled and event_within_retention(entry[1], now)]
         event_buffer.clear()
         event_buffer.extend(entries)
     if not entries:
@@ -9618,6 +10305,8 @@ def publish_events(config, report=None, target=None):
     session = (report or {}).get("game_session")
     batches = {}
     for scope, event, anchor in entries:
+        if event["kind"] in WALLET_REPORT_EVENTS.values():
+            continue
         if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
             continue
         if ((event["kind"] == "level_up" or "pet_session" in event)
@@ -9738,7 +10427,8 @@ class LiveGameEvents:
     def send(self, config, frame, epoch, batch):
         if not game_loading and epoch == game_epoch and frame == active_game_frame == last_confirmed_game_frame:
             scope, at = frame
-            deliver_events(config, scope, at, batch)
+            if deliver_events(config, scope, at, batch):
+                self.next_attempt = 0
 
 
 live_game_events = LiveGameEvents()
@@ -10445,7 +11135,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["attack_lure_member_edit"] = True
                 data["attack_nearby_buff_member_edit"] = True
         frames[panel] = (values, revision)
-    ping = game_ping.measure(config, data, scope)
+    ping = game_ping.take(config, data, scope)
     if ping is not None:
         data["ping"] = ping
     asset_source = native_assets.source(data["server"], asset_discovery)
@@ -10486,6 +11176,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
+    live_measurements.storage_same_second = getattr(capabilities, "storage_same_second", False)
     live_measurements.avatar_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
                                       and capabilities.avatar and "avatar" in data else None)
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
@@ -10499,6 +11190,16 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_measurements.players_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.players else None
     party_regions = isinstance(capabilities, ReportCapabilities) and capabilities.party_regions
     live_measurements.party_region_frame = confirmed if party_regions else None
+    combat_publisher.frame = (confirmed if isinstance(capabilities, ReportCapabilities)
+                              and getattr(capabilities, "combat", False) and data.get("combat_live") is True else None)
+    combat_publisher.archive_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                      and getattr(capabilities, "combat_archive", False) and data.get("combat_run") else None)
+    combat_publisher.hit_metrics_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                          and getattr(capabilities, "combat_hit_metrics", False) else None)
+    combat_publisher.target_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                     and getattr(capabilities, "combat_target", False) else None)
+    combat_publisher.direct_dps_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                         and getattr(capabilities, "direct_dps", False) else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,
@@ -10506,7 +11207,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                           script_teleport=live_console and capabilities.console_script_teleport)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
-    if log_source is not None and config.get("chat_characters"):
+    if log_source is not None:
         chat_capture.accept_report(config, envelope, (scope, log_source[1]))
     publish_events(config, data, scope)
     if catalog is not None:
@@ -10601,16 +11302,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
 
 def read_config():
     if not CONFIG.is_file():
+        if (CONFIG.parent / DEFAULT_CREDENTIAL_FILE).is_file():
+            return {"endpoint": DEFAULT_PUBLISHER_ENDPOINT, "token_file": DEFAULT_CREDENTIAL_FILE}
         return None
     cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
     if not isinstance(cfg, dict):
         raise ValueError("Invalid configuration")
     return cfg
-
-
-def report_interval_seconds(config):
-    interval = (config or {}).get("report_interval_seconds")
-    return interval if type(interval) is int and 5 <= interval <= 60 else DEFAULT_REPORT_INTERVAL_SECONDS
 
 
 def poll_command(config, target, session):
@@ -10890,7 +11588,7 @@ class RadarPublisher:
             job = self.pending.get_nowait()
         except queue.Empty:
             job = None
-        self.next_poll = now + 4
+        self.next_poll = now + LIVE_WORK_POLL_SECONDS
         me = get_character_data() or {}
         if not me.get("name") or not me.get("server") or not radar_enabled(config, me):
             return
@@ -11008,6 +11706,7 @@ class LiveMeasurementPublisher:
         self.inventory_retry = 0
         self.inventory_sequence = 0
         self.storage_frame = None
+        self.storage_same_second = False
         self.storage_worker = None
         self.last_storage = None
         self.next_storage_read = 0
@@ -11045,9 +11744,10 @@ class LiveMeasurementPublisher:
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
         trace_allowed = action_enabled(config, me, "start_trace")
+        reverse_entry = action_entry(config, me, "reverse_return")
         suit_actions = enabled_job_suit_actions(config, me)
         detail_scope = (confirmed, session, gold_location_epoch, region, position is not None, trace_allowed,
-                        suit_actions, "suit" in native_transitions)
+                        reverse_entry, suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
@@ -11071,6 +11771,9 @@ class LiveMeasurementPublisher:
             if self.academy_frame == confirmed:
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
             self.details = self.read_details(me["name"], bag, party, locale)
+            if reverse_entry is not None:
+                reverse, _ = reverse_state(reverse_entry, me, now, bag=bag, party=party)
+                self.details.update(reverse)
             if suit_actions and locale == VSRO:
                 suit, _ = job_suit_options(me, (scope, game_epoch), complete_inventory_slots(bag), suit_actions)
                 self.details.update(suit)
@@ -11267,7 +11970,7 @@ class LiveMeasurementPublisher:
             return
         scope, report_at = confirmed
         observed_at = int(time.time())
-        if observed_at <= report_at:
+        if observed_at < report_at or observed_at == report_at and not self.storage_same_second:
             return
         self.next_storage_read = now + 1
         catalog = read_item_catalog(config, scope[0])
@@ -12040,7 +12743,7 @@ def radius_enabled(config, me):
     return setting_enabled(config, me, "training_radius", "set_training_radius")
 
 
-OPTIONAL_ACTIONS = {
+NATIVE_ACTIONS = {
     "return_to_town": "use_return_scroll",
     "disconnect": "disconnect",
     "sort_inventory": "sort_inventory",
@@ -12062,11 +12765,18 @@ OPTIONAL_ACTIONS = {
     "use_teleport": "use_teleport",
 }
 
+VIEWER_ACTIONS = {"walk_to", "use_teleport"}
 
 def action_entry(config, me, action):
-    characters = config.get("command_characters")
-    if (not isinstance(characters, list) or not command_enabled(config, me)
-            or not callable(getattr(phBot, OPTIONAL_ACTIONS[action], None))):
+    if not command_enabled(config, me) or not callable(getattr(phBot, NATIVE_ACTIONS[action], None)):
+        return None
+    if "command_characters" not in config:
+        # Viewer actions retain their current release requirements.
+        if action in VIEWER_ACTIONS:
+            return None
+        return {"reverse_party": True} if action == "reverse_return" else {}
+    characters = config["command_characters"]
+    if not isinstance(characters, list):
         return None
     return next((
         entry for entry in characters
@@ -12084,7 +12794,9 @@ REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
 REVERSE_SCROLL_TYPE = (3, 3, 3)
 REVERSE_WAIT = 90
 REVERSE_ARRIVAL_WAIT = 12
-ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch point scrolls")
+UNREAD_REVERSE_INPUT = object()
+ReversePartyTarget = namedtuple("ReversePartyTarget", "member name player party_epoch")
+ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch origin point party scrolls")
 
 
 def reverse_destination_point(raw_region, raw_x, raw_y, raw_z):
@@ -12125,8 +12837,11 @@ def reverse_place_rules(path):
 
 
 def native_reverse_places(config, me):
+    server = me["server"]
     sources = config.get("reverse_place_files")
-    source = sources.get(me["server"]) if isinstance(sources, dict) else None
+    source = sources.get(server) if isinstance(sources, dict) else None
+    if "reverse_place_files" not in config and server and valid_profile_name(server):
+        source = str(CONFIG.parent.resolve() / "SrosterReverse" / server / "refoptionalteleport.txt")
     level = social_int(me.get("level"), 1, 255)
     if not isinstance(source, str) or level is None:
         return None
@@ -12138,7 +12853,7 @@ def native_reverse_places(config, me):
     except ImportError:
         return None
     try:
-        database = native_catalog_path(config, "teleport_catalogs", me["server"])
+        database = native_catalog_path(config, "teleport_catalogs", server)
         if database is None:
             return None
         rules = reverse_place_rules(Path(source))
@@ -12176,9 +12891,11 @@ def native_reverse_places(config, me):
     return dict(list(places.items())[:128])
 
 
-def reverse_scroll_count(entry):
-    bag = optional_read("get_inventory")
-    if not isinstance(bag, dict) or not isinstance(bag.get("items"), list):
+def reverse_scroll_count(entry, bag=UNREAD_REVERSE_INPUT):
+    if bag is UNREAD_REVERSE_INPUT:
+        bag = optional_read("get_inventory")
+    slots = complete_inventory_slots(bag)
+    if not slots:
         return None
 
     extra_codes = entry.get("reverse_scroll_codes", [])
@@ -12197,15 +12914,13 @@ def reverse_scroll_count(entry):
         codes.add(code)
 
     count = 0
-    for item in bag["items"]:
-        if item is None:
+    for item in slots[BAG_START:]:
+        if empty_inventory_slot(item):
             continue
         if not isinstance(item, dict):
             return None
-        code = item.get("servername")
-        if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
-            code = item_model(model).get("code")
-        if not valid_label(code, 128):
+        code = carried_item_code(item)
+        if code is None:
             return None
         if code not in codes:
             continue
@@ -12216,14 +12931,39 @@ def reverse_scroll_count(entry):
     return social_int(count, 0, 2**32 - 1)
 
 
+def reverse_party_members(me, native=UNREAD_REVERSE_INPUT):
+    if native is UNREAD_REVERSE_INPUT:
+        native = optional_read("get_party")
+    if not isinstance(native, dict):
+        return None
+    members = [(member, row) for key, row in native.items() if isinstance(row, dict)
+               and (member := social_int(key, 1, 2**32 - 1)) is not None
+               and valid_label(row.get("name"), 64) and row["name"].strip() == row["name"]]
+    reporter = me["name"].casefold()
+    names = Counter(row["name"].casefold() for _, row in members)
+    return dict(sorted((row["name"], (member, row)) for member, row in members
+                       if names[row["name"].casefold()] == 1 and row["name"].casefold() != reporter
+                       and row.get("hp_percent") != 0)[:128])
+
+
+def reverse_state(entry, me, now, *, bag=UNREAD_REVERSE_INPUT, party=UNREAD_REVERSE_INPUT):
+    count = reverse_scroll_count(entry, bag)
+    if count is None:
+        return {}, {}
+    result = {"reverse_scrolls": count, "reverse_busy": now < next_reverse}
+    members = reverse_party_members(me, party) if entry.get("reverse_party") is True else None
+    if members is not None:
+        result["reverse_party_targets"] = list(members)
+    return result, members or {}
+
+
 def reverse_frame(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
-        return {}, {}
-    count = reverse_scroll_count(entry)
-    if count is None:
-        return {}, {}
-    result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
+        return {}, {}, {}
+    result, members = reverse_state(entry, me, time.monotonic())
+    if not result:
+        return {}, {}, {}
     points = {}
     if "reverse_places" in entry:
         places = entry["reverse_places"]
@@ -12234,14 +12974,7 @@ def reverse_frame(config, me):
     elif (places := native_reverse_places(config, me)) is not None:
         result["reverse_places"] = list(places)
         points = places
-    if entry.get("reverse_party") is True:
-        party = optional_read("get_party")
-        if isinstance(party, dict):
-            names = [player.get("name") for player in party.values()
-                     if isinstance(player, dict) and player.get("hp_percent") != 0]
-            result["reverse_party_targets"] = sorted({name for name in names
-                if valid_label(name, 64) and name == name.strip() and name != me["name"]})[:128]
-    return result, points
+    return result, points, members
 
 
 def reverse_options(config, me):
@@ -12262,6 +12995,30 @@ def near_travel_position(position, point):
             and abs(position[3] - point[3]) <= 3)
 
 
+def near_reverse_party_member(position, member):
+    if position is None or social_int(member.get("player_id"), 1, 2**32 - 1) is None:
+        return False
+    region, x, y, z = position
+    px, py, pz = member.get("x"), member.get("y"), member.get("z")
+    member_region = member.get("region")
+    return (outdoor_map_region(x, y) == region and outdoor_map_region(px, py) == region
+            and (px, py) != (0, 0) and (member_region is None or social_region(member_region) == region)
+            and math.hypot(x - px, y - py) <= 6
+            and (pz is None or type(pz) in (int, float) and abs(z - pz) <= 3))
+
+
+def arrived_at_reverse_party_member(me, position, waiting):
+    target = waiting.party
+    if (position is None or waiting.origin is None or party_observation.revision_epoch != target.party_epoch
+            or (position[0] == waiting.origin[0]
+                and math.hypot(position[1] - waiting.origin[1], position[2] - waiting.origin[2]) <= 6)):
+        return False
+    row = (reverse_party_members(me) or {}).get(target.name)
+    return (row is not None and row[0] == target.member
+            and (target.player is None or row[1].get("player_id") == target.player)
+            and near_reverse_party_member(position, row[1]))
+
+
 def use_reverse(config, me, cmd):
     global next_reverse, next_report, reverse_arrival
     parameters = cmd.get("parameters")
@@ -12277,7 +13034,7 @@ def use_reverse(config, me, cmd):
     expected = parameters.get("expected_scrolls")
     if set(parameters) != keys or type(expected) is not int or expected <= 0:
         return False
-    current, points = reverse_frame(config, me)
+    current, points, members = reverse_frame(config, me)
     if (current.get("reverse_busy") is not False or current.get("reverse_scrolls") != expected
             or not same_game_session(config, me, cmd)):
         return False
@@ -12285,7 +13042,14 @@ def use_reverse(config, me, cmd):
     if target_key is not None and target not in current.get(target_key, []):
         return False
     point = points.get(target) if mode == "place" else None
-    origin = native_position() if point is not None else None
+    party = None
+    observe_party = (mode == "party_member" and cmd.get("observe_party_reverse_arrival") is True
+                     and native_pick_locale(me) == VSRO)
+    party_member = members.get(target) if observe_party else None
+    origin = native_position() if point is not None or party_member is not None else None
+    if party_member is not None and origin is not None and not near_reverse_party_member(origin, party_member[1]):
+        member, row = party_member
+        party = ReversePartyTarget(member, target, social_int(row.get("player_id"), 1, 2**32 - 1), party_observation.revision_epoch)
     teleport_epoch = gold_location_epoch
     now = time.monotonic()
     # An accepted or uncertain native call can spend a scroll before inventory catches up.
@@ -12296,12 +13060,12 @@ def use_reverse(config, me, cmd):
         next_reverse = 0
     if result is not True:
         return False
-    if point is not None and origin is not None and not near_travel_position(origin, point):
+    if party is not None or (point is not None and origin is not None and not near_travel_position(origin, point)):
         wait = min(REVERSE_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
         if wait > 0:
             entry = action_entry(config, me, "reverse_return")
             reverse_arrival = ReverseArrival(config, entry, cmd["id"], cmd["_local_session"],
-                                             time.monotonic() + wait, teleport_epoch, point, expected)
+                                             time.monotonic() + wait, teleport_epoch, origin, point, party, expected)
             return None
     return True
 
@@ -12331,8 +13095,12 @@ def check_reverse_arrival():
     if scope != waiting.session[0]:
         reverse_arrival = None
         return
-    arrived = (not expired and teleports == 1 and near_travel_position(native_position(), waiting.point)
-               and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
+    arrived = False
+    if not expired and teleports == 1:
+        position = native_position()
+        matched = (arrived_at_reverse_party_member(me, position, waiting) if waiting.party is not None
+                   else near_travel_position(position, waiting.point))
+        arrived = matched and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1
     if arrived or expired or teleports > 1:
         reverse_arrival = None
         next_report = time.monotonic() + 1
@@ -14074,7 +14842,7 @@ SCRIPT_DIRECTORY_ENTRIES = 256
 DISCOVERED_SCRIPT_CANDIDATES = 128
 
 
-def script_directory_members(path):
+def local_directory_members(path, suffix):
     try:
         root = configured_pc_path(path)
         if root is None:
@@ -14091,7 +14859,7 @@ def script_directory_members(path):
             return ()
         return sorted(
             (root / entry.name for entry in members if not entry.name.startswith(".")
-             and entry.name.lower().endswith(".txt") and entry.is_file(follow_symlinks=False)),
+             and entry.name.lower().endswith(suffix) and entry.is_file(follow_symlinks=False)),
             key=lambda file: (file.name.casefold(), file.name),
         )
     except (OSError, RuntimeError, ValueError):
@@ -14099,9 +14867,14 @@ def script_directory_members(path):
 
 
 def discovered_script_files(config, me, setting, directories_key):
-    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT]
+    if command_enabled(config, me) and "command_characters" not in config:
+        for file in local_directory_members("SrosterScripts", ".txt"):
+            if valid_label(file.stem) and file.stem.strip() == file.stem:
+                yield file.stem, str(file), file.parent
+        return
+    directories = configured_local_choices(config, me, setting, directories_key)[:SCRIPT_DIRECTORY_LIMIT] if directories_key else ()
     for label, directory in directories:
-        for file in script_directory_members(directory):
+        for file in local_directory_members(directory, ".txt"):
             choice = f"{label} / {file.stem}"
             if valid_label(choice) and choice.strip() == choice:
                 yield choice, str(file), file.parent
@@ -14109,8 +14882,7 @@ def discovered_script_files(config, me, setting, directories_key):
 
 def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False, *, directories_key=None):
     configured = ((label, filename, None) for label, filename in configured_local_choices(config, me, setting, files_key))
-    discovered = islice(discovered_script_files(config, me, setting, directories_key),
-                         DISCOVERED_SCRIPT_CANDIDATES) if directories_key else ()
+    discovered = islice(discovered_script_files(config, me, setting, directories_key), DISCOVERED_SCRIPT_CANDIDATES)
     chosen_paths = set()
     chosen_labels = set()
     count = 0
@@ -14231,7 +15003,12 @@ def valid_wave_file(raw):
 
 
 def local_pick_sounds(config, me, session, profile):
-    for label, filename in configured_local_choices(config, me, "pick_rules", "pick_rule_sound_files"):
+    choices = configured_local_choices(config, me, "pick_rules", "pick_rule_sound_files")
+    if "command_characters" not in config and pick_rule_access(config, me) == "edit":
+        candidates = local_directory_members("SrosterSounds", ".wav")
+        choices = [(file.stem, str(file)) for file in candidates
+                   if valid_label(file.stem) and file.stem.strip() == file.stem][:64]
+    for label, filename in choices:
         try:
             path = configured_local_path(filename, ".wav")
             if path is None or not valid_label(str(path), 512):
@@ -14473,7 +15250,7 @@ def handle_command():
             elif cmd.get("parameters", {}) == {}:
                 if action:
                     success = bool(action())
-                elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
+                elif name in NATIVE_ACTIONS and action_enabled(cfg, me, name):
                     if name == "sort_inventory":
                         # phBot acknowledges the request before its sorting worker finishes.
                         success = phBot.sort_inventory() is True
@@ -14504,6 +15281,7 @@ def handle_command():
 
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
+    global last_snapshot_at
     if publisher_socket.accepted and not publisher_socket.reported:
         log("Sroster: " + publisher_text("socket_confirmed", PUBLISHER_LOCALE))
         publisher_socket.reported = True
@@ -14536,14 +15314,16 @@ def event_loop():
     handle_route()
     chat_capture.dispatch_send()
     now = time.monotonic()
-    if now >= next_report and not (worker and worker.is_alive()):
-        next_report = now + DEFAULT_REPORT_INTERVAL_SECONDS
+    wall_now = time.time()
+    wall_time = int(wall_now)
+    if (now >= next_report and not (worker and worker.is_alive())
+            and (last_snapshot_at is None or wall_time > last_snapshot_at)):
+        next_report = now + (wall_time + PUBLISHER_SNAPSHOT_SECONDS - wall_now)
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
         try:
             active_config = read_config()
-            next_report = now + report_interval_seconds(active_config)
             if active_config:
                 me = {} if game_loading else get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
@@ -14555,6 +15335,8 @@ def event_loop():
                     pets = optional_read("get_pets")
                     payload = collect(me, containers, nearby, training_area=training_area, social=social,
                                       native_pets=pets, publisher_config=active_config)
+                    payload["continuous_snapshot"] = True
+                    last_snapshot_at = payload["at"]
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["message_alerts"] = message_arrivals_enabled(active_config, me)
@@ -14575,10 +15357,18 @@ def event_loop():
                         if choices is not None:
                             payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
+                    if (action_enabled(active_config, me, "reverse_return")
+                            and reports_character(active_config, me, "live_measurement_characters")):
+                        payload["reverse_controls_live"] = True
                     session = (active_game_frame[0], game_epoch)
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    if (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
+                            and combat_damage_enabled(active_config, me)):
+                        combat_damage.tick(active_config, active_game_frame, now)
+                        if combat_damage.scope == session and combat_damage.actor is not None:
+                            payload.update(combat_live=True, combat_run=combat_damage.run)
                     pet_deaths.observe(active_game_frame, pets, locale, now)
                     if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)
@@ -14597,7 +15387,7 @@ def event_loop():
                     if item_watch_enabled(active_config, me, locale):
                         payload["item_watch_observation"] = True
                     else:
-                        exchange_acquisitions.reset()
+                        exchange_acquisitions.offer = ()
                         stall_purchases.reset()
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
@@ -14631,6 +15421,11 @@ def event_loop():
                         sales = sample_stall_sales(session[0], payload)
                         if sales:
                             payload["stall_sale_events"] = sales
+                    if locale == VSRO:
+                        for field, kind in WALLET_REPORT_EVENTS.items():
+                            receipts = sample_wallet_events(session[0], payload, kind)
+                            if receipts:
+                                payload[field] = receipts
                     storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
                     if storage_movement is not None:
                         payload["storage_movement"] = storage_movement
@@ -14704,7 +15499,10 @@ def event_loop():
             premium.reset()
             active_config = None
             outcome = type(exc).__name__
+    game_ping.tick(active_config, active_game_frame, time.monotonic())
     chat_capture.tick(active_config, now)
+    combat_evidence.tick(active_config, None if game_loading else active_game_frame, now)
+    combat_damage.tick(active_config, None if game_loading else active_game_frame, now)
     if game_loading or not active_config:
         return
     try:
@@ -14717,6 +15515,7 @@ def event_loop():
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
+    combat_publisher.tick(active_config, now)
     consignment_publisher.tick(active_config, now)
     stall_stock_publisher.tick(active_config, now)
     native_console.tick(active_config, now)
@@ -14725,14 +15524,14 @@ def event_loop():
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()) and pending.empty())
     check_routes = (any_reporters_allowed(active_config, "route_characters")
-                    and now >= next_route_poll and now - last_route_attempt >= 5
+                    and now >= next_route_poll and now - last_route_attempt >= NATIVE_ROUTE_COOLDOWN_SECONDS
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())
     if not (check_commands or check_routes):
         return
     if check_commands:
-        next_poll = now + 4
+        next_poll = now + LIVE_WORK_POLL_SECONDS
     if check_routes:
-        next_route_poll = now + 4
+        next_route_poll = now + LIVE_WORK_POLL_SECONDS
     try:
         me = get_character_data() or {}
         if me.get("name") and me.get("server") and selected(active_config, me):
@@ -14780,18 +15579,19 @@ PUBLISHER_COPY = {
                "Übertragung pausiert. Aktualisiere die Netzwerke oder wähle Automatisch.",
                "Envío en pausa. Actualiza las redes o elige Automática.",
                "Envio pausado. Atualize as redes ou escolha Automática."),
-    "sent": ("Last report sent.", "Son rapor gönderildi.", "Letzter Bericht gesendet.",
-             "Último informe enviado.", "Último relatório enviado."),
-    "report_unavailable": ("Last report unavailable.", "Son rapor kullanılamıyor.", "Letzter Bericht nicht verfügbar.",
-                           "Último informe no disponible.", "Último relatório indisponível."),
-    "waiting": ("Waiting for a report.", "Rapor bekleniyor.", "Warte auf einen Bericht.",
-                "Esperando un informe.", "Aguardando um relatório."),
+    "sent": ("Live.", "Canlı.", "Live.", "En directo.", "Ao vivo."),
+    "report_unavailable": ("Updates unavailable.", "Güncellemeler alınamıyor.", "Aktualisierungen nicht verfügbar.",
+                           "Actualizaciones no disponibles.", "Atualizações indisponíveis."),
+    "waiting": ("Waiting to connect.", "Bağlantı bekleniyor.", "Warte auf Verbindung.",
+                "Esperando conexión.", "Aguardando conexão."),
     "socket_confirmed": ("Live publisher WebSocket confirmed.", "Canlı eklentinin WebSocket bağlantısı doğrulandı.",
                          "WebSocket-Verbindung des Plugins bestätigt.", "WebSocket del complemento en directo confirmado.",
                          "WebSocket do plugin ao vivo confirmado."),
     "report_diagnostic": ("Report unavailable ({code})", "Rapor kullanılamıyor ({code})",
                           "Bericht nicht verfügbar ({code})", "Informe no disponible ({code})",
                           "Relatório indisponível ({code})"),
+    "combat_evidence": ("Native combat sample", "Oyun içi savaş örneği", "Native Kampfstichprobe",
+                        "Muestra de combate del juego", "Amostra de combate do jogo"),
 }
 
 
@@ -14847,21 +15647,23 @@ def windows_network_choices(locale="en"):
 
 
 class NetworkPanel:
-    def __init__(self, gui, locale="en"):
+    def __init__(self, gui, locale="en", *, controls=True):
         self.gui = gui
         self.locale = locale
+        self.controls = controls
         self.discovered = {}
         self.choices = []
         self.result = queue.SimpleQueue()
         self.scanning = False
         self.last_outcome = None
-        QtBind.createLabel(gui, self.text("source"), 12, 16)
-        self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
-        QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
-        QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
-        self.saved = QtBind.createLabel(gui, "", 12, 83)
-        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110)
-        self.render()
+        if controls:
+            QtBind.createLabel(gui, self.text("source"), 12, 16)
+            self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
+            QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
+            QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
+            self.saved = QtBind.createLabel(gui, "", 12, 83)
+            self.render()
+        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110 if controls else 16)
 
     def text(self, key, **values):
         return publisher_text(key, self.locale, **values)
@@ -14888,7 +15690,7 @@ class NetworkPanel:
         QtBind.setText(self.gui, self.saved, message)
 
     def refresh(self):
-        if self.scanning:
+        if not self.controls or self.scanning:
             return
         self.scanning = True
         self.show_saved(self.text("checking"))
@@ -14901,6 +15703,8 @@ class NetworkPanel:
             self.result.put(None)
 
     def save(self):
+        if not self.controls:
+            return
         index = QtBind.currentIndex(self.gui, self.selector)
         if self.scanning or not 0 <= index < len(self.choices):
             return
@@ -14925,7 +15729,7 @@ class NetworkPanel:
             return
         self.last_outcome = outcome
         if outcome == NETWORK_PAUSED:
-            message = self.text("paused")
+            message = self.text("paused" if self.controls else "report_unavailable")
         elif outcome == "sent":
             message = self.text("sent")
         else:
@@ -14946,5 +15750,5 @@ def sroster_save_network():
 PUBLISHER_LOCALE = read_publisher_locale()
 network_panel = None
 if QtBind is not None:
-    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE)
+    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE, controls=CONFIG.is_file())
     network_panel.refresh()

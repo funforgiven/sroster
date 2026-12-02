@@ -1,4 +1,5 @@
 use crate::{
+    alerts,
     auth,
     commands,
     containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
@@ -461,6 +462,7 @@ pub async fn grant(
         // Renewing an expired grant must not revive pending work.
         let mut cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
         native_routes::cancel_without_access(&tx, u.id, friend)?;
+        alerts::cancel_without_grant(&tx, u.id, friend)?;
         let (source, column) = match req.scope {
             Scope::Account => ("sroster_gameaccount", "account_id"),
             Scope::Character => ("sroster_character", "character_id"),
@@ -531,6 +533,7 @@ pub async fn revoke_grant(
         )?;
         let cancelled = commands::cancel_without_grant(&tx, u.id, friend)?;
         native_routes::cancel_without_access(&tx, u.id, friend)?;
+        alerts::cancel_without_grant(&tx, u.id, friend)?;
         tx.commit()?;
         Ok(cancelled)
     }).await?;

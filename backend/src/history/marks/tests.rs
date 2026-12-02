@@ -85,6 +85,11 @@ async fn history_marks_refresh_other_sessions_with_current_membership() {
     app.notify();
     let reduced = mark_list(&mut other_browser).await;
     assert_eq!(reduced["marks"][0]["characters"], json!([{"id":2,"name":"Wizard","server":"Legion"}]));
+    let stale_id = Uuid::new_v4();
+    let stale = json!({"id":stale_id,"name":"After access changed","characters":[1,2]});
+    assert_eq!(call(&writer, Method::POST, route, stale).await.0, 404);
+    assert_eq!(call(&reader, Method::GET, route, Value::Null).await.1, reduced);
+    assert_eq!(call(&writer, Method::DELETE, &format!("{route}/{stale_id}"), Value::Null).await.0, 404);
     assert_eq!(call(&reader, Method::GET, &format!("/api/characters/1/statistics?mark={id}"), Value::Null).await.0, 404);
     assert_eq!(call(&reader, Method::GET, &format!("/api/characters/2/statistics?mark={id}"), Value::Null).await.0, 200);
 

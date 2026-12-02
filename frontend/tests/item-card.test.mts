@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sameCardModel } from "../src/lib/item-card.ts";
+import { inventoryCopy } from "../src/lib/inventory-copy.ts";
+import { itemExpiryLines, sameCardModel } from "../src/lib/item-card.ts";
+import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 
 test("an open slot accepts updated values and names for the same native item model", () => {
   const item = { name: "Blade", model: 4085, code: "ITEM_NATIVE", quantity: 1, plus: 5 };
@@ -22,4 +24,23 @@ test("localized unknown names are separate from confirmed native names", () => {
   const unknown = { name: "Unknown item", name_known: false };
   assert.equal(sameCardModel(unknown, { name: "Unbekannter Gegenstand", name_known: false }), true);
   assert.equal(sameCardModel(unknown, { name: "Unknown item" }), false);
+});
+
+test("item cards use the selected locale for the remaining time, estimated end and expired state", () => {
+  const now = 1_800_000_000;
+  const expires = now + 601;
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(inventoryCopy, locale);
+    const relative = new Intl.RelativeTimeFormat(locale);
+    const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+    const estimatedEnd = t("itemExpiryApproximate", { date: dates.format((now + 1200) * 1000) });
+    assert.deepEqual(itemExpiryLines(expires, now, locale), [
+      t("itemExpiresIn", { remaining: relative.format(11, "minute") }), estimatedEnd,
+    ], locale);
+    assert.deepEqual(itemExpiryLines(expires, expires - 1, locale), [
+      t("itemExpiresIn", { remaining: relative.format(1, "second") }), estimatedEnd,
+    ], locale);
+    assert.deepEqual(itemExpiryLines(expires, expires, locale), [t("itemExpired")], locale);
+    assert.deepEqual(itemExpiryLines(0, now, locale), [t("itemExpired")], locale);
+  }
 });

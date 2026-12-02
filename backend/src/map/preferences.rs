@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    live::Change,
 };
 use axum::{
     Json,
@@ -24,20 +25,23 @@ const LAYERS: &[&str] = &[
 const IDLE_CHOICES: &[u8] = &[5, 15, 30, 60];
 const DEFAULT_IDLE_MINUTES: u8 = 15;
 
-pub(super) fn selection(db: &Connection, player: i64) -> Result<Json<Value>> {
+pub(crate) fn snapshot(db: &Connection, player: i64) -> Result<Value> {
     let hidden = db
         .prepare("SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer")?
         .query_map([player], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let minutes = db.query_row("SELECT minutes FROM map_idle_preferences WHERE player=?1", [player],
         |row| row.get::<_, u8>(0)).optional()?.unwrap_or(DEFAULT_IDLE_MINUTES);
-    Ok(Json(json!({"layers":LAYERS,"hidden":hidden,"events":super::events::preferences(db,player)?,
-        "idle":{"minutes":minutes,"choices":IDLE_CHOICES}})))
+    Ok(json!({"layers":LAYERS,"hidden":hidden,"events":super::events::preferences(db,player)?,
+        "idle":{"minutes":minutes,"choices":IDLE_CHOICES}}))
 }
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    app.db(move |db| selection(db, user.id)).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        snapshot(&tx, user.id).map(Json)
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -52,28 +56,30 @@ pub async fn set(
     headers: HeaderMap,
     Json(setting): Json<Setting>,
 ) -> Result<Json<Value>> {
-    let user = auth::writer(&app, &headers).await?;
+    let player = auth::writer(&app, &headers).await?.id;
     if !LAYERS.contains(&layer.as_str()) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown map layer."));
     }
-    app.db(move |db| {
+    let view = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if setting.visible {
             tx.execute(
                 "DELETE FROM hidden_map_layers WHERE player=?1 AND layer=?2",
-                params![user.id, layer],
+                params![player, layer],
             )?;
         } else {
             tx.execute(
                 "INSERT INTO hidden_map_layers(player,layer) VALUES(?1,?2) ON CONFLICT DO NOTHING",
-                params![user.id, layer],
+                params![player, layer],
             )?;
         }
-        let view = selection(&tx, user.id)?;
+        let view = snapshot(&tx, player)?;
         tx.commit()?;
         Ok(view)
     })
-    .await
+    .await?;
+    let _ = app.view_changes.send(Change::MapPreferences(player));
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -85,16 +91,18 @@ pub struct IdleSetting {
 pub async fn set_idle(
     State(app): State<App>, headers: HeaderMap, Json(setting): Json<IdleSetting>,
 ) -> Result<Json<Value>> {
-    let user = auth::writer(&app, &headers).await?;
+    let player = auth::writer(&app, &headers).await?.id;
     if !IDLE_CHOICES.contains(&setting.minutes) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Choose 5, 15, 30 or 60 minutes."));
     }
-    app.db(move |db| {
+    let view = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO map_idle_preferences(player,minutes) VALUES(?1,?2)
-            ON CONFLICT(player) DO UPDATE SET minutes=excluded.minutes", params![user.id, setting.minutes])?;
-        let view = selection(&tx, user.id)?;
+            ON CONFLICT(player) DO UPDATE SET minutes=excluded.minutes", params![player, setting.minutes])?;
+        let view = snapshot(&tx, player)?;
         tx.commit()?;
         Ok(view)
-    }).await
+    }).await?;
+    let _ = app.view_changes.send(Change::MapPreferences(player));
+    Ok(Json(view))
 }

@@ -637,6 +637,7 @@ CREATE TABLE IF NOT EXISTS progress_intervals (
     bot_seconds INTEGER,
     job_xp_gain INTEGER,
     job_levels_gain REAL,
+    botting_spans TEXT CHECK(botting_spans IS NULL OR json_valid(botting_spans)),
     PRIMARY KEY(character, at)
 );
 
@@ -817,6 +818,15 @@ CREATE TABLE IF NOT EXISTS gameplay_alerts (
 );
 CREATE INDEX IF NOT EXISTS alerts_by_recipient ON gameplay_alerts(recipient,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS alert_disconnect_events (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    batch INTEGER NOT NULL,
+    opened INTEGER NOT NULL,
+    anchor_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alert_disconnects_by_opened ON alert_disconnect_events(opened);
+CREATE INDEX IF NOT EXISTS alert_disconnects_by_batch ON alert_disconnect_events(batch);
+
 CREATE TABLE IF NOT EXISTS discord_alert_settings (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
@@ -841,6 +851,7 @@ CREATE TABLE IF NOT EXISTS discord_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
@@ -891,6 +902,7 @@ CREATE TABLE IF NOT EXISTS push_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
@@ -948,6 +960,7 @@ CREATE TABLE IF NOT EXISTS telegram_alert_deliveries (
         CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     attempted_at INTEGER,
+    retry_cancelled INTEGER NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1)),
     FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
     CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
         OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
@@ -1256,6 +1269,8 @@ CREATE INDEX IF NOT EXISTS game_ping_samples_by_time ON game_ping_samples(at);
 
 CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
     WHERE kind='storage_deposit';
+CREATE INDEX IF NOT EXISTS gold_exchanges_by_character ON character_events(character,account,at)
+    WHERE kind='exchange_gold';
 
 CREATE TABLE IF NOT EXISTS gold_pickups (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
@@ -1294,6 +1309,31 @@ CREATE TABLE IF NOT EXISTS gold_stall_windows (
 );
 CREATE INDEX IF NOT EXISTS gold_stall_windows_by_time ON gold_stall_windows(at);
 
+CREATE TABLE IF NOT EXISTS gold_storage_windows (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    from_at INTEGER NOT NULL,
+    opening INTEGER NOT NULL CHECK(opening >= 0),
+    at INTEGER NOT NULL CHECK(at-from_at BETWEEN 1 AND 90),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    bank_change INTEGER,
+    same_guild INTEGER NOT NULL CHECK(same_guild IN (0,1)),
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_storage_windows_by_time ON gold_storage_windows(at);
+
+CREATE TABLE IF NOT EXISTS gold_pending_personal_transfers (
+    character INTEGER NOT NULL,
+    window_at INTEGER NOT NULL,
+    event_key TEXT NOT NULL,
+    signed_gold INTEGER NOT NULL CHECK(signed_gold BETWEEN -9007199254740991 AND 9007199254740991 AND signed_gold!=0),
+    PRIMARY KEY(character,event_key),
+    FOREIGN KEY(character,window_at) REFERENCES gold_storage_windows(character,at) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS gold_pending_personal_transfers_by_window ON gold_pending_personal_transfers(character,window_at);
+
 CREATE TABLE IF NOT EXISTS gold_wallet_observations (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
@@ -1313,8 +1353,9 @@ CREATE TABLE IF NOT EXISTS gold_town_estimates (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
-    change INTEGER NOT NULL CHECK(change != 0),
+    change INTEGER NOT NULL,
     balance INTEGER NOT NULL CHECK(balance >= 0),
+    from_at INTEGER CHECK(from_at IS NULL OR at-from_at BETWEEN 1 AND 90),
     PRIMARY KEY(character, at)
 );
 CREATE INDEX IF NOT EXISTS gold_town_estimates_by_time ON gold_town_estimates(at);
@@ -1553,6 +1594,40 @@ CREATE TRIGGER IF NOT EXISTS reset_picture_links AFTER UPDATE OF owner_id,accoun
 WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
 BEGIN
     DELETE FROM item_picture_links WHERE character=NEW.id;
+END;
+
+CREATE TABLE IF NOT EXISTS combat_encounters (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    run TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence > 0),
+    encounter INTEGER NOT NULL CHECK(encounter > 0),
+    observation TEXT NOT NULL CHECK(json_valid(observation) AND json_type(observation)='object'),
+    PRIMARY KEY(character,run,sequence),
+    UNIQUE(character,run,encounter)
+);
+CREATE TRIGGER IF NOT EXISTS reset_combat_encounters AFTER UPDATE OF latest,owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+    OR json_extract(OLD.latest,'$.combat_run') IS NOT json_extract(NEW.latest,'$.combat_run')
+BEGIN
+    DELETE FROM combat_encounters WHERE character=NEW.id;
+END;
+
+CREATE TABLE IF NOT EXISTS combat_monster_totals (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    run TEXT NOT NULL,
+    model INTEGER NOT NULL CHECK(model BETWEEN 1 AND 4294967295),
+    name TEXT,
+    name_sequence INTEGER NOT NULL,
+    encounters INTEGER NOT NULL CHECK(encounters >= 1),
+    hits INTEGER NOT NULL CHECK(hits BETWEEN encounters AND 9007199254740991),
+    damage INTEGER NOT NULL CHECK(damage BETWEEN hits AND 9007199254740991),
+    PRIMARY KEY(character,run,model)
+);
+CREATE TRIGGER IF NOT EXISTS reset_combat_monster_totals AFTER UPDATE OF latest,owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+    OR json_extract(OLD.latest,'$.combat_run') IS NOT json_extract(NEW.latest,'$.combat_run')
+BEGIN
+    DELETE FROM combat_monster_totals WHERE character=NEW.id;
 END;
 
 CREATE TABLE IF NOT EXISTS viewer3d_preferences (

@@ -50,7 +50,7 @@ impl Surface {
     }
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Device { Computer, Phone }
 
@@ -107,6 +107,10 @@ pub struct Publish {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edit { revision: i64, title: String, author: String, visibility: Visibility }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Withdrawal { revision: Option<i64> }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -215,17 +219,29 @@ pub async fn mine(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
 pub async fn preview(State(app): State<App>, headers: HeaderMap, Query(input): Query<Preview>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     app.db(move |db| {
-        let board = input.surface.board(db, viewer, input.source, input.device)?.ok_or_else(hidden)?;
-        let source_version = auth::digest(&board.to_string());
-        Ok(Json(json!({
-            "surface":input.surface.key(), "device":input.device.key(), "board":board,
-            "source_version":source_version,
-        })))
+        let tx = db.transaction()?;
+        preview_snapshot(&tx, viewer, input.surface, input.source, input.device).map(Json)
     }).await
+}
+
+pub(crate) fn preview_snapshot(db: &Connection, owner: i64, surface: Surface, source: Uuid, device: Device) -> Result<Value> {
+    let board = surface.board(db, owner, source, device)?.ok_or_else(hidden)?;
+    let source_version = auth::digest(&board.to_string());
+    let publication = db.query_row("SELECT id,revision,title,author,visibility FROM layout_gallery
+        WHERE owner=?1 AND surface=?2 AND device=?3 AND source=?4",
+        params![owner,surface.key(),device.key(),source.to_string()], |row| Ok(json!({
+            "id":row.get::<_,String>(0)?, "revision":row.get::<_,i64>(1)?,
+            "title":row.get::<_,String>(2)?, "author":row.get::<_,String>(3)?, "visibility":row.get::<_,String>(4)?,
+        }))).optional()?;
+    Ok(json!({
+        "surface":surface.key(), "device":device.key(), "board":board,
+        "source_version":source_version, "publication":publication,
+    }))
 }
 
 pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Json<Publish>) -> Result<(StatusCode, Json<Value>)> {
     let viewer = auth::writer(&app, &headers).await?.id;
+    let surface = input.surface;
     let value = app.db(move |db| {
         let (title, author) = public_labels(&input.title, &input.author)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -242,36 +258,47 @@ pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Js
         tx.commit()?;
         Ok(value)
     }).await?;
+    let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface));
     let _ = app.view_changes.send(Change::LayoutGallery);
     Ok((StatusCode::CREATED, value))
 }
 
 pub async fn edit(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, Json(edit): Json<Edit>) -> Result<Json<Value>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    let (value, changed) = app.db(move |db| {
+    let (value, changed, surface) = app.db(move |db| {
         let (title, author) = public_labels(&edit.title, &edit.author)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = id.to_string();
-        let revision = tx.query_row("SELECT revision FROM layout_gallery WHERE owner=?1 AND id=?2",
-            params![viewer,id], |row| row.get::<_,i64>(0)).optional()?.ok_or_else(hidden)?;
+        let (revision, surface) = tx.query_row("SELECT revision,surface FROM layout_gallery WHERE owner=?1 AND id=?2",
+            params![viewer,id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))).optional()?.ok_or_else(hidden)?;
         if revision != edit.revision { return Err(conflict()); }
         let changed = tx.execute("UPDATE layout_gallery SET title=?2,author=?3,visibility=?4,revision=revision+1
             WHERE id=?1 AND (title!=?2 OR author!=?3 OR visibility!=?4)", params![id,title,author,edit.visibility.key()])?;
         let value = read_card(&tx, Some(viewer), &id)?;
         tx.commit()?;
-        Ok((value, changed != 0))
+        Ok((value, changed != 0, Surface::stored(&surface)))
     }).await?;
-    if changed { let _ = app.view_changes.send(Change::LayoutPublication(id)); }
+    if changed {
+        let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface));
+        let _ = app.view_changes.send(Change::LayoutPublication(id));
+    }
     Ok(value)
 }
 
-pub async fn withdraw(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode> {
+pub async fn withdraw(State(app): State<App>, Path(id): Path<Uuid>, Query(confirmation): Query<Withdrawal>,
+    headers: HeaderMap) -> Result<StatusCode> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
-        let count = db.execute("DELETE FROM layout_gallery WHERE owner=?1 AND id=?2", params![viewer,id.to_string()])?;
-        if count == 0 { return Err(hidden()); }
-        Ok(())
+    let surface = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = id.to_string();
+        let (revision, surface) = tx.query_row("SELECT revision,surface FROM layout_gallery WHERE owner=?1 AND id=?2",
+            params![viewer,id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))).optional()?.ok_or_else(hidden)?;
+        if confirmation.revision.is_some_and(|expected| expected != revision) { return Err(conflict()); }
+        tx.execute("DELETE FROM layout_gallery WHERE owner=?1 AND id=?2", params![viewer,id])?;
+        tx.commit()?;
+        Ok(Surface::stored(&surface))
     }).await?;
+    let _ = app.view_changes.send(Change::LayoutSettings(viewer, surface));
     let _ = app.view_changes.send(Change::LayoutPublication(id));
     Ok(StatusCode::NO_CONTENT)
 }

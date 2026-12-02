@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./lib/api";
 import { expiryWarningCopy } from "./lib/expiry-warning-copy";
-import { expiryWarningsPath, useExpiryWarnings, type ExpiryOptions, type ExpirySettings, type ExpiryStyle } from "./lib/expiry-warnings";
+import { latestExpiryWarningOptions, type ExpiryOptions, type ExpirySettings, type ExpiryStyle } from "./lib/expiry-warning-options";
+import { expiryWarningsPath, useExpiryWarnings } from "./lib/expiry-warnings";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -21,15 +22,15 @@ export function ExpiryWarningSettings() {
     }),
     onSuccess: async (options) => {
       await cache.cancelQueries({ queryKey: key });
-      cache.setQueryData<ExpiryOptions>(key, (current) =>
-        current && current.settings.revision > options.settings.revision ? current : options);
+      cache.setQueryData<ExpiryOptions>(key, (current) => latestExpiryWarningOptions(current, options));
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) return cache.invalidateQueries({ queryKey: key });
     },
   });
   const options = query.data;
-  const values = save.isPending ? save.variables : options?.settings;
+  const pending = save.isPending && save.variables?.revision === options?.settings.revision ? save.variables : undefined;
+  const values = pending ?? options?.settings;
   const disabled = !csrf || !!session?.user?.locked || save.isPending;
   function change(patch: Partial<Pick<ExpirySettings, "days" | "style">>) {
     if (values && !disabled) save.mutate({ ...values, ...patch });

@@ -4,7 +4,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
-import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { currentCharacterPosition, matchingLiveFrame, matchingLiveMapFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("cave pins and captures use unique native bands for their own heights", () => {
   const focus = { server: "Legion", region: 32769, z: -10 };
@@ -203,6 +203,21 @@ test("current native Statistics absences clear a previous reading while older fr
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
 });
 
+test("position survives a one-snapshot refresh in either delivery order", () => {
+  const earlier: Character = { id: 7, name: "Blade", server: "Legion", level: 110, online: true,
+    received_at: 10, reported_at: 10, region: 25000, x: 6527, y: 1086, hp: 70 };
+  const next = { ...earlier, reported_at: 11, previous_snapshot_at: 10, hp: 80 };
+  const position = { region: 25000, x: 6528, y: 1088, z: 0, motion: "same-login" };
+  const before: LiveFrame = { id: 7, reported_at: 10, position, values: { hp: 15 } };
+  const bridged: LiveFrame = { ...before, reported_at: 11, position_snapshot_at: 10, values: {} };
+  assert.equal(matchingLiveMapFrame(next, before)?.position, position);
+  assert.equal(matchingLiveMapFrame(earlier, bridged)?.position, position);
+  assert.equal(withLiveMeasurements(next, before).hp, 80);
+  assert.equal(matchingLiveMapFrame({ ...next, previous_snapshot_at: undefined }, before), undefined);
+  assert.equal(matchingLiveMapFrame({ ...next, online: false }, before), undefined);
+  assert.equal(matchingLiveMapFrame({ ...next, region: 25001 }, before), undefined);
+});
+
 test("only a matching live buff reading overrides the last accepted report", () => {
   const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true,
     received_at: 21, reported_at: 20, buffs: ["Guard"], sp: 100 };
@@ -270,6 +285,36 @@ test("job suit controls use one current observation for the worn state, label an
   const legacy = withLiveMeasurements({ ...reporter, job_suit_live: undefined }, sample);
   assert.equal(legacy.job_suit_name, "Earlier suit");
   assert.equal(legacy.job_suit_on_revision, "a".repeat(64));
+});
+
+test("live Reverse Return controls clear expired or unavailable scroll state and keep the accepted place catalog", () => {
+  const reporter = { id: 1, name: "Blade", server: "Legion", level: 114, online: true, received_at: 21,
+    reported_at: 20, reverse_controls_live: true, reverse_scrolls: 3, reverse_busy: false,
+    reverse_party_targets: ["Previous party member"], reverse_places: ["Native place"] };
+  const sample: LiveFrame = { id: 1, reported_at: 20, position: null,
+    values: { reverse_scrolls: 2, reverse_busy: true, reverse_party_targets: ["New party member"] } };
+  const current = withLiveMeasurements(reporter, sample);
+  assert.equal(current.reverse_scrolls, 2);
+  assert.equal(current.reverse_busy, true);
+  assert.deepEqual(current.reverse_party_targets, ["New party member"]);
+  assert.deepEqual(current.reverse_places, ["Native place"]);
+  const empty = withLiveMeasurements(reporter, { ...sample, values: {
+    reverse_scrolls: 0, reverse_busy: false, reverse_party_targets: [],
+  } });
+  assert.equal(empty.reverse_scrolls, 0);
+  assert.equal(empty.reverse_busy, false);
+  assert.deepEqual(empty.reverse_party_targets, []);
+  for (const frame of [undefined, { ...sample, reported_at: 19 }, { ...sample, id: 2 }, { ...sample, values: {} }]) {
+    const unavailable = withLiveMeasurements(reporter, frame);
+    assert.equal(unavailable.reverse_scrolls, undefined);
+    assert.equal(unavailable.reverse_busy, undefined);
+    assert.equal(unavailable.reverse_party_targets, undefined);
+    assert.deepEqual(unavailable.reverse_places, ["Native place"]);
+  }
+  const legacy = withLiveMeasurements({ ...reporter, reverse_controls_live: undefined }, sample);
+  assert.equal(legacy.reverse_scrolls, 3);
+  assert.equal(legacy.reverse_busy, false);
+  assert.deepEqual(legacy.reverse_party_targets, ["Previous party member"]);
 });
 
 test("independent live and full report arrivals are joined only at the same accepted report time", () => {

@@ -4,11 +4,11 @@ import { useLiveView } from "./live-views";
 import type { Locale } from "./locale";
 import { useSession } from "./session";
 
-export const goldComponents = ["picked_up", "stall_sales", "town_sales", "town_spend", "other"] as const;
+export const goldComponents = ["picked_up", "stall_sales", "exchange", "town_sales", "town_spend", "other"] as const;
 
 export type GoldComponent = (typeof goldComponents)[number];
-export type GoldComponents = Record<GoldComponent, number | null>;
-export type GoldSelection = Record<GoldComponent, boolean>;
+export type GoldComponents = Record<Exclude<GoldComponent, "exchange">, number | null> & { exchange?: number | null };
+export type GoldSelection = Record<Exclude<GoldComponent, "exchange">, boolean> & { exchange?: boolean };
 
 export const todayGoldKey = ["gold-today"];
 const signedOptions = {

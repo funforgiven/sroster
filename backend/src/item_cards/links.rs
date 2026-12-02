@@ -57,7 +57,7 @@ pub async fn issue(
     let player = auth::writer(&app, &headers).await?;
     let owner = player.id;
     let source = target.clone();
-    let card = app
+    let mut card = app
         .db(move |db| {
             let tx = db.transaction()?;
             let card = current(&tx, owner, &source)?;
@@ -71,6 +71,7 @@ pub async fn issue(
         return Err(conflict());
     }
     let locale = input.locale.unwrap_or(Locale::En);
+    card.item.expires_at = None;
     let item = json!(card.item).to_string();
     let icon_png = icon(&app, &card, true).await;
     let (png, icon_png) = tokio::task::spawn_blocking(move || {

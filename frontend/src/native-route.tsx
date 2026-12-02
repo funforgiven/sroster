@@ -23,7 +23,7 @@ export type RouteRequest = {
   itinerary?: RouteItinerary;
 };
 
-export function useRouteCalculation(character: number) {
+export function useRouteCalculation(character: number, active: boolean) {
   const csrf = useSession().data?.csrf_token ?? "";
   const [slotAvailableAt, setSlotAvailableAt] = useState(0);
   const create = useMutation({
@@ -36,21 +36,22 @@ export function useRouteCalculation(character: number) {
     },
   });
   const id = create.data?.id;
-  const result = useRouteResult(character, id);
+  const result = useRouteResult(character, id, active);
   const status = result.data?.status;
   const pending = create.isPending || (!!id && !result.isError
     && (result.isPending || status === "queued" || status === "running"));
   return { csrf, create, result, status, pending, slotAvailableAt };
 }
 
-export function useRouteResult(character: number, id: string | undefined) {
+export function useRouteResult(character: number, id: string | undefined, active: boolean) {
   const scope = useSession(false).data?.cache_scope ?? null;
   const queryKey = ["native-route", scope, character, id];
-  const live = useLiveView({ topic: "route_calculation", character, request: id ?? "" }, queryKey, !!id);
+  const enabled = active && scope !== null && !!id;
+  const live = useLiveView({ topic: "route_calculation", character, request: id ?? "" }, queryKey, enabled);
   return useQuery({
     queryKey,
     meta: { characterAccess: true },
-    enabled: !!id,
+    enabled,
     queryFn: ({ signal }) => api<Calculation>(`/api/characters/${character}/routes/calculations/${id}`, { signal }),
     refetchInterval: live ? false : (query) => {
       const status = query.state.data?.status;

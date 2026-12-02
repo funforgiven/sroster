@@ -14,3 +14,15 @@ test("shows native values alongside rolls and preserves known rolls without valu
     { key: "critical", value: "100%" },
   ]);
 });
+
+test("item card roll percentages use the same five formats as item pictures", () => {
+  for (const [locale, zero, full] of [
+    ["en", "0%", "100%"], ["tr", "%0", "%100"], ["de", "0\u00a0%", "100\u00a0%"],
+    ["es", "0\u00a0%", "100\u00a0%"], ["pt-BR", "0%", "100%"],
+  ] as const) {
+    assert.deepEqual(formattedEquipmentInstance({ attack_rate: 0, critical: 100 }, { critical: [15, 15] }, locale), [
+      { key: "attack_rate", value: zero },
+      { key: "critical", value: `15 (+${full})` },
+    ]);
+  }
+});

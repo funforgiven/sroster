@@ -1,10 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
+import { historyMarkDraftKey } from "./lib/history-mark";
 import { useCopy } from "./lib/locale";
 import { groupActionEnabled, groupActions, groupReviewScope, type GroupAction } from "./lib/roster-group-actions";
 import { rosterTableCopy } from "./lib/roster-table-copy";
@@ -12,7 +14,7 @@ import { useSession } from "./lib/session";
 import { GrantForm } from "./management";
 
 const RosterCommands = lazy(() => import("./roster-commands").then((module) => ({ default: module.RosterCommands })));
-const MarkButton = lazy(() => import("./history-mark"));
+const HistoryMarkEditor = lazy(() => import("./history-mark").then(({ HistoryMarkEditor }) => ({ default: HistoryMarkEditor })));
 type ReviewAction = Exclude<GroupAction, "pick">;
 
 export function RosterGroupActions({ id, name, count, members, csrf, pick }: {
@@ -26,14 +28,19 @@ export function RosterGroupActions({ id, name, count, members, csrf, pick }: {
   const t = useCopy(rosterTableCopy);
   const actionText = useCopy(commandActionCopy);
   const session = useSession(false);
+  const cache = useQueryClient();
+  const draftKey = historyMarkDraftKey(session.data?.cache_scope, `group:${id}`);
   const writable = !!csrf && session.data?.user?.locked !== true;
   const trigger = useRef<HTMLButtonElement>(null);
   const openingDialog = useRef(false);
   const [review, setReview] = useState<{ action: ReviewAction; scope: string } | null>(null);
   const scope = groupReviewScope(members, count);
-  const action = review?.scope === scope && writable ? review.action : null;
+  const action = review && (review.action === "mark" || (review.scope === scope && writable)) ? review.action : null;
   if (review && action === null) setReview(null);
-  const close = () => setReview(null);
+  function close() {
+    if (action === "mark") cache.removeQueries({ queryKey: draftKey, exact: true });
+    setReview(null);
+  }
   const labels: Record<GroupAction, string> = {
     return_to_town: t("returnGroup"), set_profile: actionText("set_profile"),
     set_training_area: actionText("set_training_area"), disconnect: t("disconnectGroup"),
@@ -74,12 +81,13 @@ export function RosterGroupActions({ id, name, count, members, csrf, pick }: {
               <Dialog.Title>{t("groupActionTitle", { action: labels[action], name })}</Dialog.Title>
               <Dialog.Close render={<Button variant="outline" size="sm" />}>{t("closeGroupReview")}</Dialog.Close>
             </div>
-            {action !== "share" && <ul aria-label={t("characters")}>
+            {action !== "share" && action !== "mark" && <ul aria-label={t("characters")}>
               {members.map((member) => <li key={member.id}>{member.name} · {member.server}</li>)}
             </ul>}
             {action === "share" ? <GrantForm scope="character" targets={members} csrf={csrf} fromRoster />
               : <Suspense fallback={null}>
-                {action === "mark" ? <MarkButton characters={members.map((member) => member.id)} csrf={csrf} initialOpen onCancel={close} />
+                {action === "mark" ? <HistoryMarkEditor targets={members} csrf={csrf} draftKey={draftKey} onCancel={close}
+                  canSave={groupActionEnabled("mark", members, count, writable)} />
                   : <RosterCommands members={members} csrf={csrf} groupCommand={action} closeReview={close} />}
               </Suspense>}
           </>}

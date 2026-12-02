@@ -1,4 +1,5 @@
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
+import { formatReminderClock } from "./reminder-clock.ts";
 
 export const notesCopy = {
   introduction: ["To-dos and reminders for your characters.", "Karakterlerin için görevler ve hatırlatıcılar.", "Aufgaben und Erinnerungen für deine Charaktere.", "Tareas y recordatorios para tus personajes.", "Tarefas e lembretes para seus personagens."],
@@ -75,6 +76,14 @@ export const notesCopy = {
   time: ["At a time", "Belirli bir zamanda", "Zu einem Zeitpunkt", "A una hora", "Em um horário"],
   level: ["Reaches level", "Seviyeye ulaşınca", "Erreicht Stufe", "Alcanza el nivel", "Alcança o nível"],
   gold: ["Gold above", "Altın şu değerin üzerindeyse", "Gold über", "Oro por encima de", "Ouro acima de"],
+  levelThreshold: [
+    "Reaches level {value}", "{value}. seviyeye ulaşınca", "Erreicht Stufe {value}",
+    "Alcanza el nivel {value}", "Alcança o nível {value}",
+  ],
+  goldThreshold: [
+    "Gold above {value}", "Altın {value} değerini aşınca", "Gold über {value}",
+    "Oro por encima de {value}", "Ouro acima de {value}",
+  ],
   death: ["Dies", "Ölünce", "Stirbt", "Muere", "Morre"],
   offline: ["Goes offline", "Çevrimdışı olunca", "Geht offline", "Se desconecta", "Fica offline"],
   game_disconnect: ["Disconnected from the game", "Oyun bağlantısı koptu", "Verbindung zum Spiel getrennt", "Se desconectó del juego", "Desconectou-se do jogo"],
@@ -95,6 +104,28 @@ export const notesCopy = {
     "O personagem selecionado está indisponível. Escolha novamente o alvo do lembrete.",
   ],
   localTime: ["Local date and time", "Yerel tarih ve saat", "Lokales Datum und Uhrzeit", "Fecha y hora locales", "Data e hora locais"],
+  clockOccurrence: ["Which occurrence?", "Hangi saat?", "Welcher Zeitpunkt?", "¿Cuál de las dos horas?", "Qual dos dois horários?"],
+  chooseClockOccurrence: ["Choose a time and UTC offset", "Saati ve UTC farkını seç", "Uhrzeit und UTC-Abweichung auswählen", "Elige una hora y su desfase UTC", "Escolha um horário e seu deslocamento UTC"],
+  clockRepeated: [
+    "This local time occurs twice. Choose the UTC offset for your reminder.",
+    "Bu yerel saat iki kez yaşanır. Hatırlatıcı için UTC farkını seç.",
+    "Diese Ortszeit kommt zweimal vor. Wähle die UTC-Abweichung für deine Erinnerung.",
+    "Esta hora local se repite. Elige el desfase UTC de tu recordatorio.",
+    "Este horário local ocorre duas vezes. Escolha o deslocamento UTC do lembrete.",
+  ],
+  clockSkipped: [
+    "The clock skips this local time. Choose a different time.",
+    "Saat değişikliği bu yerel saati atlıyor. Başka bir saat seç.",
+    "Diese Ortszeit wird bei der Zeitumstellung übersprungen. Wähle eine andere Uhrzeit.",
+    "El cambio de hora omite esta hora local. Elige otra hora.",
+    "A mudança de hora pula este horário local. Escolha outro horário.",
+  ],
+  clockInvalid: [
+    "Enter a valid local date and time.", "Geçerli bir yerel tarih ve saat gir.",
+    "Gib ein gültiges lokales Datum und eine Uhrzeit ein.", "Introduce una fecha y hora locales válidas.",
+    "Insira uma data e um horário locais válidos.",
+  ],
+  clockAt: ["Reminds you at {time}", "{time} tarihinde hatırlatır", "Erinnert dich am {time}", "Te avisará el {time}", "Lembra você em {time}"],
   loadingNotifications: ["Loading notifications…", "Bildirimler yükleniyor…", "Benachrichtigungen werden geladen…", "Cargando notificaciones…", "Carregando notificações…"],
   noNotifications: ["No notifications yet.", "Henüz bildirim yok.", "Noch keine Benachrichtigungen.", "Todavía no hay notificaciones.", "Ainda não há notificações."],
   markRead: ["Mark read", "Okundu olarak işaretle", "Als gelesen markieren", "Marcar como leída", "Marcar como lida"],
@@ -110,3 +141,15 @@ export const notesCopy = {
     "Os horários usam {zone}. Cada lembrete dispara uma vez. Se o nível ou a quantidade de ouro já tiver sido atingido, a verificação ocorre no próximo relatório.",
   ],
 } satisfies Record<string, Translation>;
+
+type ReminderLabel = "time" | "level" | "gold" | "death" | "offline" | "bot_stop" | "game_disconnect" | "report_timeout";
+
+export function reminderDescription(kind: ReminderLabel, threshold: number | null, locale: Locale) {
+  const t = copyFor(notesCopy, locale);
+  if (threshold === null) return t(kind);
+  if (kind === "time") return formatReminderClock(threshold, locale);
+  if (kind === "level" || kind === "gold") {
+    return t(kind === "level" ? "levelThreshold" : "goldThreshold", { value: threshold.toLocaleString(locale) });
+  }
+  return t(kind);
+}

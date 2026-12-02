@@ -54,7 +54,31 @@ export const historyCopy = {
   sinceNamedMark: ["Since {name}", "{name} işaretinden itibaren", "Seit {name}", "Desde {name}", "Desde {name}"],
   markNow: ["Mark now", "Şimdi işaretle", "Jetzt markieren", "Marcar ahora", "Marcar agora"],
   markName: ["Mark name", "İşaret adı", "Name der Markierung", "Nombre de la marca", "Nome da marca"],
+  markHelp: [
+    "Use this private mark as a starting point for charts, events, and drops for these characters.",
+    "Bu özel işareti bu karakterlerin grafikleri, olayları ve düşen eşyaları için başlangıç noktası olarak kullan.",
+    "Nutze diese private Markierung als Startpunkt für Diagramme, Ereignisse und Beute dieser Charaktere.",
+    "Usa esta marca privada como punto de partida para los gráficos, eventos y botines de estos personajes.",
+    "Use esta marca privada como ponto de partida para gráficos, eventos e espólios destes personagens.",
+  ],
+  markTargets: ["Characters in this mark", "Bu işaretteki karakterler", "Charaktere in dieser Markierung", "Personajes de esta marca", "Personagens desta marca"],
+  markScopeChanged: [
+    "The selected characters changed. Review the current selection before saving.",
+    "Seçili karakterler değişti. Kaydetmeden önce güncel seçimi gözden geçir.",
+    "Die ausgewählten Charaktere haben sich geändert. Prüfe vor dem Speichern die aktuelle Auswahl.",
+    "Los personajes seleccionados cambiaron. Revisa la selección actual antes de guardar.",
+    "Os personagens selecionados mudaram. Confira a seleção atual antes de salvar.",
+  ],
+  markScopeUnavailable: [
+    "This selection is unavailable. You can keep editing the mark name.",
+    "Bu seçim kullanılamıyor. İşaret adını düzenlemeye devam edebilirsin.",
+    "Diese Auswahl ist nicht verfügbar. Du kannst den Namen der Markierung weiter bearbeiten.",
+    "Esta selección no está disponible. Puedes seguir editando el nombre de la marca.",
+    "Esta seleção está indisponível. Você pode continuar editando o nome da marca.",
+  ],
+  reviewMarkScope: ["Review current characters", "Güncel karakterleri gözden geçir", "Aktuelle Charaktere prüfen", "Revisar los personajes actuales", "Conferir os personagens atuais"],
   saveMark: ["Save mark", "İşareti kaydet", "Markierung speichern", "Guardar marca", "Salvar marca"],
+  savingMark: ["Saving mark…", "İşaret kaydediliyor…", "Markierung wird gespeichert…", "Guardando la marca…", "Salvando a marca…"],
   viewSinceMark: ["View history since {name}", "{name} işaretinden sonraki geçmişi göster", "Verlauf seit {name} anzeigen", "Ver historial desde {name}", "Ver histórico desde {name}"],
   allCharacters: ["All characters", "Tüm karakterler", "Alle Charaktere", "Todos los personajes", "Todos os personagens"],
   searchItems: ["Search items", "Eşya ara", "Gegenstände suchen", "Buscar objetos", "Buscar itens"],
@@ -120,6 +144,7 @@ export const eventKindCopy = {
   bot_stop: ["Bot stops", "Bot durmaları", "Botstopps", "Paradas del bot", "Paradas do bot"],
   drop: ["Item drops", "Düşen eşyalar", "Fallengelassene Gegenstände", "Objetos caídos", "Itens derrubados"],
   rare_drop: ["Rare drops", "Düşen nadir eşyalar", "Seltene Beute", "Botín raro", "Espólios raros"],
+  exchange_gold: ["Gold exchanges", "Altın takasları", "Goldhandel", "Intercambios de oro", "Trocas de ouro"],
 } satisfies Record<string, Translation>;
 
 export const eventFilterCopy = {
@@ -148,6 +173,8 @@ export const eventDetailCopy = {
   failed: ["Failed", "Başarısız", "Fehlgeschlagen", "Fallido", "Falhou"],
   gold: ["{number} gold", "{number} altın", "{number} Gold", "{number} de oro", "{number} de ouro"],
   goldDeposited: ["{number} gold deposited", "{number} altın yatırıldı", "{number} Gold eingezahlt", "Se depositaron {number} de oro", "{number} de ouro depositados"],
+  goldReceivedInExchange: ["Received {number} gold in an exchange", "Takasta {number} altın alındı", "{number} Gold beim Handel erhalten", "Se recibió {number} de oro en un intercambio", "Recebeu {number} de ouro em uma troca"],
+  goldSentInExchange: ["Sent {number} gold in an exchange", "Takasta {number} altın gönderildi", "{number} Gold beim Handel abgegeben", "Se envió {number} de oro en un intercambio", "Enviou {number} de ouro em uma troca"],
   goldWithdrawn: ["{number} gold withdrawn", "{number} altın çekildi", "{number} Gold abgehoben", "Se retiraron {number} de oro", "Foram retirados {number} de ouro"],
   seconds: ["{number}s", "{number} sn.", "{number} Sek.", "{number} s", "{number} s"],
   minutes: ["{number}m", "{number} dk.", "{number} Min.", "{number} min", "{number} min"],

@@ -34,7 +34,7 @@ async fn owner_session(app: &App) -> String {
 
 type LayoutSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-async fn watch_layout(app: &App, session: &str, surface: &str) -> (LayoutSocket, JoinHandle<()>) {
+async fn watch_view(app: &App, session: &str, view: &Value) -> (LayoutSocket, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let service = router(app.clone());
@@ -43,22 +43,30 @@ async fn watch_layout(app: &App, session: &str, surface: &str) -> (LayoutSocket,
     request.headers_mut().insert("origin", app.origin.parse().unwrap());
     request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
     let (mut socket, _) = connect_async(request).await.unwrap();
-    let subscription = json!({"type":"subscribe","views":[{"topic":"layout_settings","surface":surface}]});
+    let subscription = json!({"type":"subscribe","views":[view]});
     socket.send(Message::Text(subscription.to_string().into())).await.unwrap();
     (socket, server)
 }
 
-async fn layout_frame(socket: &mut LayoutSocket, surface: &str) -> Value {
+async fn watch_layout(app: &App, session: &str, surface: &str) -> (LayoutSocket, JoinHandle<()>) {
+    watch_view(app, session, &json!({"topic":"layout_settings","surface":surface})).await
+}
+
+async fn view_frame(socket: &mut LayoutSocket, view: &Value) -> Value {
     tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(Ok(Message::Text(text))) = socket.next().await {
             let frame: Value = serde_json::from_str(text.as_str()).unwrap();
             if frame["type"] == "view" {
-                assert_eq!(frame["view"], json!({"topic":"layout_settings","surface":surface}));
+                assert_eq!(&frame["view"], view);
                 return frame["data"].clone();
             }
         }
         panic!("layout view closed before sending its settings");
     }).await.unwrap()
+}
+
+async fn layout_frame(socket: &mut LayoutSocket, surface: &str) -> Value {
+    view_frame(socket, &json!({"topic":"layout_settings","surface":surface})).await
 }
 
 const GALLERY: &str = "/api/layout-gallery";
@@ -188,10 +196,18 @@ async fn publication_preview_is_owned_device_specific_and_rejects_a_changed_boar
     assert_ne!(phone["source_version"], computer["source_version"]);
     assert!(!phone.to_string().contains("Personal layout"));
     assert!(phone.get("source").is_none());
+    assert_eq!(phone["publication"], Value::Null);
+    let view = json!({"topic":"layout_publication_preview","surface":"overview","source":source,"device":"phone"});
+    let (mut owner_socket, owner_server) = watch_view(&app, &owner, &view).await;
+    let (mut friend_socket, friend_server) = watch_view(&app, &friend, &view).await;
+    assert_eq!(view_frame(&mut owner_socket, &view).await, phone);
+    assert_eq!(view_frame(&mut friend_socket, &view).await, Value::Null);
 
     let mut edit = saved["settings"].clone();
     edit["layouts"][0]["devices"]["phone"][0]["visible"] = json!(false);
     assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), edit).await.0, 200);
+    let changed_preview = view_frame(&mut owner_socket, &view).await;
+    assert_ne!(changed_preview["source_version"], phone["source_version"]);
     let publish = |device: &str, version: &Value| json!({
         "source":source,"surface":"overview","device":device,"title":"Shared board","author":"Player",
         "visibility":"public","source_version":version,
@@ -211,6 +227,34 @@ async fn publication_preview_is_owned_device_specific_and_rejects_a_changed_boar
     assert_eq!(status, 201);
     assert_eq!(completed["board"], refreshed["board"]);
     assert!(completed.get("source_version").is_none());
+    let published_preview = view_frame(&mut owner_socket, &view).await;
+    assert_eq!(published_preview, call(&app, "GET", &phone_path, Some(&owner), Value::Null).await.1);
+    assert_eq!(published_preview["publication"]["id"], completed["id"]);
+    let id = completed["id"].as_str().unwrap();
+    let public_path = format!("{GALLERY}/{id}");
+    let published_revision = published_preview["publication"]["revision"].as_i64().unwrap();
+    let (status, _) = call(&app, "PUT", &public_path, Some(&owner), json!({
+        "revision":published_revision,"title":"Author's phone layout","author":"Player","visibility":"link",
+    })).await;
+    assert_eq!(status, 200);
+    let newer = view_frame(&mut owner_socket, &view).await;
+    assert_eq!(newer["publication"]["visibility"], "link");
+    assert_eq!(newer["publication"]["revision"], published_revision + 1);
+    let stale_delete = format!("{public_path}?revision={published_revision}");
+    assert_eq!(call(&app, "DELETE", &stale_delete, Some(&friend), Value::Null).await.0, 404);
+    assert_eq!(call(&app, "DELETE", &stale_delete, Some(&owner), Value::Null).await.0, 409);
+    let current_delete = format!("{public_path}?revision={}", published_revision + 1);
+    assert_eq!(call(&app, "DELETE", &current_delete, Some(&owner), Value::Null).await.0, 204);
+    assert_eq!(view_frame(&mut owner_socket, &view).await["publication"], Value::Null);
+
+    let mut removed = call(&app, "GET", OVERVIEW, Some(&owner), Value::Null).await.1["settings"].clone();
+    removed["defaults"]["computer"] = Value::Null;
+    removed["layouts"] = json!([]);
+    assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), removed).await.0, 200);
+    assert_eq!(view_frame(&mut owner_socket, &view).await, Value::Null);
+    assert_eq!(call(&app, "GET", &phone_path, Some(&owner), Value::Null).await.0, 404);
+    owner_server.abort();
+    friend_server.abort();
 }
 
 #[tokio::test]

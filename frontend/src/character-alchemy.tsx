@@ -13,7 +13,7 @@ import { useLiveView, type AlchemyRange } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import type { AlchemyAction } from "./lib/commands";
 import { commandActionCopy } from "./lib/console-copy";
-import type { HistoryEvent } from "./lib/history-events";
+import { journalRefreshDelay, type JournalPage } from "./lib/history-page";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
@@ -132,13 +132,19 @@ function AttemptHistory({ id }: { id: string }) {
     queryKey: ["alchemy-history", id, range], meta: { characterAccess: true },
     enabled: !streaming || version !== undefined,
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const search = new URLSearchParams({ character: id, range, kind: "alchemy_attempt" });
       if (pageParam) search.set("before", pageParam);
-      return api<{ events: HistoryEvent[]; next: string | null }>(`/api/history?${search}`, { signal });
+      const page = await api<JournalPage>(`/api/history?${search}`, { signal });
+      return { ...page, receivedAt: Date.now() };
     },
     getNextPageParam: (page) => page.next ?? undefined,
-    refetchInterval: (query) => streaming && query.state.error === null ? false : 15000,
+    refetchInterval: ({ state }) => {
+      if (state.error) return 15000;
+      if (streaming) return false;
+      const due = journalRefreshDelay(state.data?.pages ?? [], range);
+      return Math.min(due || 15000, 15000);
+    },
     refetchOnWindowFocus: !streaming,
   });
   useEffect(() => {

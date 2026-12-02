@@ -419,7 +419,6 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             </div>
             <p className="character-meta">
               {character.server}{character.role && ` · ${character.role}`}
-              {" · "}{t("lastReport", { time: new Date(character.received_at * 1000).toLocaleString(locale) })}
             </p>
           </div>
         </div>

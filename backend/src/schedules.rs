@@ -162,6 +162,11 @@ fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
     Err(invalid())
 }
 
+fn occurrence_offset(at: Option<i64>, zone: Option<Tz>) -> Option<i32> {
+    let local = DateTime::from_timestamp(at?, 0)?.with_timezone(&zone?);
+    Some(local.offset().fix().local_minus_utc())
+}
+
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     let signer = app.schedule_target_signer.clone();
@@ -185,12 +190,17 @@ pub(crate) fn list_snapshot(db: &Connection, actor: i64, signer: &hmac::Key) -> 
         let enabled: bool = r.get(6)?;
         let target: Option<i64> = r.get(1)?;
         let account: Option<i64> = r.get(11)?;
+        let timezone: String = r.get(5)?;
+        let zone = timezone.parse::<Tz>().ok();
+        let next = (enabled && zone.is_some()).then_some(r.get::<_, i64>(8)?);
+        let last = r.get::<_, Option<i64>>(9)?;
         let available = target.is_none_or(|id| characters.iter().any(|choice| choice.id == id && choice.account == account));
         Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
             "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
-            "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":r.get::<_,String>(5)?,
-            "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":enabled.then_some(r.get::<_,i64>(8)?),
-            "last_at":r.get::<_,Option<i64>>(9)?,"last_count":r.get::<_,Option<u32>>(10)?}))
+            "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":timezone,
+            "enabled":enabled,"timezone_supported":zone.is_some(),"revision":r.get::<_,u32>(7)?,"next_at":next,
+            "next_utc_offset_seconds":occurrence_offset(next, zone),"last_at":last,
+            "last_utc_offset_seconds":occurrence_offset(last, zone),"last_count":r.get::<_,Option<u32>>(10)?}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let choices = characters.iter().map(|choice| choice.choice(actor, signer)).collect::<Vec<_>>();
     Ok(json!({"schedules":rows,"characters":choices}))
@@ -281,8 +291,7 @@ pub async fn preview(
         };
         let eligible = eligible_targets(&tx, actor, draft.character, account, &draft.action, now)?;
         let next = draft.enabled.then(|| next_time(now, minute, days, zone)).transpose()?;
-        let utc_offset = next.and_then(|at| DateTime::from_timestamp(at, 0))
-            .map(|time| time.with_timezone(&zone).offset().fix().local_minus_utc());
+        let utc_offset = occurrence_offset(next, Some(zone));
         Ok(Json(json!({"scope":draft.scope,"character":target.map(|choice| choice.choice(actor, &signer)),"timezone":zone.name(),
             "selected_count":selected_count,"eligible_now":eligible.len(),"next_at":next,"utc_offset_seconds":utc_offset})))
     }).await
@@ -471,6 +480,16 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
         .query_map([now],|r|Ok(Due{id:r.get(0)?,actor:r.get(1)?,character:r.get(2)?,action:r.get(3)?,minute:r.get(4)?,days:r.get(5)?,zone:r.get(6)?,at:r.get(7)?,account:r.get(8)?}))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for job in due {
+        let Ok(zone) = job.zone.parse() else {
+            changed.targets.extend(cancel_pending(&tx, &job.id)?);
+            tx.execute(
+                "UPDATE schedules SET enabled=0,revision=revision+1 WHERE id=?1",
+                [&job.id],
+            )?;
+            changed.actors.insert(job.actor);
+            continue;
+        };
+        let next = next_time(now, job.minute, job.days, zone)?;
         let mut count = 0;
         if now - job.at < 60 {
             let targets = eligible_targets(&tx, job.actor, job.character, job.account, &job.action, now)?;
@@ -490,12 +509,6 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
                 }
             }
         }
-        let next = next_time(
-            now,
-            job.minute,
-            job.days,
-            job.zone.parse().map_err(|_| invalid())?,
-        )?;
         tx.execute(
             "UPDATE schedules SET next_at=?2,last_at=?3,last_count=?4 WHERE id=?1",
             params![job.id, next, job.at, count],

@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveViews } from "../src/lib/live-views.ts";
 
+test("combat subscriptions keep reporter scope and receive withdrawal", () => {
+  const views = new LiveViews();
+  const subject = { topic: "combat", character: 7 } as const;
+  const sent: unknown[] = [];
+  const received: unknown[] = [];
+  const close = views.add(subject, (data, connected) => received.push([data, connected]));
+  views.connect((requested) => sent.push(requested));
+  assert.deepEqual(sent.at(-1), []);
+  views.connect((requested) => sent.push(requested), ["combat"]);
+  assert.deepEqual(sent.at(-1), [subject]);
+  views.receive({ ...subject, character: 8 }, { reading: { hits: 5 } });
+  const empty = { enabled: true, reported_at: 20, reading: { hits: 0 } };
+  views.receive(subject, empty);
+  views.receive(subject, null);
+  assert.deepEqual(received, [[empty, true], [null, true]]);
+  close();
+  assert.deepEqual(sent.at(-1), []);
+});
+
 test("an inventory action receives only its reporter and receipt across reconnects", () => {
   const views = new LiveViews();
   const sort = { topic: "commands", character: 7, receipt: "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f" } as const;

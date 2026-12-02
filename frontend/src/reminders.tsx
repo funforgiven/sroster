@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { alertCopy } from "./lib/alert-copy";
 import { api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
-import { type Locale, useCopy, useLocale } from "./lib/locale";
-import { notesCopy } from "./lib/notes-copy";
+import { useCopy, useLocale } from "./lib/locale";
+import { notesCopy, reminderDescription } from "./lib/notes-copy";
+import { formatReminderClock, reminderClockOccurrences } from "./lib/reminder-clock";
 import { resolveReminderTarget } from "./lib/reminder-target";
 import { shellCopy } from "./lib/shell-copy";
 import { useSession } from "./lib/session";
@@ -23,12 +24,7 @@ export interface Reminder {
   cause?: OfflineCause | null;
 }
 type Character = { id: number; name: string; server: string };
-function description(kind: Kind, value: number | null, label: string, locale: Locale) {
-  if (kind === "time" && value != null)
-    return new Date(value * 1000).toLocaleString(locale);
-  if (value != null) return `${label} ${value.toLocaleString(locale)}`;
-  return label;
-}
+
 export function ReminderFields({
   value,
   onChange,
@@ -45,6 +41,9 @@ export function ReminderFields({
   const [target, setTarget] = useState<number>();
   const [clockTarget, setClockTarget] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
+  const fieldId = useId();
+  const clockHelpId = `${fieldId}-help`;
+  const [clockChoice, setClockChoice] = useState<number>();
   const [time, setTime] = useState(() => {
     const local = new Date(Date.now() + 3_600_000);
     return new Date(local.getTime() - local.getTimezoneOffset() * 60_000)
@@ -52,6 +51,14 @@ export function ReminderFields({
       .slice(0, 16);
   });
   const clock = kind === "time";
+  const occurrences = clock ? reminderClockOccurrences(time) : null;
+  const timestamps = occurrences?.status === "ready" ? occurrences.timestamps : [];
+  const repeated = timestamps.length > 1;
+  const clockAt = repeated ? timestamps.find((at) => at === clockChoice) : timestamps[0];
+  const clockError = occurrences?.status === "skipped" ? t("clockSkipped")
+    : occurrences?.status === "invalid" ? t("clockInvalid") : undefined;
+  const clockHelp = clockError ?? (clockAt !== undefined ? t("clockAt", { time: formatReminderClock(clockAt, locale) })
+    : repeated ? t("clockRepeated") : undefined);
   const selection = resolveReminderTarget(clock ? clockTarget : target, characters, clock);
   const selected = selection.status === "ready" ? selection.character : null;
   const unavailable = selection.status === "unavailable";
@@ -59,14 +66,11 @@ export function ReminderFields({
     // Preserve the default shown for a sole linked character if the links later change.
     if (!clock && target === undefined && selected !== null) setTarget(selected);
   }, [clock, selected, target]);
-  const number =
-    clock
-      ? new Date(time).getTime() / 1000
-      : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
+  const number = clock ? clockAt ?? NaN : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
   const numeric = kind === "level" || kind === "gold";
   const valid = selection.status === "ready" &&
     (clock
-      ? Number.isSafeInteger(number) && number > 0 && number <= 253402300799
+      ? clockAt !== undefined
       : selected !== null &&
         (!numeric ||
           (Number.isSafeInteger(number) &&
@@ -86,12 +90,12 @@ export function ReminderFields({
     setAmount("");
   }
   return (
-    <fieldset>
+    <fieldset className="note-reminders">
       <legend>{shell("reminders")}</legend>
       {value.map((r) => (
         <div className="row" key={r.id}>
-          <span>
-            {description(r.kind, r.threshold, t(r.cause ?? r.kind), locale)}
+          <span id={`${fieldId}-summary-${r.id}`}>
+            {reminderDescription(r.cause ?? r.kind, r.threshold, locale)}
             {r.character != null &&
               " · " +
                 (characters.find((c) => c.id === r.character)?.name ??
@@ -101,16 +105,18 @@ export function ReminderFields({
           <Button
             type="button"
             variant="outline"
+            aria-describedby={`${fieldId}-summary-${r.id}`}
             onClick={() => onChange(value.filter((i) => i.id !== r.id))}
           >
             {t("removeReminder")}
           </Button>
         </div>
       ))}
-      <div className="actions">
-        <label>
-          {t("reminderType")}{" "}
+      <div className="note-reminder-fields">
+        <label htmlFor={`${fieldId}-type`}>
+          {t("reminderType")}
           <select
+            id={`${fieldId}-type`}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as Kind);
@@ -125,9 +131,9 @@ export function ReminderFields({
           </select>
         </label>
         {(characters.length > 0 || (clock && unavailable)) && (
-          <label>
-            {t(clock ? "optionalCharacter" : "reminderCharacter")}{" "}
-            <select value={selection.status === "ready" ? selected ?? "none" : ""} onChange={(e) => {
+          <label htmlFor={`${fieldId}-character`}>
+            {t(clock ? "optionalCharacter" : "reminderCharacter")}
+            <select id={`${fieldId}-character`} value={selection.status === "ready" ? selected ?? "none" : ""} onChange={(e) => {
               const choice = e.target.value;
               if (!choice) return;
               if (clock) setClockTarget(choice === "none" ? null : Number(choice));
@@ -142,25 +148,43 @@ export function ReminderFields({
           </label>
         )}
         {clock && (
-          <label>
-            {t("localTime")}{" "}
+          <label htmlFor={`${fieldId}-date`}>
+            {t("localTime")}
             <input
+              id={`${fieldId}-date`}
               type="datetime-local"
               value={time}
-              onChange={(e) => setTime(e.target.value)}
+              aria-invalid={!!clockError}
+              aria-describedby={clockHelp ? clockHelpId : undefined}
+              onChange={(e) => {
+                setTime(e.target.value);
+                setClockChoice(undefined);
+              }}
             />
           </label>
         )}
+        {repeated && (
+          <label htmlFor={`${fieldId}-occurrence`}>
+            {t("clockOccurrence")}
+            <select id={`${fieldId}-occurrence`} value={clockAt ?? ""} aria-describedby={clockHelpId} onChange={(e) => setClockChoice(Number(e.target.value))}>
+              <option value="" disabled>{t("chooseClockOccurrence")}</option>
+              {timestamps.map((at) => <option key={at} value={at}>{formatReminderClock(at, locale)}</option>)}
+            </select>
+          </label>
+        )}
         {numeric && selected !== null && (
-          <label>
-            {t(kind === "level" ? "levelField" : "goldField")}{" "}
+          <label htmlFor={`${fieldId}-threshold`}>
+            {t(kind === "level" ? "levelField" : "goldField")}
             <input
+              id={`${fieldId}-threshold`}
               inputMode="numeric"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
           </label>
         )}
+      </div>
+      <div className="actions">
         <Button
           type="button"
           variant="outline"
@@ -173,8 +197,9 @@ export function ReminderFields({
       {!clock && !characters.length ? (
         <p>{t("linkForTrigger")}</p>
       ) : unavailable ? <p role="status">{t("reminderCharacterUnavailable")}</p> : null}
+      {clockHelp && <p id={clockHelpId} role={clockError ? "alert" : "status"} className={clockError ? undefined : "muted"}>{clockHelp}</p>}
       <p className="muted">
-        {t("reminderTiming").replace("{zone}", Intl.DateTimeFormat().resolvedOptions().timeZone)}
+        {t("reminderTiming", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" })}
       </p>
     </fieldset>
   );
@@ -247,7 +272,7 @@ export function Notifications({ csrf }: { csrf: string }) {
                     {!n.read && <span className="badge" data-tone="primary" data-dot>{alerts("unread")}</span>}
                   </div>
                   <p>
-                    {description(n.kind, n.threshold, t(n.cause ?? n.kind), locale)}
+                    {reminderDescription(n.cause ?? n.kind, n.threshold, locale)}
                     {n.character && ` · ${n.server} · ${n.character}`}
                   </p>
                   <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>

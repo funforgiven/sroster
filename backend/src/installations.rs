@@ -192,6 +192,10 @@ impl Publisher {
             .optional()?.ok_or_else(auth::unauthenticated)
     }
 
+    pub(crate) fn is_replacement(&self) -> bool {
+        self.replacement
+    }
+
     /// Record progress and activate a replacement inside the accepted report transaction.
     pub fn accept(&self, db: &Connection, digest: &str, now: i64) -> Result<()> {
         db.execute(

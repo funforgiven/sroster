@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('login_queue','stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase','exchange_gold') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -334,6 +334,7 @@ const SERVER_EVENTS: &[&str] = &[
     "storage_withdrawal",
     "guild_storage_deposit",
     "guild_storage_withdrawal",
+    "exchange_gold",
     "entitlement_ending",
     "bot_start",
     "bot_stop",
@@ -568,6 +569,7 @@ pub async fn ingest(
                 let id = tx.last_insert_rowid();
                 if let Some(session) = disconnect {
                     game_presence_changed = true;
+                    crate::alerts::disconnects::attach(&tx, id, target, e.at, chrono::Utc::now().timestamp())?;
                     crate::chat::outgoing::cancel_disconnected(&tx, target, session)?;
                     crate::market::close_stall(&tx, target, installation, account)?;
                     crate::alerts::no_progress::clear(&tx, target)?;
@@ -689,16 +691,24 @@ impl AlchemyRange {
     }
 }
 
-pub(crate) fn alchemy_history_version(db: &Connection, viewer: i64, id: i64, range: AlchemyRange) -> Result<Value> {
-    let start = chrono::Utc::now().timestamp() - range.seconds();
-    let (count, latest_id): (i64, Option<i64>) = db.query_row(&format!(
-        "SELECT count(e.id),max(e.id)
+fn window_expiry(at: i64, seconds: i64) -> i64 {
+    // The event still belongs to the window in the cutoff second.
+    at.saturating_add(seconds + 1)
+}
+
+pub(crate) fn alchemy_history_version(
+    db: &Connection, viewer: i64, id: i64, range: AlchemyRange, now: i64,
+) -> Result<Value> {
+    let seconds = range.seconds();
+    let (count, latest_id, oldest): (i64, Option<i64>, Option<i64>) = db.query_row(&format!(
+        "SELECT count(e.id),max(e.id),min(e.at)
          FROM sroster_character c LEFT JOIN character_events e
            ON e.character=c.id AND e.kind='alchemy_attempt' AND e.at>=?3
            AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT} AND (c.owner_id=?1 OR e.account IS c.account_id)
          WHERE c.id=?2 AND {VISIBLE} GROUP BY c.id"
-    ), params![viewer, id, start], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(json!({"count":count,"latest_id":latest_id}))
+    ), params![viewer, id, now - seconds], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let expires_at = oldest.map(|at| window_expiry(at, seconds));
+    Ok(json!({"count":count,"latest_id":latest_id,"expires_at":expires_at}))
 }
 
 pub(crate) fn journal_version(db: &Connection, viewer: i64, character: Option<i64>) -> Result<Value> {
@@ -853,7 +863,7 @@ pub async fn list(
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         let expires_at = if mark.is_none() {
-            oldest_match.zip(period).map(|(at, seconds)| at.saturating_add(seconds + 1))
+            oldest_match.zip(period).map(|(at, seconds)| window_expiry(at, seconds))
         } else { None };
         Ok(json!({"events":events,"next":next,"now":now,"expires_at":expires_at}))
     }).await?;

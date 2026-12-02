@@ -37,6 +37,9 @@ export const alertKindCopy = {
 } satisfies Record<string, Translation>;
 
 export const alertCopy = {
+  disconnectGroup: ["Several characters disconnected", "Birden fazla karakterin bağlantısı kesildi", "Mehrere Charaktere wurden getrennt", "Varios personajes se desconectaron", "Vários personagens foram desconectados"],
+  disconnectGroupOnServer: ["Characters disconnected from {server}", "Karakterlerin {server} sunucusuyla bağlantısı kesildi", "Charaktere wurden von {server} getrennt", "Varios personajes se desconectaron de {server}", "Personagens foram desconectados de {server}"],
+  disconnectMemberOnServer: ["{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})", "{name} ({server})"],
   alerts: shellCopy.alerts,
   notifications: shellCopy.notifications,
   close: notesCopy.close,
@@ -46,6 +49,7 @@ export const alertCopy = {
   markAll: ["Mark all as read", "Tümünü okundu olarak işaretle", "Alle als gelesen markieren", "Marcar todas como leídas", "Marcar todas como lidas"],
   unread: ["Unread", "Okunmamış", "Ungelesen", "Sin leer", "Não lido"],
   unreadCount: ["{count} unread", "{count} okunmamış", "{count} ungelesen", "{count} sin leer", "{count} não lidas"],
+  unreadOverflow: ["{count}+", "{count}+", "{count}+", "{count}+", "{count}+"],
   allAlerts: ["All alerts", "Tüm uyarılar", "Alle Warnungen", "Todas las alertas", "Todos os alertas"],
   recent: ["Recent alerts", "Son uyarılar", "Letzte Warnungen", "Alertas recientes", "Alertas recentes"],
   loading: ["Loading alerts…", "Uyarılar yükleniyor…", "Warnungen werden geladen…", "Cargando alertas…", "Carregando alertas…"],
@@ -87,6 +91,13 @@ export const quietHoursCopy = {
   exceptions: ["Allow during quiet hours", "Sessiz saatlerde izin ver", "Während der Ruhezeit zulassen", "Permitir durante las horas de silencio", "Permitir durante o horário de silêncio"],
   save: ["Save quiet hours", "Sessiz saatleri kaydet", "Ruhezeiten speichern", "Guardar horas de silencio", "Salvar horário de silêncio"],
   discard: ["Discard changes", "Değişiklikleri at", "Änderungen verwerfen", "Descartar cambios", "Descartar alterações"],
+  staleDraft: [
+    "Quiet hours changed in another browser. Discard this draft to load the latest settings.",
+    "Sessiz saatler başka bir tarayıcıda değişti. Son ayarları yüklemek için bu taslağı at.",
+    "Die Ruhezeiten wurden in einem anderen Browser geändert. Verwirf diesen Entwurf, um die aktuellen Einstellungen zu laden.",
+    "Las horas de silencio cambiaron en otro navegador. Descarta este borrador para cargar la configuración más reciente.",
+    "O horário de silêncio mudou em outro navegador. Descarte este rascunho para carregar as configurações mais recentes.",
+  ],
   saved: ["Quiet hours saved.", "Sessiz saatler kaydedildi.", "Ruhezeiten gespeichert.", "Horas de silencio guardadas.", "Horário de silêncio salvo."],
 } satisfies Record<string, Translation>;
 
@@ -103,6 +114,30 @@ export const alertGroupCopy = {
 } satisfies Record<string, Translation>;
 
 export type AlertPosition = { region: number; x: number; y: number; zone?: string };
+export type AlertCharacter = { character: number; name: string; server: string };
+
+export function alertUnreadBadge(count: number | undefined, locale: Locale) {
+  if (!count) return null;
+  const maximum = 99;
+  return count <= maximum ? count.toLocaleString(locale)
+    : copyFor(alertCopy, locale)("unreadOverflow", { count: maximum.toLocaleString(locale) });
+}
+
+export function disconnectAlertContent(characters: AlertCharacter[] | null | undefined, locale: Locale) {
+  if (!characters || characters.length < 2) return null;
+  const server = characters[0].server;
+  const sameServer = characters.every((character) => character.server === server);
+  const t = copyFor(alertCopy, locale);
+  const names = characters.map(({ name, server }) => sameServer ? name : t("disconnectMemberOnServer", { name, server }));
+  const list = new Intl.ListFormat(locale);
+  let index = 0;
+  return {
+    title: sameServer ? t("disconnectGroupOnServer", { server }) : t("disconnectGroup"),
+    parts: list.formatToParts(names).map((part) => ({
+      text: part.value, character: part.type === "element" ? characters[index++].character : null,
+    })),
+  };
+}
 
 export function alertKindLabel(kind: string, locale: Locale) {
   return Object.hasOwn(alertKindCopy, kind)

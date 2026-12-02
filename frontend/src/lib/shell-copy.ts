@@ -7,6 +7,11 @@ export const shellCopy = {
   language: ["Language", "Dil", "Sprache", "Idioma", "Idioma"],
   navigation: ["Main", "Ana gezinme", "Hauptnavigation", "Navegación principal", "Navegação principal"],
   roster: ["Roster", "Karakterler", "Charaktere", "Personajes", "Personagens"],
+  rosterOnline: [
+    "Roster: {online} of {total} online", "Karakterler: {total} karakterden {online} tanesi çevrimiçi",
+    "Charaktere: {online} von {total} online", "Personajes: {online} de {total} en línea",
+    "Personagens: {online} de {total} online",
+  ],
   map: ["World map", "Dünya haritası", "Weltkarte", "Mapa del mundo", "Mapa do mundo"],
   items: ["Items", "Eşyalar", "Gegenstände", "Objetos", "Itens"],
   market: ["Market", "Pazar", "Markt", "Mercado", "Mercado"],
@@ -17,6 +22,10 @@ export const shellCopy = {
   alerts: ["Alerts", "Uyarılar", "Warnungen", "Alertas", "Alertas"],
   notifications: ["Notifications", "Bildirimler", "Benachrichtigungen", "Notificaciones", "Notificações"],
   reminders: ["Reminders", "Hatırlatıcılar", "Erinnerungen", "Recordatorios", "Lembretes"],
+  remindersUnread: [
+    "Reminders: {count} unread", "Hatırlatıcılar: {count} okunmamış", "Erinnerungen: {count} ungelesen",
+    "Recordatorios: {count} sin leer", "Lembretes não lidos: {count}",
+  ],
   unreadNotifications: [
     "Notifications: {count} unread", "Bildirimler: {count} okunmamış", "Benachrichtigungen: {count} ungelesen",
     "Notificaciones: {count} sin leer", "Notificações: {count} não lidas",
