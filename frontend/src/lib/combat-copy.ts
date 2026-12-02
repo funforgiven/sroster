@@ -1,8 +1,9 @@
-import type { Translation } from "./locale.ts";
 import { historyCopy } from "./history-copy.ts";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const combatCopy = {
   dps: ["DPS", "DPS", "DPS", "DPS", "DPS"],
+  combatStatistics: ["Combat statistics", "Savaş istatistikleri", "Kampfstatistik", "Estadísticas de combate", "Estatísticas de combate"],
   view: ["View combat statistics", "Savaş istatistiklerini görüntüle", "Kampfstatistik anzeigen", "Ver estadísticas de combate", "Ver estatísticas de combate"],
   directDamage: ["Direct damage observed", "Gözlemlenen doğrudan hasar", "Beobachteter direkter Schaden", "Daño directo observado", "Dano direto observado"],
   loading: ["Loading combat statistics…", "Savaş istatistikleri yükleniyor…", "Kampfstatistik wird geladen…", "Cargando estadísticas de combate…", "Carregando estatísticas de combate…"],
@@ -10,13 +11,15 @@ export const combatCopy = {
   awaiting: ["Waiting for a current combat report.", "Güncel savaş raporu bekleniyor.", "Warten auf einen aktuellen Kampfbericht.", "Esperando un informe de combate actualizado.", "Aguardando um relatório de combate atualizado."],
   empty: ["No direct hits have been observed.", "Henüz doğrudan isabet gözlemlenmedi.", "Bisher wurden keine direkten Treffer beobachtet.", "Aún no se han observado impactos directos.", "Ainda não foram observados acertos diretos."],
   encounters: ["Recent monster encounters", "Son canavar karşılaşmaları", "Letzte Monsterbegegnungen", "Encuentros recientes con monstruos", "Encontros recentes com monstros"],
-  recent: ["Recent", "Son karşılaşmalar", "Letzte", "Recientes", "Recentes"],
+  encounterViews: ["Encounter views", "Karşılaşma görünümleri", "Ansichten der Begegnungen", "Vistas de encuentros", "Visualizações de encontros"],
+  recent: ["Recent fights", "Son karşılaşmalar", "Letzte Kämpfe", "Combates recientes", "Combates recentes"],
   encounterHistory: ["Encounter history", "Karşılaşma geçmişi", "Verlauf der Begegnungen", "Historial de encuentros", "Histórico de encontros"],
   lastFights: ["Last five fights", "Son beş karşılaşma", "Letzte fünf Kämpfe", "Últimos cinco combates", "Últimos cinco combates"],
   activeEncounters: ["Observed active encounters", "Gözlemlenen aktif karşılaşmalar", "Beobachtete laufende Kämpfe", "Encuentros activos observados", "Encontros ativos observados"],
   monsterTotals: ["Monsters", "Canavarlar", "Monster", "Monstruos", "Monstros"],
   completedFights: ["Completed fights", "Tamamlanan karşılaşmalar", "Abgeschlossene Kämpfe", "Combates completados", "Combates concluídos"],
   noCompletedEncounters: ["No completed encounters yet.", "Henüz biten karşılaşma yok.", "Noch keine Begegnungen abgeschlossen.", "Aún no hay encuentros completados.", "Ainda não há encontros concluídos."],
+  noMonsterTotals: ["No monster totals yet.", "Henüz canavar toplamı yok.", "Noch keine Summen pro Monster.", "Aún no hay totales por monstruo.", "Ainda não há totais por monstro."],
   newer: historyCopy.newer,
   older: historyCopy.older,
   previous: ["Previous", "Önceki", "Zurück", "Anterior", "Anterior"],
@@ -37,3 +40,7 @@ export const combatCopy = {
   scene_changed: ["Scene changed", "Sahne değişti", "Szene gewechselt", "Cambió la escena", "A cena mudou"],
   login_changed: ["Game login changed", "Oyun oturumu değişti", "Spielsitzung gewechselt", "Cambió la sesión del juego", "A sessão do jogo mudou"],
 } satisfies Record<string, Translation>;
+
+export function combatModelLabel(name: string | null, model: number, locale: Locale) {
+  return name ?? copyFor(combatCopy, locale)("monsterModel", { model: String(model) });
+}

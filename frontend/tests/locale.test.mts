@@ -12,7 +12,7 @@ import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushC
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
-import { combatCopy } from "../src/lib/combat-copy.ts";
+import { combatCopy, combatModelLabel } from "../src/lib/combat-copy.ts";
 import { commerceCopy } from "../src/lib/commerce-copy.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { travelDescription } from "../src/lib/commands.ts";
@@ -705,6 +705,29 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     "guild_storage_deposit", "guild_storage_withdrawal", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("combat tables localize native encounter outcomes and preserve model identity", () => {
+  const source = readFileSync(new URL("../../backend/src/combat.rs", import.meta.url), "utf8");
+  const variants = source.match(/enum End \{([^}]+)\}/)?.[1].match(/\b[A-Z][a-zA-Z]+(?=,)/g) ?? [];
+  assert.ok(variants.length > 0);
+  const outcomes = variants.map((variant) => variant.replace(/[A-Z]/g,
+    (letter, offset) => `${offset ? "_" : ""}${letter.toLowerCase()}`));
+  const locales = Object.keys(localeNames) as Locale[];
+  const nativeName = "Taoísta {model} $&";
+  assert.deepEqual(locales.map((locale) => combatModelLabel(null, 12345, locale)), [
+    "Monster model 12345", "Canavar modeli 12345", "Monstermodell 12345", "Modelo de monstruo 12345", "Modelo de monstro 12345",
+  ]);
+  for (const locale of locales) {
+    const t = copyFor(combatCopy, locale);
+    assert.equal(combatModelLabel(nativeName, 12345, locale), nativeName);
+    assert.notEqual(t("monsterTotals"), t("encounterViews"));
+    assert.notEqual(t("noMonsterTotals"), t("noCompletedEncounters"));
+    for (const outcome of outcomes) {
+      assert.ok(Object.hasOwn(combatCopy, outcome), outcome);
+      assert.notEqual(t(outcome as keyof typeof combatCopy), t("observed"));
+    }
+  }
 });
 
 test("route text localizes calculation and library feedback while preserving server names and zeroes", () => {

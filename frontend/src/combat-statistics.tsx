@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
-import { combatCopy } from "./lib/combat-copy";
+import { combatCopy, combatModelLabel } from "./lib/combat-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -42,11 +42,11 @@ function EncounterTable({ rows, label = "encounters" }: {
   const numbers = new Intl.NumberFormat(locale);
   const seconds = new Intl.NumberFormat(locale, { style: "unit", unit: "second", maximumFractionDigits: 2 });
   return <div className="data-card">
-    <div className="table-scroll">
-      <table aria-label={t(label)}>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={t(label)}>
+      <table>
         <thead><tr>{(["monster", "hits", "damage", "hitSpan", "state"] as const).map((label) => <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.id}>
-          <th scope="row">{row.name ?? t("monsterModel", { model: String(row.model) })}</th>
+          <th scope="row">{combatModelLabel(row.name, row.model, locale)}</th>
           <td>{numbers.format(row.hits)}</td>
           <td>{numbers.format(row.damage)}</td>
           <td>{seconds.format((row.last_hit_ms - row.first_hit_ms) / 1000)}</td>
@@ -59,13 +59,14 @@ function EncounterTable({ rows, label = "encounters" }: {
 
 function MonsterTable({ rows }: { rows: MonsterTotal[] }) {
   const t = useCopy(combatCopy);
-  const numbers = new Intl.NumberFormat(useLocale());
+  const locale = useLocale();
+  const numbers = new Intl.NumberFormat(locale);
   return <div className="data-card">
-    <div className="table-scroll">
-      <table aria-label={t("monsterTotals")}>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={t("monsterTotals")}>
+      <table>
         <thead><tr>{(["monster", "completedFights", "hits", "damage"] as const).map((key) => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.model}>
-          <th scope="row">{row.name ?? t("monsterModel", { model: String(row.model) })}
+          <th scope="row">{combatModelLabel(row.name, row.model, locale)}
             {row.name && <small className="muted">{" · "}{row.model}</small>}
           </th>
           <td>{numbers.format(row.encounters)}</td>
@@ -110,7 +111,7 @@ function CompletedCombat({ character, scope, archive, selection, onPage }: {
   return <div className="stack">
     {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">{t("loading")}</p>
-        : page.rows.length === 0 ? <p>{t("noCompletedEncounters")}</p>
+        : page.rows.length === 0 ? <p>{t(page.kind === "monsters" ? "noMonsterTotals" : "noCompletedEncounters")}</p>
           : page.kind === "monsters" ? <MonsterTable rows={page.rows} />
             : <EncounterTable rows={page.rows} label="encounterHistory" />}
     {(cursor !== undefined || page?.next != null) && <div className="actions">
@@ -151,16 +152,16 @@ export default function CombatStatistics({ character }: { character: Character }
     ? selection : null;
   const archiveViews = archive?.recent ? ["encounters", "monsters"] as const : ["encounters"] as const;
   const active = archive?.recent ? reading.encounters.filter((row) => row.outcome === null).reverse() : [];
-  return <section className="stack" aria-label={t("directDamage")}>
+  return <section className="stack" aria-label={t("combatStatistics")}>
     <dl className="kpi-grid">
       <div className="kpi"><dt className="kpi-label">{t("directDamage")}</dt><dd className="kpi-value">{numbers.format(reading.damage)}</dd></div>
       <div className="kpi"><dt className="kpi-label">{t("hits")}</dt><dd className="kpi-value">{numbers.format(reading.hits)}</dd></div>
     </dl>
-    {archive && <div className="segmented" role="group" aria-label={t("encounters")}>
-      <Button type="button" variant={!history ? "default" : "outline"} aria-pressed={!history}
+    {archive && <div className="segmented" role="group" aria-label={t("encounterViews")}>
+      <Button type="button" variant="ghost" aria-pressed={!history}
         onClick={() => setSelection(null)}>{t("recent")}</Button>
       {archiveViews.map((kind) =>
-        <Button key={kind} type="button" variant={history?.kind === kind ? "default" : "outline"} aria-pressed={history?.kind === kind}
+        <Button key={kind} type="button" variant="ghost" aria-pressed={history?.kind === kind}
           onClick={() => {
             if (history?.kind !== kind) setSelection({ run: archive.run, kind, pages: [] });
           }}>{t(kind === "encounters" ? "encounterHistory" : "monsterTotals")}</Button>)}

@@ -175,12 +175,12 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
   const id = character.id;
   return <div className="stack">
     <Tabs.Root value={view} onValueChange={setView} className="stack">
-      <Tabs.List className="segmented" lang={locale} aria-label={t("characterStatistics")}>
+      <Tabs.List className="tab-strip" lang={locale} aria-label={t("characterStatistics")}>
         {(Object.keys(tabs) as View[]).map((tab) => {
           const Icon = tabIcons[tab];
           return (
             <Tabs.Tab key={tab} value={tab} ref={tab === "DPS" ? dpsTab : undefined}
-              className={buttonVariants({ variant: view === tab ? "default" : "outline" })}>
+              className={buttonVariants({ variant: "ghost" })}>
               <Icon aria-hidden="true" />
               {t(tabs[tab])}
             </Tabs.Tab>
