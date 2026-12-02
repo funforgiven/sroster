@@ -50,11 +50,11 @@ export default function DashboardConsole({
   const activeChatReporter = visibleConsoleReporter(members, chatReporter);
   if (selected !== logReporter) setSelected(logReporter);
   if (chatReporter !== activeChatReporter) setChatReporter(activeChatReporter);
-  const { scope, after, query } = consoleLogRequest(
+  const { scope, after, query, emptySelection } = consoleLogRequest(
     character == null ? logReporter : String(character), shown, categories, cleared,
   );
   const sessionScope = useSession().data?.cache_scope ?? null;
-  const observing = !!sessionScope && open && tab === "log";
+  const observing = !!sessionScope && open && tab === "log" && emptySelection === null;
   const live = useFilteredLiveRead({
     path: "/api/console/live", namespace: consoleKey, scope: sessionScope, query, enabled: observing, valid: validConsole,
     heartbeat: true, characterAccess: true,
@@ -133,22 +133,26 @@ export default function DashboardConsole({
 
   const log = (
     <>
-      {events.error ? (
+      {emptySelection ? (
+        <p className="muted" role="status">{t(emptySelection)}</p>
+      ) : events.error ? (
         <p role="alert"><RequestErrorText error={events.error} /></p>
       ) : events.isPending ? (
         <p role="status">{t("loading")}</p>
       ) : rows.length ? (
-        <ol className="console-entries" aria-label={t("recent")}>
-          {rows.map((e) => (
-            <li key={e.id}>
-              <time dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? t("observed") : undefined}>
-                {new Date(e.at * 1000).toLocaleTimeString(locale)}
-              </time>
-              {e.source === "log" && <span className="muted">{t("sourceLog")}</span>}
-              <strong>{e.character}</strong> <span>{consoleMessage(e, locale)}</span>
-            </li>
-          ))}
-        </ol>
+        <div className="console-entries" tabIndex={0} role="region" aria-label={t("recent")}>
+          <ol className="divided-list" role="list">
+            {rows.map((e) => (
+              <li key={e.id}>
+                <time dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? t("observed") : undefined}>
+                  {new Date(e.at * 1000).toLocaleTimeString(locale)}
+                </time>
+                {e.source === "log" && <span className="muted">{t("sourceLog")}</span>}
+                <strong>{e.character}</strong> <span>{consoleMessage(e, locale)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
       ) : (
         <p className="muted">{t("empty")}</p>
       )}

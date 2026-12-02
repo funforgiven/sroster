@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { consoleLogRequest, visibleConsoleReporter } from "../src/lib/console-scope.ts";
+import { consoleCopy } from "../src/lib/console-copy.ts";
+import { copyFor, type Locale } from "../src/lib/locale.ts";
 
 test("console reporter IDs follow current roster access", () => {
   const reporters = [{ id: 21 }, { id: 42 }];
@@ -36,10 +38,32 @@ test("clear and restore affect the selected reporter and source filters", () => 
   assert.equal(consoleLogRequest("21", shown, categories, cleared).query, selected.query);
 });
 
-test("turning all sources off requests an empty log feed", () => {
+test("the Console distinguishes disabled sources from disabled native categories", () => {
   const shown = { events: false, commands: false, log: false };
   const request = consoleLogRequest("", shown, new Set(["gold"]), new Map());
   assert.deepEqual(Object.fromEntries(new URLSearchParams(request.query)), {
     source: "log", log_categories: "",
   });
+  const native = { ...shown, log: true };
+  const withoutCategories = consoleLogRequest("", native, new Set(), new Map());
+  assert.equal(withoutCategories.query, request.query);
+  assert.ok(request.emptySelection === "chooseLogSources");
+  assert.ok(withoutCategories.emptySelection === "chooseLogCategories");
+  for (const locale of ["en", "tr", "de", "es", "pt-BR"] as const satisfies readonly Locale[]) {
+    const t = copyFor(consoleCopy, locale);
+    const sourceHelp = t(request.emptySelection);
+    const categoryHelp = t(withoutCategories.emptySelection);
+    assert.ok(sourceHelp.includes(t("show")));
+    assert.ok(categoryHelp.includes(t("show")) && categoryHelp.includes("phBot"));
+    assert.notEqual(sourceHelp, categoryHelp);
+    assert.notEqual(sourceHelp, t("empty"));
+    assert.notEqual(categoryHelp, t("empty"));
+  }
+  for (const active of [
+    consoleLogRequest("", native, new Set(["gold"]), new Map()),
+    consoleLogRequest("", { ...native, events: true }, new Set(), new Map()),
+    consoleLogRequest("", { ...native, commands: true }, new Set(), new Map()),
+  ]) {
+    assert.equal(active.emptySelection, null);
+  }
 });

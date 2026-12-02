@@ -24,6 +24,8 @@ export const consoleCopy = {
   loading: ["Loading activity…", "Etkinlikler yükleniyor…", "Aktivität wird geladen…", "Cargando actividad…", "Carregando atividades…"],
   recent: ["Recent activity", "Son etkinlikler", "Letzte Aktivität", "Actividad reciente", "Atividade recente"],
   observed: ["Observed by the publisher", "Yayıncı tarafından gözlemlendi", "Vom Publisher erfasst", "Observado por el publicador", "Observado pelo publicador"],
+  chooseLogSources: ["Open Show to select a log source.", "Günlük kaynağı seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um eine Protokollquelle auszuwählen.", "Abre Mostrar para seleccionar una fuente del registro.", "Abra Mostrar para selecionar uma fonte do registro."],
+  chooseLogCategories: ["Open Show to select which phBot log entries to display.", "Hangi phBot kayıtlarının gösterileceğini seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um die gewünschten phBot-Protokolleinträge auszuwählen.", "Abre Mostrar para elegir qué entradas del registro de phBot ver.", "Abra Mostrar para escolher quais entradas do registro do phBot exibir."],
   empty: ["No matching activity.", "Eşleşen etkinlik yok.", "Keine passende Aktivität.", "No hay actividad que coincida.", "Nenhuma atividade correspondente."],
 } satisfies Record<string, Translation>;
 

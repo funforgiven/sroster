@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { buttonVariants } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { consoleCopy } from "./lib/console-copy";
-import { useCopy } from "./lib/locale";
+import { copyFor, useLocale } from "./lib/locale";
 
 export function ConsoleReporters({ members, reporter, onReporter, children }: {
   members: Character[];
@@ -11,7 +11,8 @@ export function ConsoleReporters({ members, reporter, onReporter, children }: {
   onReporter: (reporter: string) => void;
   children: ReactNode;
 }) {
-  const t = useCopy(consoleCopy);
+  const locale = useLocale();
+  const t = copyFor(consoleCopy, locale);
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const strip = tabs.current;
@@ -24,7 +25,7 @@ export function ConsoleReporters({ members, reporter, onReporter, children }: {
     } else if (tabBounds.right > stripBounds.right) {
       strip.scrollLeft += tabBounds.right - stripBounds.right;
     }
-  }, [reporter]);
+  }, [locale, reporter]);
   const options = [
     { value: "", name: t("allCharacters") },
     ...members.map((member) => ({ value: String(member.id), name: `${member.server} · ${member.name}` })),
