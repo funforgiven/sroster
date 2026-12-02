@@ -12,7 +12,7 @@ import type { RoutePreview } from "./route-preview";
 import { RoutePlanner } from "./route-planner";
 import { Gameplay } from "./gameplay";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice, type Coordinates, type Placement,
-  type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
+  type MapScriptDraft, type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
 import { currentMapFloor, heightInRange, inMapArea, itineraryArea, onMapFloor, outdoorRegion,
@@ -126,8 +126,8 @@ function Scene({
   focus: Located;
   members: Located[];
   at: number;
-  draft: string;
-  onDraft: (value: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
   worldEvents?: boolean;
   radar?: RadarSelection;
   viewer: ReturnType<typeof useMapViewer>;
@@ -1051,8 +1051,8 @@ function Scene({
             jobFerries={jobFerries}
             clickTarget={clickTarget}
             setClickTarget={setClickTarget}
-            script={draft}
-            setScript={onDraft}
+            draft={draft}
+            onDraft={onDraft}
             route={route}
             fromWaypoints={preview?.source != null}
             onPreview={(next, source) => {
@@ -1070,7 +1070,7 @@ function Scene({
               editor.clear();
               setPreview(null);
               setAreaSelection(null);
-              onDraft("");
+              onDraft({ applied: "" });
               setContext(null);
             }}
             onClose={() => togglePlanner(false)}
@@ -1145,8 +1145,8 @@ const LazyWorld3dViewer = lazy(() =>
 
 export function CharacterMap({ member, draft, onDraft }: {
   member: Character;
-  draft: string;
-  onDraft: (draft: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
 }) {
   const t = useCopy(mapCopy);
   const viewer = useMapViewer();
@@ -1205,7 +1205,7 @@ export type MapWorkspace = {
   selected?: number;
   radarGroup?: string;
   radarSampling?: boolean;
-  drafts: Record<number, string>;
+  drafts: Record<number, MapScriptDraft>;
 };
 
 type MapWorkspaceProps = {
@@ -1390,9 +1390,15 @@ function FleetMap({
               <Scene
                 key={`${focus.id}/${focus.server}`}
                 focus={focus}
-                draft={drafts[focus.id] ?? ""}
-                onDraft={(value) =>
-                  setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
+                draft={drafts[focus.id] ?? { applied: "" }}
+                onDraft={(change) =>
+                  setWorkspace((previous) => ({
+                    ...previous,
+                    drafts: {
+                      ...previous.drafts,
+                      [focus.id]: { ...(previous.drafts[focus.id] ?? { applied: "" }), ...change },
+                    },
+                  }))
                 }
                 members={positions.filter((c) => c.server === focus.server)}
                 at={roster.data.now}
@@ -1414,10 +1420,9 @@ function FleetMap({
             </p>
           )}
           {Object.entries(drafts)
-            .filter(
-              ([id, text]) => text && !positions.some((c) => c.id === Number(id)),
-            )
-            .map(([id, text]) => (
+            .map(([id, draft]) => ({ id, text: draft.pasted || draft.applied }))
+            .filter(({ id, text }) => text && !positions.some((c) => c.id === Number(id)))
+            .map(({ id, text }) => (
               <details className="route-script" key={id}>
                 <summary>{t("recoverDraft")}</summary>
                 <label>

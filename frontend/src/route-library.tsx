@@ -121,12 +121,14 @@ export function LoadRouteDialog({
   onOpenChange,
   character,
   busy,
+  loadError,
   onLoad,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   character: number;
   busy: boolean;
+  loadError: Error | null;
   onLoad: (id: number) => void;
 }) {
   const locale = useLocale();
@@ -150,7 +152,7 @@ export function LoadRouteDialog({
     },
   });
   const pending = remove.isPending || busy;
-  const error = remove.error || library.error;
+  const error = remove.error || library.error || loadError;
   const data = library.error ? undefined : library.data;
 
   return (
@@ -218,8 +220,9 @@ export function LoadRouteDialog({
                           variant="outline"
                           disabled={pending}
                           onClick={() => {
+                            setConfirmId(null);
+                            remove.reset();
                             onLoad(entry.id);
-                            onOpenChange(false);
                           }}
                         >
                           {t("load")}

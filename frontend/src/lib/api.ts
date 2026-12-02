@@ -180,10 +180,11 @@ export async function api<T>(
     throw new Error("The server response could not be read.", { cause: error });
   }
 }
-export function post<T>(url: string, csrf: string, data: unknown = {}) {
+export function post<T>(url: string, csrf: string, data: unknown = {}, signal?: AbortSignal) {
   return api<T>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
     body: JSON.stringify(data),
+    signal,
   });
 }

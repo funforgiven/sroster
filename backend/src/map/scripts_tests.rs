@@ -237,6 +237,7 @@ async fn live_route_libraries_follow_committed_changes_and_current_character_acc
 
     let personal = call("POST", "/api/characters/1/routes", &friend, "fixture-csrf", draft).await;
     assert_eq!(personal.0, 200);
+    let personal_id = personal.1["id"].as_i64().unwrap();
     assert_eq!(next(&mut friend_view).await["data"]["scripts"], json!([personal.1]));
     assert!(tokio::time::timeout(Duration::from_millis(250), route_view(&mut owner_view)).await.is_err());
     let old_id = saved.1["id"].as_i64().unwrap();
@@ -244,9 +245,26 @@ async fn live_route_libraries_follow_committed_changes_and_current_character_acc
     assert_eq!(call("DELETE", &delete, &owner, "owner-csrf", Value::Null).await.0, 204);
     assert_eq!(next(&mut owner_view).await["data"], empty);
 
+    let stale_detail = format!("/api/characters/2/routes/{old_id}");
+    assert_eq!(call("GET", &stale_detail, &reader, "", Value::Null).await.0, 404);
+    let new_script = "walk,0,0,0\r\nwait,1000\r\nwalk,12,16,0\r\n";
+    let replacement = call("POST", "/api/characters/1/routes", &owner, "owner-csrf",
+        json!({"name":"Rally","script":new_script})).await;
+    assert_eq!(replacement.0, 200);
+    let replacement_id = replacement.1["id"].as_i64().unwrap();
+    assert_ne!(replacement_id, old_id);
+    assert_eq!(next(&mut owner_view).await["data"]["scripts"], json!([replacement.1]));
+    assert_eq!(call("GET", &stale_detail, &reader, "", Value::Null).await.0, 404);
+    let detail = format!("/api/characters/2/routes/{replacement_id}");
+    let loaded = call("GET", &detail, &reader, "", Value::Null).await;
+    assert_eq!(loaded.0, 200);
+    assert_eq!(loaded.1["script"], new_script);
+
     let revoke = format!("/api/grants/{grant}/revoke");
     assert_eq!(call("POST", &revoke, &owner, "owner-csrf", Value::Null).await.0, 204);
     assert_eq!(next(&mut friend_view).await["data"], Value::Null);
     assert_eq!(call("GET", "/api/characters/1/routes", &friend, "", Value::Null).await.0, 404);
+    let personal_detail = format!("/api/characters/1/routes/{personal_id}");
+    assert_eq!(call("GET", &personal_detail, &friend, "", Value::Null).await.0, 404);
     server.abort();
 }

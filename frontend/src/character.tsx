@@ -19,6 +19,7 @@ import {
   type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
+import type { MapScriptDraft } from "./lib/route-draft";
 import { display, CharacterInventory, ReportedBuffs } from "./measurements";
 import { Gameplay } from "./gameplay";
 import { CharacterProfileTabs, SavedProfileSettings } from "./profile-settings";
@@ -248,7 +249,11 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const locale = useLocale();
   const t = useCopy(characterCopy);
   const shell = useCopy(shellCopy);
-  const [mapDraft, setMapDraft] = useState("");
+  const [mapDraft, setMapDraft] = useState<MapScriptDraft>({ applied: "" });
+  const draftText = mapDraft.pasted || mapDraft.applied;
+  function updateMapDraft(change: Partial<MapScriptDraft>) {
+    setMapDraft((previous) => ({ ...previous, ...change }));
+  }
   const queryKey = ["character", id];
   const streaming = useLiveView({ topic: "character", character: Number(id) }, queryKey, true);
   const result = useQuery({
@@ -261,7 +266,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   if (result.isError) return (
     <>
       <p role="alert"><RequestErrorText error={result.error} /></p>
-      {mapDraft && <label>{t("draft")}<textarea readOnly value={mapDraft} rows={5} /></label>}
+      {draftText && <label>{t("draft")}<textarea readOnly value={draftText} rows={5} /></label>}
       <Link to="/">{shell("backToRoster")}</Link>
     </>
   );
@@ -285,7 +290,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
     switch (active) {
       case "overview": return <OverviewLayout character={character} cards={{
         map: <Suspense fallback={<p role="status">{t("loadingMap")}</p>}>
-          <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />
+          <CharacterMap member={member} draft={mapDraft} onDraft={updateMapDraft} />
         </Suspense>,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="deaths" />,
@@ -323,7 +328,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         </Suspense>,
       }} />;
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
-      case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />;
+      case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={updateMapDraft} />;
       case "inventory": return <CharacterInventory key={id} {...gameplay("use_items")}
         canEditExchange={canWrite("other_settings")} canEditPickRules={canEditPickRules} />;
       case "chat": return <GameChat character={id} />;

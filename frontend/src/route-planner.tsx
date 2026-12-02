@@ -12,7 +12,7 @@ import { itineraryArea, routeArrivalLeg, routePointArea } from "./lib/map-coordi
 import { routeCopy, routeStatusCopy } from "./lib/route-copy";
 import {
   draftRequest, maxStops, orderedPoints, routedDraft,
-  type CaveChoice, type Coordinates, type DraftRequest, type Placement,
+  type CaveChoice, type Coordinates, type DraftRequest, type MapScriptDraft, type Placement,
   type WaypointDraft, type WaypointEditor, type WaypointPlan, type WaypointStyle,
 } from "./lib/route-draft";
 import { useSession } from "./lib/session";
@@ -60,8 +60,8 @@ export function RoutePlanner({
   jobFerries,
   clickTarget,
   setClickTarget,
-  script,
-  setScript,
+  draft,
+  onDraft,
   route,
   fromWaypoints,
   onPreview,
@@ -84,8 +84,8 @@ export function RoutePlanner({
   jobFerries: boolean;
   clickTarget: Placement;
   setClickTarget: (target: Placement) => void;
-  script: string;
-  setScript: (value: string) => void;
+  draft: MapScriptDraft;
+  onDraft: (change: Partial<MapScriptDraft>) => void;
   route: RoutePreview | null;
   fromWaypoints: boolean;
   onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
@@ -110,6 +110,11 @@ export function RoutePlanner({
   const [copyStatus, setCopyStatus] = useState<"copied" | "copyUnavailable" | null>(null);
   const [beforeReverse, setBeforeReverse] = useState<ScriptPreview | null>(null);
   const [queuedReverse, setQueuedReverse] = useState<{ id: string; original: ScriptPreview } | null>(null);
+  const activeImport = useRef<AbortController | null>(null);
+  useEffect(() => () => activeImport.current?.abort(), []);
+
+  const script = draft.applied;
+  const pasteText = draft.pasted ?? script;
 
   const calculation = useRouteCalculation(character);
   const { csrf } = calculation;
@@ -127,18 +132,18 @@ export function RoutePlanner({
         .then((result) => ({ ...result, snapshot })),
   });
 
-  const previewScript = useMutation({
-    mutationFn: async (source: string | number) => {
-      let text: string;
+  const importScript = useMutation({
+    mutationFn: async ({ source, signal }: { source: string | number; signal: AbortSignal }): Promise<ScriptPreview> => {
+      let script: string;
       if (typeof source === "number") {
-        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`);
-        if (saved.preview) return { text: saved.script, route: saved.preview };
-        text = saved.script;
+        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`, { signal });
+        if (saved.preview) return { script: saved.script, preview: saved.preview };
+        script = saved.script;
       } else {
-        text = source;
+        script = source;
       }
-      const nextRoute = await post<RoutePreview>(`${url}/preview`, csrf, { script: text });
-      return { text, route: nextRoute };
+      const preview = await post<RoutePreview>(`${url}/preview`, csrf, { script }, signal);
+      return { script, preview };
     },
   });
 
@@ -172,7 +177,7 @@ export function RoutePlanner({
       compile.mutate({ snapshot, body: manualBody }, {
         onSuccess: (result) => {
           if (result.snapshot === latestPlan.current) {
-            setScript(result.script);
+            onDraft({ applied: result.script });
             onPreview(result.preview, result.snapshot);
           }
         },
@@ -207,9 +212,9 @@ export function RoutePlanner({
     if (appliedCalcId.current === attempt.id) return;
     if (attempt.snapshot !== latestPlan.current || attempt.style !== style) return;
     appliedCalcId.current = attempt.id;
-    if (result.script !== null) setScript(result.script);
+    if (result.script !== null) onDraft({ applied: result.script });
     onPreview(result.preview, attempt.snapshot);
-  }, [calculation.create.data, calculation.result.data, style, setScript, onPreview]);
+  }, [calculation.create.data, calculation.result.data, style, onDraft, onPreview]);
 
   // Apply async reverse route result.
   useEffect(() => {
@@ -219,25 +224,47 @@ export function RoutePlanner({
     const { original } = queuedReverse;
     if (original.script !== script || original.preview !== route) return;
     setBeforeReverse(original);
-    if (result.script !== null) setScript(result.script);
+    if (result.script !== null) onDraft({ applied: result.script });
     onPreview(result.preview);
-  }, [queuedReverse, returnRoute.data, script, route, setScript, onPreview]);
+  }, [queuedReverse, returnRoute.data, script, route, onDraft, onPreview]);
 
   const sameAttempt = activeAttempt.current?.snapshot === current && activeAttempt.current?.style === style;
   const calculating = compile.isPending || (sameAttempt && calculation.pending);
-  const busy = calculating || previewScript.isPending || reverse.isPending || waitingForReturn;
+  const busy = calculating || importScript.isPending || reverse.isPending || waitingForReturn;
   const exportable = !!route && route.preview_only !== true && !!script.trim();
 
+  function cancelImport() {
+    activeImport.current?.abort();
+    activeImport.current = null;
+    importScript.reset();
+  }
+
   function loadOrPreview(source: string | number) {
-    setCopyStatus(null);
-    setBeforeReverse(null);
-    setQueuedReverse(null);
-    reverse.reset();
-    previewScript.mutate(source, {
-      onSuccess: ({ text, route: nextRoute }) => {
-        setScript(text);
-        onPreview(nextRoute);
-        setPasteOpen(false);
+    if (busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
+    const request = new AbortController();
+    activeImport.current = request;
+    importScript.mutate({ source, signal: request.signal }, {
+      onSuccess: (result) => {
+        if (request.signal.aborted) return;
+        // A successful import supersedes calculations from the current waypoint plan.
+        activeAttempt.current = null;
+        lastDispatched.current = planKey;
+        compile.reset();
+        reverse.reset();
+        setCopyStatus(null);
+        setBeforeReverse(null);
+        setQueuedReverse(null);
+        if (typeof source === "number") {
+          onDraft({ applied: result.script });
+          setLoadOpen(false);
+        } else {
+          onDraft({ applied: result.script, pasted: undefined });
+          setPasteOpen(false);
+        }
+        onPreview(result.preview);
+      },
+      onSettled: () => {
+        if (activeImport.current === request) activeImport.current = null;
       },
     });
   }
@@ -279,7 +306,7 @@ export function RoutePlanner({
           return;
         }
         setBeforeReverse(original);
-        setScript(next.script);
+        onDraft({ applied: next.script });
         onPreview(next.preview);
       },
     });
@@ -525,9 +552,9 @@ export function RoutePlanner({
           {statusText(calculationStatus(calculation.status, style === "job_ferries" ? "job" : "outdoor"))}
         </p>
       )}
-      {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error || previewScript.error) && (
+      {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error) && (
         <p className="planner-error" role="alert">
-          <RequestErrorText error={compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error} />
+          <RequestErrorText error={compile.error || calculation.create.error || calculation.result.error || reverse.error} />
         </p>
       )}
       {queuedReverse && (returnRoute.error
@@ -723,7 +750,7 @@ export function RoutePlanner({
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
-                  setScript(beforeReverse.script);
+                  onDraft({ applied: beforeReverse.script });
                   onPreview(beforeReverse.preview);
                   setBeforeReverse(null);
                 }}
@@ -806,27 +833,33 @@ export function RoutePlanner({
       />
       <LoadRouteDialog
         open={loadOpen}
-        onOpenChange={setLoadOpen}
+        onOpenChange={(open) => {
+          if (!open) cancelImport();
+          setLoadOpen(open);
+        }}
         character={character}
         busy={busy}
-        onLoad={(id) => loadOrPreview(id)}
+        loadError={typeof importScript.variables?.source === "number" ? importScript.error : null}
+        onLoad={loadOrPreview}
       />
       <PasteRouteDialog
         open={pasteOpen}
-        onOpenChange={setPasteOpen}
-        script={script}
-        onChange={(value) => {
-          setScript(value);
-          previewScript.reset();
+        onOpenChange={(open) => {
+          if (!open) cancelImport();
+          setPasteOpen(open);
         }}
-        onSubmit={() => loadOrPreview(script)}
+        script={pasteText}
+        onChange={(value) => {
+          onDraft({ pasted: value });
+          importScript.reset();
+        }}
+        onSubmit={() => loadOrPreview(pasteText)}
         onClear={() => {
-          setScript("");
-          previewScript.reset();
-          onPreview(null);
+          onDraft({ pasted: "" });
+          importScript.reset();
         }}
         busy={busy}
-        error={previewScript.error}
+        error={typeof importScript.variables?.source === "string" ? importScript.error : null}
       />
     </aside>
   );
