@@ -1139,6 +1139,27 @@ body:has(.stream-page) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.roster-inline-server {
+  display: block;
+  color: var(--soft);
+}
+.roster-data-table[data-compact] :is(th, td) {
+  padding-inline: .45rem;
+}
+.roster-data-table[data-compact] .badge {
+  max-width: 100%;
+  padding-inline: .35rem;
+  white-space: normal;
+}
+.roster-data-table[data-compact] .badge[data-dot]::before {
+  flex: 0 0 .4rem;
+}
+.roster-data-table[data-compact] .move-controls button {
+  margin-right: 0;
+}
+.roster-data-table[data-compact] .move-controls button + button {
+  margin-inline-start: .25rem;
+}
 .roster-data-table th.resizable-column {
   position: relative;
   padding-inline-end: 1.5rem;

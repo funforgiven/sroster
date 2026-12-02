@@ -91,7 +91,7 @@ function RosterTable({
     return () => observer.disconnect();
   }, []);
   const compact = compactRosterWidth(availableWidth);
-  const resizeColumns = (!compact && controls.editable) && !!limits;
+  const resizeColumns = !compact && controls.editable && !!limits;
   const selectionWidth = selection ? 44 : 0;
   const moveWidth = move ? (compact ? 88 : 112) : 0;
   const configured = (settings?.visible ?? initialColumns).map((column) => ({
@@ -114,7 +114,7 @@ function RosterTable({
         <thead>
           <tr>
             {selection && <th scope="col" aria-label={t("selection")} />}
-            {dimensions.map(({ column, width }) => {
+            {dimensions.map(({ column }) => {
               const classes = [
                 resizeColumns ? "resizable-column" : "",
                 numericRosterColumns.has(column) ? "num" : "",
@@ -123,7 +123,8 @@ function RosterTable({
                 <th key={column} scope="col" className={classes}>
                   {columnTitle(column, locale)}
                   {resizeColumns && settings && limits && <ColumnResize
-                    label={columnTitle(column, locale)} table={tableId} width={width} limits={limits}
+                    label={columnTitle(column, locale)} table={tableId}
+                    width={controls.widths[column] ?? defaultColumnWidth(column)} limits={limits}
                     revision={settings.revision} disabled={controls.save.isPending}
                     preview={(next, revision) => controls.previewWidth(column, next, revision)}
                     commit={(next, revision) => controls.commitWidth(column, next, revision)}
