@@ -336,7 +336,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
       case "pick-filter": return <CharacterPickFilter key={id} {...gameplay("pick_filter")}
         canEditRules={canEditPickRules} canEditGold={canWrite("town")} />;
-      case "conditions": return <StandaloneConditions key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} />;
+      case "conditions": return <StandaloneConditions key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} canRun={canOperate} />;
       case "auto-configure": return <div className="stack">
         <div className="columns">
           <ProfileSwitch key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} />

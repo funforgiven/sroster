@@ -1,50 +1,27 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
-import { weekdayName } from "./lib/schedule-copy";
 import { standaloneConditionCopy } from "./lib/standalone-condition-copy";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings,
-  type StandalonePredicate, type StandaloneRule } from "./profile-settings";
+  type ConditionDraft, type StandaloneRule } from "./profile-settings";
+import { ConditionBuilder, ConditionSteps, conditionRequest, conditionScriptIds, type ConditionContext,
+  type ConditionRequest, type ConditionScope, type ConditionTarget } from "./condition-builder";
 import { RequestErrorText } from "./request-error-text";
 
-type Context = { id: string; character: Character; csrf: string; canWrite: boolean };
-type Change = { operation: "disable" | "remove"; index: number };
-type Review = { profile: string; revision: string; rule: StandaloneRule; change: Change };
-type Request = { action: "set_training"; request_id: string;
-  parameters: { profile: string; expected_revision: string; standalone_change: Change } };
+type Change = { operation: "disable" | "remove"; index: number } | { operation: "enable"; index: number; script_ids: string[] };
+type Review = ConditionScope & { rule: StandaloneRule; draft?: ConditionDraft; change: Change };
+const reviewCopy = { disable: "disableReview", remove: "removeReview", enable: "enableReview" } as const;
 
-function RuleSteps({ rule }: { rule: StandaloneRule }) {
-  const t = useCopy(standaloneConditionCopy);
-  const locale = useLocale();
-  function describe(predicate: StandalonePredicate) {
-    switch (predicate.kind) {
-      case "weekday": return weekdayName(predicate.day, locale, "long");
-      case "time": return t(predicate.comparison, { time: predicate.clock });
-      case "item_count": return t("item_count", { item: predicate.item, count: predicate.count.toLocaleString(locale) });
-      default: return t(predicate.kind);
-    }
-  }
-  return <div className="columns">
-    <div>
-      <p className="card-label">{t("conditions")}</p>
-      {rule.predicates.length ? <ul>{rule.predicates.map((step, index) => <li key={index}>{describe(step)}</li>)}</ul> : <p>—</p>}
-    </div>
-    <div>
-      <p className="card-label">{t("actions")}</p>
-      {rule.actions.length ? <ol>{rule.actions.map((step, index) => <li key={index}>{t(step)}</li>)}</ol> : <p>—</p>}
-    </div>
-  </div>;
-}
-
-function RuleList({ id, character, csrf, canWrite }: Context) {
+function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: ConditionContext & {
+  build: () => void; edit: (target: ConditionTarget) => void;
+}) {
   const t = useCopy(standaloneConditionCopy);
   const locale = useLocale();
   const query = useSavedProfileSettings(id, character, "training");
-  const save = useProfileSave<Request>(id, csrf, canWrite);
+  const save = useProfileSave<ConditionRequest>(id, csrf, canWrite);
   const [review, setReview] = useState<Review | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -53,7 +30,12 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
   const revision = frame?.revision;
   const editable = !query.isError && canWrite && Boolean(csrf) && character.online &&
     profile != null && profile === character.profile && revision != null && revision === character.standalone_conditions_revision;
-  const current = editable && review !== null && review.profile === profile && review.revision === revision;
+  function editableRule(index: number) {
+    const draft = frame?.builder?.editable_rules[index];
+    return draft && (canRun || conditionScriptIds(draft).length === 0) ? draft : undefined;
+  }
+  const current = editable && review !== null && review.profile === profile && review.revision === revision &&
+    (review.change.operation !== "enable" || JSON.stringify(review.draft) === JSON.stringify(editableRule(review.change.index)));
   const number = (index: number) => (index + 1).toLocaleString(locale);
 
   useEffect(() => {
@@ -62,15 +44,18 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
 
   function open(operation: Change["operation"], index: number, rule: StandaloneRule, button: HTMLButtonElement) {
     if (!editable || profile == null || revision == null || save.blocked) return;
+    const draft = operation === "enable" ? editableRule(index) : undefined;
+    if (operation === "enable" && !draft) return;
+    const change: Change = operation === "enable"
+      ? { operation, index, script_ids: draft ? conditionScriptIds(draft) : [] }
+      : { operation, index };
     opener.current = button;
-    setReview({ profile, revision, rule, change: { operation, index } });
+    setReview({ profile, revision, rule, change, draft });
   }
 
   function confirm() {
     if (!current || review === null || save.blocked) return;
-    save.submit({ action: "set_training", request_id: crypto.randomUUID(), parameters: {
-      profile: review.profile, expected_revision: review.revision, standalone_change: review.change,
-    } });
+    save.submit(conditionRequest(review, review.change));
   }
 
   return <section className="panel stack" aria-labelledby="standalone-conditions-heading">
@@ -79,7 +64,8 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
     {query.isError ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending ? <p role="status">{t("loading")}</p>
       : !frame ? <p>{t("unavailable")}</p>
-      : frame.rules.length === 0 ? <p>{t("empty")}</p>
+      : frame.rules.length === 0 ? <div className="actions"><p>{t("empty")}</p>
+        {editable && frame.builder && <Button type="button" variant="outline" onClick={build}>{t("builder")}</Button>}</div>
       : <div className="divided-list">{frame.rules.map((rule, index) => <article className="stack" key={index}>
         <div className="row">
           <div className="actions">
@@ -91,11 +77,19 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
           {editable && rule.enabled !== null && <div className="actions">
             {rule.enabled && <Button type="button" variant="outline" aria-haspopup="dialog" disabled={save.blocked}
               onClick={(event) => open("disable", index, rule, event.currentTarget)}>{t("disable")}</Button>}
+            {rule.enabled === false && editableRule(index) && <>
+              <Button type="button" variant="outline" aria-haspopup="dialog" disabled={save.blocked}
+                onClick={(event) => open("enable", index, rule, event.currentTarget)}>{t("enable")}</Button>
+              <Button type="button" variant="outline" disabled={save.blocked} onClick={() => {
+                const draft = editableRule(index);
+                if (draft && profile != null && revision != null) edit({ profile, revision, index, rule: draft });
+              }}>{t("edit")}</Button>
+            </>}
             <Button type="button" variant="outline" aria-haspopup="dialog" disabled={save.blocked}
               onClick={(event) => open("remove", index, rule, event.currentTarget)}>{t("remove")}</Button>
           </div>}
         </div>
-        <RuleSteps rule={rule} />
+        <ConditionSteps {...rule} />
       </article>)}</div>}
     <ProfileSaveFeedback save={save} label={t("rules")} />
     <Dialog.Root open={review !== null} onOpenChange={(open) => { if (!open && !save.pending) setReview(null); }}>
@@ -104,8 +98,9 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
         <Dialog.Popup className="panel pin-dialog stack"
           finalFocus={() => opener.current?.isConnected && !opener.current.disabled ? opener.current : heading.current}>
           {review && <>
-            <Dialog.Title>{t(review.change.operation === "disable" ? "disableReview" : "removeReview", { number: number(review.change.index) })}</Dialog.Title>
-            {current ? <RuleSteps rule={review.rule} /> : <p role="status">{t("changed")}</p>}
+            <Dialog.Title>{t(reviewCopy[review.change.operation], { number: number(review.change.index) })}</Dialog.Title>
+            {current ? <ConditionSteps {...(review.draft ?? review.rule)} scripts={frame?.builder?.scripts} />
+              : <p role="status">{t("changed")}</p>}
             <div className="actions">
               <Button type="button" disabled={!current || save.blocked} onClick={confirm}>{t("confirm")}</Button>
               <Dialog.Close render={<Button type="button" variant="outline" disabled={save.pending} />}>{t("cancel")}</Dialog.Close>
@@ -117,14 +112,25 @@ function RuleList({ id, character, csrf, canWrite }: Context) {
   </section>;
 }
 
-export function StandaloneConditions(props: Context) {
+export function StandaloneConditions({ canRun, ...props }: ConditionContext) {
   const t = useCopy(standaloneConditionCopy);
   const [view, setView] = useCharacterTab(props.id, "conditions");
+  const [target, setTarget] = useState<ConditionTarget | null>(null);
+  function select(tab: string) {
+    if (tab === view) return;
+    setTarget(null);
+    setView(tab);
+  }
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("rules")}>
-      {(["rules", "options"] as const).map((tab) => <Button key={tab} type="button"
-        variant={tab === view ? "default" : "outline"} aria-pressed={tab === view} onClick={() => setView(tab)}>{t(tab)}</Button>)}
+      {(["rules", "builder", "options"] as const).map((tab) => <Button key={tab} type="button"
+        variant={tab === view ? "default" : "outline"} aria-pressed={tab === view} onClick={() => select(tab)}>{t(tab)}</Button>)}
     </div>
-    {view === "options" ? <SavedProfileSettings {...props} panel="training" section="Conditions" /> : <RuleList {...props} />}
+    {view === "options" ? <SavedProfileSettings {...props} panel="training" section="Conditions" />
+      : view === "builder" ? <ConditionBuilder key={target?.index ?? "new"} {...props} canRun={canRun} target={target} />
+      : <RuleList {...props} canRun={canRun} build={() => select("builder")} edit={(edit) => {
+        setTarget(edit);
+        setView("builder");
+      }} />}
   </div>;
 }

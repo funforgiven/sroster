@@ -283,6 +283,7 @@ pub struct Frame {
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
     standalone: Option<standalone::Frame>,
+    standalone_builder: Option<standalone::Builder>,
     flowers: Option<flowers::State>,
     flower_revision: Option<String>,
     flower_choices: Option<Vec<flowers::Choice>>,
@@ -556,9 +557,14 @@ fn cast_skill_choices(skills: BTreeMap<String, Option<u8>>, saved: &str) -> Vec<
     choices
 }
 
-async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Result<StatusCode> {
+async fn ingest(panel: Panel, app: App, headers: HeaderMap, mut frame: Frame) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let (table, revision_key, keys_key) = panel.storage();
+    if let Some(builder) = frame.standalone_builder.take()
+        && !frame.standalone.as_mut().is_some_and(|rules| rules.set_builder(builder))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown or invalid saved setting."));
+    }
     if frame
         .values
         .as_ref()
@@ -768,7 +774,7 @@ pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> R
         };
         result["conditions"]=json!(conditions);
         result["condition_revision"]=json!(condition_revision);
-        if let Some(rules) = standalone::read(db, id)? {
+        if let Some(rules) = standalone::read_for_viewer(db, viewer, id)? {
             result["standalone"] = json!(rules);
         }
         let state=flowers.map(|raw|serde_json::from_str::<flowers::State>(&raw)).transpose()

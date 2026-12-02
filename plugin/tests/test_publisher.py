@@ -6307,6 +6307,59 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.edit_training(native, current, invalid))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
 
+    def test_standalone_builder_keeps_order_and_rechecks_the_current_local_file_on_enable(self):
+        plugin = self.plugin
+        route = self.root / "approved.txt"
+        route.write_text("walk,6400,800,0\nwait,250\n", encoding="utf-8")
+        denied = self.root / "unqualified.txt"
+        denied.write_text("profile,Other\n", encoding="utf-8")
+        character = {"server": "Legion", "name": "Blade"}
+        config = dict(self.config, command_characters=[{**character, "settings": ["standalone_conditions"],
+            "condition_script_files": {"Approved walk": str(route), "Unqualified": str(denied)}}])
+        session = plugin.game_session_id(plugin.game_epoch)
+        profile = "Hunt"
+        native = {"Conditions": [], "Loop": {"Conditions": []}}
+        scripts = list(plugin.local_condition_scripts(config, character, session, profile))
+        self.assertEqual([entry[1] for entry in scripts], ["Approved walk"])
+        token = scripts[0][0]
+        clock = {"kind": "time", "clock": "23:00", "comparison": "at_or_before"}
+        draft = {"predicates": [{"kind": "weekday", "day": 0}, clock, {"kind": "not_botting"}],
+                 "actions": [{"kind": "script", "script_id": token}, {"kind": "disable_all"}]}
+
+        def edit(saved, change):
+            params = {"profile": profile, "expected_revision": plugin.standalone_condition_revision(session, profile, saved["Conditions"]),
+                      "standalone_change": change}
+            return plugin.prepare_profile_edit(config, character, {"action": "set_training", "parameters": params}, saved)
+
+        _, saved = edit(native, {"operation": "add", "rule": draft})
+        self.assertEqual(saved["Conditions"], [{"Enabled": False, "if": [
+            {"if": 75, "op": 2, "value_1": "", "value_2": ""},
+            {"if": 47, "op": 4, "value_1": "23:00", "value_2": ""},
+            {"if": 58, "op": 2, "value_1": "", "value_2": ""},
+        ], "then": [{"then": 34, "value": str(route.resolve()), "value_2": ""}, {"then": 74, "value": "", "value_2": ""}]}])
+        frame = plugin.standalone_condition_frame(saved["Conditions"], "a" * 64)
+        builder = plugin.standalone_condition_builder(saved["Conditions"], frame, scripts)
+        self.assertEqual(builder["editable_rules"], [draft])
+        self.assertNotIn(str(route), json.dumps(builder))
+        self.assertIsNone(edit(saved, {"operation": "enable", "index": 0, "script_ids": []}))
+        _, enabled = edit(saved, {"operation": "enable", "index": 0, "script_ids": [token]})
+        self.assertTrue(enabled["Conditions"][0]["Enabled"])
+        self.assertEqual(enabled["Loop"], native["Loop"])
+
+        changed = {**draft, "actions": list(reversed(draft["actions"]))}
+        replace = {"operation": "replace", "index": 0, "previous_script_ids": [token], "rule": changed}
+        self.assertIsNone(edit(enabled, replace))
+        _, replaced = edit(saved, replace)
+        self.assertEqual([row["then"] for row in replaced["Conditions"][0]["then"]], [74, 34])
+        self.assertFalse(replaced["Conditions"][0]["Enabled"])
+        route.write_text("walk,6401,800,0\n", encoding="utf-8")
+        self.assertIsNone(edit(saved, {"operation": "enable", "index": 0, "script_ids": [token]}))
+        self.assertIsNone(edit(saved, replace))
+        self.assertIsNone(edit(native, {"operation": "add", "rule": draft}))
+        self.assertIsNone(edit(native, {"operation": "add", "rule": {**draft, "actions": [{"kind": "script", "path": str(route)}]}}))
+        unknown = dict(saved, Conditions=[{**saved["Conditions"][0], "if": [None]}])
+        self.assertIsNone(edit(unknown, {"operation": "enable", "index": 0, "script_ids": [token]}))
+
     def test_standalone_conditions_hide_local_values_and_save_only_the_reviewed_row(self):
         plugin = self.plugin
         inputs = {

@@ -9,7 +9,7 @@ export const characterTabs = {
   training: {
     areas: "Training", conditions: "Conditions", collision: "Collision", options: "Options", script: "Script", flowers: "Flowers",
   },
-  conditions: { rules: "rules", options: "options" },
+  conditions: { rules: "rules", builder: "builder", options: "options" },
   attack: { attack: "Attack", buffs: "Buffs", party: "Party", "party-options": "Party options", resurrect: "Resurrect", healing: "Healing", lure: "Lure" },
   protection: {
     potions: "Potions", sockets: "Sockets", "return-supplies": "Return · Potions and inventory", "return-time": "Return · Time",

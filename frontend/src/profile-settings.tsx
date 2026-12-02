@@ -71,13 +71,18 @@ type LureScript = {
   revision: string | null;
   local_scripts: { id: string; label: string }[] | null;
 };
-export type StandalonePredicate =
+export type ConditionDraftPredicate =
   | { kind: "weekday"; day: number }
   | { kind: "time"; clock: string; comparison: "at_or_after" | "at_or_before" }
+  | { kind: "not_botting" | "not_tracing" };
+export type ConditionDraftAction = { kind: "script"; script_id: string } | { kind: "disable_all" };
+export type ConditionDraft = { predicates: ConditionDraftPredicate[]; actions: ConditionDraftAction[] };
+export type StandalonePredicate = ConditionDraftPredicate
   | { kind: "item_count"; item: string; count: number }
-  | { kind: "not_botting" | "not_tracing" | "unsupported" };
+  | { kind: "unsupported" };
 type StandaloneAction = "script" | "local_python" | "disable_all" | "unsupported";
 export type StandaloneRule = { enabled: boolean | null; predicates: StandalonePredicate[]; actions: StandaloneAction[] };
+export type StandaloneBuilder = { scripts: { id: string; label: string }[]; editable_rules: (ConditionDraft | null)[] };
 type Profile = {
   profile: string | null;
   at: number | null;
@@ -94,7 +99,7 @@ type Profile = {
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
   condition_types?: TrainingConditionType[];
-  standalone?: { revision: string | null; rules: StandaloneRule[] };
+  standalone?: { revision: string | null; rules: StandaloneRule[]; builder?: StandaloneBuilder };
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];
