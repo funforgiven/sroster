@@ -85,10 +85,11 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-PUBLISHER_SNAPSHOT_SECONDS = 2
+PUBLISHER_SNAPSHOT_SECONDS = 1
 LIVE_WORK_POLL_SECONDS = 2
 NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
+last_snapshot_at = None
 worker = None
 outcome = None
 last_message = 0
@@ -4840,6 +4841,7 @@ class ReportCapabilities(SimpleNamespace):
             town_shops=get_header("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=get_header("X-Sroster-Console-Navigation") == "1",
             storage=get_header("X-Sroster-Live-Storage") == "1",
+            storage_same_second=get_header("X-Sroster-Live-Storage-Same-Second") == "1",
             avatar=get_header("X-Sroster-Live-Avatar") == "1",
             condition_functions=get_header("X-Sroster-Condition-Functions") == "1",
             condition_job_suit=get_header("X-Sroster-Condition-Job-Suit") == "1",
@@ -6464,6 +6466,7 @@ class CharacterInventory:
                 and (target := self.chest_target(me, kind)) is not None):
             chest = ChestInventoryRolls(target, capacity, parsed[1], count == 0, True)
             self.roll_state = state._replace(chests={**state.chests, kind: chest})
+        return True
 
     def chest_move(self, data, player, chests):
         kind, direction = CHEST_MOVES[data[1]]
@@ -6842,7 +6845,7 @@ native_vip = NativeVip()
 
 GAME_LOGIN_REPLY = 0xA102
 GAME_PING_TIMEOUT_MS = 1000
-GAME_PING_SAMPLE_SECONDS = PUBLISHER_SNAPSHOT_SECONDS
+GAME_PING_SAMPLE_SECONDS = 2
 GAME_PING_MAX_AGE_SECONDS = 2 * GAME_PING_SAMPLE_SECONDS
 TCP_OWNER_ROW = struct.Struct("<6I")
 
@@ -9522,22 +9525,30 @@ def handle_joymax(opcode, data):
     if opcode in GUILD_RANK_OPCODES:
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             guild_ranks.capture(opcode, data)
+            live_measurements.next_guild_read = 0
         return True
     if game_loading:
         return True
     if opcode == AVATAR_SPIRIT_PERIOD:
         character_inventory.capture_spirit_expiry(data)
+        live_measurements.next_detail = 0
         return True
     if shop_purchases.pending and opcode in SHOP_PURCHASE_INTERRUPTS:
         shop_purchases.reset()
     if opcode in INVENTORY_ROLL_OPCODES:
         character_inventory.capture_rolls(opcode, data)
+        live_measurements.next_detail = 0
     if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
+        previous_rolls = character_inventory.roll_state
         character_inventory.capture_pet_roll_frame(opcode, data)
+        if character_inventory.roll_state is not previous_rolls:
+            live_measurements.next_detail = 0
     if opcode in CHEST_DATA_OPCODES:
-        character_inventory.capture_chest_frame(opcode, data)
+        if character_inventory.capture_chest_frame(opcode, data):
+            live_measurements.next_storage_read = 0
     elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
         character_inventory.close_chests()
+        live_measurements.next_storage_read = 0
     frame = active_game_frame
     if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
         combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
@@ -9557,6 +9568,7 @@ def handle_joymax(opcode, data):
         pet_deaths.packet(frame, opcode, data)
     if opcode in PARTY_OBSERVATION_OPCODES:
         observe_party_membership(opcode, data, frame)
+        live_measurements.next_detail = 0
     elif opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
@@ -9564,6 +9576,10 @@ def handle_joymax(opcode, data):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
+        if isinstance(data, (bytes, bytearray)) and len(data) >= 2 and data[0] == 1:
+            live_measurements.next_detail = 0
+            if data[1] in CHEST_MOVES:
+                live_measurements.next_storage_read = 0
         unequipped = character_inventory.capture_move(data)
         pickup, context, pick_pet = None, None, None
         if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
@@ -10156,6 +10172,7 @@ def alchemy_update(slot, success, plus):
         scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
         if not active_game_frame or active_game_frame[0] != scope:
             return
+        live_measurements.next_detail = 0
         slots = inventory_slots()
         item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
         if remote_alchemy.displaced_during_run(scope, slot):
@@ -10186,18 +10203,19 @@ def deliver_events(config, target, report_at, batch):
         confirmed = last_confirmed_game_frame
         if (code != 409 or confirmed is None or confirmed[0] != target
                 or confirmed[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
-            return
+            return False
         try:
             post(config, dict(envelope, at=confirmed[1], events=batch), "events", expected_credential=target[-1])
         except (OSError, ValueError):
-            return
+            return False
     except (OSError, ValueError):
-        return
+        return False
     delivered = {e["id"] for e in batch}
     with event_lock:
         kept = [entry for entry in event_buffer if entry[1]["id"] not in delivered]
         event_buffer.clear()
         event_buffer.extend(kept)
+    return True
 
 
 def sample_stall_sales(scope, report):
@@ -10387,7 +10405,8 @@ class LiveGameEvents:
     def send(self, config, frame, epoch, batch):
         if not game_loading and epoch == game_epoch and frame == active_game_frame == last_confirmed_game_frame:
             scope, at = frame
-            deliver_events(config, scope, at, batch)
+            if deliver_events(config, scope, at, batch):
+                self.next_attempt = 0
 
 
 live_game_events = LiveGameEvents()
@@ -11002,6 +11021,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.accept_report(confirmed, data)
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
+    live_measurements.storage_same_second = getattr(capabilities, "storage_same_second", False)
     live_measurements.avatar_frame = (confirmed if isinstance(capabilities, ReportCapabilities)
                                       and capabilities.avatar and "avatar" in data else None)
     live_measurements.guild_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.guild else None
@@ -11531,6 +11551,7 @@ class LiveMeasurementPublisher:
         self.inventory_retry = 0
         self.inventory_sequence = 0
         self.storage_frame = None
+        self.storage_same_second = False
         self.storage_worker = None
         self.last_storage = None
         self.next_storage_read = 0
@@ -11794,7 +11815,7 @@ class LiveMeasurementPublisher:
             return
         scope, report_at = confirmed
         observed_at = int(time.time())
-        if observed_at <= report_at:
+        if observed_at < report_at or observed_at == report_at and not self.storage_same_second:
             return
         self.next_storage_read = now + 1
         catalog = read_item_catalog(config, scope[0])
@@ -14596,6 +14617,7 @@ def handle_command():
 
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
+    global last_snapshot_at
     if publisher_socket.accepted and not publisher_socket.reported:
         log("Sroster: " + publisher_text("socket_confirmed", PUBLISHER_LOCALE))
         publisher_socket.reported = True
@@ -14628,8 +14650,11 @@ def event_loop():
     handle_route()
     chat_capture.dispatch_send()
     now = time.monotonic()
-    if now >= next_report and not (worker and worker.is_alive()):
-        next_report = now + PUBLISHER_SNAPSHOT_SECONDS
+    wall_now = time.time()
+    wall_time = int(wall_now)
+    if (now >= next_report and not (worker and worker.is_alive())
+            and (last_snapshot_at is None or wall_time > last_snapshot_at)):
+        next_report = now + (wall_time + PUBLISHER_SNAPSHOT_SECONDS - wall_now)
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
@@ -14646,6 +14671,8 @@ def event_loop():
                     pets = optional_read("get_pets")
                     payload = collect(me, containers, nearby, training_area=training_area, social=social,
                                       native_pets=pets, publisher_config=active_config)
+                    payload["continuous_snapshot"] = True
+                    last_snapshot_at = payload["at"]
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["message_alerts"] = message_arrivals_enabled(active_config, me)

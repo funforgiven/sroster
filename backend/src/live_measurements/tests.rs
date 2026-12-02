@@ -7,6 +7,58 @@ use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_report() {
+    let (_temp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 4;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report = |offset, region, session: &str| json!({
+        "version":1,"server":"Legion","name":"Blade","at":at+offset,"level":114,
+        "game_account_id":17,"game_session":session,"region":region,"continuous_snapshot":true
+    });
+    assert_eq!(send("/v1/report", report(0, 25000, &session)).await, 204);
+    let native_position = json!({"region":25000,"x":6500.0,"y":1080.0,"z":0.0});
+    let movement = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"teleport":0,"observed_at":at,"position":native_position,"values":{"hp":13}});
+    let carried = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+        "sequence":1,"observed_at":at,
+        "carried":{"size":16,"items":[{"slot":13,"name":"Native potion","model":21,"quantity":1,"plus":0}]},
+        "equipment":{"size":13,"items":[]}});
+    assert_eq!(send("/v1/telemetry/live", movement).await, 204);
+    assert_eq!(send("/v1/telemetry/inventory", carried).await, 204);
+    let telemetry = "/api/telemetry?focus=1";
+    let inventory = "/api/characters/1/containers?carried_and_worn=true";
+    let original_motion = read(telemetry).await[0]["position"]["motion"].clone();
+    let original_bag = read(inventory).await["containers"]["carried"]["contents"].clone();
+    assert_eq!(original_bag["items"][0]["name"], "Native potion");
+    assert_eq!(send("/v1/report", report(1, 25000, &session)).await, 204);
+    let bridged = read(telemetry).await;
+    assert_eq!(bridged[0]["position"]["motion"], original_motion);
+    assert_eq!(bridged[0]["reported_at"], at + 1);
+    assert_eq!(bridged[0]["values"], json!({}));
+    assert_eq!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
+    assert_eq!(send("/v1/report", report(2, 25000, &"b".repeat(32))).await, 204);
+    assert_eq!(read(telemetry).await, json!([]));
+    assert_ne!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
+}
+
+#[tokio::test]
 async fn botting_time_follows_ordered_phbot_state_and_the_current_game_login() {
     let (_temp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());

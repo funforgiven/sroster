@@ -4,7 +4,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
-import { currentCharacterPosition, matchingLiveFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { currentCharacterPosition, matchingLiveFrame, matchingLiveMapFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("cave pins and captures use unique native bands for their own heights", () => {
   const focus = { server: "Legion", region: 32769, z: -10 };
@@ -201,6 +201,21 @@ test("current native Statistics absences clear a previous reading while older fr
   assert.equal(measuredZero.gold_per_loop, 0);
   assert.equal(measuredZero.exp_ratio, 0);
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
+test("position survives a one-snapshot refresh in either delivery order", () => {
+  const earlier: Character = { id: 7, name: "Blade", server: "Legion", level: 110, online: true,
+    received_at: 10, reported_at: 10, region: 25000, x: 6527, y: 1086, hp: 70 };
+  const next = { ...earlier, reported_at: 11, previous_snapshot_at: 10, hp: 80 };
+  const position = { region: 25000, x: 6528, y: 1088, z: 0, motion: "same-login" };
+  const before: LiveFrame = { id: 7, reported_at: 10, position, values: { hp: 15 } };
+  const bridged: LiveFrame = { ...before, reported_at: 11, position_snapshot_at: 10, values: {} };
+  assert.equal(matchingLiveMapFrame(next, before)?.position, position);
+  assert.equal(matchingLiveMapFrame(earlier, bridged)?.position, position);
+  assert.equal(withLiveMeasurements(next, before).hp, 80);
+  assert.equal(matchingLiveMapFrame({ ...next, previous_snapshot_at: undefined }, before), undefined);
+  assert.equal(matchingLiveMapFrame({ ...next, online: false }, before), undefined);
+  assert.equal(matchingLiveMapFrame({ ...next, region: 25001 }, before), undefined);
 });
 
 test("only a matching live buff reading overrides the last accepted report", () => {

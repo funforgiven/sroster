@@ -24,7 +24,7 @@ import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { characterCopy } from "./lib/character-copy";
 import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
-import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
+import { matchingLiveMapFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
@@ -260,7 +260,7 @@ function Scene({
   const group = radar?.selected ?? "";
   const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
   const actorFrames = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id);
-  const actorFrame = matchingLiveFrame(reportedFocus, actorFrames.get(focus.id));
+  const actorFrame = matchingLiveMapFrame(reportedFocus, actorFrames.get(focus.id));
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true

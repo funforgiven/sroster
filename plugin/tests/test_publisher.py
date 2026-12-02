@@ -70,6 +70,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Quest-Objectives": "1",
             "X-Sroster-Live-Town-Shops": "1",
             "X-Sroster-Live-Storage": "1",
+            "X-Sroster-Live-Storage-Same-Second": "1",
             "X-Sroster-Live-Avatar": "1",
             "X-Sroster-Condition-Functions": "1",
             "X-Sroster-Condition-Job-Suit": "1",
@@ -79,17 +80,19 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Live-Combat-Archive": "1",
             "X-Sroster-Live-Combat-Hit-Metrics": "1",
             "X-Sroster-Live-Combat-Target": "1",
+            "X-Sroster-Live-Direct-DPS": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
             self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
-                                                                    town_shops=True, console_navigation=True, storage=True, avatar=True,
+                                                                    town_shops=True, console_navigation=True, storage=True,
+                                                                    storage_same_second=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
                                                                     training_script_assignments=True, quest_objectives=True,
                                                                     console_script_teleport=True, combat=True, combat_archive=True,
-                                                                    combat_hit_metrics=True, combat_target=True))
+                                                                    combat_hit_metrics=True, combat_target=True, direct_dps=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -1386,6 +1389,25 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(body["carried"], {"size": 16, "items": []})
             slots[14] = {"model": 123}
             self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
+
+    def test_native_move_refreshes_carried_inventory_on_the_next_event_loop_tick(self):
+        plugin = self.plugin
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.live_measurements
+        publisher.retry_after = 30
+        bag = plugin.get_inventory.return_value["items"]
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=55):
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            thread.assert_called_once()
+            bag[13], bag[14] = None, bag[13]
+            plugin.handle_joymax(0xB034, bytes((1, 0, 13, 14, 0, 0, 0)))
+            publisher.tick(self.config, 1.5)
+            self.assertEqual(thread.call_count, 2)
+            frame = thread.call_args.kwargs["args"][1]
+            self.assertEqual(frame["at"], 50)
+            self.assertEqual(frame["carried"]["items"][0]["slot"], 14)
 
     def test_live_cargo_is_independent_of_carried_inventory_and_requires_complete_readers(self):
         plugin = self.plugin
@@ -5598,39 +5620,46 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(read(440))
 
     def test_staged_enrollment_reloads_config_and_obeys_interval(self):
+        initial_wall_time = int(time.time())
         with patch.object(self.plugin.threading, "Thread") as worker, patch.object(
             self.plugin.time, "monotonic", return_value=100
-        ) as clock:
+        ) as clock, patch.object(self.plugin.time, "time", side_effect=lambda: initial_wall_time + clock.return_value - 100):
             worker.return_value.is_alive.return_value = False
             self.plugin.CONFIG.write_text(json.dumps({
                 **self.config, "report_interval_seconds": 60, "characters": [{"name": "Blade", "server": "Other"}],
             }))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 101.5
+            clock.return_value = 100.5
             self.plugin.event_loop()
             worker.assert_not_called()
-            clock.return_value = 102
+            clock.return_value = 101
+            self.plugin.event_loop()
+            worker.return_value.start.assert_called_once()
+            first = worker.call_args.kwargs["args"][1]
+            self.assertTrue(first["continuous_snapshot"])
+            self.plugin.next_report = 0
+            clock.return_value = 101.5
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
-            clock.return_value = 103
+            clock.return_value = 102
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
-            clock.return_value = 105
+            clock.return_value = 104
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = False
-            clock.return_value = 106
+            clock.return_value = 105
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.plugin.gold_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 107.5
+            clock.return_value = 105.5
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertEqual(self.plugin.gold_log.source, "previous selection")
-            clock.return_value = 108
+            clock.return_value = 106
             self.plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertIsNone(self.plugin.gold_log.source)
@@ -10926,6 +10955,24 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([event["id"] for _, event, _ in plugin.event_buffer if event["kind"] == "unique"], ["other"])
             plugin.publish_events(self.config, dict(report, at=at + 1), scope)
             self.assertEqual(post.call_args.args[1]["events"], [attempt])
+
+    def test_a_successful_live_event_batch_does_not_delay_the_next_one(self):
+        plugin = self.plugin
+        publisher = plugin.live_game_events
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame
+        plugin.handle_event(0, "First fixture unique")
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin, "post"):
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 10)
+            first = thread.call_args.kwargs
+            first["target"](*first["args"])
+            plugin.handle_event(0, "Second fixture unique")
+            publisher.tick(self.config, 10.5)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual([event["label"] for event in thread.call_args.kwargs["args"][-1]],
+                             ["Second fixture unique"])
 
     def test_alchemy_attempts_upload_live_with_the_confirmed_login_and_keep_heartbeat_fallback(self):
         plugin = self.plugin

@@ -304,6 +304,7 @@ fn clean_with_instances(
         "botting",
         "tracing",
         "trading",
+        "continuous_snapshot",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
@@ -807,6 +808,11 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         measurements.insert("ping".into(), json!(ping));
     }
     let same_run = continuous.filter(|_| session.is_some());
+    if measurements["continuous_snapshot"] == true
+        && let Some(previous) = same_run.filter(|old| old.game_disconnected_at.is_none() && report.at - old.at == 1)
+    {
+        measurements.insert("previous_snapshot_at".into(), json!(previous.at));
+    }
     let progress_prior = continuous.filter(|prior| prior.game_disconnected_at.is_none());
     let botting_spans = match (live, previous_id, progress_prior.and_then(|prior| prior.botting)) {
         (Some(live), Some(id), Some(running)) => live.settled_botting_spans(&tx, id, report.at, running)?,
@@ -1063,6 +1069,7 @@ pub async fn ingest(
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
         ("x-sroster-live-storage", "1"),
+        ("x-sroster-live-storage-same-second", "1"),
         ("x-sroster-live-avatar", "1"),
         ("x-sroster-condition-functions", "1"),
         ("x-sroster-condition-job-suit", "1"),

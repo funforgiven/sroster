@@ -233,7 +233,7 @@ pub async fn ingest(
         ));
     }
     if report.storage_observation.as_ref().is_some_and(|observation| {
-        observation.at <= report.target.at
+        observation.at < report.target.at
             || observation.at.abs_diff(chrono::Utc::now().timestamp()) > crate::telemetry::REPORT_CLOCK_SKEW as u64
             || !crate::social::valid_session(&observation.game_session)
             || observation.guild.as_deref().is_some_and(|guild| !label(guild, 120))

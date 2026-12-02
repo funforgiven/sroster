@@ -37,6 +37,7 @@ type LiveNearbyObjects = {
 export type LiveFrame = {
   id: number;
   reported_at?: number;
+  position_snapshot_at?: number;
   position: LivePosition | null;
   map_observer?: Omit<LivePosition, "motion">;
   party?: { name: string; region: number; x: number; y: number }[];
@@ -161,9 +162,17 @@ export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "rep
   if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
 }
 
+export function matchingLiveMapFrame(report: Character, frame: LiveFrame | undefined) {
+  const exact = matchingLiveFrame(report, frame);
+  if (exact) return exact;
+  if (!report.online || !frame?.position || frame.id !== report.id || frame.position.region !== report.region) return;
+  const source = frame.position_snapshot_at ?? frame.reported_at;
+  if (source !== undefined && (source === report.previous_snapshot_at || source === report.reported_at)) return frame;
+}
+
 export function currentCharacterPosition(character: Character, frame: LiveFrame | undefined) {
   if (!character.online) return;
-  const { region, x, y, z } = matchingLiveFrame(character, frame)?.position ?? character;
+  const { region, x, y, z } = matchingLiveMapFrame(character, frame)?.position ?? character;
   const coordinate = (value: unknown): value is number => typeof value === "number" && Math.abs(value) <= 1_000_000;
   if (typeof region !== "number" || !Number.isInteger(region) || region < 1 || region > 65_535
     || !coordinate(x) || !coordinate(y)) return;

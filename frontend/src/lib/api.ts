@@ -89,6 +89,7 @@ export interface Character {
   level: number;
   received_at: number;
   reported_at?: number;
+  previous_snapshot_at?: number;
   online: boolean;
   publisher_fresh?: boolean;
   game_disconnected_at?: number | null;
@@ -149,11 +150,11 @@ export interface CharacterDetails {
 }
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 export async function api<T>(

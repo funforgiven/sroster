@@ -287,6 +287,8 @@ struct Position {
 struct Frame {
     id: i64,
     reported_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position_snapshot_at: Option<i64>,
     position: Option<Position>,
     #[serde(skip_serializing_if = "Option::is_none")]
     map_observer: Option<Point>,
@@ -425,7 +427,7 @@ impl Measurements {
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
-        Ok(self.scoped(db, viewer, None, None, |id, sample| Some((id, TrainingSighting {
+        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _| Some((id, TrainingSighting {
             region: sample.point.map(|point| point.region),
             zone: sample.values.get("zone").and_then(Value::as_str).map(str::to_owned),
             monsters: sample.values.get("mobs").cloned(),
@@ -594,9 +596,10 @@ impl Measurements {
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
-        select: impl Fn(i64, &Sample) -> Option<T>) -> Result<Vec<T>> {
+        bridge_refresh: bool, select: impl Fn(i64, &Sample, i64) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
-            "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
+            "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at,
+                c.latest->>'region',c.latest->>'previous_snapshot_at'
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -609,27 +612,39 @@ impl Measurements {
             row.get::<_, i64>(0)?,
             Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
             row.get::<_, i64>(5)?,
+            row.get::<_, Option<u16>>(6)?,
+            row.get::<_, Option<i64>>(7)?,
         )))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, sample| sample.retain_sequence());
-        Ok(rows.into_iter().filter_map(|(id, reporter, at)| {
+        Ok(rows.into_iter().filter_map(|(id, reporter, at, region, previous)| {
             let sample = latest.get(&id)?;
-            if !sample.current(&reporter, at) { return None; }
-            select(id, sample)
+            let bridging = bridge_refresh && previous == Some(sample.at)
+                && (region.is_some() && sample.point.is_some_and(|point| Some(point.region) == region))
+                && sample.current(&reporter, sample.at);
+            if !sample.current(&reporter, at) && !bridging { return None; }
+            select(id, sample, at)
         }).collect())
     }
 
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| {
-            let mut values = sample.values.clone();
-            if let Some(run) = sample.bot_run.filter(|run| run.received.elapsed() < MAX_AGE) {
-                values.insert("botting".into(), json!(run.since.is_some()));
-                values.insert("botting_seconds".into(), json!(run.elapsed()));
-            } else if values.get("botting").and_then(Value::as_bool) == Some(false) {
-                values.insert("botting_seconds".into(), Value::Null);
+        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at| {
+            // Hold the map layer across one new snapshot. Only the exact anchor
+            // supplies measurements and revisioned gameplay choices.
+            let current = sample.at == reported_at;
+            let mut values = Map::new();
+            if current {
+                values.clone_from(&sample.values);
+                if let Some(run) = sample.bot_run.filter(|run| run.received.elapsed() < MAX_AGE) {
+                    values.insert("botting".into(), json!(run.since.is_some()));
+                    values.insert("botting_seconds".into(), json!(run.elapsed()));
+                } else if values.get("botting").and_then(Value::as_bool) == Some(false) {
+                    values.insert("botting_seconds".into(), Value::Null);
+                }
             }
             Some(Frame {
-                id, reported_at: sample.at, values, party: sample.party.clone(),
+                id, reported_at, position_snapshot_at: (!current).then_some(sample.at),
+                values, party: sample.party.clone(),
                 map_observer: sample.map_observer.filter(|_| scope.focus.is_some() || sample.party.is_some()),
                 party_members: sample.party_members.clone(),
                 nearby: scope.focus.and_then(|_| sample.nearby.clone()),
@@ -642,7 +657,7 @@ impl Measurements {
     }
 
     pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
-        Ok(self.scoped(db, viewer, Some(server), None, |id, sample| sample.point.map(|point| (id, point)))?
+        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _| sample.point.map(|point| (id, point)))?
             .into_iter().collect())
     }
 }
