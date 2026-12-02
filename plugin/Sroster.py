@@ -4489,11 +4489,16 @@ def collect(me, containers=None, nearby=None, *, training_area=None, native_pets
     data.update(native_stat_measurements(me))
     if (position := native_position()) is not None:
         data["region"], data["x"], data["y"], data["z"] = position
+    region = social_region(data["region"])
+    native_region = me.get("region")
+    if social_region(native_region) != region:
+        native_region = region
     if (locale := native_pick_locale(me)) is not None:
         data["game_locale"] = locale
     if locale == VSRO and (choices := trade_transport_choices(catalog)) is not None:
         data["trade_transport_choices"] = choices
     data["game_session"] = game_session_id(game_epoch)
+    data["location_epoch"] = gold_location_epoch
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
     if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:
@@ -4513,7 +4518,7 @@ def collect(me, containers=None, nearby=None, *, training_area=None, native_pets
         camp_z=area.get("z"),
         radius=area.get("radius"),
         pick_radius=area.get("pick_radius"),
-        zone=get_zone_name(me["region"]),
+        zone=native_zone_name(native_region, region) if region else None,
         role=role,
         weapon=equipment(weapon),
         shield=equipment(shield),

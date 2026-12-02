@@ -771,6 +771,12 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
             Default::default()
         }
     });
+    if account.zip(session).is_some()
+        && let Some(epoch) = report.measurements.get("location_epoch").and_then(Value::as_u64)
+            .and_then(|epoch| u32::try_from(epoch).ok())
+    {
+        measurements.insert("location_epoch".into(), json!(epoch));
+    }
     if measurements.get("session_events").and_then(|events| events["started_at"].as_i64())
         .is_some_and(|start| start > report.at)
     {

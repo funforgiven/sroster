@@ -50,6 +50,9 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let mut record: Value = serde_json::from_str(&raw).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
     })?;
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("location_epoch");
+    }
     let seen: i64 = row.get(4)?;
     record["id"] = json!(row.get::<_, i64>(0)?);
     record["name"] = json!(row.get::<_, String>(1)?);
@@ -131,19 +134,17 @@ fn training_summary<'a>(online: impl IntoIterator<Item=&'a Value>, live: &'a Has
     for member in online {
         let current = member["id"].as_i64().and_then(|id| live.get(&id));
         let named = |key: &str| member[key].as_str().filter(|name| !name.is_empty());
-        let reported_zone = named("zone");
-        let zone = match current.and_then(|reading| reading.region) {
-            Some(region) if member["region"].as_u64() != Some(u64::from(region)) =>
-                current.and_then(|reading| reading.zone.as_deref()),
-            _ => current.and_then(|reading| reading.zone.as_deref()).or(reported_zone),
-        };
+        let can_use_report = current.is_none_or(|reading| reading.can_use_report);
+        let zone = current.and_then(|reading| reading.zone.as_deref())
+            .or_else(|| named("zone").filter(|_| can_use_report));
         if let Some(area) = zone.or_else(|| named("camp"))
             && seen_areas.insert(area)
         {
             areas.push(area);
         }
-        let mobs = current.and_then(|reading| reading.monsters.as_ref()).unwrap_or(&member["mobs"]);
-        for name in mobs.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let mobs = current.and_then(|reading| reading.monsters.as_ref())
+            .or_else(|| member.get("mobs").filter(|_| can_use_report));
+        for name in mobs.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
             let insertion_order = sightings.len();
             sightings.entry(name).or_insert((0, insertion_order)).0 += 1;
         }
@@ -156,8 +157,7 @@ fn training_summary<'a>(online: impl IntoIterator<Item=&'a Value>, live: &'a Has
 
 pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, now: i64) -> Result<Value> {
     let mut query = db.prepare(&format!(
-        "SELECT json_object('id',c.id,'zone',c.latest->'zone','region',c.latest->'region',
-                            'camp',c.latest->'camp','mobs',c.latest->'mobs')
+        "SELECT json_object('id',c.id,'zone',c.latest->'zone','camp',c.latest->'camp','mobs',c.latest->'mobs')
          FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2
             AND {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL ORDER BY c.server,c.name,c.id"
     ))?;

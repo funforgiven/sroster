@@ -114,6 +114,15 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_full_report_uses_the_current_native_region_for_the_zone_and_teleport_counter(self):
+        plugin = self.plugin
+        plugin.gold_location_epoch = 3
+        with patch.object(plugin.phBot, "get_position", create=True,
+                          return_value={"region": 25000, "x": 25, "y": 36, "z": 1}):
+            report = plugin.collect(plugin.get_character_data())
+        plugin.phBot.get_zone_name.assert_called_once_with(25000)
+        self.assertEqual((report["region"], report["zone"], report["location_epoch"]), (25000, "Zone", 3))
+
     def test_full_and_live_buff_reads_distinguish_empty_and_unavailable(self):
         plugin = self.plugin
         me = plugin.get_character_data()

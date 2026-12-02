@@ -352,9 +352,31 @@ pub(crate) struct ProgressObservation {
 }
 
 pub(crate) struct TrainingSighting {
-    pub(crate) region: Option<u16>,
+    pub(crate) point: Option<Point>,
     pub(crate) zone: Option<String>,
     pub(crate) monsters: Option<Value>,
+    pub(crate) can_use_report: bool,
+    pub(crate) expires: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct ReportLocation {
+    region: Option<u16>,
+    epoch: Option<u32>,
+}
+
+impl TrainingSighting {
+    fn observed(sample: &Sample, report: ReportLocation) -> Self {
+        let can_use_report = sample.point.is_none_or(|point| report.region == Some(point.region))
+            && report.epoch.is_none_or(|epoch| u64::from(epoch) == sample.teleport);
+        Self {
+            point: sample.point,
+            zone: sample.point.and_then(|_| sample.values.get("zone")).and_then(Value::as_str).map(str::to_owned),
+            monsters: sample.values.get("mobs").cloned(),
+            can_use_report,
+            expires: sample.received + MAX_AGE,
+        }
+    }
 }
 
 pub(crate) enum TownShopsReading {
@@ -411,15 +433,12 @@ impl Measurements {
         })
     }
 
-    pub(crate) fn current_location(&self, db: &Connection, id: i64) -> Result<Option<(Point, Option<String>, Instant)>> {
-        self.current(db, id, |sample| {
-            let zone = sample.values.get("zone").and_then(Value::as_str).map(str::to_owned);
-            Some((sample.point?, zone, sample.received + MAX_AGE))
-        })
-    }
-
-    pub(crate) fn current_monster_names(&self, db: &Connection, id: i64) -> Result<Option<(Value, Instant)>> {
-        self.current(db, id, |sample| Some((sample.values.get("mobs")?.clone(), sample.received + MAX_AGE)))
+    pub(crate) fn current_training_sighting(&self, db: &Connection, id: i64, report: &Value) -> Result<Option<TrainingSighting>> {
+        let location = ReportLocation {
+            region: report["region"].as_u64().and_then(|region| u16::try_from(region).ok()),
+            epoch: report["location_epoch"].as_u64().and_then(|epoch| u32::try_from(epoch).ok()),
+        };
+        self.current(db, id, |sample| Some(TrainingSighting::observed(sample, location)))
     }
 
     pub(crate) fn current_character_level(&self, db: &Connection, id: i64) -> Result<Option<(u64, Instant)>> {
@@ -429,11 +448,9 @@ impl Measurements {
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
-        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _| Some((id, TrainingSighting {
-            region: sample.point.map(|point| point.region),
-            zone: sample.values.get("zone").and_then(Value::as_str).map(str::to_owned),
-            monsters: sample.values.get("mobs").cloned(),
-        })))?.into_iter().collect())
+        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _, report| {
+            Some((id, TrainingSighting::observed(sample, report)))
+        })?.into_iter().collect())
     }
 
     pub(crate) fn current_progress(&self, db: &Connection, id: i64, running: Option<bool>)
@@ -563,10 +580,11 @@ impl Measurements {
         let horizontal = |point: Point| (point.region, point.x, point.y);
         let zone_changed = sample.point.is_some()
             && previous.and_then(|prior| prior.values.get("zone")) != sample.values.get("zone");
-        let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
+        let location_changed = !same_teleport
+            || previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
             || zone_changed;
         let character_level = previous.and_then(|prior| prior.values.get("level")) != sample.values.get("level");
-        let training_sightings = zone_changed
+        let training_sightings = !same_teleport || zone_changed
             || previous.and_then(|prior| prior.point).map(|point| point.region) != sample.point.map(|point| point.region)
             || previous.and_then(|prior| prior.values.get("mobs")) != sample.values.get("mobs");
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
@@ -598,10 +616,10 @@ impl Measurements {
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
-        bridge_refresh: bool, select: impl Fn(i64, &Sample, i64) -> Option<T>) -> Result<Vec<T>> {
+        bridge_refresh: bool, select: impl Fn(i64, &Sample, i64, ReportLocation) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at,
-                c.latest->>'region',c.latest->>'previous_snapshot_at'
+                c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch'
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -614,23 +632,23 @@ impl Measurements {
             row.get::<_, i64>(0)?,
             Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
             row.get::<_, i64>(5)?,
-            row.get::<_, Option<u16>>(6)?,
+            ReportLocation { region: row.get(6)?, epoch: row.get(8)? },
             row.get::<_, Option<i64>>(7)?,
         )))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, sample| sample.retain_sequence());
-        Ok(rows.into_iter().filter_map(|(id, reporter, at, region, previous)| {
+        Ok(rows.into_iter().filter_map(|(id, reporter, at, location, previous)| {
             let sample = latest.get(&id)?;
             let bridging = bridge_refresh && previous == Some(sample.at)
-                && (region.is_some() && sample.point.is_some_and(|point| Some(point.region) == region))
+                && (location.region.is_some() && sample.point.is_some_and(|point| Some(point.region) == location.region))
                 && sample.current(&reporter, sample.at);
             if !sample.current(&reporter, at) && !bridging { return None; }
-            select(id, sample, at)
+            select(id, sample, at, location)
         }).collect())
     }
 
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at| {
+        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at, _| {
             // Hold the map layer across one new snapshot. Only the exact anchor
             // supplies measurements and revisioned gameplay choices.
             let current = sample.at == reported_at;
@@ -659,7 +677,7 @@ impl Measurements {
     }
 
     pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
-        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _| sample.point.map(|point| (id, point)))?
+        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _, _| sample.point.map(|point| (id, point)))?
             .into_iter().collect())
     }
 }

@@ -168,7 +168,7 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
         db.execute(r#"UPDATE sroster_character SET received_at=datetime(?1,'unixepoch'), reported_at=?1,
-            latest='{"level":114,"region":25000,"zone":"Cave","camp":"West camp","xp_rate":100,"mobs":["Shade","Bat","Wolf","Owl"]}' WHERE id=1"#, [now])?;
+            latest='{"level":114,"region":25000,"location_epoch":0,"zone":"Cave","camp":"West camp","xp_rate":100,"mobs":["Shade","Bat","Wolf","Owl"]}' WHERE id=1"#, [now])?;
         db.execute(r#"INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
             (2,'Wizard','Legion',1,1,datetime(?1,'unixepoch'),?1,'{"level":114,"camp":"Ridge","xp_rate":200,"mobs":["Owl","Wolf","Shade"]}','[]'),
             (3,'Bard','Legion',1,1,datetime(?1-91,'unixepoch'),?1-91,'{"level":114,"zone":"Stale land","mobs":["Stale mob"]}','[]'),
@@ -193,9 +193,12 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
     };
-    let publish = async |name: &str, sequence: i64, region: u16, mobs: Value, zone: Option<&str>| {
+    let publish = async |name: &str, sequence: i64, region: u16, teleport: u32, mobs: Option<Value>, zone: Option<&str>| {
         let mut data = json!({"server":"Legion","name":name,"at":now,"game_session":login,
-            "sequence":sequence,"teleport":0,"position":{"region":region,"x":3,"y":4,"z":0},"values":{"mobs":mobs}});
+            "sequence":sequence,"teleport":teleport,"position":{"region":region,"x":3,"y":4,"z":0},"values":{}});
+        if let Some(mobs) = mobs {
+            data["values"]["mobs"] = mobs;
+        }
         if let Some(zone) = zone {
             data["values"]["zone"] = json!(zone);
         }
@@ -209,6 +212,7 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     assert_eq!(first["training"], expected);
     assert_eq!(first["online"], 2);
     assert_eq!(first["mean_rate"].as_f64(), Some(150.0));
+    assert!(first["members"][0].get("location_epoch").is_none());
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -224,16 +228,23 @@ async fn training_summary_uses_only_fresh_visible_reports_and_matches_the_live_r
     assert_eq!(next_view(&mut socket, "training_summary", 3).await, expected);
     assert_eq!(read(summary).await, expected);
 
-    publish("Warrior", 1, 25000, json!(["Hidden current mob"]), Some("Hidden current zone")).await;
+    publish("Warrior", 1, 25000, 0, Some(json!(["Hidden current mob"])), Some("Hidden current zone")).await;
     assert_eq!(read(summary).await, expected);
-    publish("Blade", 1, 25000, json!(["New mob","Wolf"]), None).await;
+    publish("Blade", 1, 25000, 0, Some(json!(["New mob","Wolf"])), None).await;
     let current = next_view(&mut socket, "training_summary", 3).await;
     assert_eq!(current, json!({"areas":["Cave","Ridge"],"nearby_monsters":["Wolf","New mob","Owl"]}));
     assert_eq!(read(summary).await, current);
     assert_eq!(read("/api/party").await["training"], current);
-    publish("Blade", 2, 25001, json!([]), None).await;
-    assert_eq!(next_view(&mut socket, "training_summary", 3).await, json!({"areas":["West camp","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
-    publish("Blade", 3, 25001, Value::Null, Some("Native valley")).await;
+    let moved = json!({"areas":["West camp","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]});
+    publish("Blade", 2, 25001, 0, None, None).await;
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, moved);
+    assert_eq!(read(summary).await, moved);
+    publish("Blade", 3, 25000, 0, None, None).await;
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, expected);
+    publish("Blade", 4, 25000, 1, None, None).await;
+    assert_eq!(next_view(&mut socket, "training_summary", 3).await, moved);
+    assert_eq!(read("/api/party").await["training"], moved);
+    publish("Blade", 5, 25000, 1, Some(Value::Null), Some("Native valley")).await;
     assert_eq!(next_view(&mut socket, "training_summary", 3).await, json!({"areas":["Native valley","Ridge"],"nearby_monsters":["Owl","Wolf","Shade"]}));
     assert_eq!(next_view(&mut socket, "training_summary", 9).await, expected);
 

@@ -827,7 +827,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
         "game_session":login,"game_account_id":42,
         "weapon":"Earlier weapon",
-        "region":25000,"zone":"Earlier zone","x":28.5,"y":15.5,"z":7,
+        "region":25000,"location_epoch":0,"zone":"Earlier zone","x":28.5,"y":15.5,"z":7,
         "inventory":[{"name":"Earlier potion","slot":13,"quantity":6,"model":21}]})).await;
     let (link, token) = issue("Guest").await;
     let (_, other_token) = issue("Another guest").await;
@@ -894,12 +894,18 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     assert_eq!(frame(&mut stream, 2).await, reported_location);
     publish(measurements, movement(6, 25000, 35.5, Some("Current zone"))).await;
     assert_eq!(frame(&mut stream, 2).await["sections"]["location"]["x"], 35.5);
+    let mut teleported = movement(7, 25000, 35.5, None);
+    teleported["teleport"] = json!(1);
+    teleported.as_object_mut().unwrap().remove("position");
+    publish(measurements, teleported).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["location"], json!({}));
+    assert!(!initial.to_string().contains("location_epoch"));
     assert_eq!(owner_request("PUT", &location, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
     assert_eq!(frame(&mut stream, 2).await, initial);
 
     let level_sample = |sequence, level| json!({"server":"Legion","name":"Blade","at":at,
-        "game_session":login,"sequence":sequence,"teleport":0,"values":{"level":level,"gold":987}});
-    publish(measurements, level_sample(7, 115)).await;
+        "game_session":login,"sequence":sequence,"teleport":1,"values":{"level":level,"gold":987}});
+    publish(measurements, level_sample(8, 115)).await;
     let mut leveled = initial.clone();
     leveled["character"]["level"] = json!(115);
     assert_eq!(frame(&mut stream, 2).await, leveled);
@@ -907,7 +913,7 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     publish(measurements, level_sample(6, 124)).await;
     assert_eq!(leveled, serde_json::from_slice::<Value>(
         &to_bytes(profile(&other_token).await.into_body(), 4096).await.unwrap()).unwrap());
-    publish(measurements, level_sample(8, 0)).await;
+    publish(measurements, level_sample(9, 0)).await;
     assert_eq!(frame(&mut stream, 2).await, initial);
     assert_eq!(frame(&mut other, 2).await, initial);
 
@@ -993,7 +999,8 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
         json!({"equipment":{"weapon":"Damaged blade","shield":null,"durability":0}}));
     let next_login = "b".repeat(32);
     let activity_report = |at, login: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
-        "game_session":login,"game_account_id":43,"mobs":["Reported monster"],"bank_gold":123});
+        "game_session":login,"game_account_id":43,"region":25000,"location_epoch":0,
+        "mobs":["Reported monster"],"bank_gold":123});
     publish("/v1/report", activity_report(at+1, &next_login)).await;
     assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":null}));
     assert_eq!(frame(&mut summary_stream, 2).await["sections"], json!({"equipment":{}}));
@@ -1016,13 +1023,26 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
         &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
     let basic = profile(&other_token).await;
     assert_eq!(initial, serde_json::from_slice::<Value>(&to_bytes(basic.into_body(), 4096).await.unwrap()).unwrap());
-    publish(measurements, monster_sample(2, Value::Null)).await;
+    let mut sparse_crossing = monster_sample(2, Value::Null);
+    sparse_crossing["position"] = json!({"region":25001,"x":30,"y":40,"z":0});
+    sparse_crossing["values"].as_object_mut().unwrap().remove("mobs");
+    publish(measurements, sparse_crossing).await;
     assert_eq!(frame(&mut stream, 2).await["sections"]["activity"]["mobs"], Value::Null);
+    let mut sparse_teleport = monster_sample(3, Value::Null);
+    sparse_teleport["teleport"] = json!(1);
+    sparse_teleport["position"] = json!({"region":25000,"x":30,"y":40,"z":0});
+    sparse_teleport["values"].as_object_mut().unwrap().remove("mobs");
+    publish(measurements, sparse_teleport).await;
+    let during_teleport: Value = serde_json::from_slice(
+        &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(during_teleport["sections"], json!({"activity":{"online":true,"mobs":null}}));
     let with_level = |mut sample: Value| {
         sample["values"]["level"] = json!(115);
         sample
     };
-    publish(measurements, with_level(monster_sample(3, json!([])))).await;
+    let mut empty = with_level(monster_sample(4, json!([])));
+    empty["teleport"] = json!(1);
+    publish(measurements, empty).await;
     let empty_mobs = frame(&mut stream, 2).await;
     assert_eq!(empty_mobs["sections"]["activity"]["mobs"], json!([]));
     assert_eq!(empty_mobs["character"], leveled["character"]);
@@ -1033,7 +1053,9 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     let lost = |login: &str| json!({"server":"Legion","name":"Blade","at":at+1,"events":[
         {"id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+2,"disconnect_session":login}
     ]});
-    publish(measurements, with_level(monster_sample(4, json!(["Current monster"])))).await;
+    let mut resumed = with_level(monster_sample(5, json!(["Current monster"])));
+    resumed["teleport"] = json!(1);
+    publish(measurements, resumed).await;
     let mut current_with_level = current.clone();
     current_with_level["character"]["level"] = json!(115);
     assert_eq!(frame(&mut stream, 2).await, current_with_level);

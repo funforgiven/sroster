@@ -297,6 +297,11 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         let art = art.as_deref().map(|art| (art, server.as_str()));
         let shares_equipment = selected.iter().any(|section| section == "equipment");
         let shares_worn = selected.iter().any(|section| section == "worn");
+        let sighting = if selected.iter().any(|section| matches!(section.as_str(), "location" | "activity")) {
+            measurements.current_training_sighting(&tx, character, &source)?
+        } else {
+            None
+        };
         let offline_at = last_report + ONLINE_SECONDS + 1;
         let mut next_change = None;
         let mut measurement_expiry = None;
@@ -311,14 +316,13 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         for section in selected {
             sections[&section] = match section.as_str() {
                 "location" => {
-                    if let Some((point, zone, expires)) = measurements.current_location(&tx, character)? {
-                        measurement_expiry = measurement_expiry.into_iter().chain([expires]).min();
-                        let mut location = json!({"x":point.x,"y":point.y});
+                    let current = sighting.as_ref().filter(|sighting| sighting.point.is_some() || !sighting.can_use_report);
+                    if let Some(sighting) = current {
+                        measurement_expiry = measurement_expiry.into_iter().chain([sighting.expires]).min();
+                        let mut location = sighting.point.map_or_else(|| json!({}), |point| json!({"x":point.x,"y":point.y}));
+                        let zone = sighting.zone.as_deref()
+                            .or_else(|| source["zone"].as_str().filter(|_| sighting.can_use_report));
                         if let Some(zone) = zone {
-                            location["zone"] = json!(zone);
-                        } else if source["region"].as_u64() == Some(u64::from(point.region))
-                            && let Some(zone) = source["zone"].as_str()
-                        {
                             location["zone"] = json!(zone);
                         }
                         location
@@ -332,9 +336,11 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                     activity["online"] = json!(online);
                     if online {
                         next_change = next_change.into_iter().chain([offline_at]).min();
-                        if let Some((mobs, expires)) = measurements.current_monster_names(&tx, character)? {
-                            activity["mobs"] = mobs;
-                            measurement_expiry = measurement_expiry.into_iter().chain([expires]).min();
+                        if let Some(sighting) = sighting.as_ref().filter(|sighting| {
+                            sighting.monsters.is_some() || !sighting.can_use_report
+                        }) {
+                            activity["mobs"] = sighting.monsters.clone().unwrap_or(Value::Null);
+                            measurement_expiry = measurement_expiry.into_iter().chain([sighting.expires]).min();
                         }
                     }
                     activity
