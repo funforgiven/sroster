@@ -5069,8 +5069,107 @@ def read_chat_key(path):
     return raw
 
 
+class WindowsChatCipher:
+    """AES-256-GCM via Windows CNG, with the same wire format as Web Crypto."""
+
+    def __init__(self, key):
+        self.key = key
+        self.api, self.auth_info = windows_chat_crypto()
+
+    def encrypt(self, nonce, data, aad):
+        return self.crypt(nonce, data, aad)
+
+    def decrypt(self, nonce, data, aad):
+        return self.crypt(nonce, data, aad, decrypt=True)
+
+    def crypt(self, nonce, data, aad, decrypt=False):
+        import ctypes
+
+        if len(nonce) != 12 or (decrypt and len(data) < 16):
+            raise ValueError("Invalid sealed chat.")
+        data, tag = (data[:-16], data[-16:]) if decrypt else (data, bytes(16))
+        tag_buffer = ctypes.create_string_buffer(tag, 16)
+        info = self.auth_info()
+        info.size = ctypes.sizeof(info)
+        info.version = 1
+        info.nonce, info.nonce_size = nonce, len(nonce)
+        info.aad, info.aad_size = aad, len(aad)
+        info.tag, info.tag_size = ctypes.cast(tag_buffer, ctypes.c_void_p), len(tag)
+        output = ctypes.create_string_buffer(max(1, len(data)))
+        written = ctypes.c_ulong()
+        algorithm = ctypes.c_void_p()
+        key = ctypes.c_void_p()
+        api = self.api
+
+        def check(status):
+            if status:
+                raise ValueError("Windows chat encryption failed.")
+
+        check(api.BCryptOpenAlgorithmProvider(ctypes.byref(algorithm), "AES", None, 0))
+        try:
+            mode = ctypes.create_unicode_buffer("ChainingModeGCM")
+            check(api.BCryptSetProperty(algorithm, "ChainingMode", ctypes.byref(mode), ctypes.sizeof(mode), 0))
+            # Current Windows versions allocate and clear the key object for this handle.
+            check(api.BCryptGenerateSymmetricKey(algorithm, ctypes.byref(key), None, 0, self.key, len(self.key), 0))
+            try:
+                operation = api.BCryptDecrypt if decrypt else api.BCryptEncrypt
+                check(operation(key, data, len(data), ctypes.byref(info), None, 0,
+                                output, len(output), ctypes.byref(written), 0))
+                if written.value != len(data):
+                    raise ValueError("Invalid sealed chat length.")
+                return output.raw[:written.value] + (b"" if decrypt else tag_buffer.raw)
+            finally:
+                api.BCryptDestroyKey(key)
+        finally:
+            api.BCryptCloseAlgorithmProvider(algorithm, 0)
+
+
+@lru_cache(maxsize=1)
+def windows_chat_crypto():
+    import ctypes
+
+    pointer, handle, length = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_ulong
+    string = ctypes.c_wchar_p
+
+    class AuthInfo(ctypes.Structure):
+        # BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO uses the process's native pointer size.
+        _fields_ = [
+            ("size", length), ("version", length),
+            ("nonce", ctypes.c_char_p), ("nonce_size", length),
+            ("aad", ctypes.c_char_p), ("aad_size", length),
+            ("tag", pointer), ("tag_size", length),
+            ("mac_context", pointer), ("mac_context_size", length),
+            ("aad_processed", length), ("data_processed", ctypes.c_ulonglong), ("flags", length),
+        ]
+
+    # Search System32 only, including when phBot's working directory changes.
+    api = ctypes.WinDLL("bcrypt.dll", winmode=0x800)
+    operation = [pointer, pointer, length, ctypes.POINTER(AuthInfo), pointer, length,
+                 pointer, length, ctypes.POINTER(length), length]
+    signatures = {
+        "BCryptOpenAlgorithmProvider": [handle, string, string, length],
+        "BCryptSetProperty": [pointer, string, pointer, length, length],
+        "BCryptGenerateSymmetricKey": [pointer, handle, pointer, length, pointer, length, length],
+        "BCryptEncrypt": operation,
+        "BCryptDecrypt": operation,
+        "BCryptDestroyKey": [pointer],
+        "BCryptCloseAlgorithmProvider": [pointer, length],
+    }
+    for name, arguments in signatures.items():
+        function = getattr(api, name)
+        function.argtypes = arguments
+        function.restype = ctypes.c_long
+    return api, AuthInfo
+
+
 def chat_cipher(key):
-    # The ordinary telemetry publisher works in phBot without this optional dependency.
+    if len(key) != 32:
+        raise ValueError("Invalid chat key.")
+    if sys.platform == "win32":
+        try:
+            return WindowsChatCipher(key)
+        except (ImportError, OSError):
+            pass
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     return AESGCM(key)
 

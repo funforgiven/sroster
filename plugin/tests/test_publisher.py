@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import unittest
 import urllib.request
 import json
@@ -2758,6 +2759,21 @@ class PublisherTests(unittest.TestCase):
         report = self.plugin.collect(self.plugin.get_character_data())
         self.plugin.observe_game_frame(config, report)
         return config, key, key_path, report
+
+    @unittest.skipUnless(sys.platform == "win32", "Requires Windows CNG")
+    def test_windows_chat_cipher_matches_aes_256_gcm_and_authenticates_messages(self):
+        cipher = self.plugin.WindowsChatCipher(bytes(32))
+        nonce, plain = bytes(12), bytes(16)
+        expected = bytes.fromhex("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+        self.assertEqual(cipher.encrypt(nonce, plain, b""), expected)
+        self.assertEqual(cipher.decrypt(nonce, expected, b""), plain)
+
+        nonce = bytes(range(12))
+        aad = b"sroster-chat-v1\nreceived\nfixture"
+        sealed = cipher.encrypt(nonce, b"synthetic message", aad)
+        self.assertEqual(cipher.decrypt(nonce, sealed, aad), b"synthetic message")
+        with self.assertRaises(ValueError):
+            cipher.decrypt(nonce, sealed, aad + b"changed")
 
     def test_chat_capture_seals_received_text_and_retries_without_reencrypting(self):
         from uuid import uuid4
