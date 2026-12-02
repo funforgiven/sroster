@@ -57,6 +57,8 @@ export const characterCopy = {
   gold: ["Gold", "Altın", "Gold", "Oro", "Ouro"],
   storageGold: ["Storage gold", "Depodaki altın", "Gold im Lager", "Oro en el almacén", "Ouro no armazém"],
   freeSlots: ["Free slots", "Boş yuvalar", "Freie Plätze", "Espacios libres", "Espaços livres"],
-  potions: ["Potions", "İksirler", "Tränke", "Pociones", "Poções"],
-  scrolls: ["Scrolls", "Parşömenler", "Schriftrollen", "Pergaminos", "Pergaminhos"],
+  hpPotions: ["HP potions", "HP iksirleri", "HP-Tränke", "Pociones de HP", "Poções de HP"],
+  mpPotions: ["MP potions", "MP iksirleri", "MP-Tränke", "Pociones de MP", "Poções de MP"],
+  vigorPotions: ["Vigor potions", "Vigor iksirleri", "Vigor-Tränke", "Pociones de vigor", "Poções de vigor"],
+  returnScrolls: ["Return scrolls", "Dönüş parşömenleri", "Rückkehrschriftrollen", "Pergaminos de retorno", "Pergaminhos de retorno"],
 } satisfies Record<string, Translation>;

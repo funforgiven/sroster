@@ -307,6 +307,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | LEGACY-ROSTER-TRAINING-SUMMARY | Roster header · Fresh reports | PartyStats displays distinct current zones with a camp fallback and up to three common nearby monster names. Ties keep the first reported name in roster order. | Written · scoped summary in HTTP and the open roster. Compare zone fallback, rank, stale and disconnected reporters, grants, and the existing fleet XP mean during the same six-character window. [Acceptance cases](PLAN.md#legacy-roster-training-summary--2026-12-02) |
 | LEGACY-SKILLS-BUFFS | Skills & buffs · Character has skills or buffs | UI renders mastery levels, SP, and active buffs | Compare populated and empty states on live data |
 | LEGACY-SUPPLIES | Supplies · Inventory and storage data | UI renders potion counts, free slots, lowest durability, carried gold and storage gold | Compare against the Blade's current supplies |
+| OVERVIEW-CARRIED-SUPPLIES | Character → Overview → Supplies | The reference lists separate HP, MP and vigor potions, ordinary return scrolls and free slots. | Written · private full and faster reads use the native vSRO bag. Check exact ordinary and Reverse Return counts independently, a valid empty bag, missing slot coverage, a newer sample and read-only access. [Source and checks](PLAN.md#native-vigor-and-ordinary-return-supplies--2026-12-02) |
 
 
 | ID | Report contract | Acceptance |

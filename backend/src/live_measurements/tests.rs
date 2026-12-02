@@ -156,6 +156,25 @@ fn live_percentage_requires_a_complete_bounded_experience_pair() {
 }
 
 #[test]
+fn supplies_preserve_measured_zero_and_reject_invalid_counts() {
+    let input = json!({"potions":{"hp":19,"mp":0,"vigor":0},"scrolls":0});
+    let fields = input.as_object().unwrap();
+    let normal = crate::telemetry::clean(1, fields);
+    for reading in [normal, values(fields.clone())] {
+        assert_eq!(reading["potions"], input["potions"]);
+        assert_eq!(reading["scrolls"], 0);
+    }
+    for bad in [json!(-1), json!(1.5), json!("4"), json!(9_007_199_254_740_992_u64)] {
+        let input = json!({"potions":{"hp":19,"vigor":bad},"scrolls":bad});
+        let live = values(input.as_object().unwrap().clone());
+        assert_eq!(live["potions"], json!({"hp":19}));
+        assert!(!live.contains_key("scrolls"));
+    }
+    let absent = json!({"potions":null,"scrolls":null});
+    assert_eq!(values(absent.as_object().unwrap().clone()), *absent.as_object().unwrap());
+}
+
+#[test]
 fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let measurements = Measurements::default();
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
@@ -535,7 +554,8 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "nearby":nearby,
         "nearby_objects":objects,
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
-            "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
+            "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9,"vigor":7},
+            "scrolls":0,"private_metadata":"omit"}});
     assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
     app.db(|db| {
@@ -600,7 +620,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
-            "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9}}}]));
+            "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9,"vigor":7},"scrolls":0}}]));
     assert_eq!(read("Other").await, json!([]));
     assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
     assert_eq!(focused(1, "Legion").await.1[0]["nearby_objects"], objects);
@@ -623,12 +643,12 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
 
     let mut cleared_stats = point.clone();
     cleared_stats["sequence"] = json!(3);
-    cleared_stats["values"] = json!({"exp_ratio":null,"gold_per_loop":null,"native_sp":null,
+    cleared_stats["values"] = json!({"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
         "hp":0,"botting":false,"received_at":null,"private_metadata":null,"level":115,"xp":0,"max_xp":null,
         "job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null,"xp_percent":99});
     assert_eq!(push(cleared_stats).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"],
-        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,
+        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null,"potions":null,"scrolls":null,
             "level":115,"xp":0,"max_xp":null,"job_type":null,"job_level":null,"job_xp":null,"job_max_xp":null}));
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"].get("native_sp"), Some(&Value::Null));

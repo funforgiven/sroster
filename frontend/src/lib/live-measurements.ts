@@ -43,7 +43,7 @@ export type LiveFrame = {
   party_members?: PartyMember[];
   nearby?: LiveNearby;
   nearby_objects?: LiveNearbyObjects;
-  values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
+  values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "potions" | "scrolls" | "session_events">>
     & Record<string, Measurement | undefined>;
 };
 type Frames = ReadonlyMap<number, LiveFrame>;

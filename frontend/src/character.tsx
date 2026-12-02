@@ -63,7 +63,6 @@ const training = {
   profile: "profile", zone: "zone", x: "X", y: "Y", camp: "camp",
   radius: "radius", pick_radius: "pickupRadius", party_size: "partySize", mobs: "nearbyMonsters",
 } as const;
-const supplies = { gold: "gold", bank_gold: "storageGold", free_slots: "freeSlots", potions: "potions", scrolls: "scrolls" } as const;
 
 type IconProps = ComponentProps<typeof NavigationIcon>;
 const sectionIcons = {
@@ -130,8 +129,8 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: keyof RecentEve
   </section>;
 }
 
-function Fields({ title, character, fields, showGold = false }: {
-  title: string; character: Character; fields: Record<string, keyof typeof characterCopy | "X" | "Y">; showGold?: boolean;
+function Fields({ title, character, fields }: {
+  title: string; character: Character; fields: Record<string, keyof typeof characterCopy | "X" | "Y">;
 }) {
   const t = useCopy(characterCopy);
   const locale = useLocale();
@@ -142,10 +141,31 @@ function Fields({ title, character, fields, showGold = false }: {
         {Object.entries(fields).map(([field, label]) => (
           <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{display(character[field], locale)}</dd></div>
         ))}
-        {showGold && <Suspense fallback={null}><CharacterGold id={character.id} /></Suspense>}
       </dl>
     </section>
   );
+}
+
+function Supplies({ character }: { character: Character }) {
+  const t = useCopy(characterCopy);
+  const locale = useLocale();
+  const rows = [
+    ["hpPotions", character.potions?.hp],
+    ["mpPotions", character.potions?.mp],
+    ["vigorPotions", character.potions?.vigor],
+    ["returnScrolls", character.scrolls],
+    ["freeSlots", character.free_slots],
+    ["gold", character.gold],
+    ["storageGold", character.bank_gold],
+  ] as const;
+
+  return <section className="panel">
+    <h2 className="card-label">{t("supplies")}</h2>
+    <dl>
+      {rows.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{display(value, locale)}</dd></div>)}
+      <Suspense fallback={null}><CharacterGold id={character.id} /></Suspense>
+    </dl>
+  </section>;
 }
 
 function PanelLinks({ id, active, panels }: { id: string; active: CharacterPanel; panels: readonly CharacterPanel[] }) {
@@ -275,7 +295,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>{t("nearbyPlayers")}</Link>
           </div>
         </section>,
-        supplies: <Fields title={t("supplies")} character={character} fields={supplies} showGold />,
+        supplies: <Supplies character={character} />,
         training: <Fields title={t("training")} character={character} fields={training} />,
         party: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("party") })}</p>}>
           <PartyRoster character={character} reportedCount={partyCount} compact />

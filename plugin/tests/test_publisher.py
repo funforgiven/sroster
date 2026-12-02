@@ -180,6 +180,42 @@ class PublisherTests(unittest.TestCase):
         for malformed in (True, "5", 4, 61):
             self.assertEqual(interval({**self.config, "report_interval_seconds": malformed}), 10)
 
+    def test_legion_supplies_share_native_carried_counts_and_keep_other_scrolls_separate(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        bag = plugin.get_inventory()
+        slots = bag["items"]
+        slots.extend([None] * 8)
+        bag["size"] = 23
+        slots[8] = {"servername": "ITEM_ETC_SCROLL_RETURN_01", "quantity": 99}
+        slots[14] = {"servername": "ITEM_ETC_ALL_POTION_05", "quantity": 8, "name": "Vigor (translated)"}
+        slots[15] = {"model": 61, "quantity": 3}
+        slots[16] = {"servername": "ITEM_ETC_SCROLL_RETURN_01", "quantity": 2}
+        slots[17] = {"servername": "ITEM_MALL_REVERSE_RETURN_SCROLL", "quantity": 7}
+        slots[18] = {"servername": "ITEM_ETC_SCROLL_RETURN_02", "quantity": 3, "name": "Return Scroll"}
+        slots[19] = {"servername": "ITEM_ETC_ALL_SPOTION_01", "quantity": 4, "name": "Vigor Recovery Potion"}
+        slots[20] = {"servername": "ITEM_ETC_E050314_MINT", "quantity": 11}
+        slots[23] = {"servername": "ITEM_ETC_ALL_POTION_05", "quantity": 65}
+        expected_potions = {"hp": 19, "mp": 0, "vigor": 8}
+        publisher = plugin.LiveMeasurementPublisher()
+        with patch.object(plugin.phBot, "get_item", create=True, return_value={
+                "servername": "ITEM_ETC_SCROLL_RETURN_01", "tid1": 3, "tid2": 3, "tid3": 1}):
+            full = plugin.collect(me)
+            live = publisher.read_details(me["name"], bag, None, plugin.VSRO)
+            for reading in (full, live):
+                self.assertEqual(reading["potions"], expected_potions)
+                self.assertEqual(reading["scrolls"], 5)
+            self.assertEqual(plugin.carried_supplies([None] * 23, 23, plugin.VSRO)["scrolls"], 0)
+            self.assertEqual(plugin.carried_supplies([None] * 23, 23, plugin.VSRO)["potions"]["vigor"], 0)
+            self.assertNotIn("scrolls", plugin.carried_supplies(slots, 23, 56))
+            self.assertNotIn("vigor", plugin.carried_supplies(slots, 23, 56)["potions"])
+            self.assertEqual(publisher.read_details(me["name"], None, None, plugin.VSRO)["scrolls"], None)
+            self.assertEqual(plugin.vigor_and_return_counts(slots[:15], 23), (None, None))
+            slots[14]["quantity"] = "invalid"
+            self.assertEqual(plugin.vigor_and_return_counts(slots, 23), (None, 5))
+            slots[21] = {"name": "Unidentified occupied slot"}
+            self.assertEqual(plugin.vigor_and_return_counts(slots, 23), (None, None))
+
     def test_live_measurements_publish_motion_and_vitals_between_heartbeats(self):
         plugin = self.plugin
         me = plugin.get_character_data()

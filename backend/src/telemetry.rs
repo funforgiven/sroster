@@ -45,6 +45,10 @@ pub(crate) fn trace_player(name: &str) -> bool {
 fn number(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.abs() <= 1e16)
 }
+
+fn stock_count(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991)
+}
 type Sample = (i64, i64, f64, Option<f64>, f64);
 pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
@@ -108,7 +112,6 @@ fn clean_with_instances(
         "xp",
         "max_xp",
         "sp",
-        "scrolls",
         "durability",
         "x",
         "y",
@@ -121,6 +124,9 @@ fn clean_with_instances(
         if let Some(v) = input.get(key).filter(|v| number(v)) {
             out.insert(key.into(), v.clone());
         }
+    }
+    if let Some(scrolls) = input.get("scrolls").filter(|count| stock_count(count)) {
+        out.insert("scrolls".into(), scrolls.clone());
     }
     if let Some(radius) = input
         .get("pick_radius")
@@ -481,7 +487,13 @@ fn clean_with_instances(
             let filtered: Map<_, _> = object
                 .iter()
                 .take(32)
-                .filter(|(k, v)| label(k, 120) && number(v))
+                .filter(|(name, value)| {
+                    if key == "potions" && name.as_str() == "vigor" {
+                        stock_count(value)
+                    } else {
+                        label(name, 120) && number(value)
+                    }
+                })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             out.insert(key.into(), Value::Object(filtered));

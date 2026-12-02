@@ -3930,7 +3930,33 @@ def active_buff_names(skills):
                    and (name := social_label(row.get("name"))) is not None}) if isinstance(skills, dict) else []
 
 
-def carried_supplies(slots, capacity):
+def vigor_and_return_counts(slots, capacity):
+    if not BAG_START <= capacity <= 256 or len(slots) < capacity:
+        return None, None
+    counts = {"vigor": 0, "scrolls": 0}
+    for item in slots[BAG_START:capacity]:
+        if empty_inventory_slot(item):
+            continue
+        if not isinstance(item, dict):
+            return None, None
+        code = item.get("servername")
+        if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
+            code = item_model(model).get("code")
+        if not valid_label(code, 128):
+            return None, None
+        if code.startswith("ITEM_ETC_ALL_POTION_"):
+            key = "vigor"
+        elif code == "ITEM_ETC_SCROLL_RETURN_01":
+            key = "scrolls"
+        else:
+            continue
+        units = social_int(item.get("quantity"), 1, 2**32 - 1)
+        previous = counts[key]
+        counts[key] = previous + units if previous is not None and units is not None else None
+    return counts["vigor"], counts["scrolls"]
+
+
+def carried_supplies(slots, capacity, locale=None):
     occupied = sum(1 for item in slots[BAG_START:capacity] if isinstance(item, dict) and item.get("servername"))
     durability = min((item["durability"] for item in slots[:8] if isinstance(item, dict)
                       and isinstance(item.get("durability"), (int, float))), default=None)
@@ -3942,7 +3968,12 @@ def carried_supplies(slots, capacity):
         )
         for stat in ("HP", "MP")
     }
-    return {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
+    supplies = {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
+    if locale == VSRO:
+        vigor, supplies["scrolls"] = vigor_and_return_counts(slots, capacity)
+        if vigor is not None:
+            potions["vigor"] = vigor
+    return supplies
 
 
 def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native_pets=UNREAD_PETS,
@@ -4052,7 +4083,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
     if slots:
         capacity = bag.get("size") or len(slots)
         data["inventory"] = carried_items(slots, capacity, catalog)
-        data.update(carried_supplies(slots, capacity))
+        data.update(carried_supplies(slots, capacity, locale))
     native_storage = optional_read("get_storage")
     storage = character_inventory.snapshot_personal_storage(me, native_storage, catalog)
     if storage is not None and (balance := social_int(native_storage.get("gold"), 0, 2**53 - 1)) is not None:
@@ -9930,7 +9961,7 @@ class LiveMeasurementPublisher:
         self.inventory_retry = 0
         self.inventory_sequence = 0
 
-    def read_details(self, name, bag, party):
+    def read_details(self, name, bag, party, locale):
         details = {}
         if isinstance(party, dict):
             details["party_size"] = len(party_member_names(party) | {name})
@@ -9940,7 +9971,9 @@ class LiveMeasurementPublisher:
         slots = bag.get("items") if isinstance(bag, dict) else None
         if isinstance(slots, list) and slots:
             capacity = social_int(bag.get("size"), BAG_START, 256) or len(slots)
-            details.update(carried_supplies(slots, capacity))
+            details.update(carried_supplies(slots, capacity, locale))
+        elif locale == VSRO:
+            details.update(potions=None, scrolls=None)
         return details
 
     def tick(self, config, now):
@@ -9980,15 +10013,15 @@ class LiveMeasurementPublisher:
             npcs = optional_read("get_npcs") if position is not None or self.quests_frame == confirmed else None
             if self.quests_frame == confirmed:
                 self.quests = {"rows": quest_observations(optional_read("get_quests"), npcs)}
+            locale = native_pick_locale(me)
             if self.academy_frame == confirmed:
-                locale = native_pick_locale(me)
                 self.academy = dict(academy_observations(me, locale, require_membership=True), game_locale=locale)
-            self.details = self.read_details(me["name"], bag, party)
+            self.details = self.read_details(me["name"], bag, party, locale)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
             if self.town_shops_frame == confirmed:
                 shops = town_shops(npcs, observer, cached_npc_goods()) if position is not None else None
                 self.town_shops = {"rows": shops}
-            party_session = (scope, game_epoch) if self.party_region_frame == confirmed and native_pick_locale(me) == VSRO else None
+            party_session = (scope, game_epoch) if self.party_region_frame == confirmed and locale == VSRO else None
             rows = party_roster(party, observer, party_session)
             # An incomplete list cannot confirm that a previously shown member left.
             self.party_members = rows if rows is not None and len(rows) == len(party) else None
