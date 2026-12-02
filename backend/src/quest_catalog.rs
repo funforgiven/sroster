@@ -223,7 +223,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let catalog = current_catalog(&tx, viewer, id, true)?;
         let Some(raw) = catalog.quests.as_deref() else {
             return Ok(Json(json!({"status":catalog.status(),"at":null,"fresh":false,"revision":catalog.revision,
-                "total":0,"rows":[],"next_offset":null,"rules_revision":null,"edit_profile":null,
+                "total":0,"rows":[],"next_offset":null,"previous_offset":null,"rules_revision":null,"edit_profile":null,
                 "script_choices":null,"script_version":null,"bulk_selection":false,"search_locale":catalog.search_locale()})));
         };
         if selection && !catalog.bulk_selection {
@@ -270,6 +270,10 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         if descending { quests.reverse(); }
         let total = quests.len();
         let (offset, limit) = if selection { (0, MAX_QUESTS) } else { (offset, limit) };
+        let previous_offset = (offset > 0).then(|| {
+            if offset >= total { total.saturating_sub(1) / limit * limit }
+            else { offset.saturating_sub(limit) }
+        });
         let rows: Vec<_> = quests.into_iter().skip(offset).take(limit).map(|mut quest| {
             let automation = rule_for(&quest).map(|row| json!({
                 "enabled": row.enabled, "return_scroll": row.return_scroll, "has_script": row.has_script,
@@ -281,7 +285,8 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }).collect();
         let next_offset = (offset + rows.len() < total).then_some(offset + rows.len());
         Ok(Json(json!({"status":catalog.status(),"at":catalog.at,"fresh":catalog.fresh,"revision":catalog.revision,"total":total,
-            "rows":rows,"next_offset":next_offset,"rules_revision":catalog.rules_revision,"edit_profile":catalog.edit_profile,
+            "rows":rows,"next_offset":next_offset,"previous_offset":previous_offset,
+            "rules_revision":catalog.rules_revision,"edit_profile":catalog.edit_profile,
             "script_choices":script_choices,"script_version":catalog.script_version(),"bulk_selection":catalog.bulk_selection,
             "search_locale":catalog.search_locale()})))
     }).await

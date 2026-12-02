@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { useLiveCatalogMarker } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
+import { previousPageOffset } from "./lib/offset-pagination";
 import { questCopy } from "./lib/quest-copy";
 import { questNpcLabel, targetLabel, type ActiveQuestNpc, type QuestTarget } from "./lib/quest-labels";
 import { profileLabel } from "./native-selection";
@@ -26,6 +27,7 @@ type CatalogPage<Row = CatalogQuest> = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null; revision: string | null; fresh: boolean;
   total: number; rows: Row[]; next_offset: number | null;
+  previous_offset?: number | null;
   rules_revision: string | null; edit_profile: string | null;
   script_choices: { id: string; label: string }[] | null;
   script_version: string | null;
@@ -148,6 +150,9 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const selectionRead = useRef<AbortController | null>(null);
   const catalog = useQuestCatalog(id, { q: search, sort, direction, offset: String(offset) }, character);
   const page = catalog.data;
+  const previous = previousPageOffset(offset, page?.total, page?.previous_offset);
+  const recoverPage = previous !== null && page?.status === "ready" && page.rows.length === 0
+    && !catalog.error && !catalog.isFetching;
   const details = catalog.error || catalog.accessLost || page?.status === "unavailable"
     || (page?.status === "ready" && !page.rows.some((row) => row.id === viewing?.id && row.code === viewing?.code)) ? null : viewing;
   const { saved: save, editProfile, scope, bulkSelection, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
@@ -171,6 +176,9 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const picker = scriptPicker?.scope === scope ? scriptPicker : null;
 
   useEffect(() => () => selectionRead.current?.abort(), [listing]);
+  useEffect(() => {
+    if (recoverPage && previous !== null) setOffset((current) => current === offset ? previous : current);
+  }, [offset, previous, recoverPage]);
 
   function canSelect(row: QuestSelection) {
     return editableFlags.some((flag) => row.automation?.[flag] != null)
@@ -311,7 +319,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
         onClick={() => void catalog.refetch()}>{t("update")}</Button>
     </form>
     {catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
-      : !page ? <p role="status">{t("loading")}</p>
+      : !page || recoverPage ? <p role="status">{t("loading")}</p>
       : page.status === "waiting" ? <p role="status">{t("waiting")}</p>
       : page.status === "unavailable" ? <p>{t("unavailableCatalog")}</p>
       : <>
@@ -357,12 +365,12 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             blocked={!changed || save.blocked || selecting} confirm={confirm}
             close={() => setEditing({ ...activeEdit, review: false })} />}
         </div>}
-        {page.rows.length ? <div className="table-scroll"><table onKeyDown={(event) => {
+        {page.rows.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("title")} onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && bulkSelection && !save.blocked) {
             event.preventDefault();
             void selectResults();
           }
-        }}>
+        }}><table>
           <thead><tr>{scope !== null && <th scope="col">{t("select")}</th>}{columns.map((column) => (
             <th key={column} scope="col" aria-sort={sort === column ? direction === "asc" ? "ascending" : "descending" : undefined}>
               <button type="button" className="item-name" onClick={() => changeSort(column)}>{t(column)}</button>
@@ -413,7 +421,9 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
           })}</tbody>
         </table></div> : <p>{t(search ? "noMatch" : offset ? "noPage" : "noReported")}</p>}
         {(offset > 0 || page.next_offset !== null) && <div className="actions">
-          <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>{t("previous")}</Button>
+          <Button variant="outline" disabled={previous === null} onClick={() => {
+            if (previous !== null) setOffset(previous);
+          }}>{t("previous")}</Button>
           {page.rows.length > 0 && <span>{t("range", { from: (offset + 1).toLocaleString(locale), to: (offset + page.rows.length).toLocaleString(locale), total: page.total.toLocaleString(locale) })}</span>}
           <Button variant="outline" disabled={page.next_offset === null}
             onClick={() => { if (page.next_offset !== null) setOffset(page.next_offset); }}>{t("next")}</Button>

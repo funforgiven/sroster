@@ -20,6 +20,7 @@ export const questCopy = {
   none: profileEditorCopy.none,
   unavailable: profileEditorCopy.unavailable,
   title: ["Quest catalog", "Görev kataloğu", "Questkatalog", "Catálogo de misiones", "Catálogo de missões"],
+  activeResults: ["Active quest results", "Etkin görev sonuçları", "Ergebnisse für aktive Quests", "Resultados de misiones activas", "Resultados de missões ativas"],
   searchQuests: ["Search quests", "Görevleri ara", "Quests suchen", "Buscar misiones", "Buscar missões"],
   query: ["Name, NPC, monster or ID", "Ad, NPC, canavar ya da kimlik", "Name, NPC, Monster oder ID", "Nombre, PNJ, monstruo o ID", "Nome, NPC, monstro ou ID"],
   search: marketCopy.search,

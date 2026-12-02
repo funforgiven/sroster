@@ -23,6 +23,68 @@ async fn next_marker(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) ->
 }
 
 #[tokio::test]
+async fn filtered_catalog_returns_the_last_usable_offset_after_new_native_rows() {
+    let (_tmp, app, viewer) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [now - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status()
+    };
+    let stage = async |at, revision: &str, count: u32| {
+        let report = json!({"server":"Legion","name":"Blade","at":at,"version":1,"level":114,"quest_catalog_revision":revision});
+        assert_eq!(publish("/v1/report", report).await, StatusCode::NO_CONTENT);
+        let quests: Vec<_> = (1..=count + 1).map(|id| json!({
+            "id":id,"code":format!("Q_TEST_{id}"),
+            "name":if id <= count { format!("Match {id}") } else { "Unrelated quest".to_owned() },
+            "level":null,"npcs":[],"monsters":[],
+        })).collect();
+        assert_eq!(publish("/v1/quest-catalog", json!({
+            "server":"Legion","name":"Blade","at":at,"revision":revision,"quests":quests,
+        })).await, StatusCode::NO_CONTENT);
+    };
+    let read = async |offset, limit| {
+        let path = format!("/api/characters/1/quest-catalog?q=match&sort=id&direction=desc&offset={offset}&limit={limit}");
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    stage(now, &"a".repeat(64), 103).await;
+    let initial = read(100, 50).await;
+    assert_eq!(initial["total"], 103);
+    assert_eq!(initial["rows"][0]["id"], 3);
+    assert_eq!(initial["previous_offset"], 50);
+
+    stage(now + 1, &"b".repeat(64), 58).await;
+    let past_end = read(100, 50).await;
+    assert_eq!(past_end["total"], 58);
+    assert_eq!(past_end["rows"], json!([]));
+    assert!(past_end["next_offset"].is_null());
+    assert_eq!(past_end["previous_offset"], 50);
+    let recovered = read(50, 50).await;
+    let ids: Vec<_> = recovered["rows"].as_array().unwrap().iter().map(|row| row["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, (1_u64..=8).rev().collect::<Vec<_>>());
+    assert_eq!(read(58, 12).await["previous_offset"], 48);
+
+    stage(now + 2, &"c".repeat(64), 0).await;
+    let no_matches = read(50, 50).await;
+    assert_eq!(no_matches["total"], 0);
+    assert_eq!(no_matches["previous_offset"], 0);
+    assert!(read(0, 50).await["previous_offset"].is_null());
+}
+
+#[tokio::test]
 async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     let (_tmp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());
@@ -209,6 +271,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(selection["bulk_selection"], true);
     assert_eq!(selection["total"], 2);
     assert!(selection["next_offset"].is_null());
+    assert!(selection["previous_offset"].is_null());
     assert_eq!(selection["rows"][0]["id"], 44);
     assert_eq!(selection["rows"][1]["id"], 0);
     assert!(selection["rows"][0].get("npcs").is_none());

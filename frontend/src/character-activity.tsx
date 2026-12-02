@@ -195,7 +195,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             <option value="name">{t("name")}</option><option value="id">{t("questId")}</option>
           </select></label>
         </div>
-        {visible?.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("active")}><table>
+        {visible?.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("activeResults")}><table>
           <thead><tr><th scope="col">{t("state")}</th><th scope="col">{t("name")}</th><th scope="col">{t("npc")}</th><th scope="col">{t("monster")}</th>
             <th scope="col">{t("questId")}</th><th scope="col">{t("actions")}</th></tr></thead>
           <tbody>{visible.map((quest) => {

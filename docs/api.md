@@ -1502,6 +1502,8 @@ The publisher discovers the exact server's native filename under phBot's `Data` 
 
 `quest_id` selects a single native ID, including zero, and may be combined with `active=true` for the exact active ID and code. The ready response carries zero or one rows and adds `notice` when that quest has a description. The field is omitted from summaries and full-selection rows. Combining `quest_id` with `selection=true` returns 400.
 
+Catalog pages also provide `previous_offset`. It points to the previous page for a valid offset and the last matching page when an offset is past the results. An out-of-range request still returns an empty `rows` array at the requested offset. If all matches disappear, the recovery offset is zero. The first page, unavailable catalog and `selection=true` use null. Quest → All uses the same search and ordering when requesting the recovery page. An older receiver's matching `total` can supply the recovery offset for the browser's 50-row page size.
+
 The publisher takes the description from `quest_speech.notice` only when `quest_speech.quest_servername` matches the quest and `quest_speech.servername` is the unique `SN_PAYCON_{quest_servername}` key. It decodes entities and preserves native line breaks as plain text of up to 4,096 characters. The browser renders it as text. Missing or ambiguous records, unrecognized schemas, and catalogs that would exceed the existing 4 MiB upload limit omit the description. An unnamed quest uses its native code as the display name. Objective progress and numeric completion counts are outside this catalog data. [Native evidence](../PLAN.md#native-quest-descriptions--2026-12-01) · [phBot View guide](https://guide.phbot.org/phbot/quest#view)
 
 #### Live quest catalog updates
