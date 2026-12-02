@@ -24,6 +24,7 @@ type View = { topic: "admissions" | "admission_review_count" | "alert_inbox" | "
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
+  | { topic: "statistics_today"; timezone: string }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
   | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "taxi" | "guild_roster" | "academy" | "active_quests" | "nearby_players" }
@@ -38,6 +39,9 @@ function identity(view: View): string {
   if (view.topic === "gold_history") {
     const { timezone, days, start, basis, character, group } = view.filter;
     return JSON.stringify([view.topic, timezone, days, start, basis, character, group?.toLowerCase()]);
+  }
+  if (view.topic === "statistics_today") {
+    return JSON.stringify([view.topic, view.character, view.timezone]);
   }
   return [view.topic, "character" in view ? view.character : null,
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live

@@ -292,7 +292,7 @@ fn limits(date: NaiveDate, tz: Tz, now: DateTime<Utc>) -> Result<(i64, i64)> {
 }
 
 #[derive(Serialize)]
-struct ProvisionalInterval {
+pub(crate) struct ProvisionalInterval {
     character: i64,
     at: i64,
     since: i64,
@@ -303,6 +303,33 @@ struct ProvisionalInterval {
     bot_seconds: Option<i64>,
 }
 
+// Callers establish character access and read the accepted baseline in the
+// same database snapshot used to check the live frame.
+pub(crate) fn provisional_interval(
+    db: &Connection,
+    measurements: &Measurements,
+    character: i64,
+    since: i64,
+    baseline: &str,
+    bounds: std::ops::Range<i64>,
+) -> Result<Option<ProvisionalInterval>> {
+    let Some((at, values)) = measurements.current_observation(db, character)? else {
+        return Ok(None);
+    };
+    let Some(level) = values["level"].as_i64().filter(|_| at > since && bounds.contains(&at)) else {
+        return Ok(None);
+    };
+    let baseline: Value = serde_json::from_str(baseline)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid progress baseline."))?;
+    let prior = Previous::measured(since, &baseline);
+    let change = IntervalChange::measure(Some(&prior), &values, None);
+    let bot_seconds = values["botting"].as_bool().and(baseline["botting"].as_bool())
+        .map(|running| if running { at - since } else { 0 });
+    Ok(Some(ProvisionalInterval {
+        character, at, since, from_level: prior.level, level, change, bot_seconds,
+    }))
+}
+
 fn provisional_intervals(db: &Connection, measurements: &Measurements, viewer: i64, day: CalendarDay)
     -> Result<Vec<ProvisionalInterval>> {
     let mut query = db.prepare(&format!("SELECT c.id,c.reported_at,c.latest FROM sroster_character c
@@ -311,19 +338,10 @@ fn provisional_intervals(db: &Connection, measurements: &Measurements, viewer: i
     let mut rows = query.query(params![viewer, day.start - ONLINE_SECONDS, day.end])?;
     let mut intervals = Vec::new();
     while let Some(row) = rows.next()? {
-        let character = row.get(0)?;
-        let since = row.get(1)?;
-        let Some((at, values)) = measurements.current_observation(db, character)? else { continue; };
-        let Some(level) = values["level"].as_i64() else { continue; };
-        if at <= since || !(day.start..day.end).contains(&at) { continue; }
         let latest: String = row.get(2)?;
-        let baseline: Value = serde_json::from_str(&latest)
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid progress baseline."))?;
-        let prior = Previous::measured(since, &baseline);
-        let change = IntervalChange::measure(Some(&prior), &values, None);
-        let bot_seconds = values["botting"].as_bool().and(baseline["botting"].as_bool())
-            .map(|running| if running { at - since } else { 0 });
-        intervals.push(ProvisionalInterval { character, at, since, from_level: prior.level, level, change, bot_seconds });
+        if let Some(interval) = provisional_interval(db, measurements, row.get(0)?, row.get(1)?, &latest, day.start..day.end)? {
+            intervals.push(interval);
+        }
     }
     Ok(intervals)
 }

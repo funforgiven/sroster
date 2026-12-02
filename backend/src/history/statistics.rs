@@ -3,6 +3,8 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     items::DROP_EVENT_KIND,
+    live_measurements::Measurements,
+    progress::provisional_interval,
     roster::VISIBLE,
 };
 use axum::{
@@ -11,7 +13,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use chrono::{NaiveTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -63,6 +65,8 @@ struct Bucket {
     ping_ms: Option<f64>,
     ping_max_ms: Option<u16>,
     ping_samples: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_at: Option<i64>,
 }
 
 pub async fn series(
@@ -73,24 +77,36 @@ pub async fn series(
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let window = window(f.range.as_deref().unwrap_or("24h"), f.timezone.as_deref(), Utc::now())?;
-    app.db(move |db| {
+    let measurements = app.live_measurements.clone();
+    let value = app.db(move |db| {
         let tx = db.transaction()?;
-        read_series(&tx, viewer, character, f.mark, window)
-    })
-    .await
+        read_series(&tx, &measurements, viewer, character, f.mark, window)
+    }).await?;
+    Ok(Json(value))
+}
+
+pub(crate) fn today_snapshot(
+    db: &Connection, measurements: &Measurements, viewer: i64, character: i64, timezone: &str,
+) -> Result<Value> {
+    let window = window("today", Some(timezone), Utc::now())?;
+    read_series(db, measurements, viewer, character, None, window)
 }
 
 fn read_series(
-    tx: &rusqlite::Connection,
+    tx: &Connection,
+    measurements: &Measurements,
     viewer: i64,
     character: i64,
     mark: Option<Uuid>,
     window: Window,
-) -> Result<Json<Value>> {
-    let (owned,account):(bool,Option<i64>)=tx.query_row(
-            &format!("SELECT c.owner_id=?1,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
-            params![viewer,character],|r|Ok((r.get(0)?,r.get(1)?))
-        ).optional()?.ok_or(ApiError(StatusCode::NOT_FOUND,"Character unavailable."))?;
+) -> Result<Value> {
+    let live = window.current_account_only && mark.is_none();
+    let (owned, account, reported_at, latest) = tx.query_row(
+        &format!("SELECT c.owner_id=?1,c.account_id,c.reported_at,CASE WHEN ?3 THEN c.latest END
+                  FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, character, live],
+        |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?)),
+    ).optional()?.ok_or(ApiError(StatusCode::NOT_FOUND, "Character unavailable."))?;
     let now = window.end;
     let mark = mark.map(|id| id.to_string());
     let (start, step, last_report) = if let Some(id) = &mark {
@@ -114,6 +130,12 @@ fn read_series(
         (window.start, window.step, 0)
     };
     let all_accounts = owned && mark.is_none() && !window.current_account_only;
+    let observation = if let Some(latest) = latest {
+        provisional_interval(tx, measurements, character, reported_at, &latest, start..now + 1)?
+            .map(|interval| json!(interval).to_string())
+    } else {
+        None
+    };
     let mut buckets: Vec<Bucket> = (start..=now)
         .step_by(step as usize)
         .map(|at| Bucket {
@@ -121,16 +143,20 @@ fn read_series(
             ..Bucket::default()
         })
         .collect();
-    let mut intervals=tx.prepare("WITH data AS (
-            SELECT (at-?2)/?4 AS bucket,at,since,level,levels_gain,sp_change,kills
+    let mut intervals=tx.prepare("WITH observations AS (
+            SELECT at,since,level,levels_gain,sp_change,kills,1 AS committed
             FROM progress_intervals WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7 AND (?5 OR account IS ?6)
-        ), ordered AS (SELECT *,row_number() OVER(PARTITION BY bucket ORDER BY at DESC) AS rank FROM data)
-        SELECT bucket,count(*),max(CASE WHEN rank=1 THEN level END),
+            UNION ALL
+            SELECT ?8->>'at',?8->>'since',?8->>'level',?8->>'levels_gain',?8->>'sp_change',?8->>'kills',0
+            WHERE ?8 IS NOT NULL
+        ), data AS (SELECT (at-?2)/?4 AS bucket,* FROM observations),
+        ordered AS (SELECT *,row_number() OVER(PARTITION BY bucket ORDER BY at DESC) AS rank FROM data)
+        SELECT bucket,sum(committed),max(CASE WHEN rank=1 THEN level END),
             CASE WHEN sum(CASE WHEN since>=?2 AND levels_gain IS NOT NULL THEN at-since END)>=60
                 THEN 360000.0*sum(CASE WHEN since>=?2 THEN levels_gain END)/sum(CASE WHEN since>=?2 AND levels_gain IS NOT NULL THEN at-since END) END,
             CASE WHEN sum(CASE WHEN since>=?2 AND sp_change IS NOT NULL THEN at-since END)>=60
                 THEN 3600.0*sum(CASE WHEN since>=?2 THEN sp_change END)/sum(CASE WHEN since>=?2 AND sp_change IS NOT NULL THEN at-since END) END,
-            sum(CASE WHEN since>=?2 THEN kills END)
+            sum(CASE WHEN since>=?2 THEN kills END),max(CASE WHEN NOT committed THEN at END)
         FROM ordered GROUP BY bucket")?;
     let mut rows = intervals.query(params![
         character,
@@ -139,7 +165,8 @@ fn read_series(
         step,
         all_accounts,
         account,
-        last_report
+        last_report,
+        observation,
     ])?;
     while let Some(row) = rows.next()? {
         let b = &mut buckets[row.get::<_, u32>(0)? as usize];
@@ -148,9 +175,12 @@ fn read_series(
         b.xp_percent_per_hour = row.get(3)?;
         b.sp_per_hour = row.get(4)?;
         b.kills = row.get(5)?;
-        b.drops = Some(0);
-        b.rare_drops = Some(0);
-        b.deaths = Some(0);
+        b.observed_at = row.get(6)?;
+        if b.samples > 0 {
+            b.drops = Some(0);
+            b.rare_drops = Some(0);
+            b.deaths = Some(0);
+        }
     }
     let mut balances=tx.prepare("SELECT (at-?2)/?4 AS bucket,balance FROM gold_samples
             WHERE character=?1 AND at BETWEEN ?2 AND ?3 AND at>?7 AND (?5 OR account IS ?6) ORDER BY at")?;
@@ -197,9 +227,7 @@ fn read_series(
         b.rare_drops = Some(row.get(2)?);
         b.deaths = Some(row.get(3)?);
     }
-    Ok(Json(
-        json!({"start":start,"end":now,"bucket_seconds":step,"buckets":buckets}),
-    ))
+    Ok(json!({"start":start,"end":now,"bucket_seconds":step,"buckets":buckets}))
 }
 
 #[cfg(test)]

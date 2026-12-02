@@ -148,6 +148,21 @@ test("Gold History scopes, day boundaries and measures have independent subscrip
   assert.deepEqual(requested.at(-1), targets.filter((_, index) => index !== 1));
 });
 
+test("today's Statistics frames stay with their character and time zone", () => {
+  const views = new LiveViews();
+  const utc = { topic: "statistics_today", character: 42, timezone: "UTC" } as const;
+  const local = { ...utc, timezone: "America/New_York" };
+  const another = { ...local, character: 84 };
+  const received: unknown[] = [];
+  views.add(utc, () => assert.fail("different time zone"));
+  views.add(another, () => assert.fail("different reporter"));
+  views.add(local, (data) => received.push(data));
+  views.connect(() => {}, ["statistics_today"]);
+  views.receive(local, { buckets: [{ at: 1800, xp_percent_per_hour: 0 }] });
+  views.receive(local, null);
+  assert.deepEqual(received, [{ buckets: [{ at: 1800, xp_percent_per_hour: 0 }] }, null]);
+});
+
 test("history subscriptions keep scopes separate and restore the marker after reconnect", () => {
   const views = new LiveViews();
   const all = { topic: "history_head", character: null } as const;

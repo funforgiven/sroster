@@ -18,6 +18,7 @@ pub(super) const TOPICS: &[&str] = &[
     "history_head", "gold_history", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
     "pets", "taxi", "guild_roster", "academy", "active_quests", "nearby_players",
     "admissions", "admission_review_count",
+    "statistics_today",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -77,6 +78,10 @@ pub(super) enum View {
     },
     GoldHistory {
         filter: gold::Filter,
+    },
+    StatisticsToday {
+        character: i64,
+        timezone: String,
     },
     Containers {
         character: i64,
@@ -161,6 +166,9 @@ impl View {
             | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::GoldHistory { ref filter } => filter.valid(),
+            Self::StatisticsToday { character, ref timezone } => {
+                character > 0 && crate::telemetry::label(timezone, 120)
+            }
             Self::GuildStorage { character, same_guild } => {
                 character.map_or(!same_guild, |id| id > 0)
             }
@@ -217,6 +225,7 @@ impl View {
             | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
             | (Self::StallSales { character }, Change::HistoryEvents(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
+            | (Self::StatisticsToday { character, .. }, Change::Overview(id) | Change::HistoryEvents(id))
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
@@ -256,6 +265,11 @@ impl View {
         }
         if matches!(self, Self::StallInventory { .. }) {
             return previous.is_some_and(|data| data["live"] == true);
+        }
+        if matches!(self, Self::StatisticsToday { .. }) {
+            return previous.and_then(|data| data["buckets"].as_array()).is_some_and(|buckets| {
+                buckets.iter().any(|bucket| bucket.get("observed_at").is_some())
+            });
         }
         matches!(
             self,
@@ -302,6 +316,9 @@ impl View {
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),
             Self::GoldHistory { ref filter } => gold::history_snapshot(db, viewer, filter),
+            Self::StatisticsToday { character, ref timezone } => {
+                history::statistics::today_snapshot(db, live_data, viewer, character, timezone)
+            }
             Self::Containers {
                 character,
                 carried_and_worn,
@@ -325,11 +342,17 @@ impl View {
         match result {
             Ok(data) => Ok(Some(data)),
             Err(ApiError(StatusCode::NOT_FOUND, _)) => Ok(None),
+            // The browser may recognize a newer IANA zone than the receiver.
+            Err(ApiError(StatusCode::BAD_REQUEST, _)) if matches!(self, Self::StatisticsToday { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     pub(super) fn same_snapshot(&self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::StatisticsToday { .. }) {
+            return ["start", "bucket_seconds", "buckets"].into_iter()
+                .all(|key| prior.get(key) == next.get(key));
+        }
         if matches!(self, Self::Pets { .. }) && prior["pets_live"] == true && next["pets_live"] == true {
             return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
         }

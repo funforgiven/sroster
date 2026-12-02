@@ -83,6 +83,133 @@ fn live_window_uses_local_midnight_and_hourly_buckets_across_clock_changes() {
 }
 
 #[tokio::test]
+async fn live_hourly_statistics_replaces_the_provisional_interval_with_the_full_report() {
+    use crate::auth;
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn statistics_frame(socket: &mut Socket, view: &Value) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(&frame["view"], view);
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("Statistics subscription closed");
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp();
+    let first = now - 62;
+    let baseline = first + 25;
+    let observed = first + 60;
+    // Keep all three measurements comfortably within one local hour.
+    let timezone = if (120..3480).contains(&now.rem_euclid(3600)) { "UTC" } else { "Asia/Kolkata" };
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [first - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async |query: &str| {
+        let reply = api.clone().oneshot(Request::get(format!("/api/characters/1/statistics?{query}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = reply.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 100_000).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let session = "a".repeat(32);
+    let observation = |level, xp, cap, sp, kills| json!({"level":level,"xp":xp,"max_xp":cap,"sp":sp,"kill_count":kills});
+    let report = |at, values: &Value| {
+        let mut payload = json!({"version":1,"at":at,"name":"Blade","server":"Legion",
+            "game_account_id":17,"game_session":session});
+        payload.as_object_mut().unwrap().extend(values.as_object().unwrap().clone());
+        payload
+    };
+    send("/v1/report", report(first, &observation(5, 50, 100, 10, 2))).await;
+    send("/v1/report", report(baseline, &observation(5, 60, 100, 14, 3))).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let frame = socket.next().await.unwrap().unwrap();
+    let roster: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("statistics_today")));
+    let view = json!({"topic":"statistics_today","character":1,"timezone":timezone});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let query = format!("range=today&timezone={timezone}");
+    let committed = statistics_frame(&mut socket, &view).await;
+    let bucket = |data: &Value| data["buckets"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(bucket(&committed)["samples"], 2);
+    assert!(bucket(&committed)["xp_percent_per_hour"].is_null());
+
+    let updated = observation(6, 20, 200, 16, 4);
+    send("/v1/telemetry/live", json!({"name":"Blade","server":"Legion","at":baseline,"game_session":session,
+        "sequence":1,"teleport":0,"observed_at":observed,"values":updated})).await;
+    let provisional = statistics_frame(&mut socket, &view).await;
+    assert_eq!(provisional["buckets"], read(&query).await.1["buckets"]);
+    let live = bucket(&provisional);
+    assert_eq!(live["samples"], 2);
+    assert_eq!(live["observed_at"], observed);
+    assert_eq!(live["level"], 6);
+    assert_eq!(live["kills"], 2);
+    assert!((live["xp_percent_per_hour"].as_f64().unwrap() - 3600.0).abs() < 1e-8);
+    assert_eq!(live["sp_per_hour"], 360.0);
+    let historical = read("range=6h").await.1;
+    assert!(bucket(&historical).get("observed_at").is_none());
+    assert_eq!(bucket(&historical)["level"], 5);
+
+    send("/v1/report", report(observed, &updated)).await;
+    let settled = statistics_frame(&mut socket, &view).await;
+    assert_eq!(settled["buckets"], read(&query).await.1["buckets"]);
+    let final_bucket = bucket(&settled);
+    assert_eq!(final_bucket["samples"], 3);
+    assert!(final_bucket.get("observed_at").is_none());
+    assert_eq!(final_bucket["xp_percent_per_hour"], live["xp_percent_per_hour"]);
+    assert_eq!(final_bucket["sp_per_hour"], live["sp_per_hour"]);
+
+    let mut another_account = report(observed + 1, &observation(10, 50, 200, 40, 9));
+    another_account["game_account_id"] = json!(18);
+    another_account["game_session"] = json!("b".repeat(32));
+    send("/v1/report", another_account).await;
+    let switched = bucket(&statistics_frame(&mut socket, &view).await);
+    assert_eq!(switched["samples"], 1);
+    assert_eq!(switched["level"], 10);
+    assert!(switched["xp_percent_per_hour"].is_null());
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert!(statistics_frame(&mut socket, &view).await.is_null());
+    assert_eq!(read(&query).await.0, 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
     let (_tmp, app, friend) = fixture().await;
     let id = uuid::Uuid::new_v4();
@@ -103,7 +230,7 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
         db.execute("INSERT INTO character_events(character,account,event_key,at,kind) VALUES
             (1,10,'same',?1,'rare_drop'),(1,10,'old',?1+10,'death'),(1,11,'foreign',?1+20,'death')",[at])?;
         db.execute("INSERT INTO history_mark_existing SELECT ?1,id FROM character_events WHERE event_key='old'",[mark])?;
-        let axum::Json(live) = super::read_series(db, 1, 1, None, super::Window {
+        let live = super::read_series(db, &crate::live_measurements::Measurements::default(), 1, 1, None, super::Window {
             start: at, end: at + 120, step: 3600, current_account_only: true,
         })?;
         assert_eq!(live["buckets"][0]["samples"], 3);

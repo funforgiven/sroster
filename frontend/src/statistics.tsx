@@ -4,6 +4,7 @@ import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { HourlyBarChart, TimeSeriesChart, type ChartSeries } from "./components/charts";
 import type { Mark } from "./history-mark";
+import { useLiveView } from "./lib/live-views";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
@@ -56,11 +57,13 @@ export function LiveExperienceChart({ id }: { id: number }) {
   const { percent } = formatStatistics(locale);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ range: "today", timezone });
+  const queryKey = ["statistics", id, "today", timezone];
+  const live = useLiveView({ topic: "statistics_today", character: id, timezone }, queryKey, true);
   const query = useQuery({
-    queryKey: ["statistics", id, "today", timezone],
+    queryKey,
     meta: { characterAccess: true },
-    refetchInterval: 20000,
-    queryFn: () => api<Result>(`/api/characters/${id}/statistics?${params}`),
+    refetchInterval: live ? false : 20000,
+    queryFn: ({ signal }) => api<Result>(`/api/characters/${id}/statistics?${params}`, { signal }),
   });
   if (query.error) return <p role="alert"><RequestErrorText error={query.error} /></p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
