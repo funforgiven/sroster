@@ -345,6 +345,13 @@ export const requestErrorCopy = {
   "Stall rule selection requires a current editable catalog.": ["Stall rule selection requires a current editable catalog.", "Tezgâh kuralı seçmek için düzenlenebilir güncel bir katalog gerekir.", "Die Auswahl von Standregeln erfordert einen aktuellen, bearbeitbaren Katalog.", "La selección de reglas del puesto requiere un catálogo actual que se pueda editar.", "A seleção de regras da barraca exige um catálogo atual e editável."],
   "Invalid character report.": ["Invalid character report.", "Karakter raporu geçersiz.", "Ungültiger Charakterbericht.", "Informe de personaje no válido.", "Relatório de personagem inválido."],
   "Report is older than the stored report.": ["Report is older than the stored report.", "Rapor kayıtlı rapordan eski.", "Der Bericht ist älter als der gespeicherte Bericht.", "El informe es anterior al guardado.", "O relatório é anterior ao relatório salvo."],
+  "A newer report is required to activate the replacement credential.": [
+    "A newer report is required to activate the replacement credential.",
+    "Yeni kurulum anahtarını etkinleştirmek için daha güncel bir rapor gerekiyor.",
+    "Zum Aktivieren des Ersatzschlüssels ist ein neuerer Bericht erforderlich.",
+    "Se necesita un informe más reciente para activar la credencial de reemplazo.",
+    "É necessário um relatório mais recente para ativar a credencial substituta.",
+  ],
   "Invalid XP history.": ["Invalid XP history.", "Tecrübe geçmişi geçersiz.", "Ungültiger EP-Verlauf.", "Historial de EXP no válido.", "Histórico de EXP inválido."],
   "Invalid report target.": ["Invalid report target.", "Rapor hedefi geçersiz.", "Ungültiges Berichtsziel.", "Objetivo del informe no válido.", "Alvo do relatório inválido."],
   "Publish the matching character report first.": ["Publish the matching character report first.", "Önce eşleşen karakter raporunu gönder.", "Veröffentliche zuerst den passenden Charakterbericht.", "Publica primero el informe de personaje correspondiente.", "Publique primeiro o relatório de personagem correspondente."],

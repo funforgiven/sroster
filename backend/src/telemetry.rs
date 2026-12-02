@@ -730,6 +730,9 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     }
     if let Some(old) = &previous {
         if report.at == old.at {
+            if publisher.is_replacement() {
+                return Err(ApiError(StatusCode::CONFLICT, "A newer report is required to activate the replacement credential."));
+            }
             return Ok(ReportOutcome::Duplicate);
         }
         if report.at < old.at {

@@ -447,6 +447,12 @@ test("request error text resolves against the current language and preserves dia
     { text: "Anfrage fehlgeschlagen.", locale: "de" });
   assert.deepEqual(requestErrorText(new Error("Monster location unavailable."), "tr"),
     { text: "Canavar konumu kullanılamıyor.", locale: "tr" });
+  const staleReplacement = "A newer report is required to activate the replacement credential.";
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    assert.deepEqual(requestErrorText(staleReplacement, locale), {
+      text: copyFor(requestErrorCopy, locale)(staleReplacement), locale,
+    });
+  }
   assert.deepEqual(requestErrorText(new Error("Select a character to browse its guild storage."), "es"),
     { text: "Selecciona un personaje para ver el almacén de su gremio.", locale: "es" });
 });

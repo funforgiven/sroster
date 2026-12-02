@@ -331,14 +331,10 @@ async fn replacement_activates_on_fresh_data_and_preserves_other_installations()
             .status(),
         409
     );
-    assert_eq!(
-        api.clone()
-            .oneshot(send(&replacement, now - 30, "Blade"))
-            .await
-            .unwrap()
-            .status(),
-        204
-    );
+    let same_timestamp = api.clone().oneshot(send(&replacement, now - 30, "Blade")).await.unwrap();
+    assert_eq!(same_timestamp.status(), 409);
+    let body: Value = serde_json::from_slice(&to_bytes(same_timestamp.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(body["error"], "A newer report is required to activate the replacement credential.");
     assert_eq!(
         api.clone()
             .oneshot(send(&primary, now - 10, "Blade"))
