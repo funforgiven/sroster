@@ -1,6 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { QueryClient } from "@tanstack/react-query";
+import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
 import { LiveViews } from "../src/lib/live-views.ts";
+
+test("admission frames and mutation refreshes stay in their signed-in session cache", async () => {
+  const client = new QueryClient();
+  const list = { topic: "admissions" } as const;
+  const count = { topic: "admission_review_count" } as const;
+  function sessionViews(scope: string) {
+    const views = new LiveViews();
+    views.add(list, (data) => client.setQueryData(admissionListKey(scope), data));
+    views.add(count, (data) => client.setQueryData(admissionReviewCountKey(scope), data));
+    return views;
+  }
+
+  const previous = sessionViews("first-session");
+  previous.receive(list, { characters: [{ name: "First owner candidate" }] });
+  previous.receive(count, { pending: 1 });
+  const current = sessionViews("second-session");
+  assert.equal(client.getQueryData(admissionListKey("second-session")), undefined);
+  assert.equal(client.getQueryData(admissionReviewCountKey("second-session")), undefined);
+  assert.equal(client.getQueryData(admissionListKey(null)), undefined);
+  assert.equal(client.getQueryData(admissionReviewCountKey(null)), undefined);
+
+  current.receive(list, { characters: [] });
+  current.receive(count, { pending: 0 });
+  previous.receive(count, { pending: 2 });
+  await invalidateAdmissions(client, "first-session");
+  assert.deepEqual(client.getQueryData(admissionListKey("second-session")), { characters: [] });
+  assert.deepEqual(client.getQueryData(admissionReviewCountKey("second-session")), { pending: 0 });
+  for (const key of [admissionListKey, admissionReviewCountKey]) {
+    assert.equal(client.getQueryState(key("first-session"))?.isInvalidated, true);
+    assert.equal(client.getQueryState(key("second-session"))?.isInvalidated, false);
+  }
+});
 
 test("combat subscriptions keep reporter scope and receive withdrawal", () => {
   const views = new LiveViews();

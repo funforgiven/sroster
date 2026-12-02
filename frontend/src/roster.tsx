@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "./components/ui/button";
+import { admissionReviewCountKey } from "./lib/admission-queries";
 import { api, type Party } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
@@ -22,8 +23,6 @@ const DashboardConsole = lazy(() => import("./dashboard-console"));
 const TodayPanel = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.TodayPanel })),
 );
-const reviewKey = ["admission-review-count"];
-
 export function PartyView({ csrf }: { csrf: string }) {
   const locale = useLocale();
   const t = useCopy(rosterCopy);
@@ -43,11 +42,14 @@ export function PartyView({ csrf }: { csrf: string }) {
     refetchOnWindowFocus: !liveTraining,
     retry: false,
   });
-  const liveReview = useLiveView({ topic: "admission_review_count" }, reviewKey, true);
+  const reviewKey = admissionReviewCountKey(scope);
+  const liveReview = useLiveView({ topic: "admission_review_count" }, reviewKey, scope !== null);
   const review = useQuery({
     queryKey: reviewKey,
-    queryFn: () => api<{ pending: number }>("/api/admissions/review-count"),
-    refetchInterval: liveReview ? false : 5000,
+    queryFn: ({ signal }) => api<{ pending: number }>("/api/admissions/review-count", { signal }),
+    enabled: (query) => scope !== null && (!liveReview || query.state.data === undefined),
+    refetchInterval: scope !== null && !liveReview ? 5000 : false,
+    refetchOnWindowFocus: !liveReview,
   });
   if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
   if (roster.error) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
@@ -60,7 +62,7 @@ export function PartyView({ csrf }: { csrf: string }) {
   const monsters = training?.nearby_monsters.length ? t("nearbyMonsters", {
     names: formatList.format(training.nearby_monsters),
   }) : null;
-  const pending = review.data?.pending ?? 0;
+  const pending = review.isError ? 0 : review.data?.pending ?? 0;
   const reviewAction = pending > 0 && (
     <Link to="/installations" hash="new-characters" className={buttonVariants({ variant: "outline" })}>
       {admission("reviewCount", { count: pending.toLocaleString(locale) })}

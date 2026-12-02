@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { admissionListKey, invalidateAdmissions } from "./lib/admission-queries";
 import { api } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
@@ -22,21 +23,24 @@ type Edit =
       character: Candidate;
       action: "approve" | "ignore" | "reconsider";
     };
-const key = ["admissions"];
 const path = "/api/admissions";
 
 export default function Admissions({ csrf }: { csrf: string }) {
   const t = useCopy(admissionCopy);
   const client = useQueryClient();
   const session = useSession();
-  const live = useLiveView({ topic: "admissions" }, key, true);
+  const scope = session.data?.cache_scope ?? null;
+  const key = admissionListKey(scope);
+  const live = useLiveView({ topic: "admissions" }, key, scope !== null);
   const list = useQuery({
     queryKey: key,
-    queryFn: () => api<{ ask_first: boolean; characters: Candidate[] }>(path),
-    refetchInterval: live ? false : 5000,
+    queryFn: ({ signal }) => api<{ ask_first: boolean; characters: Candidate[] }>(path, { signal }),
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
+    refetchInterval: scope !== null && !live ? 5000 : false,
+    refetchOnWindowFocus: !live,
   });
   const change = useMutation({
-    mutationFn: (edit: Edit) => {
+    mutationFn: ({ edit, csrf }: { edit: Edit; csrf: string; scope: string }) => {
       const candidate = "character" in edit;
       return api<void>(candidate ? `${path}/${edit.character.id}` : path, {
         method: "PUT",
@@ -48,13 +52,18 @@ export default function Admissions({ csrf }: { csrf: string }) {
         ),
       });
     },
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: (_data, _error, request) => invalidateAdmissions(client, request.scope),
   });
-  const busy = change.isPending || !csrf || !!session.data?.user?.locked;
+  const currentChange = change.variables?.scope === scope;
+  const busy = scope === null || !csrf || !!session.data?.user?.locked || (currentChange && change.isPending);
+  const review = list.isError ? undefined : list.data;
+  function apply(edit: Edit) {
+    if (scope !== null && !busy) change.mutate({ edit, csrf, scope });
+  }
   return (
     <section className="panel" aria-labelledby="new-characters-heading">
       <h2 id="new-characters-heading">{t("title")}</h2>
-      {list.data && (
+      {review && (
         <>
           <fieldset disabled={busy}>
             <legend>{t("policy")}</legend>
@@ -63,19 +72,19 @@ export default function Admissions({ csrf }: { csrf: string }) {
                 <input
                   type="radio"
                   name="character-admission"
-                  checked={list.data.ask_first === ask}
-                  onChange={() => change.mutate({ ask_first: ask })}
+                  checked={review.ask_first === ask}
+                  onChange={() => apply({ ask_first: ask })}
                 />{" "}
                 {t(ask ? "ask" : "direct")}
               </label>
             ))}
           </fieldset>
           <p>{t("help")}</p>
-          {list.data.characters.length === 0 ? (
+          {review.characters.length === 0 ? (
             <p>{t("empty")}</p>
           ) : (
             <ul>
-              {list.data.characters.map((c) => (
+              {review.characters.map((c) => (
                 <li key={c.id}>
                   <strong>
                     {c.server} · {c.name}
@@ -87,7 +96,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                       <Button
                         disabled={busy}
                         onClick={() =>
-                          change.mutate({ character: c, action: "approve" })
+                          apply({ character: c, action: "approve" })
                         }
                       >
                         {t("approve")}
@@ -98,7 +107,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                         variant="outline"
                         disabled={busy}
                         onClick={() =>
-                          change.mutate({ character: c, action: "ignore" })
+                          apply({ character: c, action: "ignore" })
                         }
                       >
                         {t("ignore")}
@@ -108,7 +117,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                         variant="outline"
                         disabled={busy}
                         onClick={() =>
-                          change.mutate({ character: c, action: "reconsider" })
+                          apply({ character: c, action: "reconsider" })
                         }
                       >
                         {t("reconsider")}
@@ -123,7 +132,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
       )}
       {list.isPending && <p role="status">{t("loading")}</p>}
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
-      {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
+      {currentChange && change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     </section>
   );
 }

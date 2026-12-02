@@ -99,11 +99,15 @@ async fn pending_report_reaches_only_the_owners_open_review_and_roster_notice() 
     let (_dir, app, friend) = fixture().await;
     let owner = auth::random();
     let credential = format!("sroster_{}", auth::random());
+    let other_credential = format!("sroster_{}", auth::random());
     let owner_hash = auth::digest(&owner);
     let publisher_hash = auth::digest(&credential);
+    let other_publisher_hash = auth::digest(&other_credential);
     app.db(move |db| {
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_hash])?;
+        db.execute("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Other PC',?1,CURRENT_TIMESTAMP,2)", [other_publisher_hash])?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -140,6 +144,21 @@ async fn pending_report_reaches_only_the_owners_open_review_and_roster_notice() 
     let isolated = snapshots(&mut friend_socket, 2).await;
     assert_eq!(isolated["admission_review_count"], json!({"pending":0}));
     assert_eq!(isolated["admissions"], json!({"ask_first":false,"characters":[]}));
+    assert_eq!(player(&api, &friend, "PUT", path, json!({"ask_first":true})).await.0, 204);
+    assert_eq!(snapshots(&mut friend_socket, 1).await["admissions"], json!({"ask_first":true,"characters":[]}));
+    let mut other_report = report.clone();
+    other_report["server"] = json!("Other Realm");
+    assert_eq!(publish(&api, &other_credential, "/v1/report", other_report).await, 403);
+    let other_pending = snapshots(&mut friend_socket, 2).await;
+    assert_eq!(other_pending["admission_review_count"], read(&friend, review_path).await);
+    assert_eq!(other_pending["admissions"], read(&friend, path).await);
+    assert_eq!(other_pending["admissions"]["characters"].as_array().unwrap().len(), 1);
+    assert_eq!(other_pending["admissions"]["characters"][0]["server"], "Other Realm");
+    assert_eq!(other_pending["admissions"]["characters"][0]["installation"], "Other PC");
+    assert_eq!(read(&owner, path).await, pending["admissions"]);
+    let other_decision = format!("{path}/{}", other_pending["admissions"]["characters"][0]["id"].as_str().unwrap());
+    assert_eq!(player(&api, &owner, "PUT", &other_decision,
+        json!({"expected":"pending","action":"approve"})).await.0, 404);
 
     let decision = format!("{path}/{}", row["id"].as_str().unwrap());
     assert_eq!(player(&api, &owner, "PUT", &decision, json!({"expected":"pending","action":"approve"})).await.0, 204);
@@ -155,6 +174,8 @@ async fn pending_report_reaches_only_the_owners_open_review_and_roster_notice() 
     let restored = snapshots(&mut waiting, 2).await;
     assert_eq!(restored["admissions"], json!({"ask_first":true,"characters":[]}));
     assert_eq!(restored["admission_review_count"], json!({"pending":0}));
+    assert_eq!(read(&friend, path).await, other_pending["admissions"]);
+    assert_eq!(read(&friend, review_path).await, json!({"pending":1}));
     server.abort();
 }
 

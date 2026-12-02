@@ -305,6 +305,8 @@ For an explicit choice, the HTTPS transport binds both the Windows outgoing inte
 
 The authenticated `admissions` and `admission_review_count` views use the same owner scope and payloads as these reads. A new pending identity or changed source refreshes the views after its admission record commits, even though the publisher's report receives 403. Retried pending reports leave the record and its projections unchanged. Policy changes, approvals, ignored names and admitted reports update the applicable views. Revoking an installation removes its pending names from the review count. The browser falls back to HTTP while live delivery is unavailable.
 
+The dashboard caches both reads under the current browser session’s `cache_scope`. When the active session changes, the roster notice and admission list use that session’s data. A decision refreshes both reads for its initiating session.
+
 `PUT /api/admissions` takes `{"ask_first":true}` or `{"ask_first":false}`. Choosing automatic admission lets waiting names join on their next valid report. Ignored names retain their decision. A character already on the owner's roster continues reporting under either policy.
 
 `PUT /api/admissions/{id}` takes `action` (`approve`, `ignore` or `reconsider`) and `expected` (the state the owner saw). Both writes require an unlocked owner session and CSRF. A stale state returns 409. A missing or foreign decision ID returns 404. Approval covers the requesting installation and game account. A change of source under manual admission generates a new decision ID. Reconsidering an ignored name makes its next report follow the current policy.
