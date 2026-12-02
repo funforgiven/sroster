@@ -78,6 +78,7 @@ export const accountCopy = {
   removePin: ["Remove PIN", "PIN’i kaldır", "PIN entfernen", "Eliminar PIN", "Remover PIN"],
   createPin: ["Create PIN and lock", "PIN oluştur ve kilitle", "PIN erstellen und sperren", "Crear PIN y bloquear", "Criar PIN e bloquear"],
   newPin: ["New PIN", "Yeni PIN", "Neue PIN", "Nuevo PIN", "Novo PIN"],
+  pin: ["PIN", "PIN", "PIN", "PIN", "PIN"],
   confirmPin: ["Confirm PIN", "PIN’i doğrula", "PIN bestätigen", "Confirmar PIN", "Confirmar PIN"],
   pinMismatch: ["Both PINs must match.", "İki PIN aynı olmalı.", "Beide PIN-Eingaben müssen übereinstimmen.", "Los dos PIN deben coincidir.", "Os dois PINs devem ser iguais."],
   setupLockHelp: [

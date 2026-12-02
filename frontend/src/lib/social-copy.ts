@@ -1,4 +1,5 @@
 import type { Locale, Translation } from "./locale";
+import { overviewTileCopy } from "./layout-copy.ts";
 
 export const socialCopy = {
   loading: ["Loading social observations…", "Sosyal gözlemler yükleniyor…", "Soziale Beobachtungen werden geladen…", "Cargando observaciones sociales…", "Carregando observações sociais…"],
@@ -10,6 +11,8 @@ export const socialCopy = {
   player: ["Player", "Oyuncu", "Spieler", "Jugador", "Jogador"],
   level: ["Level", "Seviye", "Stufe", "Nivel", "Nível"],
   guild: ["Guild", "Lonca", "Gilde", "Gremio", "Guilda"],
+  hp: overviewTileCopy.hp_vitals,
+  mp: overviewTileCopy.mp_vitals,
   party: ["Party", "Grup", "Gruppe", "Grupo", "Grupo"],
   academy: ["Academy", "Akademi", "Akademie", "Academia", "Academia"],
   gear: ["Gear", "Ekipman", "Ausrüstung", "Equipo", "Equipamento"],

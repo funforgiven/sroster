@@ -79,7 +79,7 @@ function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
 
 function RosterTable<Row extends Member>({ rows, columns, nameLabel = "name", nameCell, onRowContextMenu }: {
   rows: Row[];
-  columns: { label: SocialLabel | "HP" | "MP"; value: (row: Row) => ReactNode }[];
+  columns: { label: SocialLabel; value: (row: Row) => ReactNode }[];
   nameLabel?: SocialLabel;
   nameCell?: (row: Row) => ReactNode;
   onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
@@ -88,7 +88,7 @@ function RosterTable<Row extends Member>({ rows, columns, nameLabel = "name", na
   return <div className="table-scroll">
     <table>
       <thead><tr><th scope="col">{t(nameLabel)}</th>{columns.map(({ label }) =>
-        <th key={label} scope="col">{label === "HP" || label === "MP" ? label : t(label)}</th>)}</tr></thead>
+        <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.name}
         onContextMenu={onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined}>
         <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
@@ -239,14 +239,14 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
       rows == null ? <p>{t("partyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
-        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · HP ${partyVitalPercent(row.hp, locale)}`}
+        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · ${t("hp")} ${partyVitalPercent(row.hp, locale)}`}
         {(row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
       : <RosterTable rows={rows} columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "guild", value: (row) => row.guild ?? "—" },
-        { label: "HP", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
-        { label: "MP", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
+        { label: "hp", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
+        { label: "mp", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
         { label: "partyRole", value: (row) => row.leader == null ? "—" : t(row.leader ? "leader" : "member") },
         { label: "location", value: (row) => partyLocation(row, t, locale) },
         ...((showingLive || frame?.fresh) && memberActions ? [{

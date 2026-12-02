@@ -374,7 +374,7 @@ The roster translates the 26 available column captions, telemetry labels and dur
 
 Character command controls translate bot and trade actions, radius changes, native profile, training and player pickers, job-suit and party confirmations, Reverse Return searches and receipts, and recent commands. Verify language changes preserve selected destinations and the scope under review. Check differences between absent and empty choices and between a request, a phBot receipt and observed arrival.
 
-Continue the source audit across sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
+The static source scan found no untranslated visible or accessible JSX literals after resolving the final PIN and party vitals captions. Product names, IANA identifiers, and literal time and route-script examples remain verbatim. The JSX scan now has a regression alongside the known backend catalogs and placeholder tests. Account export keys and phBot script contents retain their documented machine formats. In the final pass, review dynamically assembled copy, all routes and available conditional states on desktop and phone, translated errors, delivered notifications, and the phBot panel. Confirm switching locale preserves a draft, an open modal, active filters, permissions and native values.
 
 #### Social roster localization — 2026-12-02
 

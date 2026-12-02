@@ -101,7 +101,7 @@ export function DashboardLock({
           <form className="stack" onSubmit={submit} key={action}>
             {action !== "lock" && (
               <label>
-                {action === "setup" ? t("newPin") : "PIN"}
+                {t(action === "setup" ? "newPin" : "pin")}
                 <input
                   name="pin"
                   required
