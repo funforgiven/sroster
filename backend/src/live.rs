@@ -124,7 +124,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             .filter(|view| match &wake {
                 Wake::Roster { .. } | Wake::AllViews => true,
                 Wake::Expiry => view.expires_between_reports(),
-                Wake::Changed(change) => view.affected(*change, viewer),
+                Wake::Changed(change) => view.affected(*change, viewer, sent.get(view)),
                 Wake::Subscribe(_) => !sent.contains_key(view),
             })
             .collect::<Vec<_>>();

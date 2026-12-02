@@ -147,3 +147,29 @@ test("history subscriptions keep scopes separate and restore the marker after re
   close();
   assert.deepEqual(requests.at(-1), [all]);
 });
+
+test("schedule subscriptions separate the list and two latest runs", () => {
+  const views = new LiveViews();
+  const list = { topic: "schedule_list" } as const;
+  const daily = { topic: "schedule_run", schedule: "5464d8ca-20af-4bdc-88af-227d5520bc30" } as const;
+  const weekend = { ...daily, schedule: "621dcf45-2ba2-44d3-9813-5ad8eac61a78" };
+  const requests: unknown[] = [];
+  const listFrames: unknown[] = [];
+  const dailyFrames: unknown[] = [];
+  const weekendFrames: unknown[] = [];
+  views.add(list, (data) => listFrames.push(data));
+  const closeDaily = views.add(daily, (data) => dailyFrames.push(data));
+  views.add(weekend, (data) => weekendFrames.push(data));
+  views.connect((requested) => requests.push(requested));
+  assert.deepEqual(requests.at(-1), []);
+  views.connect((requested) => requests.push(requested), ["schedule_list", "schedule_run"]);
+  assert.deepEqual(requests.at(-1), [list, daily, weekend]);
+  views.receive(list, { schedules: [] });
+  views.receive(daily, { at: 90, commands: [] });
+  views.receive(weekend, null);
+  assert.deepEqual(listFrames, [{ schedules: [] }]);
+  assert.deepEqual(dailyFrames, [{ at: 90, commands: [] }]);
+  assert.deepEqual(weekendFrames, [null]);
+  closeDaily();
+  assert.deepEqual(requests.at(-1), [list, weekend]);
+});

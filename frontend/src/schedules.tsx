@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import {
   scheduleClock, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
@@ -107,18 +108,21 @@ interface ScheduleReceipt {
   status: string;
 }
 
-function ScheduleReceipts({ id, at }: { id: string; at: number }) {
+function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: string | null }) {
   const locale = useLocale();
   const t = useCopy(scheduleCopy);
   const actionLabel = useCopy(commandActionCopy);
+  const key = ["schedule-receipts", scope, id];
+  const live = useLiveView({ topic: "schedule_run", schedule: id }, key, scope !== null);
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["schedule-receipts", id, at],
-    queryFn: () =>
+    queryKey: key,
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
+    queryFn: ({ signal }) =>
       api<{ at: number | null; commands: ScheduleReceipt[] }>(
-        `/api/schedules/${id}/receipts`,
+        `/api/schedules/${id}/receipts`, { signal },
       ),
-    refetchInterval: 5000,
+    refetchInterval: !live && scope !== null ? 5000 : false,
   });
   if (result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (!result.data || result.data.at !== at)
@@ -147,14 +151,18 @@ export function Schedules({ csrf }: { csrf: string }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
   const session = useSession();
+  const scope = session.data?.cache_scope ?? null;
   const canWrite = !!csrf && !session.data?.user?.locked;
   const [notice, setNotice] = useState<ScheduleNotice | null>(null);
+  const key = ["schedules", scope];
+  const live = useLiveView({ topic: "schedule_list" }, key, scope !== null);
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["schedules"],
+    queryKey: key,
+    enabled: (query) => scope !== null && (!live || query.state.data === undefined),
     queryFn: ({ signal }) =>
       api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal }),
-    refetchInterval: 10000,
+    refetchInterval: !live && scope !== null ? 10000 : false,
   });
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const change = useMutation({
@@ -203,9 +211,9 @@ export function Schedules({ csrf }: { csrf: string }) {
         setDraft(blank());
         setInvalidTime(false);
       }
-      await client.invalidateQueries({ queryKey: ["schedules"] });
+      await client.invalidateQueries({ queryKey: key, exact: true });
     },
-    onError: () => client.invalidateQueries({ queryKey: ["schedules"] }),
+    onError: () => client.invalidateQueries({ queryKey: key, exact: true }),
   });
   function patch(values: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...values }));
@@ -453,7 +461,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                       </div>
                     </div>
                     {expanded === s.id && s.last_at !== null && s.available && (
-                      <ScheduleReceipts id={s.id} at={s.last_at} />
+                      <ScheduleReceipts id={s.id} at={s.last_at} scope={scope} />
                     )}
                   </article>
                 );

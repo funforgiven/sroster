@@ -358,11 +358,11 @@ mod tests {
             db.execute("INSERT INTO schedules VALUES(?1,2,1,'stop_bot',0,127,'UTC',1,1,?2,NULL,NULL)",
                 params![schedule.to_string(), now])?;
             let targets = crate::schedules::tick(db, now)?;
-            assert!(crate::schedules::tick(db, now)?.is_empty());
+            assert!(crate::schedules::tick(db, now)?.targets.is_empty());
             Ok(targets)
         }).await.unwrap();
-        assert_eq!(targets.iter().copied().collect::<Vec<_>>(), [1]);
-        crate::commands::notify_changed(&app, targets);
+        assert_eq!(targets.targets.iter().copied().collect::<Vec<_>>(), [1]);
+        targets.notify(&app);
         let scheduled = entries(&mut commands).await;
         assert!(scheduled.as_array().unwrap().iter().any(|row| row["kind"] == "stop_bot" && row["status"] == "queued"));
         let paused = browser("PATCH", &format!("/api/schedules/{schedule}"), json!({"revision":1,"enabled":false})).await;

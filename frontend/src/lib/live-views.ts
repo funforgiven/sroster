@@ -3,7 +3,8 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export type AlchemyRange = "24h" | "7d" | "30d";
 
-type View = { topic: "alert_inbox" | "reminder_inbox" }
+type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
+  | { topic: "schedule_run"; schedule: string }
   | { topic: "console_uniques" | "history_head"; character: number | null }
   | ({ character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
@@ -23,8 +24,9 @@ function identity(view: View): string {
       : view.topic === "radar" ? view.group.toLowerCase()
         : view.topic === "commands" ? view.receipt?.toLowerCase()
           : view.topic === "alchemy_history" ? view.range
-            : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
-              : ""].join(":");
+            : view.topic === "schedule_run" ? view.schedule.toLowerCase()
+              : view.topic === "map_events" ? [view.filter.hours, view.filter.deaths, view.filter.rares, view.filter.equipment].join(",")
+                : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;

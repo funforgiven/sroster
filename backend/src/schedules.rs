@@ -2,6 +2,7 @@ use crate::{
     auth,
     commands::{RECEIPT_STATUS, notify_changed},
     db::{ApiError, App, Result},
+    live::Change,
     roster::ONLINE_SECONDS,
     sharing::permissions::{RUN_BOT, write_scope},
 };
@@ -86,28 +87,33 @@ fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        list_snapshot(&tx, user.id).map(Json)
+    }).await
+}
+
+pub(crate) fn list_snapshot(db: &Connection, actor: i64) -> Result<Value> {
     let scope = target_scope();
-    Ok(Json(app.db(move |db|{
-        let tx=db.transaction()?;
-        let mut targets=tx.prepare(&format!("SELECT c.id,c.name,c.server FROM sroster_character c WHERE {scope} ORDER BY c.server,c.name"))?;
-        let characters=targets.query_map([user.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut q=tx.prepare("SELECT id,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count
+    let mut targets = db.prepare(&format!("SELECT c.id,c.name,c.server FROM sroster_character c WHERE {scope} ORDER BY c.server,c.name"))?;
+    let characters = targets.query_map([actor], |r| Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut q = db.prepare("SELECT id,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count
             FROM schedules WHERE actor=?1 ORDER BY enabled DESC,next_at,id")?;
-        let rows=q.query_map([user.id],|r| {
-            let minute:u32=r.get(3)?;
-            let mask:u8=r.get(4)?;
-            let enabled:bool=r.get(6)?;
-            let target:Option<i64>=r.get(1)?;
-            // A revoked grant must not reveal the previous character or account.
-            let available = target.is_none_or(|id| characters.iter().any(|c|c["id"]==id));
-            Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
-                "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
-                "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":r.get::<_,String>(5)?,
-                "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":enabled.then_some(r.get::<_,i64>(8)?),
-                "last_at":r.get::<_,Option<i64>>(9)?,"last_count":r.get::<_,Option<u32>>(10)?}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"schedules":rows,"characters":characters}))
-    }).await?))
+    let rows = q.query_map([actor], |r| {
+        let minute: u32 = r.get(3)?;
+        let mask: u8 = r.get(4)?;
+        let enabled: bool = r.get(6)?;
+        let target: Option<i64> = r.get(1)?;
+        // A revoked grant must not reveal the previous character or account.
+        let available = target.is_none_or(|id| characters.iter().any(|c| c["id"] == id));
+        Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
+            "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
+            "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":r.get::<_,String>(5)?,
+            "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":enabled.then_some(r.get::<_,i64>(8)?),
+            "last_at":r.get::<_,Option<i64>>(9)?,"last_count":r.get::<_,Option<u32>>(10)?}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"schedules":rows,"characters":characters}))
 }
 
 fn cancel_pending(db: &Connection, id: &str) -> Result<BTreeSet<i64>> {
@@ -122,39 +128,40 @@ pub async fn receipts(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let actor = auth::user(&app, &headers).await?.id;
-    let id = id.to_string();
-    let scope = target_scope();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let last: Option<i64> = tx.query_row(
-            "SELECT last_at FROM schedules WHERE id=?1 AND actor=?2",
-            params![id, actor],
-            |row| row.get(0),
-        )?;
-        let Some(at) = last else {
-            return Ok(Json(json!({"at": null, "commands": []})));
-        };
-        let mut query = tx.prepare(&format!(
-            "SELECT g.id,c.id,c.name,c.server,g.action,{RECEIPT_STATUS},g.completed
-             FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
-             JOIN sroster_character c ON c.id=g.target
-             JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
-             WHERE g.actor=?1 AND g.request_id GLOB ?2 AND s.schedule=?3 AND {scope}
-             ORDER BY c.server,c.name,c.id"
-        ))?;
-        let commands = query
-            .query_map(params![actor, format!("schedule/{id}/{at}/*"), id], |row| {
-                Ok(
-                    json!({"id":row.get::<_,String>(0)?, "character":row.get::<_,i64>(1)?,
+        receipt_snapshot(&tx, actor, id).map(Json)
+    }).await
+}
+
+pub(crate) fn receipt_snapshot(db: &Connection, actor: i64, id: Uuid) -> Result<Value> {
+    let id = id.to_string();
+    let scope = target_scope();
+    let last: Option<i64> = db.query_row(
+        "SELECT last_at FROM schedules WHERE id=?1 AND actor=?2",
+        params![id, actor],
+        |row| row.get(0),
+    )?;
+    let Some(at) = last else {
+        return Ok(json!({"at": null, "commands": []}));
+    };
+    let mut query = db.prepare(&format!(
+        "SELECT g.id,c.id,c.name,c.server,g.action,{RECEIPT_STATUS},g.completed
+         FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
+         JOIN sroster_character c ON c.id=g.target
+         JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
+         WHERE g.actor=?1 AND g.request_id GLOB ?2 AND s.schedule=?3 AND {scope}
+         ORDER BY c.server,c.name,c.id"
+    ))?;
+    let commands = query
+        .query_map(params![actor, format!("schedule/{id}/{at}/*"), id], |row| {
+            Ok(json!({"id":row.get::<_,String>(0)?, "character":row.get::<_,i64>(1)?,
                 "name":row.get::<_,String>(2)?, "server":row.get::<_,String>(3)?,
                 "action":row.get::<_,String>(4)?, "status":row.get::<_,String>(5)?,
-                "completed":row.get::<_,Option<i64>>(6)?}),
-                )
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Json(json!({"at": at, "commands": commands})))
-    })
-    .await
+                "completed":row.get::<_,Option<i64>>(6)?}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"at": at, "commands": commands}))
 }
 
 pub async fn save(
@@ -205,6 +212,7 @@ pub async fn save(
         tx.commit()?;
         Ok((revision, cancelled))
     }).await?;
+    let _ = app.view_changes.send(Change::Schedules(actor));
     notify_changed(&app, cancelled);
     Ok(Json(json!({"revision":revision})))
 }
@@ -250,6 +258,7 @@ pub async fn set_enabled(
         tx.commit()?;
         Ok((revision, cancelled))
     }).await?;
+    let _ = app.view_changes.send(Change::Schedules(actor));
     notify_changed(&app, cancelled);
     Ok(Json(json!({"revision":revision})))
 }
@@ -283,6 +292,7 @@ pub async fn remove(
         Ok(cancelled)
     })
     .await?;
+    let _ = app.view_changes.send(Change::Schedules(actor));
     notify_changed(&app, cancelled);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -298,8 +308,23 @@ struct Due {
     at: i64,
 }
 
-pub fn tick(db: &mut Connection, now: i64) -> Result<BTreeSet<i64>> {
-    let mut changed = BTreeSet::new();
+#[derive(Default)]
+pub(crate) struct TickChanges {
+    actors: BTreeSet<i64>,
+    pub(crate) targets: BTreeSet<i64>,
+}
+
+impl TickChanges {
+    pub(crate) fn notify(self, app: &App) {
+        for actor in self.actors {
+            let _ = app.view_changes.send(Change::Schedules(actor));
+        }
+        notify_changed(app, self.targets);
+    }
+}
+
+pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<TickChanges> {
+    let mut changed = TickChanges::default();
     if !db.query_row(
         "SELECT EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND next_at<=?1)",
         [now],
@@ -334,7 +359,7 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<BTreeSet<i64>> {
                         params![job.id, id],
                     )?;
                     count += 1;
-                    changed.insert(target);
+                    changed.targets.insert(target);
                 }
             }
         }
@@ -348,6 +373,7 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<BTreeSet<i64>> {
             "UPDATE schedules SET next_at=?2,last_at=?3,last_count=?4 WHERE id=?1",
             params![job.id, next, job.at, count],
         )?;
+        changed.actors.insert(job.actor);
     }
     tx.commit()?;
     Ok(changed)

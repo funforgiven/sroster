@@ -41,6 +41,145 @@ fn recurrence_handles_weekends_and_clock_changes() {
 }
 
 #[tokio::test]
+async fn open_schedule_views_follow_runs_and_current_author_access() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn projection(socket: &mut Socket, topic: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(message) = socket.next().await {
+                let message = message.unwrap();
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if frame["type"] == "view" {
+                        assert_eq!(frame["view"]["topic"], topic);
+                        return frame["data"].clone();
+                    }
+                }
+            }
+            panic!("schedule view closed before sending its projection")
+        }).await.unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_digest = auth::digest(&owner);
+    let installation_digest = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.bot_controls',json('true')) WHERE id=1", [])?;
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["run_bot","training_area"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let schedule = Uuid::new_v4();
+    let path = format!("/api/schedules/{schedule}");
+    let receipt_path = format!("{path}/receipts");
+    let browser = async |method: &str, uri: &str, session: &str, data: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(uri)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap()
+    };
+    let publisher = async |uri: &str, data: Value| {
+        api.clone().oneshot(Request::post(uri)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let watch = async |session: &str| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let roster = socket.next().await.unwrap().unwrap();
+        let data: Value = serde_json::from_str(roster.to_text().unwrap()).unwrap();
+        assert!(data["view_topics"].as_array().unwrap().contains(&json!("schedule_list")));
+        assert!(data["view_topics"].as_array().unwrap().contains(&json!("schedule_run")));
+        socket.send(Message::Text(json!({"type":"subscribe","views":[
+            {"topic":"schedule_list"},{"topic":"schedule_run","schedule":schedule}
+        ]}).to_string().into())).await.unwrap();
+        socket
+    };
+    let mut author = watch(&friend).await;
+    let mut other = watch(&owner).await;
+    assert_eq!(projection(&mut author, "schedule_list").await["schedules"], json!([]));
+    assert!(projection(&mut author, "schedule_run").await.is_null());
+    assert_eq!(projection(&mut other, "schedule_list").await["schedules"], json!([]));
+    assert!(projection(&mut other, "schedule_run").await.is_null());
+
+    let create = json!({"revision":0,"scope":"character","character":1,"action":"start_bot",
+        "days":[1,2,3,4,5,6,7],"time":"08:00","timezone":"UTC","enabled":true});
+    assert_eq!(browser("PUT", &path, &friend, create).await.status(), StatusCode::OK);
+    let saved = projection(&mut author, "schedule_list").await;
+    assert_eq!(saved["schedules"][0]["id"], json!(schedule));
+    assert_eq!(projection(&mut author, "schedule_run").await, json!({"at":null,"commands":[]}));
+    assert_eq!(browser("GET", &receipt_path, &owner, Value::Null).await.status(), StatusCode::NOT_FOUND);
+    assert!(tokio::time::timeout(Duration::from_millis(150), other.next()).await.is_err());
+
+    let run = async |at: i64| {
+        let changed = app.db(move |db| {
+            db.execute("UPDATE schedules SET next_at=?2 WHERE id=?1", params![schedule.to_string(), at])?;
+            tick(db, at)
+        }).await.unwrap();
+        changed.notify(&app);
+    };
+    let at = chrono::Utc::now().timestamp();
+    run(at).await;
+    let current = projection(&mut author, "schedule_list").await;
+    assert_eq!(current["schedules"][0]["last_at"], at);
+    assert_eq!(current["schedules"][0]["last_count"], 1);
+    let queued = projection(&mut author, "schedule_run").await;
+    assert_eq!(queued["at"], at);
+    assert_eq!(queued["commands"][0]["status"], "queued");
+    let read = browser("GET", &receipt_path, &friend, Value::Null).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(queued, serde_json::from_slice::<Value>(&to_bytes(read.into_body(), 8192).await.unwrap()).unwrap());
+
+    let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    assert_eq!(claim.status(), StatusCode::OK);
+    let claimed: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 8192).await.unwrap()).unwrap();
+    let command = queued["commands"][0]["id"].as_str().unwrap();
+    assert_eq!(claimed["command"]["id"], command);
+    assert_eq!(projection(&mut author, "schedule_run").await["commands"][0]["status"], "dispatched");
+    assert_eq!(publisher(&format!("/v1/commands/{command}/ack"), json!({"server":"Legion","name":"Blade","success":true}))
+        .await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(projection(&mut author, "schedule_run").await["commands"][0]["status"], "done");
+
+    app.db(|db| {
+        db.execute(r#"UPDATE sroster_friendgrant SET permissions='["training_area"]' WHERE character_id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let withdrawn = projection(&mut author, "schedule_list").await;
+    assert_eq!(withdrawn["characters"], json!([]));
+    assert!(withdrawn["schedules"][0]["character"].is_null());
+    assert_eq!(withdrawn["schedules"][0]["available"], false);
+    assert_eq!(projection(&mut author, "schedule_run").await, json!({"at":at,"commands":[]}));
+    run(at + 1).await;
+    let skipped = projection(&mut author, "schedule_list").await;
+    assert_eq!(skipped["schedules"][0]["last_count"], 0);
+    assert_eq!(projection(&mut author, "schedule_run").await, json!({"at":at+1,"commands":[]}));
+
+    assert_eq!(browser("DELETE", &format!("{path}?revision=1"), &friend, Value::Null).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(projection(&mut author, "schedule_list").await["schedules"], json!([]));
+    assert!(projection(&mut author, "schedule_run").await.is_null());
+    server.abort();
+}
+
+#[tokio::test]
 async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
     let (_temp, app, friend) = fixture().await;
     let api = router(app.clone());

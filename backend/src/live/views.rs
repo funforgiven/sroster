@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, progress, reminders, roster, social,
+    map, progress, reminders, roster, schedules, social,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -15,12 +15,16 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head",
+    "history_head", "schedule_list", "schedule_run",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum View {
+    ScheduleList {},
+    ScheduleRun {
+        schedule: Uuid,
+    },
     AlertInbox {},
     ReminderInbox {},
     Character {
@@ -82,6 +86,7 @@ pub(crate) enum Change {
     HistoryEvents(i64),
     Radar(i64),
     Commands(i64),
+    Schedules(i64),
     ChatOutgoing(i64),
     Alchemy(i64),
     ConsoleLog(i64),
@@ -96,7 +101,7 @@ pub(crate) enum Change {
 impl View {
     pub(super) fn valid(self) -> bool {
         match self {
-            Self::AlertInbox {} | Self::ReminderInbox {} => true,
+            Self::AlertInbox {} | Self::ReminderInbox {} | Self::ScheduleList {} | Self::ScheduleRun { .. } => true,
             Self::ConsoleUniques { character } | Self::HistoryHead { character } => character.is_none_or(|id| id > 0),
             Self::MapEvents { character, filter } => character > 0 && filter.valid(),
             Self::Character { character }
@@ -112,11 +117,17 @@ impl View {
         }
     }
 
-    pub(super) fn affected(self, change: Change, viewer: i64) -> bool {
+    pub(super) fn affected(self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::AlertInbox {}, Change::AlertInbox(recipient)) | (Self::ReminderInbox {}, Change::ReminderInbox(recipient)) => {
                 recipient.is_none_or(|recipient| recipient == viewer)
             }
+            (Self::ScheduleList {} | Self::ScheduleRun { .. }, Change::Schedules(actor)) => actor == viewer,
+            (Self::ScheduleRun { .. }, Change::Commands(id)) => previous.is_none_or(|data| {
+                data["commands"].as_array().is_some_and(|commands| {
+                    commands.iter().any(|command| command["character"].as_i64() == Some(id))
+                })
+            }),
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Overview { character, .. }, Change::Overview(id))
             | (Self::Social { character }, Change::Social(id))
@@ -147,6 +158,7 @@ impl View {
                 | Self::MapEvents { .. }
                 | Self::Radar { .. }
                 | Self::Commands { .. }
+                | Self::ScheduleRun { .. }
                 | Self::ChatOutgoing { .. }
         )
     }
@@ -160,6 +172,8 @@ impl View {
         let result = match self {
             Self::AlertInbox {} => alerts::inbox_snapshot(db, viewer),
             Self::ReminderInbox {} => reminders::inbox_snapshot(db, viewer),
+            Self::ScheduleList {} => schedules::list_snapshot(db, viewer),
+            Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::ConsoleUniques { character } => console::unique_snapshot(db, viewer, character),
             Self::HistoryHead { character } => history::journal_version(db, viewer, character),

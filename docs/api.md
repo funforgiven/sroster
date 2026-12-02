@@ -36,6 +36,8 @@ When the roster includes `view_topics`, subscribe only to the listed topics. A s
 | `chat_outgoing` | | `/api/characters/{id}/chat/outgoing` and its owner-only scope |
 | `console_uniques` | Set `character` to a roster ID or null for All | `/api/console/uniques` with optional `?character={id}` |
 | `history_head` | Set `character` to a roster ID or null for All | Change marker for `/api/history` with optional `?character={id}` |
+| `schedule_list` | | `/api/schedules` |
+| `schedule_run` | `schedule` UUID | `/api/schedules/{uuid}/receipts` |
 | `alert_inbox` | | `/api/alerts` |
 | `reminder_inbox` | | `/api/notifications` |
 | `alchemy_summary` | | `/api/characters/{id}/alchemy` |
@@ -785,6 +787,8 @@ Each occurrence checks current gameplay access, report freshness and the capabil
 `GET /api/schedules` lists the signed-in player's schedules and characters they can operate through ownership, full gameplay access or the `run_bot` permission. Each entry has an ID, revision, target, action, local time, selected days, IANA timezone, enabled state, next occurrence and the last occurrence’s queued target count. A character whose bot permission was removed is marked unavailable and its name and ID are withheld.
 
 `GET /api/schedules/{uuid}/receipts` returns the schedule author's most recent occurrence as `at` (Unix seconds, null until its first run) and a `commands` array. Each result identifies the command, character, server, action, current delivery status and optional completion time. A queue entry can expire before claim; a dispatched command without a timely acknowledgement is shown as unconfirmed. Only commands for which the author still has gameplay access to the same character and game account appear. An occurrence that skipped every reporter returns an empty array. Other players' schedules return 404.
+
+The authenticated dashboard socket offers `schedule_list` for the signed-in player's schedules and `schedule_run` for a specific schedule UUID. Both use the same projections as the HTTP endpoints. A committed edit or due occurrence refreshes the affected author's views, including an occurrence that queued no commands. A command change or deadline updates its open result. Losing bot permission withdraws the affected target and receipts, and deleting a schedule clears its run view. The browser uses HTTP while these subscriptions are unavailable. [Private view subscriptions](#private-view-subscriptions)
 
 `PUT /api/schedules/{uuid}` takes `revision` (0 for a new UUID), `scope` (`character` or `all_owned`), `character` (ID or null, respectively), `action` (`start_bot`, `stop_bot`, `return_to_town` or `disconnect`), `time` (24-hour HH:MM), `days` (unique integers from Monday 1 to Sunday 7), `timezone` and `enabled`. `PATCH /api/schedules/{uuid}` takes `revision` and `enabled` to pause or resume the creator’s schedule. The creator can pause when the target becomes unavailable. Resuming requires current bot permission and computes the next occurrence from the current clock. Both updates return the new revision. `DELETE /api/schedules/{uuid}?revision=N` removes the creator’s schedule. Writes require an unlocked session, CSRF and the current revision. Editing, pausing or deleting cancels still-queued commands.
 

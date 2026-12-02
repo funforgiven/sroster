@@ -2874,6 +2874,12 @@ An Operator or custom friend with Run the bot can schedule the same four actions
 
 The written regression covers a training-only grant, an Operator grant, permissions narrowing while a command is queued, withdrawal of receipts, and pausing after the target becomes unavailable. In the final browser pass, keep the editor and results open during a grant downgrade, pause, restore Run the bot and resume. Confirm independent owners cannot see or change the author's schedule and that an all-owned schedule still excludes every shared character.
 
+#### Live schedule list and results — 2026-12-02
+
+Schedules and the open latest-run panel subscribe to their existing HTTP projections on the authenticated dashboard socket. The scheduler signals the author after a committed occurrence, including one that queued no commands. Publisher acknowledgements and deadline transitions update the expanded result. The browser matches the result to the list’s latest occurrence and keeps the editor draft during updates. Both transports keep schedules private to their author and check the current account and Run the bot permission before returning receipts. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
+The written regression opens two independent sessions, creates a schedule, compares queued, dispatched and acknowledged receipts with the direct API, removes Run the bot while preserving training access, and checks a later zero-target occurrence and deletion. The browser subscription regression covers independent schedule IDs. In the final pass, keep the editor and an expanded result open during dispatch, expiry, pause and revocation. Compare both transports after reconnect and verify an unchanged draft through a live list update.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)
