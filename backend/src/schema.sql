@@ -1435,7 +1435,7 @@ CREATE INDEX IF NOT EXISTS picture_links_by_owner ON item_picture_links(owner,ch
 CREATE INDEX IF NOT EXISTS picture_links_by_expiry ON item_picture_links(expires_at);
 CREATE TABLE IF NOT EXISTS live_inventory_frames (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK(kind IN ('carried','equipment','job_equipment')),
+    kind TEXT NOT NULL CHECK(kind IN ('carried','equipment','job_equipment','pickup_pet','job_pouch','transport')),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
     game_session TEXT NOT NULL,

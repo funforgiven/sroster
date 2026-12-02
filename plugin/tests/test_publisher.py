@@ -57,10 +57,12 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(report["game_account_id"], 17)
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value.status = 204
-        opener.open.return_value.__enter__.return_value.getheader.return_value = "1"
+        opener.open.return_value.__enter__.return_value.getheader.side_effect = {
+            "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
+        }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
-            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True))
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -469,6 +471,41 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(body["carried"], {"size": 16, "items": []})
             slots[14] = {"model": 123}
             self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
+
+    def test_live_cargo_is_independent_of_carried_inventory_and_requires_complete_readers(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        publisher.retry_after = 30
+        plugin.get_inventory.return_value = None
+        native_item = {"name": "Native potion", "model": 8, "servername": "ITEM_ETC_HP_POTION_01", "quantity": 3}
+        pets = {10: {"type": "pick", "model": 7493, "items": [None, native_item]},
+                12: {"type": "transport", "items": [None]}}
+        with patch.object(plugin.threading, "Thread") as thread, \
+             patch.object(plugin.phBot, "get_pets", return_value=pets, create=True) as pet_reader, \
+             patch.object(plugin.phBot, "get_job_pouch", return_value={"size": 4, "items": []}, create=True) as pouch:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.cargo_frame = plugin.last_confirmed_game_frame
+            publisher.tick(self.config, 2)
+            first = thread.call_args.kwargs["args"][1]
+            self.assertNotIn("carried", first)
+            self.assertEqual(first["containers"], {
+                "job_pouch": {"size": 4, "items": []}, "transport": {"size": 1, "items": []},
+                "pickup_pet": {"size": 2, "items": [{"slot": 1, "name": "Native potion", "model": 8,
+                                                      "code": "ITEM_ETC_HP_POTION_01", "quantity": 3}]},
+            })
+            pet_reader.return_value = {**pets, 13: pets[10]}
+            pouch.return_value = {"size": 4, "items": [native_item]}
+            publisher.tick(self.config, 3)
+            update = thread.call_args.kwargs["args"][1]
+            self.assertEqual(update["sequence"], first["sequence"] + 1)
+            self.assertEqual(update["containers"], {
+                "job_pouch": None, "pickup_pet": None, "transport": {"size": 1, "items": []},
+            })
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

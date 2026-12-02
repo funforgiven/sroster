@@ -12,8 +12,10 @@ use axum::{
 };
 use rusqlite::{TransactionBehavior, params};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 pub(crate) const FRESH_SECONDS: i64 = 6;
+pub(crate) const AUXILIARY_KINDS: &[&str] = &["pickup_pet", "job_pouch", "transport"];
 
 #[derive(Deserialize)]
 pub struct Upload {
@@ -22,8 +24,25 @@ pub struct Upload {
     game_session: String,
     sequence: i64,
     observed_at: Option<i64>,
-    carried: Container,
-    equipment: Container,
+    carried: Option<Container>,
+    equipment: Option<Container>,
+    #[serde(default)]
+    containers: BTreeMap<String, Option<Container>>,
+}
+
+impl Upload {
+    fn valid(&self) -> bool {
+        let gear = match (&self.carried, &self.equipment) {
+            (Some(carried), Some(equipment)) => (BAG_START..=BAG_SLOT_LIMIT).contains(&carried.size)
+                && carried.valid("carried") && carried.items.iter().all(|item| item.slot >= BAG_START)
+                && equipment.size == BAG_START && equipment.valid("equipment"),
+            (None, None) => !self.containers.is_empty(),
+            _ => false,
+        };
+        gear && valid_session(&self.game_session) && self.sequence > 0
+            && self.containers.iter().all(|(kind, container)| AUXILIARY_KINDS.contains(&kind.as_str())
+                && container.as_ref().is_none_or(|value| value.valid(kind) && value.size != 0))
+    }
 }
 
 pub async fn ingest(
@@ -32,11 +51,7 @@ pub async fn ingest(
     Json(mut upload): Json<Upload>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if !valid_session(&upload.game_session) || upload.sequence <= 0
-        || !(BAG_START..=BAG_SLOT_LIMIT).contains(&upload.carried.size)
-        || !upload.carried.valid("carried") || upload.carried.items.iter().any(|item| item.slot < BAG_START)
-        || upload.equipment.size != BAG_START || !upload.equipment.valid("equipment")
-    {
+    if !upload.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live inventory."));
     }
     let (character, changed) = app.db(move |db| {
@@ -49,7 +64,12 @@ pub async fn ingest(
         {
             return Err(ApiError(StatusCode::CONFLICT, "Inventory does not match the accepted game session."));
         }
-        let job_equipment = upload.equipment.take_job_equipment();
+        let mut containers = upload.containers;
+        if let Some((carried, mut equipment)) = upload.carried.take().zip(upload.equipment.take()) {
+            containers.insert("job_equipment".into(), equipment.take_job_equipment());
+            containers.insert("carried".into(), Some(carried));
+            containers.insert("equipment".into(), Some(equipment));
+        }
         let at = chrono::Utc::now().timestamp();
         let observed_at = upload.observed_at.filter(|observed| {
             (0..=ONLINE_SECONDS).contains(&observed.saturating_sub(upload.target.at))
@@ -68,13 +88,11 @@ pub async fn ingest(
                 OR (live_inventory_frames.report_at=excluded.report_at AND live_inventory_frames.sequence<excluded.sequence)",
         )?;
         let mut changed = false;
-        for (kind, contents) in [
-            ("carried", Some(upload.carried)), ("equipment", Some(upload.equipment)), ("job_equipment", job_equipment),
-        ] {
+        for (kind, contents) in containers {
+            let publish_rolls = account.is_some() && matches!(kind.as_str(), "carried" | "equipment" | "pickup_pet");
+            let contents = contents.map(|container| container.contents(&kind, publish_rolls));
             changed |= write.execute(params![character, kind, installation, account, upload.game_session,
-                upload.target.at, upload.sequence, at, observed_at, contents.map(|container| {
-                    container.contents(kind, account.is_some() && matches!(kind, "carried" | "equipment"))
-                })])? != 0;
+                upload.target.at, upload.sequence, at, observed_at, contents])? != 0;
         }
         drop(write);
         tx.commit()?;

@@ -175,6 +175,12 @@ pub(crate) fn record_avatar(
     Ok(())
 }
 
+pub(crate) fn reset_cargo(db: &Connection, character: i64) -> Result<()> {
+    db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind IN ('pickup_pet','job_pouch','transport')",
+        [character])?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Report {
     #[serde(flatten)]
@@ -268,16 +274,16 @@ pub async fn list(
 }
 
 pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: bool) -> Result<Value> {
-        let sql=format!("SELECT c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
-        let (installation,account):(i64,Option<i64>)=tx.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live,NULL AS report_at
+        let sql=format!("SELECT c.installation_id,c.account_id,c.reported_at FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
+        let (installation,account,report_at):(i64,Option<i64>,i64)=tx.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live,CASE WHEN live THEN ?5 END AS report_at
             FROM inventory_display_containers WHERE character=?1 AND installation=?2 AND account IS ?3
                 AND kind!='carried' AND (NOT ?4 OR kind IN ('equipment','job_equipment','avatar'))
             UNION ALL
             SELECT 'carried',at,contents,changed_at,live,report_at
             FROM current_carried_inventory WHERE character=?1 AND has_container ORDER BY kind")?;
         let mut results=BTreeMap::new();
-        let mut rows=query.query(params![id,installation,account,carried_and_worn])?;
+        let mut rows=query.query(params![id,installation,account,carried_and_worn,report_at])?;
         while let Some(row)=rows.next()? {
             let kind:String=row.get(0)?;
             let raw:Option<String>=row.get(2)?;

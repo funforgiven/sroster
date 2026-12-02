@@ -1,7 +1,7 @@
 use super::{Search, SearchFilter, search_snapshot};
 use crate::{
     auth,
-    containers::live::FRESH_SECONDS,
+    containers::live::{AUXILIARY_KINDS, FRESH_SECONDS},
     db::{ApiError, App, Result},
     live::{Change, send, until_unix},
     roster::{ONLINE_SECONDS, VISIBLE},
@@ -54,7 +54,9 @@ fn same_results(previous: &Value, next: &Value) -> bool {
 async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, filter: SearchFilter) {
     let mut reports = app.changes.subscribe();
     let mut changes = app.view_changes.subscribe();
-    let follows_fast = matches!(filter.source.as_str(), "all" | "on_character" | "carried" | "equipment" | "job_equipment");
+    let source = filter.source.as_str();
+    let follows_fast = matches!(source, "all" | "on_character" | "carried" | "equipment" | "job_equipment")
+        || AUXILIARY_KINDS.contains(&source);
     let mut recheck = interval(Duration::from_secs(5));
     recheck.set_missed_tick_behavior(MissedTickBehavior::Skip);
     recheck.tick().await;

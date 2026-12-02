@@ -743,6 +743,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     crate::market::record_native(&tx, target, install, account, &report, session)?;
     crate::consignment::record(&tx, target, install, account, &report, session)?;
     crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;
+    if previous.as_ref().is_some_and(|old| old.installation != Some(install) || old.account != account
+        || old.game_session.as_deref() != session) {
+        crate::containers::reset_cargo(&tx, target)?;
+    }
     if let Some(premium) = premium {
         premium.record(&tx, target, now)?;
     }
@@ -884,7 +888,7 @@ pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
     body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, [(&'static str, &'static str); 2])> {
+) -> Result<(StatusCode, [(&'static str, &'static str); 3])> {
     let hash = installation_hash(&headers)?;
     let Json(report) = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
@@ -904,5 +908,6 @@ pub async fn ingest(
     Ok((StatusCode::NO_CONTENT, [
         (crate::console::native_log::CAPABILITY_HEADER, "1"),
         ("x-sroster-live-stall-sales", "1"),
+        ("x-sroster-live-cargo", "1"),
     ]))
 }

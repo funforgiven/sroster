@@ -8,6 +8,96 @@ use tower::ServiceExt;
 use crate::{auth, router, tests::fixture};
 
 #[tokio::test]
+async fn live_cargo_updates_the_private_container_search_and_card_in_the_same_scope() {
+    let (_temp, app, reader) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let public = auth::random();
+    let public_digest = auth::digest(&public);
+    let at = chrono::Utc::now().timestamp() - 4;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
+            VALUES(1,?1,'Guest','[\"inventory\"]',CURRENT_TIMESTAMP)", [public_digest])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let req = if path == "/api/public/profile" {
+            Request::get(path).header(header::AUTHORIZATION, format!("Bearer {public}"))
+        } else {
+            Request::get(path).header(header::COOKIE, format!("sroster_session={reader}"))
+        };
+        let response = api.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 32_768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let login = "a".repeat(32);
+    let report = |time, session: &str| json!({"server":"Legion","name":"Blade","version":1,"level":114,"at":time,
+        "game_account_id":17,"game_session":session,"inventory":[{"slot":13,"name":"Carried potion","quantity":1}]});
+    let saved = json!({"slot":2,"name":"Stored pet potion","model":731,"quantity":1});
+    let new = json!({"slot":2,"name":"Live pet potion","model":731,"quantity":3});
+    let cargo = json!({"pickup_pet":{"size":4,"items":[new]},"transport":{"size":4,"items":[]},"job_pouch":null});
+    let upload = |sequence, session: &str, containers: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"containers":containers});
+    assert_eq!(send("/v1/report", report(at, &login)).await, 204);
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,"containers":{
+        "pickup_pet":{"size":4,"items":[saved]},"transport":{"size":4,"items":[]},
+        "job_pouch":{"size":2,"items":[{"slot":0,"name":"Job goods","quantity":3}]}
+    }})).await, 204);
+    let path = "/v1/telemetry/inventory";
+    assert_eq!(send(path, upload(1, &"b".repeat(32), cargo.clone())).await, 409);
+    assert_eq!(send(path, upload(1, &login, json!({"storage":null}))).await, 400);
+    let mut partial = upload(1, &login, cargo.clone());
+    partial["carried"] = json!({"size":16,"items":[]});
+    assert_eq!(send(path, partial).await, 400);
+    assert_eq!(send(path, upload(2, &login, cargo)).await, 204);
+    assert_eq!(send(path, upload(1, &login, json!({"pickup_pet":null}))).await, 204);
+
+    let inventory = "/api/characters/1/containers";
+    let current = read(inventory).await.1;
+    let containers = &current["containers"];
+    assert_eq!(containers["pickup_pet"]["report_at"], at);
+    assert_eq!(containers["pickup_pet"]["live"], true);
+    assert_eq!(containers["pickup_pet"]["contents"]["items"], json!([new]));
+    assert_eq!(containers["transport"]["contents"]["items"], json!([]));
+    assert!(containers["job_pouch"]["contents"].is_null());
+    let card = "/api/characters/1/cards/pickup_pet/2";
+    assert_eq!(read(card).await.1["item"]["name"], new["name"]);
+    let search = "/api/items?source=pickup_pet&q=potion";
+    assert_eq!(read(search).await.1["items"][0]["item"], new);
+    assert_eq!(read("/api/items?source=job_pouch").await.1["items"], json!([]));
+    assert_eq!(read("/api/characters/1/containers?carried_and_worn=true").await.1["containers"], json!({}));
+    assert_eq!(read("/api/public/profile").await.1["sections"]["inventory"][0]["name"], "Carried potion");
+
+    app.db(|db| {
+        db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(card).await.1["item"]["name"], saved["name"]);
+    assert_eq!(read(search).await.1["items"][0]["item"], saved);
+    assert_eq!(send(path, upload(3, &login, json!({"pickup_pet":null}))).await, 204);
+    assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
+    let next_login = "c".repeat(32);
+    assert_eq!(send("/v1/report", report(at+1, &next_login)).await, 204);
+    assert_eq!(send(path, upload(4, &login, json!({"pickup_pet":null}))).await, 409);
+    assert!(read(inventory).await.1["containers"].get("pickup_pet").is_none());
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(inventory).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(search).await.1["items"], json!([]));
+}
+
+#[tokio::test]
 async fn carried_inventory_sources_agree_across_search_cards_stall_and_public_links() {
     let (_temp, app, reader) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

@@ -2047,6 +2047,35 @@ def live_inventory_snapshot(config, server, bag):
     return {"carried": {"size": capacity, "items": carried}, "equipment": equipment}
 
 
+def live_cargo_snapshot(config, server, pets, job_pouch):
+    catalog = read_item_catalog(config, server)
+
+    def read(native, allow_empty=False):
+        contents = native_container(native, allow_empty=allow_empty, catalog=catalog)
+        if contents is None:
+            return None
+        slots = native["items"]
+        if len(slots) != contents["size"] and not (allow_empty and not slots):
+            return None
+        if len(contents["items"]) != sum(not empty_inventory_slot(item) for item in slots):
+            return None
+        for row in contents["items"]:
+            identity = item_identity(slots[row["slot"]])
+            if identity is not None and valid_label(identity[1]):
+                row["code"] = identity[1]
+        return contents
+
+    def for_pet(kind):
+        candidates = [pet for pet in pets.values() if pet["type"] == kind]
+        return read(candidates[0]) if len(candidates) == 1 else None
+
+    known_pets = isinstance(pets, dict) and all(
+        isinstance(pet, dict) and pet.get("type") in PET_KINDS for pet in pets.values())
+    return {"job_pouch": read(job_pouch, allow_empty=True),
+            "pickup_pet": for_pet("pick") if known_pets else None,
+            "transport": for_pet("transport") if known_pets else None}
+
+
 def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
@@ -4182,7 +4211,7 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales")
+ReportCapabilities = namedtuple("ReportCapabilities", "console stall_sales cargo")
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4287,10 +4316,22 @@ def post(config, data, route="report", expected_credential=None):
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     if route == "telemetry/inventory" and len(body) > 262144:
-        containers = {kind: data[kind] for kind in ("carried", "equipment")}
-        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values"))
-                   for kind, value in containers.items()}
-        body = payload_bytes({**data, **trimmed})
+        def trimmed(container):
+            return dict(container, items=without_inventory_source_fields(container["items"], "blue_attributes", "stat_values")) if container else None
+
+        frame = {key: value for key, value in data.items() if key != "containers"}
+        for kind in ("carried", "equipment"):
+            if kind in frame:
+                frame[kind] = trimmed(frame[kind])
+        body = payload_bytes(frame)
+        cargo = {}
+        for kind, container in data.get("containers", {}).items():
+            candidate = {**cargo, kind: trimmed(container)}
+            encoded = payload_bytes({**frame, "containers": candidate})
+            if len(encoded) <= 262144:
+                cargo, body = candidate, encoded
+        if not cargo and "carried" not in frame:
+            return None  # A complete oversized source can still use the regular container report.
     if route == "containers" and len(body) > 1_048_576:
         trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values")) if value else value
                    for kind, value in data["containers"].items()}
@@ -4309,7 +4350,8 @@ def post(config, data, route="report", expected_credential=None):
         if response.status == 204:
             if route == "report":
                 return ReportCapabilities(response.getheader("X-Sroster-Native-Console") == "1",
-                                          response.getheader("X-Sroster-Live-Stall-Sales") == "1")
+                                          response.getheader("X-Sroster-Live-Stall-Sales") == "1",
+                                          response.getheader("X-Sroster-Live-Cargo") == "1")
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
@@ -8835,6 +8877,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     confirmed = (scope, data["at"])
     live_stall_sales = isinstance(capabilities, ReportCapabilities) and capabilities.stall_sales
     live_game_events.stall_sale_frame = confirmed if live_stall_sales and data.get("stall_sale_observation") is True else None
+    live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console)
@@ -9265,6 +9308,7 @@ class LiveMeasurementPublisher:
         self.nearby = None
         self.nearby_objects = None
         self.inventory = None
+        self.cargo_frame = None
         self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
@@ -9329,6 +9373,13 @@ class LiveMeasurementPublisher:
                 character_inventory.project_rolls(config, me, scope, locale, observed_rolls,
                                                   self.inventory["carried"]["items"], self.inventory["equipment"]["items"],
                                                   complete=True)
+            if self.cargo_frame == confirmed:
+                pets = optional_read("get_pets")
+                cargo = live_cargo_snapshot(config, target[0], pets, optional_read("get_job_pouch"))
+                state = character_inventory.roll_state
+                character_inventory.project_pickup_pet_rolls(config, scope, state.pet if state is not None else None,
+                                                            pets, cargo["pickup_pet"])
+                self.inventory = {**(self.inventory or {}), "containers": cargo}
         self.publish_inventory(config, confirmed, session, now)
         if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return

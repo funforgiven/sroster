@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 121;
+const SCHEMA_VERSION: i64 = 122;
 
 #[derive(Clone)]
 pub struct App {
@@ -100,7 +100,24 @@ fn initialize(db: &mut Connection) -> Result<()> {
             DROP TRIGGER IF EXISTS reset_monster_area_scope;
             DROP TABLE monster_area_sightings;")?;
     }
+    let expand_live_inventory = version < 122 && tx.prepare("SELECT 1 FROM sqlite_schema
+        WHERE type='table' AND name='live_inventory_frames' AND sql NOT LIKE '%job_pouch%'")?.exists([])?;
+    if expand_live_inventory {
+        tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
+            DROP VIEW IF EXISTS inventory_display_containers;
+            DROP VIEW IF EXISTS current_live_inventory;
+            ALTER TABLE live_inventory_frames RENAME TO prior_live_inventory_frames;")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if expand_live_inventory {
+        let observed_at = if tx.prepare("SELECT 1 FROM pragma_table_info('prior_live_inventory_frames')
+            WHERE name='observed_at'")?.exists([])? { "observed_at" } else { "NULL" };
+        tx.execute_batch(&format!("INSERT INTO live_inventory_frames
+            (character,kind,installation,account,game_session,report_at,observed_at,sequence,at,changed_at,contents)
+            SELECT character,kind,installation,account,game_session,report_at,{observed_at},sequence,at,changed_at,contents
+            FROM prior_live_inventory_frames;
+            DROP TABLE prior_live_inventory_frames;"))?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('gameplay_commands') WHERE name='arrival_observed'")?.exists([])? {
         tx.execute_batch("ALTER TABLE gameplay_commands ADD COLUMN arrival_observed INTEGER NOT NULL DEFAULT 0
             CHECK(arrival_observed IN (0,1));")?;
@@ -453,6 +470,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_121_preserves_live_inventory_when_adding_cargo() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace("'job_equipment','pickup_pet','job_pouch','transport'", "'job_equipment'");
+        db.execute_batch(&old).unwrap();
+        db.execute_batch("CREATE VIEW current_live_inventory AS SELECT * FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT * FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                 VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,10,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,NULL,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,observed_at,sequence,at,changed_at,contents)
+                 VALUES(1,'carried',1,NULL,'session',10,11,2,unixepoch(),unixepoch(),'{\"size\":16,\"items\":[]}');
+            PRAGMA user_version=121;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM current_carried_inventory WHERE character=1 AND observed_at=11 AND items='[]'")
+            .unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO live_inventory_frames(character,kind,installation,game_session,report_at,sequence,at,changed_at,contents)
+            VALUES(1,'pickup_pet',1,'session',10,3,unixepoch(),unixepoch(),NULL)", []).unwrap();
+        assert!(db.prepare("SELECT 1 FROM inventory_display_containers WHERE kind='pickup_pet' AND live AND contents IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_120_keeps_older_stall_receipts_without_inventing_wallet_anchors() {
