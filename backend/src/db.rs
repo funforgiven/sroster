@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 145;
+const SCHEMA_VERSION: i64 = 146;
 
 #[derive(Clone)]
 pub struct App {
@@ -565,6 +565,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_146_preserves_receipts_while_starting_storage_window_capture() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_storage_windows;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO character_events(character,account,event_key,at,kind,amount,wallet_since)
+                VALUES(1,1,'report:30:storage_deposit',30,'storage_deposit',90,10);
+            INSERT INTO gold_town_estimates VALUES(1,1,30,-20,100,10);
+            PRAGMA user_version=145;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_,i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert!(!db.prepare("SELECT 1 FROM gold_storage_windows").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM character_events WHERE kind='storage_deposit' AND amount=90")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gold_town_estimates WHERE at=30 AND change=-20")
+            .unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_145_recovers_only_known_merchant_opening_times() {

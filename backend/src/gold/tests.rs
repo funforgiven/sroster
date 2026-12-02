@@ -639,6 +639,68 @@ async fn mixed_storage_evidence_keeps_qualified_receipts_without_inventing_merch
 }
 
 #[tokio::test]
+async fn late_storage_receipts_correct_the_original_wallet_and_merchant_interval() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-12-02T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let start = calendar.bounds[7];
+        let session = "a".repeat(32);
+        let next_session = "b".repeat(32);
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [start - 11])?;
+        let publish = |offset: i64, wallet: i64, bank: i64, login: &str, evidence: Value| {
+            let at = start + offset;
+            let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+                "game_session":login,"game_account_id":17,"game_locale":22,"gold":wallet,"bank_gold":bank,
+                "guild":"Native guild","gold_merchant":"c".repeat(32),"stall_sale_observation":true});
+            report.as_object_mut().unwrap().extend(evidence.as_object().unwrap().clone());
+            crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
+        };
+        let estimate = |offset: i64| db.query_row("SELECT change FROM gold_town_estimates WHERE character=1 AND at=?1",
+            [start+offset], |row| row.get::<_,i64>(0));
+        let receipt = |anchor: i64, observed: i64, movement: &str, amount: i64| json!({"id":Uuid::new_v4(),"from_at":start+anchor,
+            "at":start+observed,"session":session,"movement":movement,"amount":amount});
+
+        assert!(publish(-10, 1000, 500, &session, json!({}))?);
+        assert!(publish(10, 830, 600, &session, json!({"storage_deposit":{"from_at":start-10,"amount":100}}))?);
+        assert_eq!(estimate(10)?, -70);
+
+        // The deposit was inferred from the log. Its exact replacement and
+        // the guild deposit were buffered before the first report closed.
+        let evidence = json!({"storage_transfer_events":[receipt(-10,-10,"storage_deposit",100),
+            receipt(-10,10,"guild_storage_deposit",70)]});
+        assert!(publish(30, 845, 600, &session, evidence.clone())?);
+        assert_eq!(estimate(10)?, 0);
+        assert_eq!(estimate(30)?, 15);
+        let residual: String = db.query_row("SELECT town_residual FROM gold_stall_windows WHERE character=1 AND at=?1",
+            [start+10], |row| row.get(0))?;
+        assert_eq!(residual, "0");
+        assert!(publish(50, 850, 600, &session, evidence)?);
+
+        // A receipt from a retired login cannot add another transfer.
+        assert!(publish(70, 850, 600, &next_session, json!({"storage_transfer_events":[
+            receipt(-10,0,"guild_storage_deposit",70)]}))?);
+        let rows = db.prepare("SELECT kind,amount,at,wallet_since,event_key FROM character_events
+            WHERE character=1 AND kind IN ('storage_deposit','guild_storage_deposit') ORDER BY id")?
+            .query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,
+                row.get::<_,i64>(3)?,row.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!((&*rows[0].0, rows[0].1), ("storage_deposit", 100));
+        assert_eq!((&*rows[1].0, rows[1].1), ("guild_storage_deposit", 70));
+        assert!(rows.iter().all(|(_,_,at,from,key)| (*at,*from) == (start+10,start-10) && key.starts_with("storage:")));
+        let selected = summarize(db, 2, Scope::default(), &calendar, now.timestamp(), Basis::Selected)?;
+        assert_eq!(selected["summary"]["today"], 20);
+        assert_eq!(selected["days"][6]["components"]["town_sales"], 20);
+        assert_eq!(selected["days"][6]["components"]["town_spend"], 0);
+        let later = start + 50 + 86400 + crate::telemetry::REPORT_CLOCK_SKEW + 1;
+        prune(db, later)?;
+        assert!(!db.prepare("SELECT 1 FROM gold_storage_windows")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM character_events WHERE kind='guild_storage_deposit'")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn priced_stall_receipts_count_once_in_the_wallet_interval_and_reconcile_town() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {

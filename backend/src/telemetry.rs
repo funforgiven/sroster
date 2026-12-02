@@ -13,7 +13,7 @@ use crate::{
     alerts::presence,
     auth,
     db::{ApiError, App, Result},
-    gold::ExactStorage,
+    gold::storage::ExactStorage,
 };
 
 fn bad() -> ApiError {
@@ -897,10 +897,17 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
             same_run, measurements["gold"].as_i64())?;
     }
     let native_prior = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90);
-    let exact_storage = if let Some((prior, pending)) = same_run.zip(report.measurements.get("storage_transfer_events"))
-        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE)) {
-        crate::gold::confirm_storage_transfers(&tx, target, report.at, prior, &measurements, pending)?
-    } else { ExactStorage::Absent };
+    let pending_storage = report.measurements.get("storage_transfer_events");
+    let exact_storage = if let Some((account, session)) = account.zip(session)
+        && measurements["game_locale"].as_i64() == Some(i64::from(crate::social::VSRO_LOCALE))
+        && !previous_state.is_some_and(|old| old.game_session.as_deref() == Some(session) && old.game_disconnected_at.is_some())
+    {
+        crate::gold::storage::record(&tx, (target,install,account), session, report.at, same_run, &measurements, pending_storage)?
+    } else if pending_storage.is_some() {
+        ExactStorage::UNCONFIRMED
+    } else {
+        ExactStorage::Absent
+    };
     if let Some(prior) = native_prior {
         if !matches!(exact_storage, ExactStorage::Present { personal: true, .. })
             && let Some(candidate) = report.measurements.get("storage_deposit") {
@@ -914,7 +921,7 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         (ExactStorage::Present { complete, .. }, _) => complete,
         (ExactStorage::Absent, Some((prior, evidence))) =>
             crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?,
-        (ExactStorage::Absent, None) => false,
+        (ExactStorage::Absent, None) => !report.measurements.contains_key("storage_movement"),
     };
     let stall_sales = crate::gold::stall::record(&tx, (target, install, account), &report, &measurements, same_run)?;
     crate::gold::town::record(

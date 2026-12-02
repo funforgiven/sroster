@@ -1,4 +1,4 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value};
 
 use crate::{db::Result, gold::STORAGE_ADJUSTMENT, telemetry::Previous};
@@ -83,6 +83,30 @@ fn estimate(
         params![character, at, residual.to_string()],
     )?;
     save_estimate(db, character, prior.account, (prior.at, at), balance, Some(residual - stall_sales))
+}
+
+pub(super) fn revise_for_storage(
+    db: &Connection, (character,account): (i64,i64), (from,at): (i64,i64), balance: i64, adjustment: Option<i128>,
+) -> Result<()> {
+    if adjustment == Some(0) {
+        return Ok(());
+    }
+    let residual = db.query_row("SELECT town_residual FROM gold_stall_windows
+        WHERE character=?1 AND account=?2 AND from_at=?3 AND at=?4 AND town_residual IS NOT NULL",
+        params![character,account,from,at], |row| row.get::<_,String>(0)).optional()?;
+    if let Some(residual) = residual {
+        let revised = adjustment.and_then(|delta| residual.parse::<i128>().ok()?.checked_add(delta))
+            .map(|value| value.to_string());
+        db.execute("UPDATE gold_stall_windows SET town_residual=?5 WHERE character=?1 AND account=?2 AND from_at=?3 AND at=?4",
+            params![character,account,from,at,revised])?;
+    }
+    let estimate = db.query_row("SELECT change FROM gold_town_estimates WHERE character=?1 AND account=?2 AND from_at=?3 AND at=?4",
+        params![character,account,from,at], |row| row.get::<_,i64>(0)).optional()?;
+    if let Some(change) = estimate {
+        save_estimate(db, character, Some(account), (from,at), balance,
+            adjustment.and_then(|delta| i128::from(change).checked_add(delta)))?;
+    }
+    Ok(())
 }
 
 pub(super) fn save_estimate(
