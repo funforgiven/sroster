@@ -36,9 +36,9 @@ export const publicSectionHelp = {
     "Objetos de la bolsa del personaje.", "Itens carregados na bolsa.",
   ],
   activity: [
-    "Report status, EXP per minute and nearby monsters.", "Rapor durumu, dakika başına EXP ve yakındaki canavarlar.",
-    "Meldestatus, EXP pro Minute und Monster in der Nähe.", "Estado de los informes, EXP por minuto y monstruos cercanos.",
-    "Estado dos relatórios, EXP por minuto e monstros próximos.",
+    "Game status, EXP per minute and nearby monsters.", "Oyun durumu, dakika başına EXP ve yakındaki canavarlar.",
+    "Spielstatus, EXP pro Minute und Monster in der Nähe.", "Estado en el juego, EXP por minuto y monstruos cercanos.",
+    "Estado no jogo, EXP por minuto e monstros próximos.",
   ],
 } satisfies Record<PublicSection, Translation>;
 
@@ -89,8 +89,9 @@ export const publicLinkCopy = {
     "No hay objetos equipados.", "Não há itens equipados.",
   ],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "On-line"],
-  stale: ["Stale report", "Güncel olmayan rapor", "Veraltete Meldung", "Informe desactualizado", "Relatório desatualizado"],
+  offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Off-line"],
   noMonsters: ["None reported", "Bildirilmedi", "Keine gemeldet", "Ninguno registrado", "Nenhum registrado"],
+  monstersUnavailable: ["Monster data unavailable", "Canavar verisi kullanılamıyor", "Monsterdaten nicht verfügbar", "Datos de monstruos no disponibles", "Dados de monstros indisponíveis"],
 } satisfies Record<string, Translation>;
 
 export const publicFactCopy = {
@@ -100,7 +101,7 @@ export const publicFactCopy = {
   zone: ["Zone", "Bölge", "Gebiet", "Zona", "Região"],
   x: ["X", "X", "X", "X", "X"],
   y: ["Y", "Y", "Y", "Y", "Y"],
-  online: ["Report status", "Rapor durumu", "Meldestatus", "Estado del informe", "Estado do relatório"],
+  online: ["Game status", "Oyun durumu", "Spielstatus", "Estado en el juego", "Estado no jogo"],
   xp_rate: ["EXP/min", "EXP/dk", "EXP/Min.", "EXP/min", "EXP/min"],
   mobs: ["Nearby monsters", "Yakındaki canavarlar", "Monster in der Nähe", "Monstruos cercanos", "Monstros próximos"],
 } satisfies Record<string, Translation>;
@@ -115,8 +116,9 @@ export function publicFactValue(key: keyof typeof publicFactCopy, value: unknown
   const t = copyFor(publicLinkCopy, locale);
   switch (key) {
     case "online":
-      return typeof value === "boolean" ? t(value ? "online" : "stale") : null;
+      return typeof value === "boolean" ? t(value ? "online" : "offline") : null;
     case "mobs":
+      if (value === null) return t("monstersUnavailable");
       if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) return null;
       return value.length ? new Intl.ListFormat(locale).format(value) : t("noMonsters");
     case "weapon":

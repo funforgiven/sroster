@@ -3482,6 +3482,12 @@ The personal storage snapshot carries the native phBot balance from the same qua
 
 Regressions cover a gold-only change in the publisher, an open character stream, scoped inventory and roster reads, old publishers, zero, null, a delayed full report, and relog. During final verification, compare the Blade’s phBot chest, PartyStats and both Sroster views during a reversible deposit and withdrawal. Check the first empty visit with roll collection disabled, the display after closing the chest, grant revocation, and the settled Gold History receipt.
 
+#### Live activity on public character links — 2026-12-02
+
+An opted-in Activity section uses the same presence rule as the private roster. It switches to Offline after a matching native disconnect even while the publisher’s last report is fresh. The section also reads the current nearby monster names from the same native `get_monsters()` observation used for the live map. It distinguishes empty and unavailable readings and falls back to full-report names when the live reading expires. [Sharing API](docs/api.md#sharing) · [phBot monster reader](https://plugins.phbot.org/phbot-api/monsters#get_monsters)
+
+The written regressions compare the current guest stream and HTTP read, a separate basic link, ranked names, empty and unavailable observations, lease expiry, current and retired logins, and section withdrawal. In final verification, compare the same Blade observations in phBot, the private roster or Overview, and both guest links. Exercise a confirmed disconnect and relog and check HTTP fallback while the link stays open.
+
 ## Non-3D gate and 3D visual reference — 2026-12-02
 
 `RELEASE-NON3D` remains open. Existing release evidence includes synthetic role and native-command fixtures and a production publisher canary. The production friend-role round-trip, remaining populated native workflows, and several live telemetry source and behavior checks are still pending. Check the current revision against the individual non-3D catalog IDs and legacy monitor regressions before recording the pass. Earlier 3D commits, fixture checks and the public preview remain historical evidence. Further 3D implementation, asset integration and parity verification wait for the recorded gate pass. [Release gates](FEATURES.md#recovery-production-acceptance-and-cutover) · [Role and live evidence](#release-verification--2026-12-01)

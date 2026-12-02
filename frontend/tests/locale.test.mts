@@ -579,8 +579,9 @@ test("public character copy describes just the public fields and preserves nativ
   assert.equal(publicFactValue("x", 1234.25, "de"), "1.234,3");
   assert.equal(publicFactValue("xp_rate", 0, "es"), "0");
   assert.equal(publicFactValue("xp_rate", null, "es"), null);
-  assert.equal(publicFactValue("online", false, "pt-BR"), "Relatório desatualizado");
+  assert.equal(publicFactValue("online", false, "pt-BR"), "Off-line");
   assert.equal(publicFactValue("mobs", [], "de"), "Keine gemeldet");
+  assert.equal(publicFactValue("mobs", null, "de"), "Monsterdaten nicht verfügbar");
   assert.equal(publicFactValue("mobs", ["Mangyang"], "de"), "Mangyang");
   assert.equal(publicFactValue("mobs", [{ name: "Mangyang" }], "de"), null);
 });

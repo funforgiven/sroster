@@ -260,6 +260,7 @@ struct Changes {
     map_area: bool,
     map_height: Option<f64>,
     location: bool,
+    nearby_monster_names: bool,
     pets: bool,
     party_roster: bool,
     taxi: bool,
@@ -347,6 +348,10 @@ impl Measurements {
             let zone = sample.values.get("zone").and_then(Value::as_str).map(str::to_owned);
             Some((sample.point?, zone, sample.received + MAX_AGE))
         })
+    }
+
+    pub(crate) fn current_monster_names(&self, db: &Connection, id: i64) -> Result<Option<(Value, Instant)>> {
+        self.current(db, id, |sample| Some((sample.values.get("mobs")?.clone(), sample.received + MAX_AGE)))
     }
 
     pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
@@ -448,6 +453,7 @@ impl Measurements {
         let horizontal = |point: Point| (point.region, point.x, point.y);
         let location_changed = previous.and_then(|previous| previous.point).map(horizontal) != sample.point.map(horizontal)
             || (sample.point.is_some() && previous.and_then(|previous| previous.values.get("zone")) != sample.values.get("zone"));
+        let monster_names_changed = previous.and_then(|prior| prior.values.get("mobs")) != sample.values.get("mobs");
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
         let party_roster_changed = previous.and_then(|previous| previous.party_members.as_ref()) != sample.party_members.as_ref();
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
@@ -468,6 +474,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Ok(Changes { measurements: changed, map_area: area_changed, map_height, location: location_changed,
+            nearby_monster_names: monster_names_changed,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
             guild: guild_changed, academy: academy_changed, quests: quests_changed, town_shops: town_shops_changed,
             players: players_changed, overlay_panels,
@@ -532,6 +539,8 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
             "job_level" => value.is_null() || valid_level(),
             "job_type" | "job_name" => value.is_null() || value.as_str().is_some_and(|job| label(job, 120)),
             "zone" => value.as_str().is_some_and(|zone| label(zone, 120)),
+            "mobs" => value.is_null() || value.as_array().is_some_and(|names|
+                names.len() <= 4 && names.iter().all(|name| name.as_str().is_some_and(|name| label(name, 120)))),
             "xp" | "max_xp" | "job_xp" | "job_max_xp" => value.is_null() || valid_counter(),
             "hp" | "hp_max" | "mp" | "mp_max" | "gold" | "sp" | "kill_count" => valid_counter(),
             "dead" => value.is_boolean(),
@@ -746,6 +755,9 @@ pub async fn ingest(
     }
     if changes.location {
         let _ = app.view_changes.send(crate::live::Change::Position(id));
+    }
+    if changes.nearby_monster_names {
+        let _ = app.view_changes.send(crate::live::Change::NearbyMonsterNames(id));
     }
     if changes.pets {
         let _ = app.view_changes.send(crate::live::Change::Pets(id));

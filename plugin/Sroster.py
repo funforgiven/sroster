@@ -3940,6 +3940,19 @@ def active_buff_names(skills):
     return sorted(names)
 
 
+def nearby_monster_names(monsters):
+    if not isinstance(monsters, dict):
+        return None
+    counts = {}
+    for row in monsters.values():
+        name = social_label(row.get("name")) if isinstance(row, dict) else None
+        if name is not None:
+            counts[name] = counts.get(name, 0) + 1
+    if monsters and not counts:
+        return None
+    return sorted(counts, key=counts.get, reverse=True)[:4]
+
+
 def carried_supplies(slots, capacity, locale=None):
     durability = None
     if len(slots) >= 8:
@@ -4077,7 +4090,6 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
             if isinstance(v, dict) and valid_label(v.get("name"))
             and social_int(v.get("level"), 1, 255) is not None
         }
-    mobs = {}
     monsters = get_monsters()
     npcs = optional_read("get_npcs") if nearby is not None else None
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
@@ -4087,11 +4099,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
-    for mob in (monsters or {}).values():
-        name = (mob.get("name") or "").strip()
-        if name:
-            mobs[name] = mobs.get(name, 0) + 1
-    data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
+    data["mobs"] = nearby_monster_names(monsters)
     if slots:
         capacity = bag.get("size", len(slots))
         listed_capacity = social_int(capacity, BAG_START, 256) or len(slots)
@@ -10056,7 +10064,9 @@ class LiveMeasurementPublisher:
             self.party = None if markers is None else sorted(
                 (marker for marker in markers if marker["region"]), key=lambda marker: marker["name"].casefold(),
             )[:LIVE_PARTY_LIMIT]
-            self.nearby = live_nearby_actors(observer, actors["players"], optional_read("get_monsters")) if region else None
+            monsters = optional_read("get_monsters")
+            self.details["mobs"] = nearby_monster_names(monsters)
+            self.nearby = live_nearby_actors(observer, actors["players"], monsters) if region else None
             self.nearby_objects = live_nearby_objects(observer, npcs) if position is not None else None
             self.map_observer = position if position is not None and region >= 0x8000 and any(
                 layer is not None for layer in (self.party, self.nearby, self.nearby_objects)

@@ -531,6 +531,7 @@ class PublisherTests(unittest.TestCase):
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             self.assertTrue(spawns.call_args.kwargs["positions_only"])
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["mobs"], ["Mangyang"])
             first = thread.call_args.kwargs["args"][1]["nearby"]
             self.assertEqual(first, {
                 "region": 25000, "x": 6428.2, "y": 1086.7,
@@ -550,11 +551,22 @@ class PublisherTests(unittest.TestCase):
             spawns.return_value = {}
             plugin.get_monsters.return_value = None
             publisher.tick(self.config, 4)
+            self.assertIsNone(thread.call_args.kwargs["args"][1]["values"]["mobs"])
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "players": []})
             spawns.return_value = None
             plugin.get_monsters.return_value = {}
             publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["mobs"], [])
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "monsters": []})
+
+    def test_monster_names_rank_native_sightings_with_stable_ties(self):
+        rows = {index: {"name": name, "model": 100 + index} for index, name in
+                enumerate(["First", "Second", "Third", "Fourth", "Fifth", "Fifth"])}
+        expected = ["Fifth", "First", "Second", "Third"]
+        self.assertEqual(self.plugin.nearby_monster_names(rows), expected)
+        with patch.object(self.plugin, "get_monsters", return_value=rows):
+            self.assertEqual(self.plugin.collect(self.plugin.get_character_data())["mobs"], expected)
+        self.assertIsNone(self.plugin.nearby_monster_names({4: {"model": 170}}))
 
     def test_focused_live_objects_preserve_ground_instances_and_disappear_independently(self):
         plugin = self.plugin

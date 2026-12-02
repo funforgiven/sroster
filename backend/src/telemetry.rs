@@ -476,6 +476,8 @@ fn clean_with_instances(
     if let Some(list) = input.get("mobs").and_then(Value::as_array) {
         out.insert("mobs".into(), json!(list.iter().take(80).filter_map(Value::as_str)
             .filter(|name| label(name, 120)).collect::<Vec<_>>()));
+    } else if input.get("mobs").is_some_and(Value::is_null) {
+        out.insert("mobs".into(), Value::Null);
     }
     for key in ["potions", "masteries"] {
         if let Some(object) = input.get(key).and_then(Value::as_object) {

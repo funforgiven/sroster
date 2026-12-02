@@ -5,7 +5,7 @@ use crate::{
     db::{ApiError, App, Result},
     live::Change,
     map::native as native_routes,
-    roster::ONLINE_SECONDS,
+    roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS},
     telemetry::label,
 };
 use axum::{
@@ -225,7 +225,7 @@ struct PublicSnapshot {
     link: i64,
     character: i64,
     next_change: Option<i64>,
-    location_expiry: Option<Instant>,
+    measurement_expiry: Option<Instant>,
     data: Value,
 }
 
@@ -233,26 +233,28 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (link, character, name, server, raw, selected, last_report, now) = tx.query_row(
-            "SELECT l.id,c.id,c.name,c.server,c.latest,l.sections,unixepoch(c.received_at),unixepoch()
+        let (link, character, name, server, raw, selected, last_report, now, disconnected) = tx.query_row(
+            &format!("SELECT l.id,c.id,c.name,c.server,c.latest,l.sections,unixepoch(c.received_at),unixepoch(),
+                    {GAME_DISCONNECTED_AT} IS NOT NULL
              FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
-             WHERE l.digest=?1 AND l.revoked_at IS NULL",
+             WHERE l.digest=?1 AND l.revoked_at IS NULL"),
             [digest],
             |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?)),
+                r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?,
+                r.get::<_, bool>(8)?)),
         )?;
         let source: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
         let selected: Vec<String> = serde_json::from_str(&selected).map_err(|_| missing())?;
         let offline_at = last_report + ONLINE_SECONDS + 1;
         let mut next_change = None;
-        let mut location_expiry = None;
+        let mut measurement_expiry = None;
         let mut sections = json!({});
         for section in selected {
             sections[&section] = match section.as_str() {
                 "equipment" => fields(&source, &["weapon", "shield", "durability"]),
                 "location" => {
                     if let Some((point, zone, expires)) = measurements.current_location(&tx, character)? {
-                        location_expiry = Some(expires);
+                        measurement_expiry = measurement_expiry.into_iter().chain([expires]).min();
                         let mut location = json!({"x":point.x,"y":point.y});
                         if let Some(zone) = zone {
                             location["zone"] = json!(zone);
@@ -268,10 +270,14 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                 }
                 "activity" => {
                     let mut activity = fields(&source, &["xp_rate", "mobs"]);
-                    let online = now < offline_at;
+                    let online = now < offline_at && !disconnected;
                     activity["online"] = json!(online);
                     if online {
                         next_change = next_change.into_iter().chain([offline_at]).min();
+                        if let Some((mobs, expires)) = measurements.current_monster_names(&tx, character)? {
+                            activity["mobs"] = mobs;
+                            measurement_expiry = measurement_expiry.into_iter().chain([expires]).min();
+                        }
                     }
                     activity
                 }
@@ -291,7 +297,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
             "character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},
             "sections":sections
         });
-        Ok(PublicSnapshot { link, character, next_change, location_expiry, data })
+        Ok(PublicSnapshot { link, character, next_change, measurement_expiry, data })
     }).await
 }
 

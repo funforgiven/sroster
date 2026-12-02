@@ -187,6 +187,7 @@ pub(crate) enum Change {
     GuildRoster(i64),
     Academy(i64),
     NearbyPlayers(i64),
+    NearbyMonsterNames(i64),
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),

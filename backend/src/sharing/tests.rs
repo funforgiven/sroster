@@ -814,11 +814,52 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     }).await.unwrap();
     app.notify();
     assert_eq!(frame(&mut stream, 2).await, saved_worn);
-    publish("/v1/report", json!({"version":1,"at":at+1,"server":"Legion","name":"Blade","level":114,
-        "game_session":"b".repeat(32),"game_account_id":43})).await;
+    let next_login = "b".repeat(32);
+    let activity_report = |at, login: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
+        "game_session":login,"game_account_id":43,"mobs":["Reported monster"],"bank_gold":123});
+    publish("/v1/report", activity_report(at+1, &next_login)).await;
     assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":null}));
     assert_eq!(owner_request("PUT", &worn, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
     assert_eq!(frame(&mut stream, 2).await, initial);
+
+    let activity = format!("/api/links/{link}/sections/activity");
+    assert_eq!(owner_request("PUT", &activity, json!({"included":true})).await.status(), StatusCode::NO_CONTENT);
+    let reported_activity = frame(&mut stream, 2).await;
+    assert_eq!(reported_activity["sections"], json!({"activity":{"online":true,"mobs":["Reported monster"]}}));
+    let monster_sample = |sequence, mobs: Value| json!({"server":"Legion","name":"Blade","at":at+1,
+        "game_session":next_login,"sequence":sequence,"teleport":0,"values":{"mobs":mobs,"hp":199,"gold":94}});
+    publish(measurements, monster_sample(1, json!(["Current monster"]))).await;
+    let current = frame(&mut stream, 2).await;
+    assert_eq!(current["sections"], json!({"activity":{"online":true,"mobs":["Current monster"]}}));
+    assert_eq!(current, serde_json::from_slice::<Value>(
+        &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
+    let basic = profile(&other_token).await;
+    assert_eq!(initial, serde_json::from_slice::<Value>(&to_bytes(basic.into_body(), 4096).await.unwrap()).unwrap());
+    publish(measurements, monster_sample(2, Value::Null)).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["activity"]["mobs"], Value::Null);
+    publish(measurements, monster_sample(3, json!([]))).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["activity"]["mobs"], json!([]));
+    assert_eq!(frame(&mut stream, 8).await, reported_activity);
+
+    let lost = |login: &str| json!({"server":"Legion","name":"Blade","at":at+1,"events":[
+        {"id":uuid::Uuid::new_v4(),"kind":"game_disconnect","at":at+2,"disconnect_session":login}
+    ]});
+    publish(measurements, monster_sample(4, json!(["Current monster"]))).await;
+    assert_eq!(frame(&mut stream, 2).await, current);
+    publish("/v1/events", lost(&login)).await;
+    assert_eq!(current, serde_json::from_slice::<Value>(
+        &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
+    publish("/v1/events", lost(&next_login)).await;
+    let offline = frame(&mut stream, 2).await;
+    assert_eq!(offline["sections"], json!({"activity":{"online":false,"mobs":["Reported monster"]}}));
+    publish("/v1/report", activity_report(at+3, &next_login)).await;
+    assert_eq!(offline, serde_json::from_slice::<Value>(
+        &to_bytes(profile(&token).await.into_body(), 4096).await.unwrap()).unwrap());
+    publish("/v1/report", activity_report(at+4, &"c".repeat(32))).await;
+    assert_eq!(frame(&mut stream, 2).await, reported_activity);
+    assert_eq!(owner_request("PUT", &activity, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut stream, 2).await, initial);
+
     let revoke = format!("/api/links/{link}/revoke");
     assert_eq!(owner_request("POST", &revoke, json!({})).await.status(), StatusCode::NO_CONTENT);
     rejected(&mut stream).await;

@@ -45,7 +45,7 @@ async fn stream(mut socket: WebSocket, app: App) {
 
     loop {
         let snapshot = public_snapshot(&app, digest.clone()).await;
-        let PublicSnapshot { link, character, next_change, location_expiry, data } = match snapshot {
+        let PublicSnapshot { link, character, next_change, measurement_expiry, data } = match snapshot {
             Ok(current) => current,
             Err(ApiError(StatusCode::NOT_FOUND, _)) => {
                 unavailable(&mut socket).await;
@@ -55,6 +55,7 @@ async fn stream(mut socket: WebSocket, app: App) {
         };
         let shares_items = data["sections"].get("inventory").is_some() || data["sections"].get("worn").is_some();
         let shares_location = data["sections"].get("location").is_some();
+        let shares_activity = data["sections"].get("activity").is_some();
         if previous.as_ref() != Some(&data) {
             let frame = json!({"type":"frame","data":data}).to_string();
             if !send(&mut socket, Message::Text(frame.into())).await { return; }
@@ -67,7 +68,7 @@ async fn stream(mut socket: WebSocket, app: App) {
             tokio::select! {
                 _ = heartbeat.tick() => break true,
                 _ = until_unix(next_change) => break false,
-                _ = until_instant(location_expiry) => break false,
+                _ = until_instant(measurement_expiry) => break false,
                 result = reports.changed() => {
                     if result.is_err() { return; }
                     break false;
@@ -76,6 +77,7 @@ async fn stream(mut socket: WebSocket, app: App) {
                     Ok(Change::PublicProfileLink(id, _)) if id == link => break false,
                     Ok(Change::Containers(id)) if shares_items && id == character => break false,
                     Ok(Change::Position(id)) if shares_location && id == character => break false,
+                    Ok(Change::NearbyMonsterNames(id)) if shares_activity && id == character => break false,
                     Ok(_) => (),
                     Err(RecvError::Lagged(_)) => break false,
                     Err(RecvError::Closed) => return,
