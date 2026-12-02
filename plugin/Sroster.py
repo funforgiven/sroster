@@ -9151,6 +9151,7 @@ class LiveMeasurementPublisher:
         self.nearby = None
         self.nearby_objects = None
         self.inventory = None
+        self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
         self.next_inventory = 0
@@ -9189,6 +9190,7 @@ class LiveMeasurementPublisher:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
             observed_rolls = character_inventory.rolls
+            inventory_observed_at = int(time.time())
             bag = optional_read("get_inventory")
             party = optional_read("get_party")
             self.details = self.read_details(me["name"], bag, party)
@@ -9205,6 +9207,7 @@ class LiveMeasurementPublisher:
             self.nearby = live_nearby_actors(observer, actors["players"], optional_read("get_monsters")) if region else None
             self.nearby_objects = live_nearby_objects(observer) if position is not None else None
             self.inventory = live_inventory_snapshot(config, target[0], bag)
+            self.inventory_observed_at = inventory_observed_at
             if self.inventory is not None:
                 locale = me.get("locale")
                 if type(locale) is not int:
@@ -9283,7 +9286,7 @@ class LiveMeasurementPublisher:
         self.inventory_sequence += 1
         scope, at = confirmed
         body = dict(self.inventory, server=scope[0], name=scope[1], at=at, game_session=session,
-                    sequence=self.inventory_sequence)
+                    sequence=self.inventory_sequence, observed_at=self.inventory_observed_at)
         self.inventory_worker = threading.Thread(target=self.send_inventory, args=(config, body, scope[-1]), daemon=True)
         self.inventory_worker.start()
 

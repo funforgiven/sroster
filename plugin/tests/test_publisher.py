@@ -417,13 +417,20 @@ class PublisherTests(unittest.TestCase):
         slots[8] = {}
         slots[15] = {}
         session = plugin.game_session_id(plugin.game_epoch)
-        with patch.object(plugin.threading, "Thread") as thread:
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=55) as wall:
             thread.return_value.is_alive.return_value = False
+            publisher.inventory_worker = MagicMock()
+            publisher.inventory_worker.is_alive.return_value = True
             publisher.tick(self.config, 1)
+            thread.assert_not_called()
+            publisher.inventory_worker.is_alive.return_value = False
+            wall.return_value = 56
+            publisher.tick(self.config, 1.1)
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual(thread.call_args.kwargs["target"], publisher.send_inventory)
             self.assertEqual((body["server"], body["name"], body["game_session"], body["at"], body["sequence"]),
                              ("Legion", "Blade", session, 50, 1))
+            self.assertEqual(body["observed_at"], 55)
             self.assertEqual(body["carried"], {"size": 16, "items": [
                 {"slot": 13, "name": "HP potion", "model": 8, "code": "ITEM_ETC_HP_POTION_01", "quantity": 19},
             ]})
@@ -439,6 +446,7 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 2)
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual(body["sequence"], 2)
+            self.assertEqual(body["observed_at"], 56)
             self.assertEqual(body["carried"]["items"][0]["slot"], 14)
             bag["items"] = slots[:-1]
             publisher.tick(self.config, 3)

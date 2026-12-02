@@ -122,7 +122,8 @@ impl View {
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
-            | (Self::AlchemySummary { character } | Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
+            | (Self::AlchemySummary { character }, Change::Alchemy(id) | Change::Containers(id))
+            | (Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
             | (Self::MapEvents { character, .. }, Change::MapFocus(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
             (Self::MapEvents { .. }, Change::NewMapEvent) => true,
@@ -140,6 +141,7 @@ impl View {
         matches!(
             self,
             Self::Containers { .. }
+                | Self::AlchemySummary { .. }
                 | Self::Overview { live: true, .. }
                 | Self::Nearby { .. }
                 | Self::MapEvents { .. }

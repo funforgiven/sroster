@@ -106,13 +106,14 @@ pub(crate) fn summary_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<
             WHERE e.character=?1 AND e.at>=unixepoch()-86400 AND a.stone IS NULL AND (?2 OR e.account IS ?3)
             WINDOW item AS (PARTITION BY e.account,a.slot,a.model,CASE WHEN a.model IS NULL THEN e.label END)
         ) SELECT a.label,a.slot,a.attempts,a.best,a.amount,a.model,a.id,
-            CASE WHEN a.model IS NOT NULL AND a.account IS c.account_id AND c.reported_at>a.at
+            CASE WHEN a.model IS NOT NULL AND a.account IS c.account_id AND bag.observed_at>a.at
                     AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND i.revoked_at IS NULL
-                THEN (SELECT json_extract(item.value,'$.plus') FROM json_each(c.latest,'$.inventory') item
+                THEN (SELECT json_extract(item.value,'$.plus') FROM json_each(bag.items) item
                     WHERE item.type='object' AND json_extract(item.value,'$.slot')=a.slot AND json_extract(item.value,'$.model')=a.model
                       AND json_type(item.value,'$.plus')='integer' AND json_extract(item.value,'$.plus') BETWEEN 0 AND 255)
             END AS current_plus
         FROM attempts a JOIN sroster_character c ON c.id=?1 JOIN sroster_installation i ON i.id=c.installation_id
+        JOIN current_carried_inventory bag ON bag.character=c.id
         WHERE a.latest=1 ORDER BY a.at DESC,a.id DESC"))?;
     let rows = query.query_map(params![id, owner == viewer, account], |r| Ok(json!({
         "name":r.get::<_,Option<String>>(0)?,"slot":r.get::<_,u8>(1)?,"attempts":r.get::<_,i64>(2)?,

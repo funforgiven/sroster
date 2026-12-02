@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
     social::valid_session,
-    telemetry::{ReportTarget, installation_hash},
+    telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash},
 };
 use axum::{
     Json,
@@ -21,6 +21,7 @@ pub struct Upload {
     target: ReportTarget,
     game_session: String,
     sequence: i64,
+    observed_at: Option<i64>,
     carried: Container,
     equipment: Container,
 }
@@ -50,12 +51,16 @@ pub async fn ingest(
         }
         let job_equipment = upload.equipment.take_job_equipment();
         let at = chrono::Utc::now().timestamp();
+        let observed_at = upload.observed_at.filter(|observed| {
+            (0..=ONLINE_SECONDS).contains(&observed.saturating_sub(upload.target.at))
+                && observed.abs_diff(at) <= REPORT_CLOCK_SKEW as u64
+        });
         let mut write = tx.prepare(
-            "INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,contents)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)
+            "INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,observed_at,contents)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)
              ON CONFLICT(character,kind) DO UPDATE SET installation=excluded.installation,account=excluded.account,
                 game_session=excluded.game_session,report_at=excluded.report_at,sequence=excluded.sequence,
-                at=excluded.at,changed_at=CASE
+                at=excluded.at,observed_at=excluded.observed_at,changed_at=CASE
                     WHEN live_inventory_frames.installation=excluded.installation AND live_inventory_frames.account IS excluded.account
                     AND live_inventory_frames.game_session=excluded.game_session AND live_inventory_frames.contents IS excluded.contents
                     THEN live_inventory_frames.changed_at ELSE excluded.at END,contents=excluded.contents
@@ -67,7 +72,7 @@ pub async fn ingest(
             ("carried", Some(upload.carried)), ("equipment", Some(upload.equipment)), ("job_equipment", job_equipment),
         ] {
             changed |= write.execute(params![character, kind, installation, account, upload.game_session,
-                upload.target.at, upload.sequence, at, contents.map(|container| {
+                upload.target.at, upload.sequence, at, observed_at, contents.map(|container| {
                     container.contents(kind, account.is_some() && matches!(kind, "carried" | "equipment"))
                 })])? != 0;
         }

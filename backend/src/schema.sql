@@ -1423,6 +1423,7 @@ CREATE TABLE IF NOT EXISTS live_inventory_frames (
     account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
     game_session TEXT NOT NULL,
     report_at INTEGER NOT NULL,
+    observed_at INTEGER,
     sequence INTEGER NOT NULL,
     at INTEGER NOT NULL,
     changed_at INTEGER NOT NULL,

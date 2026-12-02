@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 117;
+const SCHEMA_VERSION: i64 = 118;
 
 #[derive(Clone)]
 pub struct App {
@@ -257,8 +257,16 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE inventory_containers ADD COLUMN changed_at INTEGER")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('live_inventory_frames') WHERE name='observed_at'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE live_inventory_frames ADD COLUMN observed_at INTEGER")?;
+    }
+    if version < 118 {
+        tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
+            DROP VIEW IF EXISTS inventory_display_containers;
+            DROP VIEW IF EXISTS current_live_inventory;")?;
+    }
     tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
-        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents
+        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at
         FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
           AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
@@ -274,6 +282,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
         );
         CREATE VIEW IF NOT EXISTS current_carried_inventory AS
         SELECT c.id AS character,c.reported_at AS report_at,coalesce(l.at,d.at,c.reported_at) AS at,
+            coalesce(l.observed_at,c.reported_at) AS observed_at,
             coalesce(l.changed_at,d.changed_at,d.at,c.reported_at) AS changed_at,l.character IS NOT NULL AS live,
             (l.character IS NOT NULL OR d.character IS NOT NULL) AS has_container,
             CASE WHEN l.character IS NOT NULL THEN l.contents ELSE d.contents END AS contents,
@@ -435,6 +444,36 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_117_preserves_inventory_without_a_sample_time() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE live_inventory_frames DROP COLUMN observed_at;
+            CREATE VIEW current_live_inventory AS SELECT character,kind,installation,account,at,changed_at,contents
+                FROM live_inventory_frames;
+            CREATE VIEW inventory_display_containers AS SELECT * FROM current_live_inventory;
+            CREATE VIEW current_carried_inventory AS SELECT character,at,contents FROM current_live_inventory;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO social_frames(character,installation,account,session) VALUES(1,1,1,'session');
+            INSERT INTO live_inventory_frames(character,kind,installation,account,game_session,report_at,sequence,at,changed_at,contents)
+                VALUES(1,'carried',1,1,'session',12,2,unixepoch(),unixepoch(),'{\"size\":16,\"items\":[]}');
+            PRAGMA user_version=117;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM live_inventory_frames WHERE sequence=2 AND observed_at IS NULL")
+            .unwrap().exists([]).unwrap());
+        let bag = || db.query_row("SELECT observed_at,items FROM current_carried_inventory WHERE character=1", [],
+            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))).unwrap();
+        assert_eq!(bag(), (12, "[]".into()));
+        db.execute("UPDATE live_inventory_frames SET observed_at=13,at=unixepoch()", []).unwrap();
+        assert_eq!(bag(), (13, "[]".into()));
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_114_preserves_native_stall_quotes_and_publication() {
