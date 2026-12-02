@@ -182,6 +182,7 @@ pub struct Bounds {
 pub(crate) struct TrainingBounds {
     #[serde(flatten)]
     selection: area_map::Selection,
+    geometry_revision: Option<String>,
     left: f64,
     bottom: f64,
     right: f64,
@@ -575,7 +576,7 @@ fn terrain_png(png: Vec<u8>) -> Response {
         (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png).into_response()
 }
 
-async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area_map::Selection) -> Result<Scope> {
+async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area_map::TerrainSelection) -> Result<Scope> {
     let viewer = auth::user(app, headers).await?.id;
     app.db(move |db| {
         let (server, center) = area_map::terrain_position(db, viewer, id, &selection)?;
@@ -590,13 +591,14 @@ async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area
 pub(crate) async fn training_list(
     State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(query): Query<TrainingBounds>,
 ) -> Result<Json<Value>> {
-    let TrainingBounds { selection, left, bottom, right, top } = query;
-    let scope = training_scope(&app, &headers, id, selection).await?;
+    let TrainingBounds { selection, geometry_revision, left, bottom, right, top } = query;
+    let scope = training_scope(&app, &headers, id, area_map::TerrainSelection { selection, geometry_revision }).await?;
     list_tiles(&app, &scope, Bounds { left, bottom, right, top }).await
 }
 
 pub(crate) async fn training_image(
-    State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap, Query(selection): Query<area_map::Selection>,
+    State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap,
+    Query(selection): Query<area_map::TerrainSelection>,
 ) -> Result<Response> {
     let scope = training_scope(&app, &headers, id, selection).await?;
     tile_image(&app, &scope, &tile).await

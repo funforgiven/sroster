@@ -394,6 +394,10 @@ test("training area and map copy preserves region IDs and coordinate paste synta
       }
     }
   }
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(trainingAreaCopy, locale);
+    assert.equal(new Set([t("nearbySightings"), t("spawnLocations"), t("loadingSpawns"), t("noSpawns")]).size, 4);
+  }
   const t = copyFor(trainingAreaCopy, "de");
   assert.equal(t("regionPosition", { id: "32769", x: "1.234,5", y: "450", z: "82" }), "Region 32769 · X 1.234,5 · Y 450 · Z 82");
   assert.ok(t("coordinateHelp").includes("region,X,Y,Z"));

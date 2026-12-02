@@ -665,7 +665,7 @@ impl View {
             Self::Nearby { character } => map::nearby_snapshot(db, app, viewer, character),
             Self::MapEvents { character, filter } => map::events::snapshot(db, app, viewer, character, filter),
             Self::TrainingAreaMap { character, ref selection } => {
-                area_map::snapshot(db, app, viewer, character, selection, false)
+                area_map::snapshot(db, app, viewer, character, selection, false, None)
                     .map(|data| serde_json::json!(data))
             }
             Self::Radar { character, group } => {

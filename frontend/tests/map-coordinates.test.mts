@@ -2,9 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { currentMapFloor, flowerSpotAt, heightInRange, inMapArea, itineraryArea, itineraryRegion, onMapFloor, outdoorRegion, panOffset, routeArrivalLeg, routeLegOnFloor, routePointArea, routeTerrainAnchor, terrainMatches,
-  walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
+  savedAreaGeometryKey, walkingDestinationRegion, wheelDeltaY, wheelZoom, type CaveMapScope } from "../src/lib/map-coordinates.ts";
 import { distinctMapActors, interpolatePosition, suppressedActorNames, type LivePosition } from "../src/lib/map-positions.ts";
 import { currentCharacterPosition, matchingLiveFrame, matchingLiveMapFrame, shareLiveFrames, telemetryFallbackOptions, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+
+test("saved area layers distinguish revisions and compare legacy geometry by its native fields", () => {
+  const geometry = { center: { region: 32769, x: 100, y: 150 }, radius: 5, pick_radius: 10 };
+  const key = savedAreaGeometryKey(geometry);
+  assert.equal(savedAreaGeometryKey({ ...geometry, center: { y: 150, z: null, x: 100, region: 32769 } }), key);
+  assert.notEqual(savedAreaGeometryKey({ ...geometry, center: { ...geometry.center, z: 0 } }), key);
+  assert.notEqual(savedAreaGeometryKey({ ...geometry, radius: 6 }), key);
+  assert.notEqual(savedAreaGeometryKey({ ...geometry, pick_radius: 11 }), key);
+  assert.equal(savedAreaGeometryKey({ ...geometry, geometry_revision: "first" }), "first");
+  assert.notEqual(savedAreaGeometryKey({ ...geometry, geometry_revision: "second" }), "first");
+});
 
 test("cave pins and captures use unique native bands for their own heights", () => {
   const focus = { server: "Legion", region: 32769, z: -10 };

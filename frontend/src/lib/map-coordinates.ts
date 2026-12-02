@@ -51,6 +51,17 @@ export function wheelZoom(
 
 export type RegionPosition = { region: number; x: number; y: number };
 
+export function savedAreaGeometryKey(geometry: {
+  geometry_revision?: string;
+  center: (RegionPosition & { z?: number | null }) | null;
+  radius: number | null;
+  pick_radius: number | null;
+}): string {
+  if (geometry.geometry_revision) return geometry.geometry_revision;
+  const { center, radius, pick_radius } = geometry;
+  return JSON.stringify([center?.region, center?.x, center?.y, center?.z, radius, pick_radius]);
+}
+
 type TerrainSpace = { server: string; region: number | null; outdoor: boolean; z: number | null };
 
 export function heightInRange(height: unknown, range?: readonly [number, number] | null): boolean {

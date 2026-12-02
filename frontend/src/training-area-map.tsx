@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { api, ApiError, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
-import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
+import { panOffset, savedAreaGeometryKey, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
+import { useSession } from "./lib/session";
 import { MapTerrain, type MapTerrainSource } from "./map-terrain";
 import { RequestErrorText } from "./request-error-text";
 
@@ -18,7 +19,9 @@ type MonsterOverlay = {
   species: Species[]; sightings: Sighting[];
 };
 type Preview = {
+  profile?: string;
   area: string;
+  geometry_revision?: string;
   center: Position | null;
   live: Position | null;
   live_on_map?: boolean;
@@ -34,10 +37,12 @@ function identity(monster: Monster, useModel = true) {
   return JSON.stringify([(useModel ? monster.model : null) ?? monster.name, monster.level ?? null]);
 }
 
-function PreviewMap({ preview, source, terrain }: {
+function PreviewMap({ preview, source, terrain, layerPending, layerError }: {
   preview: Preview;
   source?: "sightings" | "spawns";
   terrain?: PreviewTerrain;
+  layerPending?: boolean;
+  layerError?: Error | null;
 }) {
   const t = useCopy(trainingAreaCopy);
   const locale = useLocale();
@@ -217,7 +222,9 @@ function PreviewMap({ preview, source, terrain }: {
     </div>
     <aside className="stack" aria-label={t(source === "spawns" ? "spawnLocations" : "sightings")}>
       <h4>{t(source === "spawns" ? "spawnLocations" : source === "sightings" ? "nearbySightings" : "monstersHere")}</h4>
-      {monsters === null ? <p>{t(source === "spawns" ? "noSpawns" : "noSightings")}</p> : <>
+      {layerPending ? <p role="status">{t("loadingSpawns")}</p>
+        : layerError ? <p role="alert"><RequestErrorText error={layerError} /></p>
+        : monsters === null ? <p>{t(source === "spawns" ? "noSpawns" : "noSightings")}</p> : <>
         <p>{monsters.in_radius !== null && <> {t("inRadius", { count: n(monsters.in_radius) })} · </>}
           {t(source ? "locationsShown" : "reportedNearby", { count: n(monsters.nearby) })}</p>
         {monsters.total != null && monsters.total > monsters.nearby && (
@@ -257,43 +264,58 @@ export function TrainingAreaMap({ id, character, profile, area }: {
   id: string; character: Character; profile: string; area: string;
 }) {
   const t = useCopy(trainingAreaCopy);
+  const scope = useSession(false).data?.cache_scope ?? null;
   const [layer, setLayer] = useState<"sightings" | "spawns">("sightings");
-  const queryKey = ["training", id, "area-map", profile, area];
+  const queryKey = ["training", id, "area-map", profile, area, scope];
   const live = useLiveView({ topic: "training_area_map", character: character.id, selection: { profile, area } },
     queryKey, true);
   const path = `/api/characters/${encodeURIComponent(id)}/training/area-map`;
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey,
-    queryFn: ({ signal }) => api<Preview>(`${path}?${new URLSearchParams({ profile, area })}`, { signal }),
+    queryFn: ({ signal }) => api<Preview>(`${path}?${new URLSearchParams({ profile, area })}`, { signal, cacheScope: scope }),
     refetchInterval: live ? false : 5000,
   });
-  const showSpawns = layer === "spawns" && query.data?.spawn_catalog === true && !query.error;
-  const geometry = [query.data?.center, query.data?.radius, query.data?.pick_radius];
+  const saved = query.data;
+  const geometry = saved && savedAreaGeometryKey(saved);
+  const viewingSpawns = layer === "spawns";
+  const showSpawns = viewingSpawns && !!saved?.center && saved.spawn_catalog === true && !query.error;
+  const spawnParams = new URLSearchParams({ profile, area, include_spawns: "true" });
+  if (saved?.geometry_revision) spawnParams.set("geometry_revision", saved.geometry_revision);
   const spawns = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["training", id, "area-spawns", profile, area, ...geometry],
-    queryFn: ({ signal }) => api<Preview>(
-      `${path}?${new URLSearchParams({ profile, area, include_spawns: "true" })}`, { signal }),
+    queryKey: ["training", id, "area-spawns", profile, area, scope, geometry],
+    queryFn: ({ signal }) => api<Preview>(`${path}?${spawnParams}`, { signal, cacheScope: scope }),
     enabled: showSpawns,
   });
-  const renderSpawns = showSpawns && !!spawns.data && !spawns.error;
-  const display = query.data && { ...query.data, live: character.online ? query.data.live : null,
-    monsters: renderSpawns ? spawns.data?.spawns ?? null : character.online ? query.data.monsters : null };
+  const spawnData = spawns.data;
+  const matches = !!spawnData && spawnData.profile === profile && spawnData.area === area
+    && savedAreaGeometryKey(spawnData) === geometry;
+  const superseded = showSpawns && (spawns.error instanceof ApiError && spawns.error.status === 409
+    || !!spawnData && !matches);
+  const refresh = query.refetch;
+  useEffect(() => {
+    if (superseded) void refresh({ cancelRefetch: false });
+  }, [geometry, refresh, superseded]);
+  const serverSpawns = showSpawns && matches && !spawns.error ? spawnData.spawns ?? null : null;
+  const nearbySightings = character.online ? saved?.monsters ?? null : null;
+  const display = saved && { ...saved, live: character.online ? saved.live : null,
+    monsters: viewingSpawns ? serverSpawns : nearbySightings };
   return <section className="stack" aria-label={t("savedMap")}>
     <h3>{t("onMap", { name: area })}</h3>
-    {query.data?.spawn_catalog && !query.error && (
-      <label>{t("monsterLayer")} <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>
-        <option value="sightings">{t("nearbySightings")}</option>
-        <option value="spawns">{t("spawnLocations")}</option>
-      </select></label>
-    )}
-    {showSpawns && spawns.isPending && <p role="status">{t("loadingMap")}</p>}
-    {showSpawns && spawns.error && <p role="alert"><RequestErrorText error={spawns.error} /></p>}
+    {saved?.center && (saved.spawn_catalog || viewingSpawns) && !query.error && <div className="actions">
+      <div className="segmented" role="group" aria-label={t("monsterLayer")}>
+        <button type="button" aria-pressed={!viewingSpawns} onClick={() => setLayer("sightings")}>{t("nearbySightings")}</button>
+        <button type="button" aria-pressed={viewingSpawns} onClick={() => setLayer("spawns")}>{t("spawnLocations")}</button>
+      </div>
+    </div>}
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-      : display ? <PreviewMap key={JSON.stringify([profile, area, ...geometry])} preview={display}
-        source={renderSpawns ? "spawns" : undefined}
-        terrain={{ id: character.id, server: character.server, source: { kind: "training", profile, area } }} />
+      : display ? <PreviewMap key={JSON.stringify([scope, id, profile, area, geometry])} preview={display}
+        source={viewingSpawns ? "spawns" : undefined}
+        layerPending={showSpawns && (spawns.isPending || superseded && (query.isFetching || spawns.isFetching))}
+        layerError={showSpawns ? spawns.error : null}
+        terrain={{ id: character.id, server: character.server,
+          source: { kind: "training", profile, area, geometryRevision: saved?.geometry_revision } }} />
         : <p role="status">{t("loadingMap")}</p>}
   </section>;
 }

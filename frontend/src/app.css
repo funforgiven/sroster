@@ -472,7 +472,7 @@
 }
 .training-area-map {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   align-items: start;
   gap: 1rem;
 }
@@ -486,6 +486,15 @@
 .training-map-sighting { fill: var(--lilac); }
 .training-map-inside { fill: var(--mint); }
 .training-map-species { display: flex; flex-wrap: wrap; gap: 0.35rem; list-style: none; padding: 0; }
+.training-map-species > li { min-width: 0; max-width: 100%; }
+.training-map-species button {
+  max-width: 100%;
+  height: auto;
+  min-height: 1.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
 @media (max-width: 900px) {
   .training-area-map { grid-template-columns: minmax(0, 1fr); }
 }

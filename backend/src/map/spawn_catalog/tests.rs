@@ -134,37 +134,52 @@ async fn saved_area_spawn_overlay_uses_nearby_sections_and_calibrated_cave_floor
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
-    let read = async |area: &str, include: bool| {
+    let read = async |area: &str, include: bool, revision: Option<&str>| {
+        let revision = revision.map_or_else(String::new, |revision| format!("&geometry_revision={revision}"));
         let response = api.clone().oneshot(Request::get(format!(
-            "/api/characters/1/training/area-map?profile=Hunt&area={area}&include_spawns={include}"))
+            "/api/characters/1/training/area-map?profile=Hunt&area={area}&include_spawns={include}{revision}"))
             .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
         let status = response.status();
         let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32_000).await.unwrap()).unwrap();
         (status, data)
     };
-    let legacy = read("Field", false).await.1;
+    let legacy = read("Field", false, None).await.1;
     assert_eq!(legacy["spawn_catalog"], true);
     assert!(legacy["spawns"].is_null());
-    let field = read("Field", true).await.1;
+    let revision = legacy["geometry_revision"].as_str().unwrap();
+    let (status, field) = read("Field", true, Some(revision)).await;
+    assert_eq!(status, 200);
+    assert_eq!(field["geometry_revision"], revision);
     assert!(field["live"].is_null());
     assert!(field["monsters"].is_null());
     assert_eq!(field["spawns"]["total"], 2);
     assert_eq!(field["spawns"]["in_radius"], 1);
     assert_eq!(field["spawns"]["sightings"][1]["region"], 25001);
     assert_eq!(field["spawns"]["species"][0]["model"], 30);
-    let lower = read("Lower", true).await.1;
+    let lower = read("Lower", true, None).await.1;
     assert_eq!(lower["spawns"]["nearby"], 1);
     assert_eq!(lower["spawns"]["unknown_floor"], 1);
     assert_eq!(lower["spawns"]["sightings"][0]["spawn_id"], 4);
-    assert!(read("Unknown", true).await.1["spawns"].is_null());
-    assert_eq!(read("Empty", true).await.1["spawns"]["total"], 0);
-    let dense = read("Dense", true).await.1;
+    assert!(read("Unknown", true, None).await.1["spawns"].is_null());
+    assert_eq!(read("Empty", true, None).await.1["spawns"]["total"], 0);
+    let dense = read("Dense", true, None).await.1;
     assert_eq!(dense["spawns"]["nearby"], 128);
     assert_eq!(dense["spawns"]["total"], 129);
     assert_eq!(dense["spawns"]["sightings"][127]["spawn_id"], 1127);
     app.db(|db| {
+        db.execute("UPDATE training_frames SET areas=json_set(areas,'$[0].radius',15) WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Field", true, Some(revision)).await.0, 409);
+    let updated = read("Field", false, None).await.1;
+    let current = updated["geometry_revision"].as_str().unwrap();
+    assert_ne!(current, revision);
+    let (status, field) = read("Field", true, Some(current)).await;
+    assert_eq!(status, 200);
+    assert_eq!(field["spawns"]["in_radius"], 2);
+    app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read("Field", true).await.0, 404);
+    assert_eq!(read("Field", true, Some(current)).await.0, 404);
 }

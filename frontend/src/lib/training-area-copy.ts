@@ -121,6 +121,7 @@ export const trainingAreaCopy = {
   inside: ["{count} inside", "İçeride {count}", "{count} innerhalb", "{count} dentro", "{count} dentro"],
   monsterLayer: ["Monster layer", "Canavar katmanı", "Monsterebene", "Capa de monstruos", "Camada de monstros"],
   loadingMap: ["Loading area map…", "Alan haritası yükleniyor…", "Gebietskarte wird geladen…", "Cargando mapa de la zona…", "Carregando mapa da área…"],
+  loadingSpawns: ["Loading server spawn locations…", "Sunucu doğma konumları yükleniyor…", "Server-Spawnpunkte werden geladen…", "Cargando puntos de aparición del servidor…", "Carregando pontos de surgimento no servidor…"],
   unknownHeight: ["Height unavailable", "Yükseklik bilinmiyor", "Höhe unbekannt", "Altura desconocida", "Altura desconhecida"],
   pickLocation: ["Choose a monster location", "Canavar konumu seç", "Monsterposition auswählen", "Elegir posición de monstruo", "Escolher posição de monstro"],
   monsterFor: ["Choose a monster for {name}", "{name} alanı için canavar seç", "Monster für {name} auswählen", "Elegir un monstruo para {name}", "Escolher um monstro para {name}"],

@@ -4,7 +4,7 @@ import { api } from "./lib/api";
 import { outdoorRegion, terrainMatches } from "./lib/map-coordinates";
 
 type TerrainFocus = { id: number; server: string; region: number; x: number; y: number; z?: unknown };
-type TrainingTerrain = { kind: "training"; profile: string; area: string };
+type TrainingTerrain = { kind: "training"; profile: string; area: string; geometryRevision?: string };
 type FlowerTerrain = { kind: "flower"; profile: string; slot: number };
 type RouteTerrain = { kind: "route"; request: string; expires_at: number; leg: number; waypoint: number };
 export type MonsterTerrain = {
@@ -71,6 +71,7 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     : flower ? new URLSearchParams({ profile: flower.profile }) : monster ? new URLSearchParams({
       source: monster.source, level: String(monster.level), model: String(monster.model), location: monster.location,
     }) : new URLSearchParams();
+  if (training?.geometryRevision) query.set("geometry_revision", training.geometryRevision);
   if (monster?.seenAt !== undefined) query.set("seen_at", String(monster.seenAt));
   const selection = query.toString();
   for (const [key, value] of Object.entries(bounds)) query.set(key, String(value));

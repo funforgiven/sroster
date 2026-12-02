@@ -313,6 +313,11 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
     assert_eq!(lower["monsters"]["unknown_floor"], 2);
     assert_eq!(lower["monsters"]["sightings"][0]["name"], "Lower");
     assert_eq!(lower["monsters"]["species"][0]["name"], "Lower");
+    let revision = lower["geometry_revision"].as_str().unwrap();
+    let pinned_view = format!("{view}&geometry_revision={revision}");
+    let pinned_image = format!("{image}&geometry_revision={revision}");
+    assert_eq!(read(&app, &friend, &pinned_view).await.status(), 200);
+    assert_eq!(read(&app, &friend, &pinned_image).await.status(), 200);
     let upper = preview("Upper").await;
     assert_eq!(upper["live"]["region"], 32769);
     assert_eq!(upper["live_on_map"], false);
@@ -331,6 +336,18 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
         Ok(())
     }).await.unwrap();
     assert_eq!(preview("Upper").await["live_on_map"], false);
+    assert_eq!(preview("Cave+%26+side").await["geometry_revision"], revision);
+    app.db(|db| {
+        db.execute("UPDATE training_frames SET areas=json_set(areas,'$[0].z',10) WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &pinned_view).await.status(), 409);
+    assert_eq!(read(&app, &friend, &pinned_image).await.status(), 409);
+    let changed = preview("Cave+%26+side").await;
+    let current = changed["geometry_revision"].as_str().unwrap();
+    assert_ne!(current, revision);
+    assert_eq!(read(&app, &friend, &format!("{path}/upper?{choice}&geometry_revision={current}")).await.status(), 200);
+    assert_eq!(read(&app, &friend, &image).await.status(), 404);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Changed') WHERE id=1", [])?;
         Ok(())

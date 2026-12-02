@@ -10,7 +10,7 @@ use crate::{
     live_measurements::Point,
     map::{MonsterMarker, decode_layers, terrain::{CaveFloor, FloorRelation}},
     roster::{GAME_DISCONNECTED_AT, ONLINE_SECONDS, VISIBLE},
-    telemetry::{label, profile_name},
+    telemetry::{hex_revision, label, profile_name},
 };
 
 use super::training::SavedArea;
@@ -36,6 +36,14 @@ pub(crate) struct AreaMapQuery {
     selection: Selection,
     #[serde(default)]
     include_spawns: bool,
+    geometry_revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TerrainSelection {
+    #[serde(flatten)]
+    pub selection: Selection,
+    pub geometry_revision: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -59,6 +67,34 @@ impl From<Point> for Position {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct Geometry {
+    center: Option<Position>,
+    radius: Option<f64>,
+    pick_radius: Option<f64>,
+}
+
+impl Geometry {
+    fn saved(area: &SavedArea) -> Self {
+        Self {
+            center: Position::center(area),
+            radius: area.radius.filter(|radius| *radius > 0.0 && area.radius_based == Some(true)),
+            pick_radius: area.pick_radius,
+        }
+    }
+
+    fn revision(&self, server: &str, selection: &Selection, expected: Option<&str>) -> Result<String> {
+        if expected.is_some_and(|value| !hex_revision(value)) {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training area selection."));
+        }
+        let revision = auth::digest(&serde_json::json!([server, selection, self]).to_string());
+        if expected.is_some_and(|value| value != revision.as_str()) {
+            return Err(ApiError(StatusCode::CONFLICT, "Training area changed. Refresh the map."));
+        }
+        Ok(revision)
+    }
+}
+
 const TRAINING_FRAME: &str = "FROM sroster_character c
     JOIN training_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
         AND f.profile=json_extract(c.latest,'$.profile') AND f.profile=?3 AND f.areas IS NOT NULL";
@@ -71,7 +107,8 @@ fn selected_area(raw: &str, name: &str) -> Result<SavedArea> {
         .ok_or(ApiError(StatusCode::NOT_FOUND, "Training area unavailable."))
 }
 
-pub(crate) fn terrain_position(db: &Connection, viewer: i64, id: i64, selection: &Selection) -> Result<(String, Position)> {
+pub(crate) fn terrain_position(db: &Connection, viewer: i64, id: i64, query: &TerrainSelection) -> Result<(String, Position)> {
+    let selection = &query.selection;
     selection.validate()?;
     let (server, areas): (String, String) = db.query_row(
         &format!("SELECT c.server,f.areas {TRAINING_FRAME}
@@ -80,7 +117,11 @@ pub(crate) fn terrain_position(db: &Connection, viewer: i64, id: i64, selection:
         params![viewer, id, selection.profile], |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let saved = selected_area(&areas, &selection.area)?;
-    let center = Position::center(&saved).ok_or(ApiError(StatusCode::NOT_FOUND, "Training area position unavailable."))?;
+    let geometry = Geometry::saved(&saved);
+    if query.geometry_revision.is_some() {
+        geometry.revision(&server, selection, query.geometry_revision.as_deref())?;
+    }
+    let center = geometry.center.ok_or(ApiError(StatusCode::NOT_FOUND, "Training area position unavailable."))?;
     Ok((server, center))
 }
 
@@ -126,12 +167,12 @@ struct Monsters {
 pub(crate) struct AreaMap {
     profile: String,
     area: String,
-    center: Option<Position>,
+    geometry_revision: String,
+    #[serde(flatten)]
+    geometry: Geometry,
     live: Option<Position>,
     live_fast: bool,
     live_on_map: bool,
-    radius: Option<f64>,
-    pick_radius: Option<f64>,
     monsters: Option<Monsters>,
     spawn_catalog: bool,
     spawns: Option<Monsters>,
@@ -194,12 +235,14 @@ pub(crate) async fn get(
     let state = app.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        snapshot(&tx, &state, viewer.id, id, &query.selection, query.include_spawns).map(Json)
+        snapshot(&tx, &state, viewer.id, id, &query.selection, query.include_spawns,
+            query.geometry_revision.as_deref()).map(Json)
     }).await
 }
 
 pub(crate) fn snapshot(
     db: &Connection, app: &App, viewer: i64, id: i64, selection: &Selection, include_spawns: bool,
+    expected_geometry: Option<&str>,
 ) -> Result<AreaMap> {
     selection.validate()?;
     let active = format!("i.id IS NOT NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
@@ -216,7 +259,9 @@ pub(crate) fn snapshot(
             row.get(3)?, row.get(4)?, row.get(5)?)),
     )?;
     let saved = selected_area(&areas, &selection.area)?;
-    let center = Position::center(&saved);
+    let geometry = Geometry::saved(&saved);
+    let geometry_revision = geometry.revision(&server, selection, expected_geometry)?;
+    let Geometry { center, radius, pick_radius } = geometry;
     let reported = latest.and_then(|raw| serde_json::from_str::<Position>(&raw).ok())
         .filter(|point| point.region != 0);
     let fast = app.live_measurements.current_map_observation(db, id)?;
@@ -229,7 +274,6 @@ pub(crate) fn snapshot(
         position.region == center.region && floor.compare(position.z) == FloorRelation::Same
     });
     let live_on_map = live.is_some_and(on_map);
-    let radius = saved.radius.filter(|radius| *radius > 0.0 && saved.radius_based == Some(true));
     let monsters = if let Some(center) = center.filter(|_| live_on_map) {
         let observation = fast.and_then(|observation| {
             let observer_matches = observation.observer
@@ -252,7 +296,7 @@ pub(crate) fn snapshot(
         && include_spawns && floor.compare(center.z) == FloorRelation::Same
     {
         catalog.nearby(&server, center.region, [center.x, center.y],
-            radius.unwrap_or(0.).max(saved.pick_radius.unwrap_or(0.)), &floor).map(|nearby| {
+            radius.unwrap_or(0.).max(pick_radius.unwrap_or(0.)), &floor).map(|nearby| {
             let mut overlay = summarize(nearby.points.into_iter().map(|(id, marker)| (Some(id), marker)), center, radius);
             overlay.total = Some(nearby.total);
             overlay.unknown_floor = nearby.unknown_floor;
@@ -262,7 +306,7 @@ pub(crate) fn snapshot(
         None
     };
     Ok(AreaMap {
-        profile: selection.profile.clone(), area: selection.area.clone(), center, live, live_fast, live_on_map,
-        radius, pick_radius: saved.pick_radius, monsters, spawn_catalog: catalog.is_some(), spawns,
+        profile: selection.profile.clone(), area: selection.area.clone(), geometry_revision, geometry,
+        live, live_fast, live_on_map, monsters, spawn_catalog: catalog.is_some(), spawns,
     })
 }
