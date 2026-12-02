@@ -1,6 +1,7 @@
 use crate::{
     db::{ApiError, App, Result},
     live::Change,
+    roster::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS, VISIBLE},
     social::valid_session,
     telemetry::{ReportTarget, installation_hash},
 };
@@ -38,6 +39,27 @@ pub(super) fn category_filter(input: Option<&str>, log_only: bool) -> Result<Str
         }
     }
     Ok(json!(categories).to_string())
+}
+
+pub(super) fn availability(db: &Connection, viewer: i64, character: Option<i64>) -> Result<&'static str> {
+    let (total, available, unknown): (i64, i64, i64) = db.query_row(&format!(
+        "WITH reporters AS (
+             SELECT CASE WHEN unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                            AND {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL
+                         THEN json_type(c.latest,'$.native_log_available')
+                         ELSE 'false' END AS state
+             FROM sroster_character c
+             WHERE {VISIBLE} AND ((?2 IS NULL AND unixepoch(c.received_at)>=unixepoch()-86400) OR c.id=?2)
+         )
+         SELECT count(*), count(*) FILTER (WHERE state='true'), count(*) FILTER (WHERE state IS NULL)
+         FROM reporters"
+    ), params![viewer, character], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(match (available, unknown) {
+        (0, 0) => "unavailable",
+        (0, _) => "unconfirmed",
+        (count, _) if count == total => "available",
+        _ => "partial",
+    })
 }
 
 #[derive(Deserialize)]

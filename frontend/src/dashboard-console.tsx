@@ -23,7 +23,13 @@ const sources = [
 ] as const;
 
 const consoleKey = "dashboard-console";
-type ConsoleResult = { events: ConsoleEntry[] };
+type ConsoleResult = {
+  events: ConsoleEntry[];
+  native_log_status?: "available" | "partial" | "unavailable" | "unconfirmed";
+};
+const nativeLogNotices = {
+  available: null, partial: "logPartiallyAvailable", unavailable: "logUnavailable", unconfirmed: "logUnconfirmed",
+} as const;
 
 function validConsole(frame: ConsoleResult) {
   return Array.isArray(frame?.events);
@@ -67,6 +73,9 @@ export default function DashboardConsole({
     refetchInterval: observing && !live ? (shown.log && categories.size ? 1500 : 5000) : false,
   });
   const rows = events.data?.events ?? [];
+  const logStatus = events.data?.native_log_status;
+  const nativeLogNotice = logStatus && nativeLogNotices[logStatus];
+  const showEmpty = !nativeLogNotice || logStatus === "partial" || shown.events || shown.commands;
 
   function setClearCursor(cursor?: string) {
     setCleared((previous) => {
@@ -131,15 +140,16 @@ export default function DashboardConsole({
     </div>
   );
 
-  const log = (
+  const log = emptySelection ? (
+    <p className="muted" role="status">{t(emptySelection)}</p>
+  ) : events.error ? (
+    <p role="alert"><RequestErrorText error={events.error} /></p>
+  ) : events.isPending ? (
+    <p role="status">{t("loading")}</p>
+  ) : (
     <>
-      {emptySelection ? (
-        <p className="muted" role="status">{t(emptySelection)}</p>
-      ) : events.error ? (
-        <p role="alert"><RequestErrorText error={events.error} /></p>
-      ) : events.isPending ? (
-        <p role="status">{t("loading")}</p>
-      ) : rows.length ? (
+      {nativeLogNotice && <p className="muted" role="status">{t(nativeLogNotice)}</p>}
+      {rows.length ? (
         <div className="console-entries" tabIndex={0} role="region" aria-label={t("recent")}>
           <ol className="divided-list" role="list">
             {rows.map((e) => (
@@ -153,7 +163,7 @@ export default function DashboardConsole({
             ))}
           </ol>
         </div>
-      ) : (
+      ) : showEmpty && (
         <p className="muted">{t("empty")}</p>
       )}
     </>

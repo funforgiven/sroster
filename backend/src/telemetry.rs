@@ -301,6 +301,7 @@ fn clean_with_instances(
         "item_watch_observation",
         "guild_can_invite",
         "consignment_observation",
+        "native_log_available",
         "botting",
         "tracing",
         "trading",

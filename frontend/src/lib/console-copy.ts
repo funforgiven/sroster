@@ -26,6 +26,27 @@ export const consoleCopy = {
   observed: ["Observed by the publisher", "Yayıncı tarafından gözlemlendi", "Vom Publisher erfasst", "Observado por el publicador", "Observado pelo publicador"],
   chooseLogSources: ["Open Show to select a log source.", "Günlük kaynağı seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um eine Protokollquelle auszuwählen.", "Abre Mostrar para seleccionar una fuente del registro.", "Abra Mostrar para selecionar uma fonte do registro."],
   chooseLogCategories: ["Open Show to select which phBot log entries to display.", "Hangi phBot kayıtlarının gösterileceğini seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um die gewünschten phBot-Protokolleinträge auszuwählen.", "Abre Mostrar para elegir qué entradas del registro de phBot ver.", "Abra Mostrar para escolher quais entradas do registro do phBot exibir."],
+  logUnavailable: [
+    "No live phBot log is available for this selection.",
+    "Bu seçim için canlı phBot günlüğü kullanılamıyor.",
+    "Für diese Auswahl ist kein Live-Protokoll von phBot verfügbar.",
+    "No hay un registro de phBot en directo disponible para esta selección.",
+    "Nenhum registro ao vivo do phBot está disponível para esta seleção.",
+  ],
+  logPartiallyAvailable: [
+    "Live phBot logs are confirmed for only some of the selected characters.",
+    "Canlı phBot günlükleri yalnızca seçili karakterlerin bir kısmı için doğrulandı.",
+    "Live-Protokolle von phBot sind nur für einen Teil der ausgewählten Charaktere bestätigt.",
+    "Solo se han confirmado registros de phBot en directo para algunos de los personajes seleccionados.",
+    "Os registros ao vivo do phBot foram confirmados apenas para alguns dos personagens selecionados.",
+  ],
+  logUnconfirmed: [
+    "Live phBot log availability is unconfirmed for this selection.",
+    "Bu seçim için canlı phBot günlüğünün kullanılabilirliği doğrulanmadı.",
+    "Für diese Auswahl ist die Verfügbarkeit des phBot-Live-Protokolls unbestätigt.",
+    "Aún no se ha confirmado la disponibilidad del registro de phBot en directo para esta selección.",
+    "A disponibilidade do registro ao vivo do phBot ainda não foi confirmada para esta seleção.",
+  ],
   empty: ["No matching activity.", "Eşleşen etkinlik yok.", "Keine passende Aktivität.", "No hay actividad que coincida.", "Nenhuma atividade correspondente."],
 } satisfies Record<string, Translation>;
 

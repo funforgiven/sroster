@@ -5664,6 +5664,37 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.return_value.start.call_count, 2)
             self.assertIsNone(self.plugin.gold_log.source)
 
+    def test_console_reports_a_quiet_readable_source_separately_from_missing_or_disabled(self):
+        plugin = self.plugin
+        config_dir = self.root / "Config"
+        config_dir.mkdir()
+        (config_dir / "credential").write_text(self.token)
+        logs = self.root / "Log"
+        logs.mkdir()
+        expected_log = logs / "Legion_Blade_Log.txt"
+        different_log = logs / "Legion_Bard_Log.txt"
+        different_log.touch()
+        payload = {"server": "Legion", "name": "Blade", "at": 100}
+        source = (str(logs), plugin.game_epoch)
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin, "outcome", "fixture"), patch.object(plugin, "send") as send:
+            plugin.publish(self.config, dict(payload), {}, log_source=source)
+            self.assertIs(send.call_args.args[1]["native_log_available"], False)
+
+            expected_log.touch()
+            plugin.publish(self.config, dict(payload, at=101), {}, log_source=source)
+            self.assertIs(send.call_args.args[1]["native_log_available"], True)
+            self.assertNotIn("native_log", send.call_args.args[1])
+
+            disabled = dict(self.config, native_log_characters=[])
+            plugin.publish(disabled, dict(payload, at=102), {}, log_source=source)
+            self.assertIs(send.call_args.args[1]["native_log_available"], False)
+
+            expected_log.unlink()
+            plugin.publish(self.config, dict(payload, at=103), {}, log_source=source)
+            self.assertIs(send.call_args.args[1]["native_log_available"], False)
+            self.assertNotIn(str(logs), json.dumps(send.call_args.args[1]))
+
     def test_console_log_capture_only_sends_typed_new_lines_after_opt_in(self):
         logs = self.root / "Log"
         logs.mkdir()

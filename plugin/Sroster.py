@@ -10815,6 +10815,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                  plugin_names=config.get("native_log_plugin_names"), containers=containers)
         if evidence is not None:
             data.update(evidence)
+    data["native_log_available"] = console_log and gold_log.source is not None
     catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))
     if catalog is not None:
         data["quest_catalog_revision"] = catalog[0]

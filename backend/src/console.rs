@@ -182,8 +182,9 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
         WHERE n.at>=unixepoch()-86400 AND n.category IN (SELECT value FROM json_each(?7))
     )
     SELECT * FROM activity WHERE (at,sequence)>(?5,?6) ORDER BY at DESC,sequence DESC LIMIT 50");
-    let rows=app.db(move|db|{
-        let mut statement=db.prepare(&sql)?;
+    app.db(move|db|{
+        let tx=db.transaction()?;
+        let mut statement=tx.prepare(&sql)?;
         let rows=statement.query_map(params![viewer,character,events,commands,at,sequence,log_categories], |r| {
             let mut row = json!({
                 "id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"character_id":r.get::<_,i64>(2)?,
@@ -202,9 +203,12 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
             if let Some(observed) = r.get::<_,Option<bool>>(18)? { row["arrival_observed"] = json!(observed); }
             Ok(row)
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }).await?;
-    Ok(json!({"events":rows}))
+        let mut snapshot = json!({"events": rows.collect::<rusqlite::Result<Vec<_>>>()?});
+        if log_categories != "[]" {
+            snapshot["native_log_status"] = json!(native_log::availability(&tx, viewer, character)?);
+        }
+        Ok(snapshot)
+    }).await
 }
 
 pub async fn upgrade(
@@ -419,6 +423,9 @@ mod tests {
         app.db(move |db| {
             db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
             db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+            db.execute("INSERT INTO sroster_character
+                (id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]')", [at])?;
             Ok(())
         }).await.unwrap();
         let api = router(app.clone());
@@ -428,22 +435,40 @@ mod tests {
                 .header("content-type", "application/json")
                 .body(Body::from(body.to_string())).unwrap()).await.unwrap()
         };
-        let read = async |query: &str| {
+        let read_snapshot = async |query: &str| {
             let response = api.clone().oneshot(Request::get(format!("/api/console?{query}"))
                 .header("cookie", format!("sroster_session={reader}"))
                 .body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
-            body["events"].as_array().unwrap().clone()
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap()
+        };
+        let read = async |query: &str| {
+            read_snapshot(query).await["events"].as_array().unwrap().clone()
         };
         let report = |anchor| json!({"version":1,"server":"Legion","name":"Blade","level":114,
-            "at":anchor,"game_session":session,"game_account_id":17});
+            "at":anchor,"game_session":session,"game_account_id":17,"native_log_available":true});
         let now = post("/v1/report", report(at)).await;
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
         assert_eq!(now.headers().get(native_log::NAVIGATION_HEADER).unwrap(), "1");
         assert_eq!(now.headers().get(native_log::SCRIPT_TELEPORT_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
+        assert!(read_snapshot("source=all").await.get("native_log_status").is_none());
+        assert!(read_snapshot("source=log&log_categories=").await.get("native_log_status").is_none());
+        assert_eq!(read_snapshot("source=log").await, json!({"events":[],"native_log_status":"available"}));
+        assert_eq!(read_snapshot("source=log&character=2").await,
+            json!({"events":[],"native_log_status":"unavailable"}));
+        app.db(|db| {
+            db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read_snapshot("source=log").await, json!({"events":[],"native_log_status":"partial"}));
+        assert_eq!(read_snapshot("source=log&character=2").await,
+            json!({"events":[],"native_log_status":"unconfirmed"}));
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2 AND grantee_id=2", [])?;
+            Ok(())
+        }).await.unwrap();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -459,7 +484,8 @@ mod tests {
             let message = tokio::time::timeout(Duration::from_secs(1), stream.next()).await.unwrap().unwrap().unwrap();
             serde_json::from_str(message.to_text().unwrap()).unwrap()
         }
-        assert_eq!(snapshot(&mut stream).await, json!({"events":[]}));
+        let filter = "source=log&character=1&log_categories=walking";
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[],"native_log_status":"available"}));
 
         let mut batch = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
             "batch_id":"b".repeat(32),"entries":[{"kind":"walk","x":9,"y":-2},{"kind":"gold_pickup","amount":21}]});
@@ -477,7 +503,7 @@ mod tests {
         assert_eq!(rows[0]["kind"], "gold_pickup");
         assert_eq!(rows[1]["x"], 9);
         assert!(rows[0]["at"].as_i64().unwrap() > at);
-        assert_eq!(snapshot(&mut stream).await, json!({"events":[rows[1].clone()]}));
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[rows[1].clone()],"native_log_status":"available"}));
         let mut with_walking = vec![rows[1].clone()];
         with_walking.extend_from_slice(&activity);
         assert_eq!(read("source=all&log_categories=walking").await, with_walking);
@@ -516,14 +542,39 @@ mod tests {
         assert_eq!(walking[1]["kind"], "movement_obstacle");
         assert_eq!(walking[2]["kind"], "walk");
         assert_eq!(read("source=log&character=1&log_categories=gold").await, vec![rows[0].clone()]);
-        assert_eq!(snapshot(&mut stream).await, json!({"events":walking}));
+        assert_eq!(snapshot(&mut stream).await, json!({"events":walking,"native_log_status":"available"}));
+
+        let mut unavailable = report(at + 2);
+        unavailable["native_log_available"] = json!(false);
+        assert_eq!(post("/v1/report", unavailable).await.status(), StatusCode::NO_CONTENT);
+        let retained = snapshot(&mut stream).await;
+        assert_eq!(retained, json!({"events":walking,"native_log_status":"unavailable"}));
+        assert_eq!(read_snapshot(filter).await, retained);
+        assert_eq!(post("/v1/report", report(at + 3)).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(snapshot(&mut stream).await, json!({"events":walking,"native_log_status":"available"}));
+        app.db(|db| {
+            assert_eq!(db.execute("UPDATE social_frames SET game_disconnected_at=unixepoch() WHERE character=1", [])?, 1);
+            Ok(())
+        }).await.unwrap();
+        app.notify();
+        assert_eq!(snapshot(&mut stream).await, retained);
+        let mut reconnected = report(at + 4);
+        reconnected["game_session"] = json!("e".repeat(32));
+        assert_eq!(post("/v1/report", reconnected).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(snapshot(&mut stream).await, json!({"events":walking,"native_log_status":"available"}));
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        app.notify();
+        assert_eq!(snapshot(&mut stream).await, retained);
 
         app.db(|db| {
             db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
             Ok(())
         }).await.unwrap();
         app.notify();
-        assert_eq!(snapshot(&mut stream).await, json!({"events":[]}));
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[],"native_log_status":"unavailable"}));
         assert!(read("source=log").await.is_empty());
         app.db(|db| {
             db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;

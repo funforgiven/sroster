@@ -67,3 +67,12 @@ test("the Console distinguishes disabled sources from disabled native categories
     assert.equal(active.emptySelection, null);
   }
 });
+
+test("native log availability notices are distinct from a quiet feed in every locale", () => {
+  for (const locale of ["en", "tr", "de", "es", "pt-BR"] as const satisfies readonly Locale[]) {
+    const t = copyFor(consoleCopy, locale);
+    const notices = [t("logUnavailable"), t("logPartiallyAvailable"), t("logUnconfirmed")];
+    for (const notice of notices) assert.ok(notice.includes("phBot"));
+    assert.equal(new Set([...notices, t("empty")]).size, 4);
+  }
+});
