@@ -164,9 +164,17 @@ pub async fn capabilities(
 ) -> Result<Json<Value>> {
     let actor = auth::user(&app, &headers).await?.id;
     let planner = app.job_routes.clone();
+    let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
-        Ok(Json(json!(planner.as_ref().map(|p| p.capabilities(&scope)).unwrap_or_default())))
+        let capabilities = if let Some(planner) = planner
+            && let Some(position) = job::reporter_position(db, &measurements, &scope, character)?
+        {
+            planner.capabilities(&scope.server, &position)
+        } else {
+            job::Capabilities::default()
+        };
+        Ok(Json(json!(capabilities)))
     }).await
 }
 
@@ -177,10 +185,10 @@ pub async fn queue(
     Json(input): Json<Calculate>,
 ) -> Result<(StatusCode,Json<Value>)> {
     let actor = auth::csrf_user(&app,&headers).await?.id;
-    let planner = app.job_routes.clone();
+    let routing = app.clone();
     let receipt = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let receipt = enqueue(&tx, planner.as_deref(), actor, character, input)?;
+        let receipt = enqueue(&tx, &routing, actor, character, input)?;
         tx.commit()?;
         Ok(receipt)
     }).await?;
@@ -193,7 +201,7 @@ pub(super) fn publish_calculation(app: &App, actor: i64, character: i64) {
 }
 
 pub(super) fn enqueue_reverse(
-    db: &Connection, planner: Option<&job::Planner>, actor: i64, character: i64,
+    db: &Connection, app: &App, actor: i64, character: i64,
     request_id: Uuid, preview: &routes::Preview, itinerary: Option<Itinerary>,
 ) -> Result<Value> {
     let [destination, start] = preview.endpoints().ok_or(ApiError(
@@ -203,7 +211,7 @@ pub(super) fn enqueue_reverse(
     let mut itinerary = itinerary.unwrap_or_default();
     itinerary.start = Some(as_destination(start));
     itinerary.stops.reverse();
-    enqueue(db, planner, actor, character, Calculate {
+    enqueue(db, app, actor, character, Calculate {
         request_id,
         mode: Mode::AllowTeleports,
         destination: as_destination(destination),
@@ -212,7 +220,7 @@ pub(super) fn enqueue_reverse(
 }
 
 fn enqueue(
-    db: &Connection, planner: Option<&job::Planner>, actor: i64, character: i64, input: Calculate,
+    db: &Connection, app: &App, actor: i64, character: i64, input: Calculate,
 ) -> Result<Value> {
     let local = input.mode == Mode::JobFerries || input.itinerary.is_some();
     if !input.destination.valid_coordinates() || !local && input.destination.z.is_none()
@@ -242,7 +250,10 @@ fn enqueue(
         return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
     }
     if local {
-        if !planner.is_some_and(|planner| planner.supports(&scope, mode, &input.destination, input.itinerary.as_ref())) {
+        let position = job::reporter_position(db, &app.live_measurements, &scope, character)?;
+        if !app.job_routes.as_ref().zip(position.as_ref()).is_some_and(|(planner, start)| {
+            planner.supports(&scope.server, start, mode, &input.destination, input.itinerary.as_ref())
+        }) {
             return Err(ApiError(StatusCode::CONFLICT, "Waypoint routing is unavailable for this character, mode or region."));
         }
     } else if !scope.supports(mode, &input.destination) {

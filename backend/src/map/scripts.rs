@@ -121,7 +121,7 @@ pub async fn reverse(
     Json(input): Json<Reverse>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let actor = auth::csrf_user(&app, &headers).await?.id;
-    let planner = app.job_routes.clone();
+    let routing = app.clone();
     let result = app.db(move |db| {
         let behavior = if input.request_id.is_some() { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred };
         let tx = db.transaction_with_behavior(behavior)?;
@@ -134,7 +134,7 @@ pub async fn reverse(
             let id = input.request_id.ok_or(ApiError(StatusCode::CONFLICT, "Provide a request ID to calculate a return route through recorded portal crossings."))?;
             let preview = parse_with_walk_on(&input.script, &quote.walk_on_steps)?;
             let itinerary = quote.recorded_itinerary.clone();
-            let receipt = native::enqueue_reverse(&tx, planner.as_deref(), actor, character, id, &preview, itinerary)?;
+            let receipt = native::enqueue_reverse(&tx, &routing, actor, character, id, &preview, itinerary)?;
             tx.commit()?;
             return Ok((StatusCode::ACCEPTED, Json(receipt)));
         }
