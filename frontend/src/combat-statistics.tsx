@@ -23,7 +23,10 @@ type Encounter = {
 type CombatSnapshot = {
   enabled: boolean;
   reported_at: number;
-  reading: { hits: number; damage: number; unmatched_hits: number; omitted_hits: number; encounters: Encounter[] } | null;
+  reading: {
+    hits: number; damage: number; unmatched_hits: number; omitted_hits: number; encounters: Encounter[];
+    hit_metrics?: { highest_hit: number; critical_hits: number; blocked_attacks: number };
+  } | null;
   archive?: ArchivePosition | null;
 };
 
@@ -147,6 +150,12 @@ export default function CombatStatistics({ character }: { character: Character }
   if (!reading) return <p role="status">{t(snapshot.enabled ? "awaiting" : "disabled")}</p>;
 
   const numbers = new Intl.NumberFormat(locale);
+  const metrics: ["directDamage" | "hits" | "highestHit" | "criticalHits" | "blockedAttacks", number][] = [
+    ["directDamage", reading.damage], ["hits", reading.hits],
+  ];
+  const hitMetrics = reading.hit_metrics;
+  if (hitMetrics) metrics.push(["highestHit", hitMetrics.highest_hit], ["criticalHits", hitMetrics.critical_hits],
+    ["blockedAttacks", hitMetrics.blocked_attacks]);
   const archive = snapshot.archive;
   const history = archive && selection?.run === archive.run && (selection.kind !== "monsters" || archive.recent !== undefined)
     ? selection : null;
@@ -154,8 +163,9 @@ export default function CombatStatistics({ character }: { character: Character }
   const active = archive?.recent ? reading.encounters.filter((row) => row.outcome === null).reverse() : [];
   return <section className="stack" aria-label={t("combatStatistics")}>
     <dl className="kpi-grid">
-      <div className="kpi"><dt className="kpi-label">{t("directDamage")}</dt><dd className="kpi-value">{numbers.format(reading.damage)}</dd></div>
-      <div className="kpi"><dt className="kpi-label">{t("hits")}</dt><dd className="kpi-value">{numbers.format(reading.hits)}</dd></div>
+      {metrics.map(([key, value]) => <div key={key} className="kpi">
+        <dt className="kpi-label">{t(key)}</dt><dd className="kpi-value">{numbers.format(value)}</dd>
+      </div>)}
     </dl>
     {archive && <div className="segmented" role="group" aria-label={t("encounterViews")}>
       <Button type="button" variant="ghost" aria-pressed={!history}

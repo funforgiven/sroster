@@ -19,6 +19,7 @@ const ARCHIVE_BATCH: usize = 16;
 const ARCHIVE_PAGE: usize = 40;
 const RECENT_FIGHTS: i64 = 5;
 const MAX_VALUE: u64 = 9_007_199_254_740_991;
+const NATIVE_HIT_MAX: u64 = 0xff_ffff;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -59,12 +60,30 @@ impl Encounter {
 
 #[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+struct HitMetrics {
+    highest_hit: u64,
+    critical_hits: u64,
+    blocked_attacks: u64,
+}
+
+impl HitMetrics {
+    fn valid(&self, hits: u64, damage: u64) -> bool {
+        self.blocked_attacks <= MAX_VALUE && self.critical_hits <= hits && self.highest_hit <= NATIVE_HIT_MAX
+            && if hits == 0 { self.highest_hit == 0 }
+                else { (damage.div_ceil(hits)..=damage - hits + 1).contains(&self.highest_hit) }
+    }
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Reading {
     hits: u64,
     damage: u64,
     unmatched_hits: u64,
     omitted_hits: u64,
     encounters: Vec<Encounter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hit_metrics: Option<HitMetrics>,
 }
 
 impl Reading {
@@ -72,6 +91,7 @@ impl Reading {
         if self.hits > MAX_VALUE || self.damage > MAX_VALUE || self.damage < self.hits
             || (self.hits == 0 && self.damage != 0) || self.encounters.len() > ENCOUNTER_LIMIT
             || self.unmatched_hits > self.hits || self.omitted_hits > self.hits
+            || self.hit_metrics.as_ref().is_some_and(|stats| !stats.valid(self.hits, self.damage))
         {
             return false;
         }
@@ -461,9 +481,20 @@ mod tests {
         assert!(read(true).await.1["reading"].is_null());
         assert_eq!(post(upload, sample(at + 1, &session, 2, empty.clone())).await, 204);
         assert_eq!(read(true).await.1["reading"], empty);
+        let mut blocked = empty.clone();
+        blocked["hit_metrics"] = json!({"highest_hit":0,"critical_hits":0,"blocked_attacks":1});
+        assert_eq!(post(upload, sample(at + 1, &session, 3, blocked.clone())).await, 204);
+        assert_eq!(read(true).await.1["reading"], blocked);
         let mut malformed = observed.clone();
         malformed["encounters"][0]["last_hit_ms"] = json!(5000);
-        assert_eq!(post(upload, sample(at + 1, &session, 3, malformed)).await, 400);
+        assert_eq!(post(upload, sample(at + 1, &session, 4, malformed)).await, 400);
+        for invalid in [json!({"highest_hit":413,"critical_hits":3,"blocked_attacks":0}),
+                        json!({"highest_hit":412,"critical_hits":1,"blocked_attacks":0}),
+                        json!({"highest_hit":825,"critical_hits":1,"blocked_attacks":0})] {
+            let mut malformed = observed.clone();
+            malformed["hit_metrics"] = invalid;
+            assert_eq!(post(upload, sample(at + 1, &session, 4, malformed)).await, 400);
+        }
         assert_eq!(post(upload, sample(at + 1, &session, 4, observed.clone())).await, 204);
         assert_eq!(post(upload, sample(at + 1, &session, 3, empty)).await, 204);
         assert_eq!(read(true).await.1["reading"], observed);
@@ -490,13 +521,18 @@ mod tests {
         request.headers_mut().insert("authorization", format!("Bearer {credential}").parse().unwrap());
         let (mut publisher, _) = connect_async(request).await.unwrap();
         let update = json!({"hits":3,"damage":1025,"unmatched_hits":1,"omitted_hits":0,
-            "encounters":observed["encounters"]});
+            "encounters":observed["encounters"],"hit_metrics":{"highest_hit":450,"critical_hits":2,"blocked_attacks":1}});
         let message = json!({"kind":"combat","payload":sample(at + 1, &session, 5, update.clone())});
         publisher.send(Message::Text(message.to_string().into())).await.unwrap();
         let ack = tokio::time::timeout(Duration::from_secs(2), publisher.next()).await.unwrap().unwrap().unwrap();
         assert_eq!(serde_json::from_str::<Value>(ack.to_text().unwrap()).unwrap()["status"], 204);
         assert_eq!(frame().await["reading"], update);
         assert_eq!(read(true).await.1["reading"], update);
+        let mut another_block = update.clone();
+        another_block["hit_metrics"]["blocked_attacks"] = json!(2);
+        assert_eq!(post(upload, sample(at + 1, &session, 6, another_block.clone())).await, 204);
+        assert_eq!(frame().await["reading"], another_block);
+        assert_eq!(read(true).await.1["reading"], another_block);
         app.combat.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
         assert!(read(true).await.1["reading"].is_null());
         assert_eq!(frame().await, read(true).await.1);

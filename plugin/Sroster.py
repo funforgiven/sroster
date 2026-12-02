@@ -4807,6 +4807,7 @@ class ReportCapabilities(SimpleNamespace):
             alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
             combat=response.getheader("X-Sroster-Live-Combat") == "1",
             combat_archive=response.getheader("X-Sroster-Live-Combat-Archive") == "1",
+            combat_hit_metrics=response.getheader("X-Sroster-Live-Combat-Hit-Metrics") == "1",
             town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
             console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
             storage=response.getheader("X-Sroster-Live-Storage") == "1",
@@ -7974,7 +7975,7 @@ COMBAT_EVIDENCE_SECONDS = 60
 COMBAT_EVIDENCE_CAST_LIMIT = 2048
 COMBAT_EVIDENCE_ENCOUNTER_LIMIT = 64
 COMBAT_ARCHIVE_BATCH = 16
-CombatHit = namedtuple("CombatHit", "target kind amount fatal")
+CombatHit = namedtuple("CombatHit", "target kind amount fatal critical", defaults=(False,))
 CombatCast = namedtuple("CombatCast", "id hits cancelled")
 
 
@@ -8009,13 +8010,15 @@ def read_combat_cast(opcode, data):
                     raw_kind, = reader.unpack("B")
                     kind = raw_kind & 0x7F
                     amount = 0
+                    critical = False
                     if kind in (0, 4, 5, 7):
                         packed, = reader.unpack("I")
                         amount = packed >> 8
+                        critical = bool(packed & 0x02)
                         reader.take(18 if kind in (4, 5) else 4)  # Status and optional displacement, or wall vitals.
                     elif kind not in (2, 6, 8):
                         return None
-                    hits.append(CombatHit(target, kind, amount, bool(raw_kind & 0x80)))
+                    hits.append(CombatHit(target, kind, amount, bool(raw_kind & 0x80), critical))
         if flags & 0x0A:
             reader.take(14)  # The caster's move is independent of each hit.
         if reader.offset == len(data):
@@ -8054,6 +8057,7 @@ class CombatEvidence:
         self.motion = None
         self.casts.clear()
         self.counts = dict(instant=0, delayed=0, hits=0, damage=0, unsupported=0, truncated=False)
+        self.hit_metrics = dict(highest_hit=0, critical_hits=0, blocked_attacks=0)
         self.encounters.clear()
         self.visible_encounters.clear()
         self.despawn_group = None
@@ -8067,13 +8071,16 @@ class CombatEvidence:
     def current(self, scope, now):
         return scope == self.scope and self.actor is not None and (self.publish or now < self.deadline)
 
-    def snapshot(self, scope):
+    def snapshot(self, scope, *, include_hit_metrics=False):
         if scope != self.scope or self.actor is None:
             return None
         encounters = [row.copy() for row in self.encounters]
         omitted = self.counts["hits"] - self.unmatched_hits - sum(row["hits"] for row in encounters)
-        return {"hits": self.counts["hits"], "damage": self.counts["damage"], "unmatched_hits": self.unmatched_hits,
-                "omitted_hits": omitted, "encounters": encounters}
+        reading = {"hits": self.counts["hits"], "damage": self.counts["damage"], "unmatched_hits": self.unmatched_hits,
+                   "omitted_hits": omitted, "encounters": encounters}
+        if include_hit_metrics:
+            reading["hit_metrics"] = self.hit_metrics.copy()
+        return reading
 
     def seal(self, encounter, outcome, end_ms):
         if encounter["outcome"] is not None:
@@ -8205,6 +8212,10 @@ class CombatEvidence:
             damage_hits = [hit for hit in cast.hits if hit.kind in (0, 4, 5) and hit.amount]
             self.counts["hits"] += len(damage_hits)
             self.counts["damage"] += sum(hit.amount for hit in damage_hits)
+            self.hit_metrics["blocked_attacks"] += sum(hit.kind == 2 for hit in cast.hits)
+            self.hit_metrics["critical_hits"] += sum(hit.critical for hit in damage_hits)
+            if damage_hits:
+                self.hit_metrics["highest_hit"] = max(self.hit_metrics["highest_hit"], max(hit.amount for hit in damage_hits))
             self.observe_encounters(damage_hits, now)
 
     def tick(self, config, frame, now):
@@ -8246,7 +8257,7 @@ class CombatEvidence:
         self.casts.clear()
         self.end_visible("sample_ended", self.deadline)
         self.despawn_group = None
-        result = {"totals": self.counts, "monsters": self.encounters, "unmatched_hits": self.unmatched_hits,
+        result = {"totals": self.counts, "hit_metrics": self.hit_metrics, "monsters": self.encounters, "unmatched_hits": self.unmatched_hits,
                   "omitted_hits": self.omitted_hits}
         log("Sroster: " + publisher_text("combat_evidence", PUBLISHER_LOCALE) + " " + json.dumps(result))
 
@@ -8259,6 +8270,7 @@ class CombatPublisher:
     def __init__(self):
         self.frame = None
         self.archive_frame = None
+        self.hit_metrics_frame = None
         self.worker = None
         self.last = None
         self.next_refresh = 0
@@ -8271,7 +8283,7 @@ class CombatPublisher:
                 or now < self.retry_after or (self.worker and self.worker.is_alive())):
             return
         scope, at = frame
-        reading = combat_damage.snapshot((scope, game_epoch))
+        reading = combat_damage.snapshot((scope, game_epoch), include_hit_metrics=frame == self.hit_metrics_frame)
         if reading is None:
             return
         session = game_session_id(game_epoch)
@@ -10813,6 +10825,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                               and getattr(capabilities, "combat", False) and data.get("combat_live") is True else None)
     combat_publisher.archive_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
                                       and getattr(capabilities, "combat_archive", False) and data.get("combat_run") else None)
+    combat_publisher.hit_metrics_frame = (combat_publisher.frame if isinstance(capabilities, ReportCapabilities)
+                                          and getattr(capabilities, "combat_hit_metrics", False) else None)
     last_confirmed_game_frame = confirmed
     live_console = isinstance(capabilities, ReportCapabilities) and capabilities.console
     native_console.accept(scope, log_source, data, containers, console_log and live_console,

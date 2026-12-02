@@ -76,6 +76,7 @@ class PublisherTests(unittest.TestCase):
             "X-Sroster-Party-Regions": "1", "X-Sroster-Live-Level-Ups": "1", "X-Sroster-Live-Alchemy-Attempts": "1",
             "X-Sroster-Live-Combat": "1",
             "X-Sroster-Live-Combat-Archive": "1",
+            "X-Sroster-Live-Combat-Hit-Metrics": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
@@ -85,7 +86,8 @@ class PublisherTests(unittest.TestCase):
                                                                     town_shops=True, console_navigation=True, storage=True, avatar=True,
                                                                     condition_functions=True, condition_job_suit=True,
                                                                     training_script_assignments=True, quest_objectives=True,
-                                                                    console_script_teleport=True, combat=True, combat_archive=True))
+                                                                    console_script_teleport=True, combat=True, combat_archive=True,
+                                                                    combat_hit_metrics=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -534,7 +536,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(cast.id, 11)
         self.assertFalse(cast.cancelled)
         self.assertEqual(cast.hits, [
-            plugin.CombatHit(82, 4, 125, True), plugin.CombatHit(82, 2, 0, False),
+            plugin.CombatHit(82, 4, 125, True, True), plugin.CombatHit(82, 2, 0, False),
             plugin.CombatHit(83, 7, 600, False), plugin.CombatHit(83, 8, 0, False),
         ])
         self.assertIsNone(plugin.read_combat_cast(plugin.COMBAT_CAST_START, header + payload[:-1]))
@@ -729,20 +731,28 @@ class PublisherTests(unittest.TestCase):
             args = thread.call_args.kwargs["args"]
             self.assertEqual(args[1]["at"], 50)
             self.assertEqual(args[1]["reading"]["damage"], 0)
+            self.assertNotIn("hit_metrics", args[1]["reading"])
             self.assertEqual(args[2], scope[-1])
             thread.reset_mock()
             publisher.tick(config, 11)
             thread.assert_not_called()
 
+            publisher.hit_metrics_frame = confirmed
             started = struct.pack("<BHIIIIB", 1, 0x3002, 714, 42, 11, 82, 1)
-            hit = struct.pack("<BBIBII", 1, 1, 82, 0, (250 << 8) | 1, 0)
+            normal = struct.pack("<BII", 0, (150 << 8) | 1, 0)
+            critical = struct.pack("<BII", 0, (250 << 8) | 6, 0)
+            wall = struct.pack("<BIHH", 7, (600 << 8) | 2, 4, 10)
+            hits = (struct.pack("<BBI", 3, 2, 82) + normal + critical + b"\x02"
+                    + struct.pack("<I", 83) + wall + b"\x08\x06")
             with patch.object(plugin.time, "monotonic", return_value=11.5):
-                plugin.handle_joymax(plugin.COMBAT_CAST_START, started + hit)
+                plugin.handle_joymax(plugin.COMBAT_CAST_START, started + hits)
+                plugin.handle_joymax(plugin.COMBAT_CAST_START, started + hits)
             publisher.tick(config, 11.5)
             reading = thread.call_args.kwargs["args"][1]["reading"]
             self.assertEqual(reading["encounters"][0]["name"], "Native monster")
             self.assertEqual(reading["encounters"][0]["id"], 1)
-            self.assertEqual(reading["damage"], 250)
+            self.assertEqual(reading["damage"], 400)
+            self.assertEqual(reading["hit_metrics"], {"highest_hit": 250, "critical_hits": 1, "blocked_attacks": 1})
 
             prior_epoch = plugin.game_epoch
             plugin.joined_game()
@@ -751,7 +761,9 @@ class PublisherTests(unittest.TestCase):
             plugin.active_game_frame = scope, 51
             capture.tick(config, plugin.active_game_frame, 13)
             self.assertEqual(capture.run, run)
-            self.assertEqual(capture.snapshot((scope, plugin.game_epoch))["encounters"][0]["outcome"], "login_changed")
+            relogged = capture.snapshot((scope, plugin.game_epoch), include_hit_metrics=True)
+            self.assertEqual(relogged["encounters"][0]["outcome"], "login_changed")
+            self.assertEqual(relogged["hit_metrics"], reading["hit_metrics"])
             self.assertIsNone(reading["encounters"][0]["outcome"])
             capture.tick(dict(config, live_measurement_characters=[]), plugin.active_game_frame, 14)
             self.assertIsNone(capture.snapshot((scope, plugin.game_epoch)))
