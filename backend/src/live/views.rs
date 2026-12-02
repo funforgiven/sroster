@@ -24,7 +24,7 @@ pub(super) const TOPICS: &[&str] = &[
     "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
     "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
-    "map_preferences", "expiry_warning_preferences",
+    "map_preferences", "expiry_warning_preferences", "schedule_preview",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -44,6 +44,7 @@ pub(super) enum View {
     TrainingSummary {},
     OverlayPreview {},
     ScheduleList {},
+    SchedulePreview { draft: schedules::Draft },
     ScheduleRun {
         schedule: Uuid,
     },
@@ -275,7 +276,7 @@ impl View {
             Self::TrainingAreaMap { character, ref selection } => character > 0 && selection.validate().is_ok(),
             Self::Admissions {} | Self::AdmissionReviewCount {} | Self::Installations {} | Self::AlertInbox {} | Self::ReminderInbox {}
             | Self::AlertSettings {} | Self::AlertGroups {} | Self::AlertQuietHours {} | Self::RosterOrganization {}
-            | Self::ScheduleList {} | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
+            | Self::ScheduleList {} | Self::SchedulePreview { .. } | Self::ScheduleRun { .. } | Self::GrantsGiven {} | Self::GrantsReceived {}
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
@@ -493,6 +494,10 @@ impl View {
                 sessions.iter().any(|entry| entry["expires"].as_i64().is_some_and(|end| end <= now))
             });
         }
+        if matches!(self, Self::SchedulePreview { .. }) {
+            return previous.and_then(|data| data["next_at"].as_i64())
+                .is_some_and(|at| at <= chrono::Utc::now().timestamp());
+        }
         if matches!(self, Self::TrainingAreaMap { .. }) {
             return previous.is_some_and(|data| data["live_fast"] == true);
         }
@@ -595,6 +600,12 @@ impl View {
             Self::PictureLinks { character } => item_cards::links::snapshot(db, viewer, character),
             Self::PublicLinks { character } => sharing::link_snapshot(db, viewer, character),
             Self::ScheduleList {} => schedules::list_snapshot(db, viewer, &app.schedule_target_signer),
+            Self::SchedulePreview { ref draft } => {
+                if player.locked {
+                    return Ok(None);
+                }
+                schedules::preview_snapshot(db, viewer, draft, &app.schedule_target_signer, chrono::Utc::now().timestamp())
+            }
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::TrainingSummary {} => roster::training_snapshot(db, live_data, viewer, chrono::Utc::now().timestamp()),
@@ -665,6 +676,8 @@ impl View {
             // The browser may recognize a newer IANA zone than the receiver.
             Err(ApiError(StatusCode::BAD_REQUEST, _))
                 if matches!(self, Self::StatisticsToday { .. } | Self::GoldToday { .. }) => Ok(None),
+            Err(ApiError(StatusCode::BAD_REQUEST | StatusCode::CONFLICT, _))
+                if matches!(self, Self::SchedulePreview { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }

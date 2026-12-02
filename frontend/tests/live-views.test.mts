@@ -292,6 +292,35 @@ test("Gold History scopes, day boundaries and measures have independent subscrip
   assert.deepEqual(requested.at(-1), targets.filter((_, index) => index !== 1));
 });
 
+test("schedule previews are bound to the exact target and recurrence", () => {
+  const views = new LiveViews();
+  const draft = {
+    scope: "character", character: 4, target_binding: "checked-account", action: "return_to_town",
+    time: "08:30", days: [1, 3], timezone: "UTC", enabled: true,
+  } as const;
+  const topic = "schedule_preview" as const;
+  const targets = [
+    { topic, draft },
+    { topic, draft: { ...draft, target_binding: "linked-new-account" } },
+    { topic, draft: { ...draft, action: "start_bot" } },
+    { topic, draft: { ...draft, days: [2] } },
+    { topic, draft: { ...draft, time: "09:30" } },
+    { topic, draft: { ...draft, timezone: "Europe/Istanbul" } },
+    { topic, draft: { ...draft, enabled: false } },
+    { topic, draft: { ...draft, scope: "all_owned" as const, character: null, target_binding: null } },
+  ];
+  const requested: unknown[] = [];
+  const received = targets.map(() => [] as unknown[]);
+  const close = targets.map((target, index) => views.add(target, (data) => received[index].push(data)));
+  views.connect((subscriptions) => requested.push(subscriptions), [topic]);
+  assert.deepEqual(requested.at(-1), targets);
+  targets.forEach((target, index) => views.receive(target, { eligible_now: index }));
+  assert.deepEqual(received, targets.map((_, index) => [{ eligible_now: index }]));
+  close[0]();
+  views.receive(targets[0], { eligible_now: 123 });
+  assert.deepEqual(received[0], [{ eligible_now: 0 }]);
+});
+
 test("today's Statistics frames stay with their character and time zone", () => {
   const views = new LiveViews();
   const utc = { topic: "statistics_today", character: 42, timezone: "UTC" } as const;

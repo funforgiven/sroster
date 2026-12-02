@@ -51,6 +51,33 @@ fn recurrence_handles_weekends_and_clock_changes() {
 
 #[tokio::test]
 async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest}};
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+    async fn subscribe_preview(socket: &mut Socket, draft: &Value) {
+        socket.send(Message::Text(json!({"type":"subscribe","views":[{"topic":"schedule_preview","draft":draft}]})
+            .to_string().into())).await.unwrap();
+    }
+
+    async fn live_preview(socket: &mut Socket) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(Ok(message)) = socket.next().await {
+                let Message::Text(text) = message else { continue; };
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["type"] == "view" {
+                    assert_eq!(frame["view"]["topic"], "schedule_preview");
+                    return frame["data"].clone();
+                }
+            }
+            panic!("schedule preview socket closed before the requested view");
+        }).await.unwrap()
+    }
+
     let (_temp, app, friend) = fixture().await;
     let owner = auth::random();
     let owner_digest = auth::digest(&owner);
@@ -66,6 +93,18 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     }).await.unwrap();
 
     let api = router(app.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap(); });
+    let watch = async |session: &str, draft: &Value| {
+        let mut request = format!("ws://{address}/api/live").into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={session}").parse().unwrap());
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        subscribe_preview(&mut socket, draft).await;
+        socket
+    };
     let send = async |method: &str, path: &str, session: &str, csrf: bool, body: Value| {
         let request = Request::builder().method(method).uri(path)
             .header("cookie", format!("sroster_session={session}"))
@@ -92,7 +131,32 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     assert!(next > chrono::Utc::now().timestamp());
     let local_clock = DateTime::from_timestamp(next + all["utc_offset_seconds"].as_i64().unwrap(), 0).unwrap();
     assert_eq!(local_clock.format("%H:%M").to_string(), draft["time"].as_str().unwrap());
+    let mut fleet_watch = watch(&owner, &draft).await;
+    assert_eq!(live_preview(&mut fleet_watch).await, all);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    let stale = live_preview(&mut fleet_watch).await;
+    assert_eq!(stale, request_preview(&owner, draft.clone()).await.1);
+    assert_eq!(stale["eligible_now"], 0);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(live_preview(&mut fleet_watch).await, all);
+
     assert_eq!(send("POST", preview, &owner, false, draft.clone()).await.0, StatusCode::FORBIDDEN);
+    let mut invalid_zone = draft.clone();
+    invalid_zone["timezone"] = json!("Unknown/Zone");
+    assert_eq!(request_preview(&owner, invalid_zone.clone()).await.0, StatusCode::BAD_REQUEST);
+    subscribe_preview(&mut fleet_watch, &invalid_zone).await;
+    assert!(live_preview(&mut fleet_watch).await.is_null());
+    subscribe_preview(&mut fleet_watch, &draft).await;
+    assert_eq!(live_preview(&mut fleet_watch).await, all);
+
     let mut modified = draft.clone();
     modified["days"] = json!([1,1]);
     assert_eq!(request_preview(&owner, modified).await.0, StatusCode::BAD_REQUEST);
@@ -105,6 +169,8 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     individual["character"] = json!(1);
     individual["enabled"] = json!(false);
     assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::NOT_FOUND);
+    let mut individual_watch = watch(&friend, &individual).await;
+    assert!(live_preview(&mut individual_watch).await.is_null());
     app.db(|db| {
         db.execute(r#"UPDATE sroster_friendgrant SET permissions='["run_bot"]' WHERE character_id=1"#, [])?;
         Ok(())
@@ -119,8 +185,26 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
     assert_ne!(owner_binding, friend_binding);
     individual["target_binding"] = owner_binding;
     assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::CONFLICT);
+    subscribe_preview(&mut individual_watch, &individual).await;
+    assert!(live_preview(&mut individual_watch).await.is_null());
     individual["target_binding"] = friend_binding;
     assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::OK);
+    subscribe_preview(&mut individual_watch, &individual).await;
+    assert_eq!(live_preview(&mut individual_watch).await, shared);
+    app.db(|db| {
+        db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'fixture')", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(live_preview(&mut individual_watch).await.is_null());
+    assert_eq!(request_preview(&friend, individual.clone()).await.0, StatusCode::LOCKED);
+    app.db(|db| {
+        db.execute("DELETE FROM dashboard_pins WHERE player=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert_eq!(live_preview(&mut individual_watch).await, shared);
+
     assert_eq!(shared["selected_count"], 1);
     assert_eq!(shared["eligible_now"], 1);
     assert!(shared["next_at"].is_null());
@@ -134,6 +218,8 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
+    app.notify();
+    assert!(live_preview(&mut individual_watch).await.is_null());
     assert_eq!(request_preview(&friend, individual).await.0, StatusCode::NOT_FOUND);
 
     let id = Uuid::new_v4();
@@ -151,6 +237,7 @@ async fn draft_preview_matches_schedule_time_and_dispatch_scope_without_saving()
         Ok(db.query_row("SELECT last_count FROM schedules WHERE id=?1", [id.to_string()], |row| row.get::<_,u32>(0))?)
     }).await.unwrap();
     assert_eq!(json!(count), all["eligible_now"]);
+    server.abort();
 }
 
 #[tokio::test]

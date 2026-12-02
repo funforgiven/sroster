@@ -20,6 +20,16 @@ export type ProfileSettingsPanel = "protection" | "attack" | "town" | "pick_filt
   | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
   | "academy" | "guild";
 export type SavedItemRuleCatalog = "town_buy" | "trade_items" | "stall_rules";
+export type SchedulePreviewDraft = {
+  scope: "all_owned" | "character";
+  character: number | null;
+  target_binding: string | null;
+  action: string;
+  time: string;
+  days: readonly number[];
+  timezone: string;
+  enabled: boolean;
+};
 
 type View = { topic: "admissions" | "admission_review_count" | "installations" | "alert_inbox" | "reminder_inbox"
   | "alert_settings" | "alert_groups" | "alert_quiet_hours" | "roster_organization" | "roster_columns" | "appearance"
@@ -29,6 +39,7 @@ type View = { topic: "admissions" | "admission_review_count" | "installations" |
   | { topic: "layout_settings"; surface: "overview" | "roster" }
   | { topic: "layout_publication_preview"; surface: "overview" | "roster"; source: string; device: "computer" | "phone" }
   | { topic: "schedule_run"; schedule: string }
+  | { topic: "schedule_preview"; draft: SchedulePreviewDraft }
   | { topic: "note_detail"; note: string }
   | { topic: "note_list"; filter: { q: string; done: boolean | null; character: string | null; offset: number } }
   | { topic: "gold_history"; filter: GoldHistoryFilter }
@@ -63,6 +74,10 @@ function identity(view: View): string {
   if (view.topic === "layout_publication_preview") return JSON.stringify([view.topic, view.surface, view.source.toLowerCase(), view.device]);
   if (view.topic === "item_card") return JSON.stringify([view.topic, view.character, view.source, view.index]);
   if (view.topic === "route_calculation") return JSON.stringify([view.topic, view.character, view.request.toLowerCase()]);
+  if (view.topic === "schedule_preview") {
+    const { scope, character, target_binding, action, time, days, timezone, enabled } = view.draft;
+    return JSON.stringify([view.topic, scope, character, target_binding, action, time, days, timezone, enabled]);
+  }
   if (view.topic === "note_list") {
     const { q, done, character, offset } = view.filter;
     return JSON.stringify([view.topic, q, done, character, offset]);

@@ -3900,6 +3900,12 @@ Add and Edit show the effective scope, the next run in the selected time zone, a
 
 The written API regression covers missing CSRF, duplicate weekdays, a disabled travel capability, an offline character, a read-only friend, a bot-control friend, revocation, and the owned-only fleet. It also compares the unsaved result with an actual saved occurrence and the scheduler’s eligible count on the same state. During final verification, change the selection, days, clock, time zone and enabled state while requests are in flight. Compare both daylight-saving transitions, two browser sessions with different languages, the expiry of a reporter, grant loss with the form open, and a preview unavailable during a valid save. [Schedule API](docs/api.md#recurring-gameplay-schedules)
 
+#### Live schedule draft preview — 2026-12-02
+
+Add and Edit subscribe to a private preview of the current debounced draft. The receiver uses the same eligibility and recurrence projection over HTTP and WebSocket. Accepted reports, stale status and a passing occurrence refresh the projected target count and date. A withdrawn grant, invalid binding or locked session clears the preview. The browser retains the draft and uses HTTP fallback for an unavailable socket or a localized validation message. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
+Written cases compare both transports for a fleet preview, stale and reconnected reporters, an invalid zone, read-only and bot-control friends, another player’s binding, lock and grant withdrawal. The frontend live-views suite isolates the full draft and ignores a frame for a retired subscription. During final verification, keep a draft open through a native capability change, an occurrence boundary and a late reply for a different time or target. Compare enabled and paused drafts, the five languages, and the same workflow with HTTP fallback.
+
 #### Schedule occurrence time zones — 2026-12-02
 
 The scheduler now supplies each saved occurrence’s UTC offset in the HTTP list and private socket. The preview, Next run and Last run use one formatter and keep the selected dashboard language. If an older response omits an offset, the browser uses its time-zone data. It displays a labelled UTC time when the zone is unavailable. [Schedule API](docs/api.md#recurring-gameplay-schedules)

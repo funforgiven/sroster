@@ -16,7 +16,7 @@ use chrono::{DateTime, Datelike, Days, NaiveTime, Offset, TimeZone, Timelike, Ut
 use chrono_tz::Tz;
 use ring::hmac;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -28,7 +28,7 @@ pub struct Edit {
     draft: Draft,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Draft {
     scope: String,
     character: Option<i64>,
@@ -274,27 +274,32 @@ pub async fn preview(
     Json(draft): Json<Draft>,
 ) -> Result<Json<Value>> {
     let actor = auth::writer(&app, &headers).await?.id;
-    let (minute, days, zone) = draft.recurrence()?;
     let signer = app.schedule_target_signer.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let now = Utc::now().timestamp();
-        let target = require_target(&tx, actor, draft.character)?;
-        if let (Some(target), Some(binding)) = (&target, draft.target_binding.as_deref()) {
-            target.verify(actor, &signer, binding)?;
-        }
-        let account = target.as_ref().and_then(|choice| choice.account);
-        let selected_count = if target.is_some() {
-            1
-        } else {
-            tx.query_row("SELECT count(*) FROM sroster_character WHERE owner_id=?1", [actor], |row| row.get::<_, i64>(0))?
-        };
-        let eligible = eligible_targets(&tx, actor, draft.character, account, &draft.action, now)?;
-        let next = draft.enabled.then(|| next_time(now, minute, days, zone)).transpose()?;
-        let utc_offset = occurrence_offset(next, Some(zone));
-        Ok(Json(json!({"scope":draft.scope,"character":target.map(|choice| choice.choice(actor, &signer)),"timezone":zone.name(),
-            "selected_count":selected_count,"eligible_now":eligible.len(),"next_at":next,"utc_offset_seconds":utc_offset})))
+        preview_snapshot(&tx, actor, &draft, &signer, Utc::now().timestamp()).map(Json)
     }).await
+}
+
+pub(crate) fn preview_snapshot(
+    db: &Connection, actor: i64, draft: &Draft, signer: &hmac::Key, now: i64,
+) -> Result<Value> {
+    let (minute, days, zone) = draft.recurrence()?;
+    let target = require_target(db, actor, draft.character)?;
+    if let (Some(target), Some(binding)) = (&target, draft.target_binding.as_deref()) {
+        target.verify(actor, signer, binding)?;
+    }
+    let account = target.as_ref().and_then(|choice| choice.account);
+    let selected_count = if target.is_some() {
+        1
+    } else {
+        db.query_row("SELECT count(*) FROM sroster_character WHERE owner_id=?1", [actor], |row| row.get::<_, i64>(0))?
+    };
+    let eligible = eligible_targets(db, actor, draft.character, account, &draft.action, now)?;
+    let next = draft.enabled.then(|| next_time(now, minute, days, zone)).transpose()?;
+    let utc_offset = occurrence_offset(next, Some(zone));
+    Ok(json!({"scope":draft.scope,"character":target.map(|choice| choice.choice(actor, signer)),"timezone":zone.name(),
+        "selected_count":selected_count,"eligible_now":eligible.len(),"next_at":next,"utc_offset_seconds":utc_offset}))
 }
 
 pub async fn save(

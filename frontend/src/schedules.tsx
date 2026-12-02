@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
-import { useLiveView } from "./lib/live-views";
+import { type SchedulePreviewDraft, useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import {
   scheduleClock, scheduleClockPattern, scheduleCopy, scheduleOccurrence, schedulePresets, schedulePresetIds,
@@ -80,7 +80,7 @@ function fromSchedule(s: Schedule, target: Target | undefined): Draft {
     targetBinding: target?.binding ?? null,
   };
 }
-function scheduleFields(draft: Draft) {
+function scheduleFields(draft: Draft): SchedulePreviewDraft {
   return {
     scope: draft.target === "all" ? "all_owned" : "character",
     character: draft.target === "all" ? null : Number(draft.target),
@@ -241,14 +241,18 @@ export function Schedules({ csrf }: { csrf: string }) {
   const completeDraft = scope !== null && canWrite && !editChanged && targetAllowed && scheduleClockPattern.test(draft.time)
     && draft.days.length > 0 && draft.timezone.trim().length > 0;
   const previewReady = completeDraft && draftBody === previewBody;
-  const preview = useQuery({
+  const previewKey = ["schedule-preview", scope, previewBody];
+  const previewLive = useLiveView({ topic: "schedule_preview", draft: JSON.parse(previewBody) as SchedulePreviewDraft },
+    previewKey, previewReady);
+  const preview = useQuery<SchedulePreview>({
     meta: { characterAccess: true },
-    queryKey: ["schedule-preview", scope, previewBody],
-    enabled: previewReady,
+    queryKey: previewKey,
+    enabled: (query) => previewReady && (!previewLive || query.state.data === undefined),
     queryFn: ({ signal }) => api<SchedulePreview>("/api/schedules/preview", {
       method: "POST", headers, body: previewBody, signal,
     }),
-    refetchInterval: previewReady ? 15_000 : false,
+    refetchInterval: previewReady && !previewLive ? 15_000 : false,
+    refetchOnWindowFocus: !previewLive,
     retry: false,
   });
   const previewData = previewReady && !preview.isError ? preview.data : undefined;
