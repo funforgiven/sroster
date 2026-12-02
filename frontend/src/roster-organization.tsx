@@ -273,9 +273,13 @@ export function OrganizedRoster({
     },
   });
   const org = current.isError ? undefined : current.data;
+  const markAction = <Suspense key="roster-mark" fallback={null}>
+    <MarkButton targets={org ? selected : []} csrf={csrf} draft="roster" />
+  </Suspense>;
   if (!org)
     return (
       <>
+        {markAction}
         {current.error && <p role="alert"><RequestErrorText error={current.error} /></p>}
         <RosterTable controls={controls} members={members} now={now} />
       </>
@@ -404,15 +408,7 @@ export function OrganizedRoster({
             />
           </Suspense>
         )}
-      {selected.length > 0 && (
-        <Suspense fallback={null}>
-          <MarkButton
-            key={selected.map((c) => c.id).join(",")}
-            characters={selected.map((c) => c.id)}
-            csrf={csrf}
-          />
-        </Suspense>
-      )}
+      {markAction}
       {sharing && allOwned && (
         <GrantForm
           scope="character"

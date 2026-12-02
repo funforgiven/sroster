@@ -203,7 +203,7 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
     </Tabs.Root>
     <div className="row" lang={locale}>
       <Link to="/history" search={{ view: "gold", character: id }}>{t("goldHistory")}</Link>
-      {unlocked && <MarkButton characters={[id]} csrf={csrf} onView={(next) => {
+      {unlocked && <MarkButton targets={[character]} csrf={csrf} draft={`statistics:${id}`} onView={(next) => {
         setMark(next);
         setView("History");
       }} />}
