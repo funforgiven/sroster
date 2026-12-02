@@ -36,6 +36,16 @@ fn changed() -> ApiError {
     ApiError(StatusCode::CONFLICT, "Chat pairing or encrypted message has changed.")
 }
 
+fn inbox_owner(db: &Connection, session: &str) -> Result<i64> {
+    match auth::deletion::live_unlocked(db, session) {
+        Ok((owner, _, _)) => Ok(owner),
+        Err(ApiError(StatusCode::LOCKED, _)) => {
+            Err(ApiError(StatusCode::LOCKED, "Unlock the dashboard to open chat."))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn key_id(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -134,10 +144,11 @@ pub async fn inbox(
     headers: HeaderMap,
     Query(page): Query<Page>,
 ) -> Result<Json<Value>> {
-    let owner = auth::user(&app, &headers).await?.id;
+    let viewer = auth::user(&app, &headers).await?;
     let before = page.before()?;
     Ok(Json(app.db(move |db| {
         let tx = db.transaction()?;
+        let owner = inbox_owner(&tx, viewer.session_digest())?;
         let scope = owned(&tx, owner, character)?;
         let (messages, next_before, oldest_sequence) = if scope.pairing.binding.is_some() {
             let cutoff = Utc::now().timestamp() - RETENTION;
@@ -335,9 +346,17 @@ pub async fn ingest(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) type InboxVersion = (i64, i64, Option<i64>, Option<i64>);
+type InboxVersion = (i64, i64, Option<i64>, Option<i64>);
 
-pub(crate) fn versions(db: &Connection, owner: i64) -> Result<Vec<InboxVersion>> {
+pub(crate) fn inbox_version(db: &Connection, session: &str) -> Result<Option<Vec<InboxVersion>>> {
+    match inbox_owner(db, session) {
+        Ok(owner) => versions(db, owner).map(Some),
+        Err(ApiError(StatusCode::LOCKED, _)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn versions(db: &Connection, owner: i64) -> Result<Vec<InboxVersion>> {
     let cutoff = Utc::now().timestamp() - RETENTION;
     let mut query = db.prepare(
         "SELECT c.id,p.revision,

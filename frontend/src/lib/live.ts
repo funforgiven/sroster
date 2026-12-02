@@ -45,7 +45,8 @@ export function useLiveRoster(scope: string | null) {
         lastMessage = Date.now();
         const event: { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean;
           view_subscriptions?: boolean; view_topics?: string[] }
-          | { type: "chat_changed" | "heartbeat" }
+          | { type: "chat_changed"; locked?: boolean }
+          | { type: "heartbeat" }
           | { type: "view"; view: Parameters<LiveViews["receive"]>[0]; data: unknown } = JSON.parse(data);
         if (event.type === "roster") {
           if (!visibilitySupported && event.visibility_updates) {
@@ -82,8 +83,11 @@ export function useLiveRoster(scope: string | null) {
           }
         }
         if (event.type === "chat_changed") {
-          void client.invalidateQueries({ queryKey: ["chat-inbox"] });
-          void client.invalidateQueries({ queryKey: ["chat-outgoing"] });
+          const inbox = { queryKey: ["chat-inbox", scope] };
+          if (event.locked) void client.resetQueries(inbox);
+          else void client.invalidateQueries(inbox);
+          if (event.locked !== undefined) void client.invalidateQueries({ queryKey: ["session"] });
+          void client.invalidateQueries({ queryKey: ["chat-outgoing", scope] });
         }
         if (event.type === "view") views?.receive(event.view, event.data);
       };

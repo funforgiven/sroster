@@ -1,6 +1,6 @@
-use super::{Envelope, PAGE_SIZE, Page, RETENTION};
-use crate::{auth, db::{ApiError, App, Result}};
-use axum::{Json, extract::{Query, State}, http::{HeaderMap, StatusCode}};
+use super::{Envelope, PAGE_SIZE, Page, RETENTION, inbox_owner};
+use crate::{auth, db::{App, Result}};
+use axum::{Json, extract::{Query, State}, http::HeaderMap};
 use chrono::Utc;
 use rusqlite::params;
 use serde::Serialize;
@@ -46,19 +46,17 @@ pub async fn inbox(
     headers: HeaderMap,
     Query(page): Query<Page>,
 ) -> Result<Json<Inbox>> {
-    let owner = auth::user(&app, &headers).await?;
-    if owner.locked {
-        return Err(ApiError(StatusCode::LOCKED, "Unlock the dashboard to open chat."));
-    }
+    let viewer = auth::user(&app, &headers).await?;
     let before = page.before()?;
     Ok(Json(app.db(move |db| {
         let tx = db.transaction()?;
+        let owner = inbox_owner(&tx, viewer.session_digest())?;
         let retained_after = Utc::now().timestamp() - RETENTION;
         let sources = tx.prepare(&format!("{CURRENT}
             SELECT c.character,c.server,c.name,c.binding,c.key_id,
                 (SELECT min(sequence) FROM chat_messages m WHERE m.character=c.character AND m.received>?2)
             FROM current_chat c ORDER BY c.character"))?
-            .query_map(params![owner.id, retained_after], |r| Ok(Source {
+            .query_map(params![owner, retained_after], |r| Ok(Source {
                 character: r.get(0)?, server: r.get(1)?, name: r.get(2)?, binding: r.get(3)?,
                 key_id: r.get(4)?, oldest_sequence: r.get(5)?,
             }))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -66,7 +64,7 @@ pub async fn inbox(
             SELECT m.sequence,m.id,m.at,m.nonce,m.ciphertext,m.character,c.binding,m.received
             FROM current_chat c JOIN chat_messages m ON m.character=c.character
             WHERE m.received>?2 AND m.sequence<?3 ORDER BY m.sequence DESC LIMIT ?4"))?
-            .query_map(params![owner.id, retained_after, before, PAGE_SIZE as i64 + 1], |r| Ok(Message {
+            .query_map(params![owner, retained_after, before, PAGE_SIZE as i64 + 1], |r| Ok(Message {
                 envelope: Envelope::read(r)?, character: r.get(5)?, binding: r.get(6)?, received: r.get(7)?,
             }))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let has_more = messages.len() > PAGE_SIZE;

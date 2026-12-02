@@ -150,8 +150,9 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             }
             let prior_scope = last_scope.take();
             let viewer = player.id;
+            let session = player.session_digest().to_owned();
             let measurements = app.live_measurements.clone();
-            let Ok((data, scope, access_changed, chat_versions)) = app
+            let Ok((data, scope, access_changed, chat_version)) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
                     let scope = roster::access_scope(&tx, viewer)?;
@@ -159,7 +160,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                     let data = (visible || access_changed)
                         .then(|| roster::snapshot(&tx, &measurements, viewer, Utc::now().timestamp()))
                         .transpose()?;
-                    Ok((data, scope, access_changed, chat::versions(&tx, viewer)?))
+                    Ok((data, scope, access_changed, chat::inbox_version(&tx, &session)?))
                 })
                 .await
             else {
@@ -181,20 +182,21 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                     return;
                 }
             }
-            let chat_changed = last_chat
-                .as_ref()
-                .is_some_and(|prior| prior != &chat_versions);
-            last_chat = Some(chat_versions);
-            if chat_changed {
+            if let Some(prior) = &last_chat && prior != &chat_version {
+                let mut message = json!({"type":"chat_changed"});
+                if Option::is_none(prior) != chat_version.is_none() {
+                    message["locked"] = json!(chat_version.is_none());
+                }
                 if !send(
                     &mut socket,
-                    Message::Text(r#"{"type":"chat_changed"}"#.into()),
+                    Message::Text(message.to_string().into()),
                 )
                 .await
                 {
                     return;
                 }
             }
+            last_chat = Some(chat_version);
         }
         if !selected.is_empty() {
             let state = app.clone();
