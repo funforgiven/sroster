@@ -232,8 +232,87 @@ async fn hourly_rates_require_observed_time_and_reset_after_gaps() {
         super::hourly(db,1,None,370)?;
         assert_eq!(field("$.kills_per_hour")?,None);
         assert_eq!(field("$.xp_percent_per_hour")?, None);
+
+        db.execute_batch("INSERT INTO progress_intervals(character,at,since,level,gold_change) VALUES
+            (1,590,NULL,101,NULL),(1,650,590,101,999),(1,680,650,101,999),(1,740,680,101,10)")?;
+        super::hourly(db,1,None,1010)?;
+        assert_eq!(field("$.gold_per_hour")?, Some(600.0));
+        super::hourly(db,1,None,1011)?;
+        assert_eq!(field("$.gold_per_hour")?, None);
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn roster_hourly_rates_start_a_new_window_on_a_quick_relog() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", crate::auth::random());
+    let digest = crate::auth::digest(&credential);
+    let first = Utc::now().timestamp() - 65;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [first - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let report = async |offset: i64, session: &str, gain: i64| {
+        let payload = json!({
+            "version": 1, "server": "Legion", "name": "Blade", "level": 114,
+            "at": first + offset, "game_session": session, "game_account_id": 42,
+            "xp": 100 + gain, "max_xp": 1000, "sp": 200 + gain,
+            "gold": 10_000 + gain * 10, "kill_count": 100 + gain,
+        });
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let roster = async || {
+        let response = api.clone().oneshot(Request::get("/api/party")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
+        body["members"][0].clone()
+    };
+    let rates = |row: &Value, expected: Option<[f64; 4]>| {
+        for (index, field) in ["xp_percent_per_hour", "gold_per_hour", "sp_per_hour", "kills_per_hour"].into_iter().enumerate() {
+            if let Some(values) = expected {
+                assert!((row[field].as_f64().unwrap() - values[index]).abs() < 1e-8, "{field}: {row}");
+            } else {
+                assert!(row[field].is_null(), "{field}: {row}");
+            }
+        }
+    };
+    let first_login = "a".repeat(32);
+    let second_login = "b".repeat(32);
+    for (offset, gain) in [(0, 0), (30, 5), (60, 10)] {
+        report(offset, &first_login, gain).await;
+    }
+    rates(&roster().await, Some([60.0, 6000.0, 600.0, 600.0]));
+
+    report(61, &second_login, 50).await;
+    rates(&roster().await, None);
+    report(91, &second_login, 52).await;
+    report(120, &second_login, 54).await;
+    rates(&roster().await, None);
+    report(121, &second_login, 55).await;
+    rates(&roster().await, Some([30.0, 3000.0, 300.0, 300.0]));
+
+    app.db(move |db| {
+        let (since, gold): (Option<i64>, Option<i64>) = db.query_row(
+            "SELECT since,gold_change FROM progress_intervals WHERE character=1 AND at=?1",
+            [first + 61], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!((since, gold), (None, None));
+        db.execute("UPDATE social_frames SET game_disconnected_at=?1 WHERE character=1", [first + 121])?;
+        Ok(())
+    }).await.unwrap();
+    report(122, &second_login, 80).await;
+    let closed = roster().await;
+    assert_eq!(closed["online"], false);
+    rates(&closed, None);
 }
 
 #[tokio::test]

@@ -3698,6 +3698,12 @@ The previous 40-sample cap reduced the XP/min window to 78 seconds with Sroster�
 
 The written receiver and roster GET regression uses one-second snapshots with an early XP gain and then a plateau. It verifies the minimum at 59 and 60 seconds, the retained sample at 330 seconds, and the first eviction on the next snapshot. During final verification, compare the two dashboards and direct reads with steady gain, an early burst, a level-up, and a stale gap for the same account. Use each publisher’s actual timestamps to explain any difference caused by sampling.
 
+#### Hourly pace after relogging — 2026-12-02
+
+The receiver starts new progress intervals at the same installation, account, login and clock boundaries as roster XP/min. A complete snapshot received after a known disconnect also starts an interval without a delta. Recent hourly rates use the new baseline and require at least 60 measured seconds for each metric. The indexed calculation reads report timestamps within its 330-second window and excludes an interval if its start is outside that window. Prior measured intervals remain available to History and daily summaries. [Roster and character rate API](docs/api.md#roster-columns-and-progress-estimates)
+
+Written regressions cover a quick relog with changed EXP, gold, SP and kill counters, the 59- and 60-second thresholds, a late report after a known disconnect, and complete-interval inclusion at the old edge of the rate window. During final verification, leave Roster and Statistics open during a Blade relog. Compare the values before the relog, as the new window fills, and after one minute through the normal API and socket fallback. Check the previous login’s measured History for gaps and confirm the rates still update promptly against a populated database.
+
 #### Repeated-death alerts with delayed events — 2026-12-02
 
 A late phBot death callback can now complete a 30-minute window ending at an already-recorded death. Sroster orders the window by observation time and event ID and applies it to the same character and game account. The repeated-death alert uses the ending event’s time and position. The in-app inbox and outbound queues share that source and keep their existing delivery rules. [Alerts API](docs/api.md#in-app-gameplay-alerts) · [phBot death event](https://plugins.phbot.org/phbot-api/events)

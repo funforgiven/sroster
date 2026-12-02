@@ -927,14 +927,15 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
         &tx, target, report.at, native_prior, &measurements, &report.measurements,
         crate::gold::town::Evidence { storage_confirmed, stall_sales },
     )?;
+    let progress_prior = continuous.filter(|prior| prior.game_disconnected_at.is_none());
     crate::progress::record(
         &tx,
         target,
         account,
         report.at,
-        previous_state.filter(|p| now - p.received <= 90),
+        progress_prior,
         &measurements,
-        crate::progress::job_progress(same_run, &measurements),
+        crate::progress::job_progress(progress_prior.filter(|_| session.is_some()), &measurements),
     )?;
     if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
         crate::gold::sample(&tx, target, account, report.at, balance)?;

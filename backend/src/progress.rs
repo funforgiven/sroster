@@ -124,7 +124,7 @@ pub fn hourly(db: &Connection, id: i64, account: Option<i64>, at: i64) -> Result
     db.execute("WITH recent AS (
         SELECT at-since AS seconds,gold_change,sp_change,kills,
                CASE WHEN levels_gain BETWEEN -255 AND 255 THEN levels_gain END AS levels FROM progress_intervals
-        WHERE character=?1 AND account IS ?2 AND at<=?3 AND since>=max(?3-330,
+        WHERE character=?1 AND account IS ?2 AND at BETWEEN ?3-330 AND ?3 AND since>=max(?3-330,
             coalesce((SELECT max(at) FROM progress_intervals WHERE character=?1 AND at BETWEEN ?3-330 AND ?3 AND since IS NULL),?3-330))
     ), measured AS (
         SELECT sum(seconds) FILTER(WHERE gold_change IS NOT NULL) AS gold_secs, sum(gold_change) AS gold,
