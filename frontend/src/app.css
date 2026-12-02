@@ -2550,6 +2550,10 @@ body:has(.stream-page) {
   flex-wrap: wrap;
   gap: .35rem;
 }
+.note-card-meta > .badge {
+  min-width: 0;
+  white-space: normal;
+}
 .note-card-footer {
   margin-top: auto;
   padding-top: .5rem;

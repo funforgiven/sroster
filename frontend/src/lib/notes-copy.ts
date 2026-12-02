@@ -22,6 +22,19 @@ export const notesCopy = {
   markDone: ["Done", "Tamamla", "Erledigen", "Marcar como hecha", "Concluir"],
   loading: ["Loading notes…", "Notlar yükleniyor…", "Notizen werden geladen…", "Cargando notas…", "Carregando notas…"],
   tasks: ["Tasks", "Görevler", "Aufgaben", "Tareas", "Tarefas"],
+  checklistProgress: [
+    "{completed} of {total} complete", "{total} görevden {completed} tanesi tamamlandı",
+    "{completed} von {total} erledigt", "{completed} de {total} completadas",
+    "{completed} de {total} concluídas",
+  ],
+  completedTaskText: [
+    "Task “{task}” is complete.", "“{task}” görevi tamamlandı.", "Die Aufgabe „{task}“ ist erledigt.",
+    "La tarea «{task}» está completada.", "A tarefa “{task}” foi concluída.",
+  ],
+  openTaskText: [
+    "Task “{task}” is open.", "“{task}” görevi açık.", "Die Aufgabe „{task}“ ist offen.",
+    "La tarea «{task}» está pendiente.", "A tarefa “{task}” está pendente.",
+  ],
   completeNamed: ["Mark done {name}", "Tamamlandı olarak işaretle: {name}", "Als erledigt markieren: {name}", "Marcar como hecha: {name}", "Marcar como concluída: {name}"],
   reopen: ["Reopen", "Yeniden aç", "Wieder öffnen", "Reabrir", "Reabrir"],
   reopenNamed: ["Reopen {name}", "Yeniden aç: {name}", "Wieder öffnen: {name}", "Reabrir {name}", "Reabrir {name}"],

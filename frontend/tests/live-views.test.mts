@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { QueryClient } from "@tanstack/react-query";
 import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
 import { LiveViews } from "../src/lib/live-views.ts";
+import { noteDetailKey, notePageKey, notesKey } from "../src/lib/note-queries.ts";
 
 test("admission frames and mutation refreshes stay in their signed-in session cache", async () => {
   const client = new QueryClient();
@@ -34,6 +35,44 @@ test("admission frames and mutation refreshes stay in their signed-in session ca
     assert.equal(client.getQueryState(key("first-session"))?.isInvalidated, true);
     assert.equal(client.getQueryState(key("second-session"))?.isInvalidated, false);
   }
+});
+
+test("a previous Notes session cannot fill or invalidate the current list or editor cache", async () => {
+  const client = new QueryClient();
+  const id = "c0110d35-9d6c-4e27-bdcb-2d71f4c79f1f";
+  const filter = { q: "shield", done: false, character: null, offset: 50 };
+  const params = new URLSearchParams({ q: filter.q, offset: String(filter.offset), done: String(filter.done) });
+  const list = { topic: "note_list", filter } as const;
+  const detail = { topic: "note_detail", note: id } as const;
+  const privateNote = { id, title: "Shield order", body: "Private pickup details", revision: 2 };
+  const previous = new LiveViews();
+  const previousPage = notePageKey("previous-session", params.toString());
+  const previousDetail = noteDetailKey("previous-session", id);
+  const currentPage = notePageKey("current-session", params.toString());
+  const currentDetail = noteDetailKey("current-session", id);
+  previous.add(list, (data) => client.setQueryData(previousPage, data));
+  previous.add(detail, (data) => client.setQueryData(previousDetail, data));
+  previous.receive(list, { notes: [privateNote], next_offset: null });
+  previous.receive(detail, { note: privateNote });
+  assert.equal(client.getQueryData(currentPage), undefined);
+  assert.equal(client.getQueryData(currentDetail), undefined);
+  assert.equal(client.getQueryData(notePageKey(null, params.toString())), undefined);
+
+  const empty = { notes: [], next_offset: null };
+  const absent = { note: null };
+  await client.fetchQuery({ queryKey: currentPage, queryFn: async () => empty });
+  await client.fetchQuery({ queryKey: currentDetail, queryFn: async () => absent });
+  previous.receive(detail, { note: { ...privateNote, revision: 3 } });
+  await client.invalidateQueries({ queryKey: notesKey("previous-session") });
+  assert.deepEqual(client.getQueryData(currentPage), empty);
+  assert.deepEqual(client.getQueryData(currentDetail), absent);
+  for (const key of [currentPage, currentDetail]) {
+    assert.equal(client.getQueryState(key)?.isInvalidated, false);
+  }
+  for (const key of [previousPage, previousDetail]) {
+    assert.equal(client.getQueryState(key)?.isInvalidated, true);
+  }
+  client.clear();
 });
 
 test("combat subscriptions keep reporter scope and receive withdrawal", () => {

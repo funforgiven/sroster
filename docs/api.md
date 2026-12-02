@@ -700,6 +700,8 @@ Personal notes belong to the signed-in player. Linking a character adds context 
 
 Titles accept up to 200 characters, body text up to 5000 and individual to-dos up to 300. A body saved under the earlier length limit can be edited up to the length currently stored. The normal limit applies once the body is 5000 characters or shorter.
 
+The browser caches note pages and editor revisions under the opaque `cache_scope` from `GET /api/session`. Each signed-in browser session has its own cache scope. The cookie session still establishes the author for every API request.
+
 The authenticated dashboard socket accepts `note_list` with `filter: {q,done,character,offset}`, `note_detail` with `note` set to a UUID, and `note_characters` without arguments. The list uses the same search, filters, pagination, and projection as `GET /api/notes`. Omit `done` and `character` or send null for their unfiltered states. The detail frame wraps the same private note as `{"note":{...}}` and sends `{"note":null}` for a missing, deleted or other player's note. The equivalent HTTP detail read returns 404 for those cases. The character topic sends the same link choices as `GET /api/notes/characters`. Note writes, reminder delivery and access changes refresh the relevant views. A reminder can fire without changing the note's revision. The browser retains an open draft across remote revisions and deletions. HTTP reads and polling supply the same views when the socket is unavailable.
 
 ### Note reminders and notifications

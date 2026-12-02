@@ -1020,6 +1020,25 @@ test("Gold preferences preserve native names in the character picker label", () 
     "Wähle auszuschließende Charaktere. Aktuelle Auswahl ist Bard $& {selection} · Legion.");
 });
 
+test("Notes checklist progress and task state preserve the author's text in all five languages", () => {
+  const task = "Işık $& {task}";
+  const expected: Record<Locale, [string, string, string]> = {
+    en: ["0 of 1 complete", `Task “${task}” is complete.`, `Task “${task}” is open.`],
+    tr: ["1 görevden 0 tanesi tamamlandı", `“${task}” görevi tamamlandı.`, `“${task}” görevi açık.`],
+    de: ["0 von 1 erledigt", `Die Aufgabe „${task}“ ist erledigt.`, `Die Aufgabe „${task}“ ist offen.`],
+    es: ["0 de 1 completadas", `La tarea «${task}» está completada.`, `La tarea «${task}» está pendiente.`],
+    "pt-BR": ["0 de 1 concluídas", `A tarefa “${task}” foi concluída.`, `A tarefa “${task}” está pendente.`],
+  };
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(notesCopy, locale);
+    assert.deepEqual([
+      t("checklistProgress", { completed: (0).toLocaleString(locale), total: (1).toLocaleString(locale) }),
+      t("completedTaskText", { task }),
+      t("openTaskText", { task }),
+    ], expected[locale]);
+  }
+});
+
 test("Market distinguishes an empty server, excluded matches and an emptied page", () => {
   assert.equal(marketEmptyState(0, 0, 0, true), "server");
   assert.equal(marketEmptyState(12, 0, 0, true), "filter");

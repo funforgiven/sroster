@@ -8,6 +8,8 @@ import { useCharacterChoices, type CharacterChoice } from "./lib/character-choic
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
+import { noteDetailKey, notePageKey, notesKey } from "./lib/note-queries";
+import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
 
 import { ReminderFields, type Reminder } from "./reminders";
@@ -62,6 +64,7 @@ export function Notes({ csrf }: { csrf: string }) {
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   const queries = useQueryClient();
+  const scope = useSession(false).data?.cache_scope ?? null;
   const composer = useRef<HTMLInputElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const creatingId = useRef<string | null>(null);
@@ -87,13 +90,14 @@ export function Notes({ csrf }: { csrf: string }) {
   const params = new URLSearchParams({ q: search, offset: String(activeOffset) });
   if (status) params.set("done", status);
   if (activeCharacter) params.set("character", activeCharacter);
-  const listKey = ["notes", search, status, activeCharacter, activeOffset];
+  const listKey = notePageKey(scope, params.toString());
   const live = useLiveView({ topic: "note_list", filter: {
     q: search, done: status === "" ? null : status === "true", character: activeCharacter || null, offset: activeOffset,
-  } }, listKey, true);
+  } }, listKey, scope !== null);
   const list = useQuery({
     meta: { characterAccess: true },
     queryKey: listKey,
+    enabled: scope !== null,
     queryFn: ({ signal }) =>
       api<{ notes: Note[]; next_offset: number | null }>("/api/notes?" + params, { signal }),
     refetchInterval: live ? false : 15000,
@@ -108,8 +112,8 @@ export function Notes({ csrf }: { csrf: string }) {
 
   async function refreshNotes() {
     await Promise.all([
-      queries.invalidateQueries({ queryKey: ["notes"] }),
-      queries.invalidateQueries({ queryKey: ["notifications"] }),
+      queries.invalidateQueries({ queryKey: notesKey(scope) }),
+      queries.invalidateQueries({ queryKey: ["notifications", scope], exact: true }),
     ]);
   }
   function closeEditor() {
@@ -142,7 +146,7 @@ export function Notes({ csrf }: { csrf: string }) {
       revision: note.revision,
       done: !note.done,
     }),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["notes"] }),
+    onSettled: () => queries.invalidateQueries({ queryKey: notesKey(scope) }),
     onSuccess: (note) => {
       if (status && String(note.done) !== status) {
         if (offset > 0 && list.data?.notes.length === 1) setOffset(Math.max(0, offset - 50));
@@ -153,7 +157,7 @@ export function Notes({ csrf }: { csrf: string }) {
   function submitNote(event: FormEvent) {
     event.preventDefault();
     const text = title.trim();
-    if (!text || create.isPending) return;
+    if (!text || !csrf || scope === null || create.isPending) return;
     creatingId.current ??= crypto.randomUUID();
     create.mutate({ id: creatingId.current, title: text });
   }
@@ -189,7 +193,7 @@ export function Notes({ csrf }: { csrf: string }) {
               setTitle(event.target.value);
             }}
           />
-          <Button type="submit" disabled={!title.trim() || create.isPending}>
+          <Button type="submit" disabled={!title.trim() || !csrf || scope === null || create.isPending}>
             {t(create.isPending ? "adding" : "add")}
           </Button>
         </form>
@@ -252,7 +256,10 @@ export function Notes({ csrf }: { csrf: string }) {
                     {note.todos.slice(0, 4).map((task) => (
                       <li key={task.id} data-done={task.done || undefined}>
                         <span aria-hidden="true">{task.done ? "✓" : "○"}</span>
-                        <span>{task.text}</span>
+                        <span aria-hidden="true">{task.text}</span>
+                        <span className="sr-only">
+                          {t(task.done ? "completedTaskText" : "openTaskText", { task: task.text })}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -261,7 +268,10 @@ export function Notes({ csrf }: { csrf: string }) {
                   <div className="note-card-meta">
                     {note.todos.length > 0 && (
                       <span className="badge">
-                        {doneTasks.toLocaleString(locale)} / {note.todos.length.toLocaleString(locale)} {t("tasks")}
+                        {t("checklistProgress", {
+                          completed: doneTasks.toLocaleString(locale),
+                          total: note.todos.length.toLocaleString(locale),
+                        })}
                       </span>
                     )}
                     {note.characters.map((c) => (
@@ -274,13 +284,13 @@ export function Notes({ csrf }: { csrf: string }) {
                     size="sm"
                     variant="outline"
                     disabled={complete.isPending}
-                    aria-label={t(note.done ? "reopenNamed" : "completeNamed").replace("{name}", () => note.title)}
+                    aria-label={t(note.done ? "reopenNamed" : "completeNamed", { name: note.title })}
                     onClick={() => complete.mutate(note)}
                   >{t(note.done ? "reopen" : "markDone")}</Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={t("editNamed").replace("{name}", () => note.title)}
+                    aria-label={t("editNamed", { name: note.title })}
                     onClick={(event) => openNote(note, event.currentTarget)}
                   >{t("edit")}</Button>
                 </div>
@@ -301,12 +311,13 @@ export function Notes({ csrf }: { csrf: string }) {
             }}>{t("next")}</Button>
         </nav>
       )}
-      {draft && (
+      {draft && scope !== null && (
         <Editor
           key={draft.id}
           initial={draft}
           open={editorOpen}
           csrf={csrf}
+          scope={scope}
           roster={targets.data?.characters ?? []}
           accessReady={!!targets.data && !targets.error}
           accessError={targets.error?.message}
@@ -330,6 +341,7 @@ function Editor({
   initial,
   open,
   csrf,
+  scope,
   roster,
   accessReady,
   accessError,
@@ -341,6 +353,7 @@ function Editor({
   initial: Draft;
   open: boolean;
   csrf: string;
+  scope: string;
   roster: CharacterChoice[];
   accessReady: boolean;
   accessError?: string;
@@ -358,7 +371,7 @@ function Editor({
   const keepNote = useRef<HTMLButtonElement>(null);
   const url = "/api/notes/" + initial.id;
   const queries = useQueryClient();
-  const noteKey = ["notes", "detail", initial.id];
+  const noteKey = noteDetailKey(scope, initial.id);
   const live = useLiveView({ topic: "note_detail", note: initial.id }, noteKey, open);
   const latest = useQuery({
     queryKey: noteKey,
@@ -456,7 +469,7 @@ function Editor({
                 <div className="note-task" key={row.id}>
                   <input
                     type="checkbox"
-                    aria-label={t("completeTask").replace("{name}", () => row.text)}
+                    aria-label={t("completeTask", { name: row.text })}
                     checked={row.done}
                     onChange={(e) =>
                       setDraft({
@@ -484,7 +497,7 @@ function Editor({
                   <Button
                     type="button"
                     variant="outline"
-                    aria-label={t("removeTask").replace("{name}", () => row.text)}
+                    aria-label={t("removeTask", { name: row.text })}
                     onClick={() =>
                       setDraft({
                         ...draft,
@@ -584,7 +597,7 @@ function Editor({
                 <AlertDialog.Portal>
                   <AlertDialog.Backdrop className="pin-backdrop note-delete-backdrop" />
                   <AlertDialog.Popup className="panel pin-dialog note-delete-dialog" initialFocus={keepNote}>
-                    <AlertDialog.Title>{t("deleteNamed").replace("{name}", () => deleteTitle ?? initial.title)}</AlertDialog.Title>
+                    <AlertDialog.Title>{t("deleteNamed", { name: deleteTitle ?? initial.title })}</AlertDialog.Title>
                     <AlertDialog.Description>{t("deleteHelp")}</AlertDialog.Description>
                     {!writable && <p role="status">{t(stored === null ? "noteUnavailableDraft" : "deleteReviewExpired")}</p>}
                     {mutate.error && <p role="alert"><RequestErrorText error={mutate.error} /></p>}

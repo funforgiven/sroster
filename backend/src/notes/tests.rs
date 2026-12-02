@@ -91,8 +91,16 @@ async fn live_notes_follow_saved_revisions_and_reminders_across_private_sessions
     let (page, detail) = note_views(&mut editor).await;
     assert_eq!(detail, json!({"note":created}));
     assert_eq!(page, call(&reader, Method::GET, list_path, Value::Null).await.1);
+    let writer_scope = call(&writer, Method::GET, "/api/session", Value::Null).await.1["cache_scope"].clone();
+    let reader_scope = call(&reader, Method::GET, "/api/session", Value::Null).await.1["cache_scope"].clone();
+    let other_scope = call(&other, Method::GET, "/api/session", Value::Null).await.1["cache_scope"].clone();
+    assert!(writer_scope.is_string() && reader_scope.is_string() && other_scope.is_string());
+    assert_ne!(writer_scope, reader_scope);
+    assert_ne!(reader_scope, other_scope);
+    assert_eq!(call(&writer, Method::GET, list_path, Value::Null).await.1, page);
     let mut other_editor = subscribe(&app, address, &other, id).await;
     assert_eq!(note_views(&mut other_editor).await, (empty_page.clone(), absent.clone()));
+    assert_eq!(call(&other, Method::GET, list_path, Value::Null).await.1, empty_page);
     assert_eq!(call(&other, Method::GET, &detail_path, Value::Null).await.0, 404);
 
     assert_eq!(app.db(move |db| crate::reminders::tick(db, due)).await.unwrap(), 1);
