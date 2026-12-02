@@ -360,10 +360,17 @@ pub(crate) fn learned_cast_skills(db: &Connection, character: i64, profile: &str
     Ok(Some(skills))
 }
 
-pub(crate) fn combat_skill_options(db: &Connection, character: i64, profile: &str) -> Result<Vec<SkillOption>> {
+pub(crate) struct CombatSkillChoices {
+    pub options: Vec<SkillOption>,
+    pub groups_available: bool,
+}
+
+pub(crate) fn combat_skill_choices(db: &Connection, character: i64, profile: &str) -> Result<Option<CombatSkillChoices>> {
+    let Some(frame) = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile)) else {
+        return Ok(None);
+    };
+    let Some(observed) = frame.skills else { return Ok(None) };
     let mut options = BTreeMap::new();
-    let observed = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile))
-        .and_then(|frame| frame.skills).unwrap_or_default();
     for row in observed {
         if row.mastery.is_none() && row.skill_groups != [SkillGroup::Attack] {
             continue;
@@ -375,7 +382,7 @@ pub(crate) fn combat_skill_options(db: &Connection, character: i64, profile: &st
         option.groups.extend(row.skill_groups);
         option.normal_only &= row.mastery.is_none();
     }
-    Ok(options.into_values().collect())
+    Ok(Some(CombatSkillChoices { options: options.into_values().collect(), groups_available: frame.skill_groups_available }))
 }
 
 #[derive(Serialize)]

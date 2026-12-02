@@ -510,6 +510,14 @@ test("every checked-in phBot profile field, section, group, and fixed choice has
       assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
     }
   }
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(profileEditorCopy, locale);
+    const native = "İnci {names}";
+    assert.ok(t("addSkill", { name: native, field: "A" }).includes(native));
+    assert.ok(t("unavailableSkillAdditions", { names: native }).includes(native));
+    assert.notEqual(t("choicesUnavailable"), t("noSkills"));
+    assert.notEqual(t("choicesUnavailable"), t("skillGroupsUnavailable"));
+  }
   assert.equal(profileFieldLabel("Store only items at or above an enhancement threshold", "tr"),
     "Yalnızca güçlendirmesi eşik ve üzerinde olan eşyaları depola");
   assert.equal(profileFieldLabel("Degree 12", "pt-BR"), "Grau 12");

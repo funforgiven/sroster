@@ -39,12 +39,6 @@ export function learnedSkillsOutsideBooks(skills: Mastery["skills"], catalog: Ma
   return byMastery;
 }
 
-export function nativeSkillMatcher(search: string, searchLocale?: "tr" | null) {
-  const lower = searchLocale === "tr" ? (value: string) => value.toLocaleLowerCase("tr") : (value: string) => value.toLowerCase();
-  const term = lower(search.trim());
-  return (name: string) => lower(name).includes(term);
-}
-
 export function applyAutoNames(current: string[], names: string[], enable: boolean) {
   const target = new Set(names);
   if (enable) {

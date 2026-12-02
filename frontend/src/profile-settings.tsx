@@ -8,6 +8,7 @@ import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-view
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileFieldLabel } from "./lib/profile-field-copy";
+import { allowsSkill, nativeSkillMatcher, unavailableSkillAdditions, type SkillGroup, type SkillOption } from "./lib/skill-choices";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
@@ -18,8 +19,6 @@ type PartyBuffAssignments = Record<string, string[]>;
 type PartyBuffRank = { id: number; name: string; level: number | null };
 type Setting = number | boolean | string | string[] | PartyBuffAssignments;
 type Draft = Exclude<Setting, number>;
-type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
-type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
 const panelTitles = {
   attack: characterPanels.attack, protection: characterPanels.protection, town: characterPanels.town, party: characterPanels.party,
@@ -100,6 +99,9 @@ type Profile = {
   matching_password_revision?: string | null;
   fields: Field[];
   skill_options?: SkillOption[];
+  skill_options_available?: boolean;
+  skill_groups_available?: boolean;
+  search_locale?: "tr" | null;
   party_buff_ranks?: Record<string, PartyBuffRank[]> | null;
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
@@ -308,8 +310,10 @@ function ProfileFieldList({
   );
 }
 
-function OrderedSettings({ field, names, pending, skillOptions, playerSuggestions, groupSwitcher, onChange }: {
+function OrderedSettings({ field, names, pending, skillOptions, skillGroupsAvailable, searchLocale,
+  playerSuggestions, groupSwitcher, onChange }: {
   field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[];
+  skillGroupsAvailable?: boolean; searchLocale?: "tr" | null;
   playerSuggestions?: Map<string, string>; groupSwitcher?: ReactNode; onChange: (names: string[]) => void;
 }) {
   const locale = useLocale();
@@ -322,9 +326,14 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
   const skillNames = field.unit === "skill_names";
   const membership = field.unit === "invite_rules" || field.unit === "player_names" || skillNames;
   const group = field.skill_group;
+  const allowAll = group !== "resurrect" && group !== "imbue";
+  const all = allowAll && showAll;
+  const matchesSkill = nativeSkillMatcher(search, searchLocale);
   const available = skillNames && group ? (skillOptions ?? []).filter((skill) => !names.includes(skill.name)
-    && (!skill.normal_only || group === "attack") && (skill.groups.includes(group) || showAll && group !== "resurrect")
-    && skill.name.toLowerCase().includes(search.trim().toLowerCase())) : [];
+    && allowsSkill(skill, group) && (all || skill.groups.includes(group)) && matchesSkill(skill.name)) : [];
+  const skillSourceMessage = skillOptions === undefined ? "choicesUnavailable"
+    : skillOptions.length > 0 && !all && skillGroupsAvailable === false ? "skillGroupsUnavailable"
+      : available.length === 0 ? "noSkills" : null;
   const levelByName = skillNames ? new Map((skillOptions ?? []).map((skill) => [skill.name, skill.level])) : undefined;
   const newEntry = field.unit === "invite_rules" ? `^${name}$` : name;
   const canAdd = !pending && names.length < 48 && !names.includes(newEntry)
@@ -342,7 +351,7 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
           <div className="row skill-picker-head">
             <h3>{t("skills")}</h3>
             <div className="actions">
-              {group !== "resurrect" && (
+              {allowAll && (
                 <Button type="button" size="xs" variant={showAll ? "secondary" : "ghost"} aria-pressed={showAll}
                   onClick={() => setShowAll(!showAll)}>
                   {t("allSkills")}
@@ -358,19 +367,19 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
               />
             </div>
           </div>
-          {available.length === 0 ? (
-            <p className="muted">{t("noSkills")}</p>
-          ) : (
+          {skillSourceMessage && <p className="muted" role="status">{t(skillSourceMessage)}</p>}
+          {available.length > 0 && (
             <ul className="divided-list skill-picker-list" aria-label={t("availableSkills", { field: label })}>
               {available.map((skill) => (
                 <li key={skill.name} className="row skill-picker-row">
-                  <span className="skill-picker-name">{skill.name.trim()}</span>
+                  <span className="skill-picker-name">{skill.name}</span>
                   <div className="actions">
                     {skill.level != null && <small className="muted">{t("level", { level: skill.level.toLocaleString(locale) })}</small>}
                     <Button
                       type="button"
                       size="xs"
                       variant="outline"
+                      aria-label={t("addSkill", { name: skill.name, field: label })}
                       disabled={pending || names.length >= 48}
                       onClick={() => onChange([...names, skill.name])}
                     >
@@ -397,7 +406,7 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
                   <li key={`${entry}:${index}`} className="row skill-picker-row">
                     <div className="actions">
                       <span className="skill-order-index">{(index + 1).toLocaleString(locale)}</span>
-                      <span className="skill-picker-name">{entry.trim()}</span>
+                      <span className="skill-picker-name">{entry}</span>
                     </div>
                     <div className="actions">
                       {level != null && <small className="muted">{t("level", { level: level.toLocaleString(locale) })}</small>}
@@ -545,6 +554,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     return sameSetting(next, previous) ? [] : [{ field, previous, next }];
   });
   const invalid = edits.some(({ next }) => next === undefined);
+  const skillOptions = data.skill_options_available === false ? undefined : data.skill_options;
+  const missingSkills = [...new Set(edits.flatMap(({ field, previous, next }) =>
+    field.unit === "skill_names" && field.skill_group && Array.isArray(previous) && Array.isArray(next)
+      ? unavailableSkillAdditions(previous, next, field.skill_group, skillOptions ?? []) : []))];
   const desired = (key: string) => edits.find(({ field }) => field.key === key)?.next ?? data.values?.[key];
   const [lower, upper] = matchingLevelKeys.map(desired);
   const invalidMatchingLevels = panel === "party" && edits.some(({ field }) => matchingLevelKeys.includes(field.key))
@@ -553,7 +566,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     edits.some(({ field }) => field.key === enable || field.key === target)
     && desired(enable) === true && !String(desired(target) ?? "").trim()
   ));
-  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels && !invalidAcademyTarget;
+  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels && !invalidAcademyTarget
+    && missingSkills.length === 0;
   function change(key: string, raw: Draft) {
     setDraft((previous) => ({ ...previous, [key]: raw }));
     setReview(false);
@@ -607,7 +621,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           ranks={data.party_buff_ranks} pending={pending} onChange={(buffs) => change(field.key, buffs)} />;
       }
       return previous === undefined || readOnly ? displayValue(field, previous, locale) : Array.isArray(previous) ? (
-        <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={data.skill_options}
+        <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={skillOptions}
+          skillGroupsAvailable={data.skill_groups_available} searchLocale={data.search_locale}
           groupSwitcher={field.unit === "skill_names" ? skillGroupSwitcher : undefined}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
@@ -649,6 +664,9 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     {invalid && <p role="alert">{t("invalid")}</p>}
     {invalidMatchingLevels && <p role="alert">{t("invalidLevels")}</p>}
     {invalidAcademyTarget && <p role="alert">{t("invalidAcademy")}</p>}
+    {missingSkills.length > 0 && <p role="status">{t("unavailableSkillAdditions", {
+      names: new Intl.ListFormat(locale).format(missingSkills),
+    })}</p>}
     {review && <section className="panel stack" aria-label={reviewTitle}>
       <h3>{reviewTitle}</h3>
       <p>{t("saveAndReload", { name: character.name, server: character.server, profile: profileLabel(profile, locale) })}</p>

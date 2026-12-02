@@ -209,7 +209,7 @@ async fn combat_skill_membership_uses_current_learned_choices_and_preserves_lega
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let digest = auth::digest(&token);
-    let at = chrono::Utc::now().timestamp() - 2;
+    let at = chrono::Utc::now().timestamp() - 3;
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
@@ -225,7 +225,7 @@ async fn combat_skill_membership_uses_current_learned_choices_and_preserves_lega
     let keys: Vec<_> = values.as_object().unwrap().keys().collect();
     let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
         "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":keys,
-        "attack_skill_list_edit":true,"activity":{"mastery":{"profile":"Hunt","skills":[
+        "attack_skill_list_edit":true,"game_locale":crate::native_labels::TRSRO_LOCALE,"activity":{"mastery":{"profile":"Hunt","skills":[
             {"id":1,"name":"Normal Attack","level":0,"skill_groups":["attack"]},
             {"id":2,"name":"Guard ","mastery":200,"level":3,"skill_groups":["buff"]},
             {"id":3,"name":"Revive","mastery":200,"level":8,"skill_groups":["resurrect"]},
@@ -240,6 +240,9 @@ async fn combat_skill_membership_uses_current_learned_choices_and_preserves_lega
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
     };
     let snapshot = get().await;
+    assert_eq!(snapshot["skill_options_available"], true);
+    assert_eq!(snapshot["skill_groups_available"], false);
+    assert_eq!(snapshot["search_locale"], "tr");
     assert!(snapshot["fields"].as_array().unwrap().iter().any(|field| field["key"] == "skills.sNormal"
         && field["skill_group"] == "attack" && field["unit"] == "skill_names"));
     assert!(snapshot["skill_options"].as_array().unwrap().iter().any(|skill| skill["name"] == "Restore"
@@ -266,9 +269,25 @@ async fn combat_skill_membership_uses_current_learned_choices_and_preserves_lega
     assert_eq!(queue(changes).await, 202);
     report["at"] = json!(at + 1);
     report.as_object_mut().unwrap().remove("activity");
-    assert_eq!(send("/v1/report", report).await.status(), 204);
+    assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
     assert!(claim().await["command"].is_null());
+    let unavailable = get().await;
+    assert_eq!(unavailable["skill_options"], json!([]));
+    assert_eq!(unavailable["skill_options_available"], false);
+    assert_eq!(unavailable["skill_groups_available"], false);
+    assert_eq!(unavailable["revision"], snapshot["revision"]);
+    assert_eq!(unavailable["values"], snapshot["values"]);
+    assert_eq!(queue(json!({"skills.Healing":["Restore"]})).await, 409);
     assert_eq!(queue(json!({"skills.sNormal":[]})).await, 202);
+
+    report["at"] = json!(at + 2);
+    report["activity"] = json!({"mastery":{"profile":"Hunt","skills":[],"skill_groups_available":true}});
+    assert_eq!(send("/v1/report", report).await.status(), 204);
+    let empty = get().await;
+    assert_eq!(empty["skill_options"], json!([]));
+    assert_eq!(empty["skill_options_available"], true);
+    assert_eq!(empty["skill_groups_available"], true);
+    assert_eq!(empty["values"], snapshot["values"]);
 }
 
 #[tokio::test]

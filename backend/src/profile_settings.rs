@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    activity::{SkillGroup, learned_cast_skills, party_buff_ranks},
+    activity::{SkillGroup, combat_skill_choices, learned_cast_skills, party_buff_ranks},
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
@@ -522,7 +522,8 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     let skill_options = if matches!(panel, Panel::Attack) && membership.skills
         && changes.keys().any(|key| panel.field(key).is_some_and(|field| field.skill_group.is_some()))
     {
-        crate::activity::combat_skill_options(db, character, parameters["profile"].as_str().unwrap_or_default())?
+        combat_skill_choices(db, character, parameters["profile"].as_str().unwrap_or_default())?
+            .map(|choices| choices.options).unwrap_or_default()
     } else { Vec::new() };
     Ok(changes.iter().any(|(key, value)| {
         if key == PARTY_BUFFS {
@@ -751,16 +752,16 @@ pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> R
         coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
         coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
         coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0),{password_column},
-        coalesce(json_extract(c.latest,'$.party_distribution_edit'),0)
+        coalesce(json_extract(c.latest,'$.party_distribution_edit'),0),c.latest->>'game_locale'
         FROM sroster_character c LEFT JOIN {table} p
         ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
         WHERE {VISIBLE} AND c.id=?2");
     let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,
-         membership,password_revision,party_distribution_edit):
+         membership,password_revision,party_distribution_edit,game_locale):
         (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
-         Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership,Option<String>,bool)=
+         Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership,Option<String>,bool,Option<i64>)=
         db.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
-            r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?,r.get(14)?,r.get(15)?)))?;
+            r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?,r.get(14)?,r.get(15)?,r.get(16)?)))?;
     let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
     let mut skills = BTreeMap::new();
     if matches!(panel, Panel::Attack) && let Some((profile, values)) = profile.as_deref().zip(values.as_ref()) {
@@ -799,7 +800,11 @@ pub(crate) fn snapshot(db: &Connection, panel: Panel, viewer: i64, id: i64) -> R
         result["party_buff_ranks"] = json!(party_buff_ranks(db, id, profile, saved)?);
     }
     if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
-        result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
+        let choices = combat_skill_choices(db, id, profile)?;
+        result["skill_options"] = json!(choices.as_ref().map(|skills| skills.options.as_slice()).unwrap_or_default());
+        result["skill_options_available"] = json!(choices.is_some());
+        result["skill_groups_available"] = json!(choices.is_some_and(|skills| skills.groups_available));
+        result["search_locale"] = json!(crate::native_labels::search_locale(game_locale));
     }
     if let Some(password_revision) = password_revision {
         result["matching_password_revision"] = json!(password_revision);

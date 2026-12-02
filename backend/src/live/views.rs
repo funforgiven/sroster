@@ -812,6 +812,24 @@ mod tests {
     }
 
     #[test]
+    fn attack_settings_streams_availability_and_search_locale_without_saved_changes() {
+        let view = View::ProfileSettings { character: 1, panel: profile_settings::Panel::Attack };
+        let original = json!({"at":17,"values":{"skills.sNormal":[]},"skill_options":[],
+            "skill_options_available":false,"skill_groups_available":false,"search_locale":null});
+        let mut current = original.clone();
+        current["at"] = json!(18);
+        assert!(view.same_snapshot(&original, &current));
+        current["skill_options_available"] = json!(true);
+        assert!(!view.same_snapshot(&original, &current));
+        let observed = current.clone();
+        current["skill_groups_available"] = json!(true);
+        assert!(!view.same_snapshot(&observed, &current));
+        let grouped = current.clone();
+        current["search_locale"] = json!("tr");
+        assert!(!view.same_snapshot(&grouped, &current));
+    }
+
+    #[test]
     fn stall_inventory_suppresses_renewals_and_delivers_source_or_rule_changes() {
         let view: View = serde_json::from_value(json!({"topic":"stall_inventory","character":1,
             "filter":{"q":"tonic","sort":"quantity","descending":true}})).unwrap();

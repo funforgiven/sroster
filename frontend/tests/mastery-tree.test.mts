@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames,
-  nativeSkillMatcher } from "../src/lib/mastery-tree.ts";
+import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
+import { nativeSkillMatcher } from "../src/lib/skill-choices.ts";
 
 test("books stay scoped to a mastery and series zero uses unlock order", () => {
   const books = masteryBooks([
