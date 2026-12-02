@@ -610,6 +610,12 @@ The publisher sends buffered Unique, equipment drop and rare equipment drop call
 
 Written regressions cover a stale report response, retry with identical event IDs, character and endpoint selection, pickup correlation and a login change before dispatch. In the final pass, time a Unique sighting and an ordinary, rare and blue equipment drop from phBot to both dashboards or OBS. Use a long full-report interval to show the independent delivery. Check the five-second card, match the native model and available options, then repeat with an interrupted connection, a report rollover, a relog and an older publisher.
 
+#### Live OBS sources — 2026-12-02
+
+The anonymous source receives the same overlay projection over a same-origin WebSocket and the bearer-authenticated HTTP read. Drop commits and settings changes wake the relevant open sources. The socket schedules timed card removal from the next expiry, suppresses identical frames, and closes as soon as a recheck finds that the source link was rotated or revoked. The browser restores HTTP polling on connection loss and clears the cached frame on capability rejection. [Stream overlay API](docs/api.md#stream-overlays)
+
+The written API regression covers an unauthorized origin and token, the split panel and drop projections, a real event upload without a full report, upload replay, the expiration frame, replacing the links, and revoking an open replacement. In the final pass, use OBS with a five-second drop window, both separate links, a saved filter and costume or normal gear supported by the native source. Compare the time from accepted pickup to the visible card, then check exact expiry, session reset, settings edits, and recovery after a blocked WebSocket, server restart and gateway reconnect.
+
 #### Live observed gains — 2026-12-02
 
 Statistics Details and Overview extra measurements now read one provisional interval between the exact accepted full report and the current native sample. The backend applies the same EXP, Job EXP, SP, gold and kill gain rules that it uses for the durable interval. A fresh result includes the native observation time and advances elapsed in-game time. It drops back to the committed span when the sample expires, and the next full report replaces the estimate. [Overview measurement contract](docs/api.md#private-overview-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)

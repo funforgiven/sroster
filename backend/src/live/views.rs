@@ -71,6 +71,8 @@ pub(crate) enum Change {
     ChatOutgoing(i64),
     Alchemy(i64),
     ConsoleUniques(i64),
+    OverlayEvent(i64),
+    OverlaySettings(i64),
 }
 
 impl View {

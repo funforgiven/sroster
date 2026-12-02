@@ -2,6 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     item_cards::art,
+    live::Change,
 };
 use axum::{
     Json,
@@ -13,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+pub mod live;
 pub mod samples;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -192,7 +194,7 @@ pub async fn save(
             "Invalid overlay character selection.",
         ));
     }
-    app.db(move |db|{
+    let saved = app.db(move |db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old:Option<(u32,String)>=tx.query_row("SELECT revision,settings FROM stream_overlays WHERE owner=?1",[owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if old.as_ref().map_or(0,|(rev,_)|*rev)!=edit.revision{return Err(conflict());}
@@ -207,7 +209,9 @@ pub async fn save(
             panel_digest=CASE WHEN ?4 THEN NULL ELSE panel_digest END,drops_digest=CASE WHEN ?4 THEN NULL ELSE drops_digest END",
             params![owner,revision,json!(edit.settings).to_string(),revoke])?;
         tx.commit()?;Ok(Json(json!({"revision":revision})))
-    }).await
+    }).await?;
+    let _ = app.view_changes.send(Change::OverlaySettings(owner));
+    Ok(saved)
 }
 
 pub async fn issue(
@@ -217,7 +221,7 @@ pub async fn issue(
 ) -> Result<Json<Value>> {
     let owner = auth::writer(&app, &headers).await?.id;
     let origin = app.origin.clone();
-    app.db(move |db|{
+    let issued = app.db(move |db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (revision,raw):(u32,String)=tx.query_row("SELECT revision,settings FROM stream_overlays WHERE owner=?1",[owner],|r|Ok((r.get(0)?,r.get(1)?)))?;
         if revision!=version.revision {return Err(conflict());}
@@ -229,7 +233,9 @@ pub async fn issue(
             params![owner,auth::digest(&main),drops.as_deref().map(auth::digest)])?;
         tx.commit()?;
         Ok(Json(json!({"revision":revision+1,"panel":format!("{origin}/stream/#{main}"),"drops":drops.map(|t|format!("{origin}/stream/#{t}"))})))
-    }).await
+    }).await?;
+    let _ = app.view_changes.send(Change::OverlaySettings(owner));
+    Ok(issued)
 }
 
 pub async fn revoke(
@@ -242,6 +248,7 @@ pub async fn revoke(
         if db.execute("UPDATE stream_overlays SET panel_digest=NULL,drops_digest=NULL,revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(Change::OverlaySettings(owner));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -255,6 +262,7 @@ pub async fn reset(
         if db.execute("UPDATE stream_overlays SET session_at=unixepoch(),session_event=(SELECT coalesce(max(id),0) FROM character_events),revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(Change::OverlaySettings(owner));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -432,12 +440,25 @@ fn source(headers: &HeaderMap) -> Result<Viewer> {
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 43 && v.is_ascii())
         .ok_or_else(missing)?;
-    Ok(Viewer::Source(auth::digest(token)))
+    Ok(Viewer::Source(source_digest(token)?))
 }
 
-async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Value> {
+fn source_digest(token: &str) -> Result<String> {
+    if token.len() == 43 && token.is_ascii() {
+        Ok(auth::digest(token))
+    } else {
+        Err(missing())
+    }
+}
+
+struct Snapshot {
+    owner: i64,
+    characters: Vec<i64>,
+    data: Value,
+}
+
+async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Snapshot> {
     let art = app.item_art.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
@@ -470,23 +491,23 @@ async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Value> 
         if !cards_only && view == View::Preview {
             samples::include(&tx, owner, &settings, &mut frame)?;
         }
-        Ok(frame)
+        Ok(Snapshot { owner, characters: settings.characters, data: frame })
     })
     .await
 }
 
 pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    Ok(Json(snapshot(&app, source(&headers)?, false).await?))
+    Ok(Json(snapshot(&app, source(&headers)?, false).await?.data))
 }
 
 pub async fn preview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    Ok(Json(snapshot(&app, Viewer::Owner(owner), false).await?))
+    Ok(Json(snapshot(&app, Viewer::Owner(owner), false).await?.data))
 }
 
 async fn icon(app: &App, viewer: Viewer, key: &str) -> Result<Response> {
     let art = app.item_art.as_ref().ok_or_else(missing)?;
-    let frame = snapshot(app, viewer, true).await?;
+    let frame = snapshot(app, viewer, true).await?.data;
     if !frame["drops"].as_array().is_some_and(|drops| drops.iter().any(|card| card["icon"].as_str() == Some(key))) {
         return Err(missing());
     }

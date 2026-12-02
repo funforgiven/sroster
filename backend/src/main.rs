@@ -306,6 +306,7 @@ fn router(state: db::App) -> Router {
             post(overlays::samples::start),
         )
         .route("/api/public/stream", get(overlays::public))
+        .route("/api/public/stream/live", get(overlays::live::upgrade))
         .route("/api/public/stream/icons/{key}", get(overlays::public_icon))
         .route("/api/schedules", get(schedules::list))
         .route("/api/grants/received", get(sharing::received::list))

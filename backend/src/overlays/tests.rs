@@ -13,6 +13,120 @@ async fn response(reply: Response) -> Value {
 }
 
 #[tokio::test]
+async fn public_stream_delivers_new_drops_and_expiry_without_a_full_report() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest, protocol::frame::coding::CloseCode},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    async fn next_message(socket: &mut Socket, seconds: u64) -> Message {
+        tokio::time::timeout(Duration::from_secs(seconds), socket.next())
+            .await.unwrap().unwrap().unwrap()
+    }
+    async fn next_frame(socket: &mut Socket, seconds: u64) -> Value {
+        let message = next_message(socket, seconds).await;
+        let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        assert_eq!(frame["type"], "frame");
+        frame["data"].clone()
+    }
+
+    let (_tmp, app, _) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let credential = format!("sroster_{}", auth::random());
+    let credential_digest = auth::digest(&credential);
+    let anchor = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [credential_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [anchor])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let manage = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}"))
+            .header("x-csrf-token", "csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let read = async |token: &str| {
+        api.clone().oneshot(Request::get("/api/public/stream")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let settings = json!({"characters":[1],"corner":"top_left","hide_names":true,"split":true,
+        "panels":true,"level_xp":true,"hp_mp":false,"drops":true,"session_totals":false,"drop_seconds":5});
+    response(manage("PUT", "/api/overlay", json!({"revision":0,"settings":settings})).await).await;
+    let source = response(manage("POST", "/api/overlay/links", json!({"revision":1})).await).await;
+    let token = |source: &Value, kind: &str| source[kind].as_str().unwrap().split_once('#').unwrap().1.to_owned();
+    let panel = token(&source, "panel");
+    let drops = token(&source, "drops");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/public/stream/live", listener.local_addr().unwrap());
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let open = async |origin: &str| {
+        let mut request = url.as_str().into_client_request().unwrap();
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+        connect_async(request).await
+    };
+    assert!(matches!(open("https://another.example").await, Err(tokio_tungstenite::tungstenite::Error::Http(reply))
+        if reply.status() == StatusCode::FORBIDDEN));
+    let auth_frame = |token: &str| Message::Text(json!({"token":token}).to_string().into());
+    let (mut invalid, _) = open(&app.origin).await.unwrap();
+    invalid.send(auth_frame(&auth::random())).await.unwrap();
+    assert!(matches!(next_message(&mut invalid, 2).await, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
+
+    let (mut panel_socket, _) = open(&app.origin).await.unwrap();
+    panel_socket.send(auth_frame(&panel)).await.unwrap();
+    let panel_frame = next_frame(&mut panel_socket, 2).await;
+    assert_eq!(panel_frame, response(read(&panel).await).await);
+    assert_eq!(panel_frame["panels"][0]["name"], "Character 1");
+    assert_eq!(panel_frame["drops"], json!([]));
+    let (mut drop_socket, _) = open(&app.origin).await.unwrap();
+    drop_socket.send(auth_frame(&drops)).await.unwrap();
+    let empty = next_frame(&mut drop_socket, 2).await;
+    assert_eq!(empty, response(read(&drops).await).await);
+    assert_eq!(empty["panels"], json!([]));
+    assert_eq!(empty["drops"], json!([]));
+
+    let at = chrono::Utc::now().timestamp();
+    let event = json!({"at":anchor,"server":"Legion","name":"Blade",
+        "events":[{"id":uuid::Uuid::new_v4(),"at":at,"kind":"rare_drop","label":"Native blade","amount":19}]});
+    let publish = async || {
+        api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(event.to_string())).unwrap()).await.unwrap().status()
+    };
+    assert_eq!(publish().await, StatusCode::NO_CONTENT);
+    let with_drop = next_frame(&mut drop_socket, 2).await;
+    assert_eq!(with_drop, response(read(&drops).await).await);
+    assert_eq!(with_drop["drops"][0]["item"], "Native blade");
+    assert_eq!(with_drop["drop_expires_at"], at + 5);
+    assert_eq!(publish().await, StatusCode::NO_CONTENT);
+    assert_eq!(next_frame(&mut drop_socket, 6).await, empty);
+
+    let replacement = response(manage("POST", "/api/overlay/links", json!({"revision":2})).await).await;
+    for socket in [&mut panel_socket, &mut drop_socket] {
+        assert!(matches!(next_message(socket, 2).await, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
+    }
+    assert_eq!(read(&drops).await.status(), StatusCode::NOT_FOUND);
+    let (mut current, _) = open(&app.origin).await.unwrap();
+    let new_drops = token(&replacement, "drops");
+    current.send(auth_frame(&new_drops)).await.unwrap();
+    assert_eq!(next_frame(&mut current, 2).await, response(read(&new_drops).await).await);
+    assert_eq!(manage("POST", "/api/overlay/revoke", json!({"revision":3})).await.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(next_message(&mut current, 2).await, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
+    server.abort();
+}
+
+#[tokio::test]
 async fn native_drop_art_follows_the_current_preview_or_public_card() {
     use resvg::tiny_skia::{Color, Pixmap};
     use sha2::{Digest, Sha256};

@@ -224,7 +224,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
     }
 }
 
-async fn send(socket: &mut WebSocket, message: Message) -> bool {
+pub(crate) async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         timeout(Duration::from_secs(5), socket.send(message)).await,
         Ok(Ok(()))

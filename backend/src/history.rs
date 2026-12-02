@@ -431,7 +431,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    let (character, alchemy_changed, uniques_changed) = app.db(move |db| {
+    let (character, alchemy_changed, uniques_changed, overlay_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A disconnected character cannot send a fresh roster sample. Only a
         // disconnect may use an older timestamp, still matched to the latest
@@ -447,6 +447,7 @@ pub async fn ingest(
         let admitted_at = admitted_at(&tx, target)?;
         let mut alchemy_changed = false;
         let mut uniques_changed = false;
+        let mut overlay_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
@@ -504,6 +505,7 @@ pub async fn ingest(
             )?;
             if inserted == 1 {
                 uniques_changed |= e.kind == "unique" && e.label.is_some();
+                overlay_changed |= matches!(e.kind.as_str(), "drop" | "rare_drop" | "death");
                 let id = tx.last_insert_rowid();
                 if let Some(position) = e.position {
                     position.save(&tx, id, installation, e.position_zone.as_deref())?;
@@ -551,7 +553,7 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok((target, alchemy_changed, uniques_changed))
+        Ok((target, alchemy_changed, uniques_changed, overlay_changed))
     })
     .await?;
     if alchemy_changed {
@@ -559,6 +561,9 @@ pub async fn ingest(
     }
     if uniques_changed {
         let _ = app.view_changes.send(crate::live::Change::ConsoleUniques(character));
+    }
+    if overlay_changed {
+        let _ = app.view_changes.send(crate::live::Change::OverlayEvent(character));
     }
     Ok(StatusCode::NO_CONTENT)
 }
