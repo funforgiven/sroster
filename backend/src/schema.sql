@@ -140,7 +140,8 @@ CREATE TABLE IF NOT EXISTS oidc_attempts (
     nonce TEXT NOT NULL,
     verifier TEXT NOT NULL,
     expires INTEGER NOT NULL,
-    feedback_entry TEXT
+    feedback_entry TEXT,
+    notification_target TEXT
 );
 
 CREATE TABLE IF NOT EXISTS oidc_deletion_attempts (

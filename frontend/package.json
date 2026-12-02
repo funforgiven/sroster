@@ -24,7 +24,7 @@
     "test:map": "node --test tests/map-coordinates.test.mts tests/map-idle.test.mts tests/route-calculation.test.mts",
     "test:notes": "node --test tests/reminder-target.test.mts tests/reminder-clock.test.mts",
     "test:public-views": "node --test tests/public-views.test.mts",
-    "test:push": "node --test tests/browser-push.test.mts",
+    "test:push": "node --test tests/browser-push.test.mts tests/push-worker.test.mts",
     "test:reverse": "node --test tests/reverse-destinations.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",
     "test:world3d": "node --test tests/world3d.test.mts",

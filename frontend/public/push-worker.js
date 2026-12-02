@@ -13,6 +13,12 @@ function notificationLanguage(tag) {
   return Object.hasOwn(fallbackNotifications, base) ? base : undefined;
 }
 
+function notificationPath(path) {
+  if (path === "/alerts" || path === "/notifications") return path;
+  const match = typeof path === "string" && /^\/characters\/([1-9]\d{0,18})$/.exec(path);
+  return match && match[0] === path && BigInt(match[1]) <= 9223372036854775807n ? path : "/alerts";
+}
+
 self.addEventListener("push", (event) => {
   let message = {};
   try {
@@ -27,35 +33,17 @@ self.addEventListener("push", (event) => {
   const [fallbackTitle, fallbackBody] = fallbackNotifications[lang];
   const title = typeof message.title === "string" ? message.title.slice(0, 100) : fallbackTitle;
   const body = typeof message.body === "string" ? message.body.slice(0, 180) : fallbackBody;
-  const path = typeof message.path === "string"
-    && (/^\/characters\/[1-9]\d{0,18}$/.test(message.path) || ["/alerts", "/notifications"].includes(message.path))
-    ? message.path : "/alerts";
+  const path = notificationPath(message.path);
   event.waitUntil(self.registration.showNotification(title, { body, lang, data: { path } }));
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const path = event.notification.data?.path;
-  const target = new URL(
-    typeof path === "string" && (/^\/characters\/[1-9]\d{0,18}$/.test(path) || ["/alerts", "/notifications"].includes(path))
-      ? path : "/alerts",
-    self.location.origin,
-  ).href;
+  const target = new URL(notificationPath(event.notification.data?.path), self.location.origin).href;
   event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const exact = windows.find((client) => client.url === target);
-    if (exact) {
-      await exact.focus();
-    } else {
-      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-      if (open) {
-        const navigated = await open.navigate(target).catch(() => null);
-        if (navigated) {
-          await navigated.focus();
-          return;
-        }
-      }
-      await self.clients.openWindow(target);
-    }
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true }).catch(() => []);
+    const exact = windows.find(({ url }) => url === target);
+    const focused = await exact?.focus().catch(() => null);
+    if (!focused) await self.clients.openWindow(target);
   })());
 });

@@ -10,10 +10,45 @@ use rsa::{
 #[test]
 fn feedback_login_can_return_only_to_a_fixed_review_route() {
     let id = "5cb7142d-d4f8-494e-a0f1-00e30d410834";
-    assert_eq!(login_destination(Some(id)), format!("/feedback/review/{id}"));
+    assert_eq!(login_destination(Some(id), Some("/alerts")), format!("/feedback/review/{id}"));
     for invalid in [None, Some("https://example.test"), Some("//example.test"), Some("/feedback/review/")] {
-        assert_eq!(login_destination(invalid), "/");
+        assert_eq!(login_destination(invalid, None), "/");
     }
+}
+
+#[test]
+fn notification_sign_in_targets_are_exact_local_pages() {
+    for path in ["/alerts", "/notifications", "/characters/1", "/characters/9223372036854775807"] {
+        assert_eq!(notification_target(path), Some(path));
+        assert_eq!(login_destination(None, Some(path)), path);
+    }
+    for invalid in ["https://example.test", "//example.test", "/alerts?tab=1", "/alerts/",
+        "/characters/1\n", "/characters/0", "/characters/01", "/characters/+1",
+        "/characters/9223372036854775808", "/characters/1/3d", "/characters/%31"] {
+        assert_eq!(notification_target(invalid), None, "{invalid:?}");
+        assert_eq!(login_destination(None, Some(invalid)), "/");
+    }
+}
+
+#[tokio::test]
+async fn a_notification_destination_is_consumed_only_with_its_own_current_login_attempt() {
+    let (_temp, app, _) = crate::tests::fixture().await;
+    app.db(|db| {
+        db.execute_batch(
+            "INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires,notification_target) VALUES
+                ('current','state','nonce','verifier',unixepoch()+60,'/notifications'),
+                ('earlier','state','nonce','verifier',unixepoch(),'/alerts'),
+                ('unqualified','state','nonce','verifier',unixepoch()+60,'//example.test');",
+        )?;
+        assert!(consume_login_attempt(db, "different", "state").is_err());
+        assert!(consume_login_attempt(db, "current", "different").is_err());
+        assert!(consume_login_attempt(db, "earlier", "state").is_err());
+        assert_eq!(consume_login_attempt(db, "current", "state")?,
+            ("nonce".to_owned(), "verifier".to_owned(), "/notifications".to_owned()));
+        assert!(consume_login_attempt(db, "current", "state").is_err());
+        assert_eq!(consume_login_attempt(db, "unqualified", "state")?.2, "/");
+        Ok(())
+    }).await.unwrap();
 }
 
 #[test]

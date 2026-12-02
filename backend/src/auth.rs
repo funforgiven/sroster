@@ -15,7 +15,7 @@ use openidconnect::{
     reqwest,
 };
 use rand::RngCore;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -107,6 +107,7 @@ pub struct LoginOptions {
     #[serde(default)]
     select_account: bool,
     feedback_entry: Option<uuid::Uuid>,
+    notification_target: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -160,13 +161,14 @@ pub async fn login(
     let binding = random();
     let hash = digest(&binding);
     let feedback_entry = options.feedback_entry.map(|id| id.to_string());
+    let target = options.notification_target.filter(|path| notification_target(path).is_some());
     app.db(move |db| {
         let tx = db.transaction()?;
         tx.execute("DELETE FROM oidc_attempts WHERE expires <= unixepoch()", [])?;
         tx.execute(
-            "INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires,feedback_entry)
-             VALUES (?1,?2,?3,?4,unixepoch()+600,?5)",
-            params![hash, state.secret(), nonce.secret(), verifier.secret(), feedback_entry],
+            "INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires,feedback_entry,notification_target)
+             VALUES (?1,?2,?3,?4,unixepoch()+600,?5,?6)",
+            params![hash, state.secret(), nonce.secret(), verifier.secret(), feedback_entry, target],
         )?;
         tx.commit()?;
         Ok(())
@@ -193,16 +195,13 @@ pub async fn callback(
 ) -> Result<Response> {
     let binding = read_cookie(&headers, "sroster_login").ok_or_else(denied)?;
     let Callback { state, code } = query;
-    let (nonce, verifier, deletion_attempt, feedback_entry): (_, _, _, Option<String>) = app.db(move |db| {
+    let (nonce, verifier, deletion_attempt, destination) = app.db(move |db| {
         let hash = digest(&binding);
         if let Some((nonce, verifier, session, started)) = deletion::consume_attempt(db, &hash, &state)? {
             return Ok((nonce, verifier, Some((session, started)), None));
         }
-        db.query_row(
-            "DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch()
-             RETURNING nonce,verifier,feedback_entry",
-            params![hash,state], |r| Ok((r.get(0)?,r.get(1)?,None,r.get(2)?)),
-        ).optional()?.ok_or_else(denied)
+        let (nonce, verifier, destination) = consume_login_attempt(db, &hash, &state)?;
+        Ok((nonce, verifier, None, Some(destination)))
     }).await?;
     let Some(code) = code else {
         return if deletion_attempt.is_some() {
@@ -267,8 +266,7 @@ pub async fn callback(
     }).await?;
     // Signing in can replace the session associated with the previous cookie.
     app.notify();
-    let destination = login_destination(feedback_entry.as_deref());
-    let mut response = Redirect::to(&destination).into_response();
+    let mut response = Redirect::to(destination.as_deref().unwrap_or("/")).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
         cookie(&app, "sroster_login", "", 0, "/auth"),
@@ -283,9 +281,31 @@ pub async fn callback(
     Ok(response)
 }
 
-fn login_destination(feedback_entry: Option<&str>) -> String {
+fn consume_login_attempt(db: &Connection, hash: &str, state: &str) -> Result<(String, String, String)> {
+    db.query_row(
+        "DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch()
+         RETURNING nonce,verifier,feedback_entry,notification_target",
+        params![hash, state], |r| {
+            let feedback: Option<String> = r.get(2)?;
+            let target: Option<String> = r.get(3)?;
+            Ok((r.get(0)?, r.get(1)?, login_destination(feedback.as_deref(), target.as_deref())))
+        },
+    ).optional()?.ok_or_else(denied)
+}
+
+fn notification_target(path: &str) -> Option<&str> {
+    if matches!(path, "/alerts" | "/notifications") {
+        return Some(path);
+    }
+    let id = path.strip_prefix("/characters/")?;
+    (id.len() <= 19 && matches!(id.as_bytes().first(), Some(b'1'..=b'9'))
+        && id.bytes().all(|byte| byte.is_ascii_digit()) && id.parse::<i64>().is_ok()).then_some(path)
+}
+
+fn login_destination(feedback_entry: Option<&str>, target: Option<&str>) -> String {
     feedback_entry.and_then(|entry| uuid::Uuid::parse_str(entry).ok())
-        .map_or_else(|| "/".to_owned(), |id| format!("/feedback/review/{id}"))
+        .map_or_else(|| target.and_then(notification_target).unwrap_or("/").to_owned(),
+            |id| format!("/feedback/review/{id}"))
 }
 
 struct VerifiedProfile {

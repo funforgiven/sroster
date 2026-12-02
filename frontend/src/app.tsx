@@ -31,6 +31,7 @@ import { PartyView } from "./roster";
 import { characterSearch } from "./lib/character-tabs";
 import { gallerySearch } from "./lib/layout-gallery";
 import { historyDayParam } from "./lib/history-day";
+import { notificationSignInHref } from "./lib/notification-target";
 import { copyFor, LocaleContext, useBrowserLocale } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
 import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
@@ -119,7 +120,7 @@ function DashboardContent({ session, pathname, publicPage, connection }: {
           <Link to="/layouts">{copy("browseLayouts")}</Link>
         </div>
         <p>{copy("signInHelp")}</p>
-        <a className={buttonVariants()} href="/auth/login">{copy("signIn")}</a>
+        <a className={buttonVariants()} href={notificationSignInHref(pathname)}>{copy("signIn")}</a>
       </section>
     )}
   </>;

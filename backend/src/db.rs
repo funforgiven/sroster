@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 155;
+const SCHEMA_VERSION: i64 = 156;
 
 #[derive(Clone)]
 pub struct App {
@@ -235,6 +235,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('oidc_attempts') WHERE name='feedback_entry'")?.exists([])? {
         tx.execute_batch("ALTER TABLE oidc_attempts ADD COLUMN feedback_entry TEXT;")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('oidc_attempts') WHERE name='notification_target'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE oidc_attempts ADD COLUMN notification_target TEXT;")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='private_owner'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_events ADD COLUMN private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE")?;
@@ -2176,7 +2179,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
         db.execute_batch(include_str!("schema.sql")).unwrap();
         db.execute_batch("DROP TABLE feedback;
             ALTER TABLE oidc_attempts DROP COLUMN feedback_entry;
-            INSERT INTO oidc_attempts VALUES('fixture','state','nonce','verifier',12345);
+            INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires) VALUES('fixture','state','nonce','verifier',12345);
             PRAGMA user_version=48;").unwrap();
         initialize(&mut db).unwrap();
         let prior: (String, Option<String>) = db.query_row(
@@ -2186,6 +2189,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
         assert_eq!(prior, ("verifier".into(), None));
         assert!(!db.prepare("SELECT 1 FROM feedback").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_155_keeps_existing_sign_in_attempts_when_adding_a_notification_target() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(
+            "ALTER TABLE oidc_attempts DROP COLUMN notification_target;
+             INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires,feedback_entry)
+                VALUES('fixture','state','nonce','verifier',unixepoch()+60,'feedback');
+             PRAGMA user_version=155;",
+        ).unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM oidc_attempts WHERE digest='fixture' AND verifier='verifier'
+            AND feedback_entry='feedback' AND notification_target IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
