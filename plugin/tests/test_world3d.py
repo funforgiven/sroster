@@ -96,8 +96,11 @@ class World3dPluginTests(unittest.TestCase):
         db.close()
 
         self.me["player_id"] = 777
+        self.phbot.get_party.return_value = {
+            2: {"name": "RooftrollenW", "player_id": 8149132, "level": 126, "hp_percent": 8, "x": 6412, "y": 1104, "region": 25038}
+        }
         self.phbot.get_monsters.return_value = {
-            50: {"name": "Shade", "level": 132, "model": 2111, "type": 1, "hp": 18000, "hp_max": 25000, "x": 6415, "y": 1110, "z": 5.0, "region": 25038}
+            50: {"name": "Shade", "level": 132, "model": 2111, "type": 1, "hp": 18000, "max_hp": 25000, "x": 6415, "y": 1110, "z": 5.0, "region": 25038}
         }
         self.phbot.get_skill = MagicMock(return_value={"name": "Flame Body", "servername": "SKILL_CH_FIRE_GONGUP_A"})
         # Select monster 50 via 0xB045 and cast skill 11302 from 777 onto 50 via 0xB070
@@ -108,8 +111,12 @@ class World3dPluginTests(unittest.TestCase):
         self.assertEqual(snap["monsters"][0]["uid"], 50)
         self.assertEqual(snap["monsters"][0]["kind"], "champion")
         self.assertEqual(snap["monsters"][0]["hp"], 18000.0)
+        self.assertEqual(snap["monsters"][0]["hp_max"], 25000.0)
+        self.assertEqual(snap["party"][0]["hp"], 80.0)
+        self.assertEqual(snap["party"][0]["hp_max"], 100.0)
         self.assertEqual(snap["target"]["uid"], 50)
         self.assertEqual(snap["target"]["kind"], "champion")
+        self.assertEqual(snap["target"]["hp_max"], 25000.0)
         self.assertEqual(snap["teleports"][0]["destinations"], [{"id": 202, "name": "Donwhang", "gold": 500}])
         self.assertEqual(len(snap["effects"]), 1)
         self.assertEqual(snap["effects"][0]["skill_id"], 11302)

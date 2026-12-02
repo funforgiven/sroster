@@ -9289,6 +9289,7 @@ WORLD3D_MONSTER_RANKS = {
     16: "party",
     17: "party_champion",
     20: "party_giant",
+    26: "normal",
 }
 
 
@@ -9587,10 +9588,13 @@ def world3d_snapshot(config, me):
                 if match is not None:
                     uid, raw_m = match
                     entry["uid"] = uid
+                    if "model" not in entry and isinstance(raw_m.get("model"), int) and raw_m["model"] > 0:
+                        entry["model"] = raw_m["model"]
                     if isinstance(raw_m.get("hp"), (int, float)) and raw_m["hp"] >= 0:
                         entry["hp"] = float(raw_m["hp"])
-                    if isinstance(raw_m.get("hp_max"), (int, float)) and raw_m["hp_max"] > 0:
-                        entry["hp_max"] = float(raw_m["hp_max"])
+                    m_max = raw_m.get("max_hp") if isinstance(raw_m.get("max_hp"), (int, float)) else raw_m.get("hp_max")
+                    if isinstance(m_max, (int, float)) and m_max > 0:
+                        entry["hp_max"] = float(m_max)
                     mtype = raw_m.get("type")
                     if isinstance(mtype, int) and mtype in WORLD3D_MONSTER_RANKS:
                         entry["kind"] = WORLD3D_MONSTER_RANKS[mtype]
@@ -9598,6 +9602,9 @@ def world3d_snapshot(config, me):
                 match = npc_by_pos.get((item["name"], round(float(item["x"]), 1), round(float(item["y"]), 1)))
                 if match is not None:
                     entry["uid"] = match[0]
+                    raw_n = match[1]
+                    if "model" not in entry and isinstance(raw_n.get("model"), int) and raw_n["model"] > 0:
+                        entry["model"] = raw_n["model"]
             elif key in ("party", "players"):
                 low = item["name"].lower()
                 pm = player_by_name.get(low)
@@ -9615,8 +9622,11 @@ def world3d_snapshot(config, me):
                         entry["guild"] = raw_pt["guild"].strip()[:120]
                     if "level" not in entry and isinstance(raw_pt.get("level"), int) and raw_pt["level"] > 0:
                         entry["level"] = raw_pt["level"]
-                    if isinstance(raw_pt.get("hp_percent"), (int, float)) and 0 <= raw_pt["hp_percent"] <= 100:
-                        entry.setdefault("hp", float(raw_pt["hp_percent"]))
+                    hp_pct = raw_pt.get("hp_percent")
+                    if isinstance(hp_pct, (int, float)) and 0 <= hp_pct <= 100:
+                        # phBot reports party hp_percent in tenths (0..10); scale to 0..100%.
+                        scaled = float(hp_pct) * 10.0 if hp_pct <= 10 else float(hp_pct)
+                        entry.setdefault("hp", scaled)
                         entry.setdefault("hp_max", 100.0)
             scene[key].append(entry)
 
@@ -9628,13 +9638,14 @@ def world3d_snapshot(config, me):
             tname = social_label(tm.get("name"))
             if tname:
                 mtype = tm.get("type")
+                t_max = tm.get("max_hp") if isinstance(tm.get("max_hp"), (int, float)) else tm.get("hp_max")
                 scene["target"] = {
                     "uid": sel_uid,
                     "name": tname[:120],
                     "kind": WORLD3D_MONSTER_RANKS.get(mtype, "normal") if isinstance(mtype, int) else "monster",
                     "level": int(tm["level"]) if isinstance(tm.get("level"), int) and tm["level"] > 0 else None,
                     "hp": float(tm["hp"]) if isinstance(tm.get("hp"), (int, float)) and tm["hp"] >= 0 else None,
-                    "hp_max": float(tm["hp_max"]) if isinstance(tm.get("hp_max"), (int, float)) and tm["hp_max"] > 0 else None,
+                    "hp_max": float(t_max) if isinstance(t_max, (int, float)) and t_max > 0 else None,
                 }
         elif isinstance(raw_npcs, dict) and isinstance(raw_npcs.get(sel_uid), dict):
             tn = raw_npcs[sel_uid]
