@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::{GuildFrame, PartyMember, TaxiFrame, valid_party_members, valid_session},
+    social::{AcademyFrame, GuildFrame, PartyMember, TaxiFrame, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -54,6 +54,7 @@ pub struct Upload {
     pets: Option<PetFrame>,
     taxi: Option<TaxiFrame>,
     guild: Option<GuildFrame>,
+    academy: Option<AcademyFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -143,15 +144,34 @@ struct Sample {
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
     taxi: Option<TaxiFrame>,
-    guild: Option<Arc<GuildSample>>,
+    guild: Option<Arc<LeasedObservation<GuildFrame>>>,
+    academy: Option<Arc<LeasedObservation<AcademyFrame>>>,
     values: Map<String, Value>,
 }
 
-struct GuildSample {
+struct LeasedObservation<T> {
     observed_at: i64,
     received_at: i64,
     received: Instant,
-    frame: GuildFrame,
+    frame: T,
+}
+
+impl<T: Clone + PartialEq> LeasedObservation<T> {
+    fn live(&self) -> bool {
+        self.received.elapsed() < MAX_AGE
+    }
+
+    fn snapshot(&self) -> Option<(i64, i64, T)> {
+        self.live().then(|| (self.observed_at, self.received_at, self.frame.clone()))
+    }
+
+    fn update(current: &mut Option<Arc<Self>>, previous: Option<&Arc<Self>>) -> bool {
+        if let Some(current) = current {
+            return previous.is_none_or(|previous| previous.frame != current.frame);
+        }
+        *current = previous.cloned();
+        false
+    }
 }
 
 impl Sample {
@@ -160,9 +180,8 @@ impl Sample {
     }
 
     fn retain_sequence(&mut self) -> bool {
-        if self.guild.as_ref().is_some_and(|guild| guild.received.elapsed() >= MAX_AGE) {
-            self.guild = None;
-        }
+        self.guild = self.guild.take().filter(|guild| guild.live());
+        self.academy = self.academy.take().filter(|academy| academy.live());
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.observed_at = None;
@@ -209,6 +228,7 @@ struct Changes {
     pets: bool,
     taxi: bool,
     guild: bool,
+    academy: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -251,10 +271,11 @@ impl Measurements {
     }
 
     pub(crate) fn current_guild(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, GuildFrame)>> {
-        self.current(db, id, |sample| {
-            let guild = sample.guild.as_ref().filter(|guild| guild.received.elapsed() < MAX_AGE)?;
-            Some((guild.observed_at, guild.received_at, guild.frame.clone()))
-        })
+        self.current(db, id, |sample| sample.guild.as_deref()?.snapshot())
+    }
+
+    pub(crate) fn current_academy(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, AcademyFrame)>> {
+        self.current(db, id, |sample| sample.academy.as_deref()?.snapshot())
     }
 
     fn record(&self, id: i64, mut sample: Sample) -> Changes {
@@ -268,12 +289,8 @@ impl Measurements {
             return Changes::default();
         }
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
-        let previous_guild = previous.and_then(|previous| previous.guild.as_ref());
-        let guild_changed = sample.guild.as_ref()
-            .is_some_and(|guild| previous_guild.is_none_or(|previous| previous.frame != guild.frame));
-        if sample.guild.is_none() {
-            sample.guild = previous_guild.cloned();
-        }
+        let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
+        let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
@@ -292,7 +309,7 @@ impl Measurements {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
         Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed,
-            guild: guild_changed }
+            guild: guild_changed, academy: academy_changed }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -394,7 +411,7 @@ pub async fn ingest(
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
             && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none()
-            && upload.taxi.is_none() && upload.guild.is_none())
+            && upload.taxi.is_none() && upload.guild.is_none() && upload.academy.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
@@ -403,6 +420,7 @@ pub async fn ingest(
         || upload.pets.as_ref().is_some_and(|pets| !pets.valid())
         || upload.taxi.as_ref().is_some_and(|taxi| !taxi.valid())
         || upload.guild.as_ref().is_some_and(|guild| !guild.valid(&upload.target.name))
+        || upload.academy.as_ref().is_some_and(|academy| !academy.valid(&upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -422,15 +440,18 @@ pub async fn ingest(
             (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
                 && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
         });
-        let guild = upload.guild.map(|frame| Arc::new(GuildSample {
+        let guild = upload.guild.map(|frame| Arc::new(LeasedObservation {
             observed_at: observed_at.unwrap_or(upload.target.at), received_at, received,
             frame: frame.bind(guild_binding.as_deref()),
+        }));
+        let academy = upload.academy.map(|frame| Arc::new(LeasedObservation {
+            observed_at: observed_at.unwrap_or(upload.target.at), received_at, received, frame,
         }));
         let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at, sequence: upload.sequence, teleport: upload.teleport,
             received, received_at, point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, values,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, guild, academy, values,
         });
         Ok((id, changes))
     }).await?;
@@ -448,6 +469,9 @@ pub async fn ingest(
     }
     if changes.guild {
         let _ = app.view_changes.send(crate::live::Change::GuildRoster(id));
+    }
+    if changes.academy {
+        let _ = app.view_changes.send(crate::live::Change::Academy(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

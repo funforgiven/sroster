@@ -48,6 +48,10 @@ type GuildFrame = SocialObservationTime & {
   guild_live?: true;
   observations: { guild: GuildMember[] | null; guild_union: UnionGuild[] | null } | null;
 };
+type AcademyFrame = SocialObservationTime & {
+  academy_live?: true;
+  observations: { academy: AcademyMember[] | null; academy_notice?: AcademyNotice } | null;
+};
 type SocialFrame = SocialObservationTime & {
   observations: {
     party: PartyMember[] | null;
@@ -73,7 +77,7 @@ export function useSocial(id: string, enabled = true) {
   });
 }
 
-const socialFilters = { taxi: "taxi_only", guild_roster: "guild_only" } as const;
+const socialFilters = { taxi: "taxi_only", guild_roster: "guild_only", academy: "academy_only" } as const;
 
 function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
   const queryKey = ["social", id, topic];
@@ -444,7 +448,7 @@ export function AcademyRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const role = useCopy(academyRoleCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useFocusedSocial<AcademyFrame>(id, "academy");
   const frame = result.data;
   const rows = frame?.observations?.academy;
   const notice = frame?.observations?.academy_notice;
@@ -467,7 +471,9 @@ export function AcademyRoster({ id }: { id: string }) {
         </Dialog.Portal>
       </Dialog.Root>}
     </div>
-    <SocialStatus result={result} />
+    {!result.error && frame?.academy_live && frame.fresh
+      ? <p className="muted">{t("live")}</p>
+      : <SocialStatus result={result} />}
     {!result.error && frame?.at != null && (
       rows == null ? <p>{t("academyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noAcademyMembers")}</p>

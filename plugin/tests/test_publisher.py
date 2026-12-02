@@ -60,11 +60,11 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.status = 204
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
-            "X-Sroster-Live-Guild": "1",
+            "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
-            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True, guild=True))
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True, guild=True, academy=True))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -618,6 +618,58 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(final["observations"]["guild"], [])
             self.assertEqual(final["observations"]["guild_union"], [])
             self.assertEqual(source.call_count, native_reads)
+
+    def test_live_academy_qualifies_membership_and_notice_before_publishing_changes(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        confirmed = (scope, 50)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
+        publisher = plugin.LiveMeasurementPublisher()
+        scout = {"name": "Scout", "online": 1, "type": 2, "x": 1234, "y": 5678}
+        members = {"id": 237, 986101: {"name": "Blade", "online": 1, "type": 0}, 986102: scout}
+        plugin.academy_notice.record = (237, {"title": "First notice", "body": "Meet at the gate"})
+        with patch.object(plugin.phBot, "get_academy", create=True, return_value=members) as source, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            source.assert_not_called()
+            self.assertNotIn("academy", thread.call_args.kwargs["args"][1])
+            publisher.academy_frame = confirmed
+            publisher.tick(self.config, 2)
+            initial = thread.call_args.kwargs["args"][1]["academy"]
+            self.assertEqual(initial["academy_notice"]["title"], "First notice")
+            self.assertTrue(initial["academy"][1]["online"])
+            self.assertEqual(initial["game_locale"], 22)
+            self.assertNotIn("986102", json.dumps(initial))
+            self.assertNotIn("id", initial)
+            self.assertNotIn("x", initial["academy"][1])
+
+            me["hp"] -= 1
+            scout.update(online=0)
+            plugin.academy_notice.record = (237, {"title": "Résumé", "body": "Today\nOutside"})
+            publisher.tick(self.config, 2.5)
+            self.assertNotIn("academy", thread.call_args.kwargs["args"][1])
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertFalse(changed["academy"]["academy"][1]["online"])
+            self.assertEqual(changed["academy"]["academy_notice"]["body"], "Today\nOutside")
+
+            source.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": None, "game_locale": 22})
+            source.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": [], "game_locale": 22})
+            source.return_value = {"id": 238, 986101: members[986101]}
+            publisher.tick(self.config, 6)
+            self.assertNotIn("academy_notice", thread.call_args.kwargs["args"][1]["academy"])
+            self.assertIsNone(plugin.academy_notice.record)
+            source.return_value = {"id": 238, 986102: scout}
+            publisher.tick(self.config, 7)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["academy"], {"academy": None, "game_locale": 22})
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

@@ -149,7 +149,7 @@ struct GuildObservations {
     guild_union: Option<Vec<UnionGuild>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AcademyMember {
     name: String,
@@ -160,7 +160,7 @@ struct AcademyMember {
     role: Option<AcademyRole>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum AcademyRole { Guardian, Assistant, Apprentice }
 
@@ -175,11 +175,34 @@ impl AcademyRole {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AcademyNotice {
     title: String,
     body: String,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AcademyFrame {
+    #[serde(skip_serializing)]
+    game_locale: Option<u8>,
+    academy: Option<Vec<AcademyMember>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    academy_notice: Option<AcademyNotice>,
+}
+
+impl AcademyFrame {
+    pub(crate) fn valid(&self, reporter: &str) -> bool {
+        self.game_locale != Some(0)
+            && valid_academy(&self.academy, self.academy_notice.as_ref(), self.game_locale, reporter)
+            && self.academy.as_ref().is_none_or(|rows| rows.is_empty() || has_academy_member(rows, reporter))
+    }
+
+    fn project(mut self) -> Self {
+        project_academy(&mut self.academy, self.game_locale);
+        self
+    }
 }
 
 impl AcademyNotice {
@@ -291,23 +314,33 @@ impl Observations {
     fn valid(&self, reporter: &str) -> bool {
         self.game_locale != Some(0) && valid_party_members(&self.party)
             && valid_guild(&self.guild, &self.guild_union, self.game_locale, reporter)
-            && valid_roster(&self.academy, 64, |m| m.name.as_str(), |m| m.role.is_none())
-            && self.academy_notice.as_ref().is_none_or(|notice| {
-                self.game_locale == Some(VSRO_LOCALE) && notice.valid()
-                    && self.academy.as_ref().is_some_and(|rows| rows.iter().any(|m| m.name == reporter))
-            })
+            && valid_academy(&self.academy, self.academy_notice.as_ref(), self.game_locale, reporter)
             && self.players.as_ref().is_none_or(Players::valid)
             && valid_taxi(&self.taxi)
     }
 
     fn derive_roles(&mut self, own_guild: Option<&str>) {
         project_guild(&mut self.guild, &self.guild_union, self.game_locale, own_guild);
-        if self.game_locale.take() == Some(VSRO_LOCALE) {
-            if let Some(members) = self.academy.as_mut() {
-                for member in members {
-                    member.role = member.member_type.and_then(AcademyRole::from_vsro);
-                }
-            }
+        project_academy(&mut self.academy, self.game_locale.take());
+    }
+}
+
+fn has_academy_member(rows: &[AcademyMember], reporter: &str) -> bool {
+    rows.iter().any(|member| member.name == reporter)
+}
+
+fn valid_academy(academy: &Option<Vec<AcademyMember>>, notice: Option<&AcademyNotice>, locale: Option<u8>, reporter: &str) -> bool {
+    valid_roster(academy, 64, |member| member.name.as_str(), |member| member.role.is_none())
+        && notice.is_none_or(|notice| {
+            locale == Some(VSRO_LOCALE) && notice.valid()
+                && academy.as_ref().is_some_and(|rows| has_academy_member(rows, reporter))
+        })
+}
+
+fn project_academy(academy: &mut Option<Vec<AcademyMember>>, locale: Option<u8>) {
+    if locale == Some(VSRO_LOCALE) && let Some(members) = academy {
+        for member in members {
+            member.role = member.member_type.and_then(AcademyRole::from_vsro);
         }
     }
 }
@@ -433,6 +466,8 @@ pub struct Selection {
     taxi_only: bool,
     #[serde(default)]
     guild_only: bool,
+    #[serde(default)]
+    academy_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -440,6 +475,7 @@ enum SocialView<'a> {
     Full,
     Taxi(&'a Measurements),
     Guild(&'a Measurements),
+    Academy(&'a Measurements),
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
@@ -449,11 +485,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let measurements = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let view = match (selection.taxi_only, selection.guild_only) {
-            (true, false) => SocialView::Taxi(&measurements),
-            (false, true) => SocialView::Guild(&measurements),
-            (false, false) => SocialView::Full,
-            (true, true) => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection.")),
+        let view = match (selection.taxi_only, selection.guild_only, selection.academy_only) {
+            (true, false, false) => SocialView::Taxi(&measurements),
+            (false, true, false) => SocialView::Guild(&measurements),
+            (false, false, true) => SocialView::Academy(&measurements),
+            (false, false, false) => SocialView::Full,
+            _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observation selection.")),
         };
         read_snapshot(&tx, viewer, id, view).map(Json)
     }).await
@@ -471,11 +508,18 @@ pub(crate) fn guild_snapshot(db: &Connection, measurements: &Measurements, viewe
     read_snapshot(db, viewer, id, SocialView::Guild(measurements))
 }
 
+pub(crate) fn academy_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
+    read_snapshot(db, viewer, id, SocialView::Academy(measurements))
+}
+
 fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) -> Result<Value> {
     let columns = match view {
         SocialView::Taxi(_) => "json_extract(f.observations,'$.taxi')",
         SocialView::Guild(_) => "CASE WHEN f.observations IS NOT NULL THEN json_object(
             'guild',json_extract(f.observations,'$.guild'),'guild_union',json_extract(f.observations,'$.guild_union'),
+            'game_locale',json_extract(f.observations,'$.game_locale')) END",
+        SocialView::Academy(_) => "CASE WHEN f.observations IS NOT NULL THEN json_object(
+            'academy',json_extract(f.observations,'$.academy'),'academy_notice',json_extract(f.observations,'$.academy_notice'),
             'game_locale',json_extract(f.observations,'$.game_locale')) END",
         SocialView::Full => "f.observations",
     };
@@ -512,6 +556,16 @@ fn read_snapshot(db: &Connection, viewer: i64, id: i64, view: SocialView<'_>) ->
             .map(|observations| project_guild_frame(observations, guild.as_deref()));
         return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,
             "guild_name":guild,"observations":observations}));
+    }
+    if let SocialView::Academy(measurements) = view {
+        if let Some((observed_at, received_at, sample)) = measurements.current_academy(db, id)? {
+            return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
+                "academy_live":true,"observations":sample.project()}));
+        }
+        let observations = raw.map(|value| serde_json::from_str::<AcademyFrame>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?
+            .map(AcademyFrame::project);
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh && active,"observations":observations}));
     }
     let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;

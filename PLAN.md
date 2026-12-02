@@ -1246,6 +1246,12 @@ The signed-in reference audit reached Academy with no members. phBot’s guide c
 
 During final verification, compare each phBot `type` with the populated reference roles and native client. Check one older publisher, an unknown code and a supported locale with an observed empty academy. Use a disposable academy to compare the initial, blank, updated and line-wrapped notice, including non-ASCII text in the native encoding, and a plugin reload while already joined. Check malformed packets, login and academy changes, a reporter missing from the roster and revocation while the notice is open. Verify owners and read-only friends can view the same report and anonymous visitors cannot read it.
 
+#### Live Academy roster and notice — 2026-12-02
+
+Academy now streams scoped member presence, class and notice changes between full reports. phBot supplies the current roster and the publisher uses the previously qualified vSRO notice bound to that academy on the PC. A populated live list must include the reporter. The direct HTTP and WebSocket reads use the same projection and current grant, with regular social observations as fallback. [Live Academy API](docs/api.md#live-academy-view) · [phBot Academy reader](https://plugins.phbot.org/phbot-api/academy)
+
+In the final pass, open the Academy tab and notice on an enrolled disposable character. Compare a member login, a native class, a changed notice and a blank notice with phBot and the reference before the next full report. Switch academy or relog, verify old notice removal, and distinguish unavailable from empty membership. Check a missing or older publisher, lease expiry, a read-only friend and an unrelated user, and revoke the friend while the notice is open. Compare private and generic payloads and confirm native IDs and coordinates stay on the PC. Publisher, direct API and socket regressions are written. Native matching and populated saved invite lists still need separate qualification.
+
 #### Saved Academy options and matching — 2026-12-01
 
 The signed-in Blade’s Options tab explains that **Show academy invites** is a local phBot control whose state is absent from the saved profile. The reference provides guidance for changing it in phBot. The audit returned to the original page without applying a setting. [Reference Academy controls](FEATURES.md#character-page-layout-and-nested-controls)

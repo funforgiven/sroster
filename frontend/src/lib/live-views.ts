@@ -17,7 +17,7 @@ type View = { topic: "alert_inbox" | "reminder_inbox" | "schedule_list" }
   | { topic: "overview"; live: boolean }
   | { topic: "map_events"; filter: { hours: number; deaths: boolean; rares: boolean; equipment: boolean } }
   | { topic: "stall_inventory"; filter: StallInventoryFilter }
-  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "taxi" | "guild_roster" }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" | "consignment" | "stall_stock" | "stall_sales" | "pets" | "taxi" | "guild_roster" | "academy" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }
