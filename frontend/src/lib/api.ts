@@ -117,6 +117,7 @@ export interface Character {
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   trade_loop?: TradeLoop;
+  trade_loop_edit?: boolean;
   trade_transport_choices?: TradeTransportChoice[];
   premium?: Premium;
   vip?: Vip;

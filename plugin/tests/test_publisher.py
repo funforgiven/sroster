@@ -6774,6 +6774,30 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.quest_option_fields({"Loop": {"Higher Quests": False, "Higher Quests Level": 0}}),
                          {"loop.Higher Quests": False, "loop.Higher Quests Level": 0})
 
+    def test_trade_loop_order_preserves_opaque_rows_and_other_options(self):
+        plugin = self.plugin
+        session = plugin.game_session_id(plugin.game_epoch)
+        runs = [{"Unknown": ["first", "C:/native/private.txt"]}, ["second", False], {"Unmapped": 7}]
+        native = {"Trade": {"Loop": runs, "Repeat Trade Loop Count": 5}, "Other": {"preserve": True}}
+        expected = plugin.trade_loop_snapshot(native, "Hunt", session)["revision"]
+
+        def change(order, *, source=native, trading=False):
+            request = {"action": "set_trade_options", "parameters": {
+                "profile": "Hunt", "expected_revision": expected, "loop_order": order}}
+            self.assertEqual(plugin.profile_write_spec(request), ("trade_options", "loop_order"))
+            return plugin.prepare_profile_edit(self.config, {"trading": trading}, request, source)
+
+        revision, updated = change([2, 0])
+        self.assertEqual(updated, {**native, "Trade": {**native["Trade"], "Loop": [runs[2], runs[0]]}})
+        self.assertEqual(revision, plugin.trade_loop_snapshot(updated, "Hunt", session)["revision"])
+        self.assertEqual(len(native["Trade"]["Loop"]), 3)
+        self.assertEqual(change([])[1]["Trade"]["Loop"], [])
+        for invalid in ([True], [-1], [3], [0, 0], [0, 1, 2], {"run": 0}):
+            self.assertIsNone(change(invalid))
+        self.assertIsNone(change([2, 0], trading=True))
+        self.assertIsNone(change([2, 0], trading=None))
+        self.assertIsNone(change([2, 0], source={**native, "Trade": {"Loop": list(reversed(runs))}}))
+
     def test_trade_options_publish_and_edit_one_transport_mode_without_touching_the_route(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "trade-option-fields.json"
         catalog = json.loads(fields_path.read_text())
@@ -6804,6 +6828,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("private-fixture", json.dumps(frame))
         self.assertEqual(report["trade_loop"], self.plugin.trade_loop_snapshot(native, "Hunt", report["game_session"]))
         self.assertEqual(report["trade_loop"]["runs"], 1)
+        self.assertTrue(report["trade_loop_edit"])
         self.assertNotIn("private-fixture", json.dumps(report))
         for mode, flag in self.plugin.TRADE_TRANSPORT_FLAGS.items():
             changes = {mode_key: mode, "trade.Attack Radius": 0, "trade.Repeat Trade Loop Count": 10000}

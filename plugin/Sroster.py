@@ -2492,11 +2492,19 @@ def mastery_revision(session, profile, settings):
     return hashlib.blake2s(raw.encode("ascii"), key=MASTERY_KEY).hexdigest()
 
 
-def trade_loop_snapshot(saved, profile, session):
+TRADE_LOOP_EDIT_LIMIT = 128
+
+
+def saved_trade_loop(saved):
     trade = profile_section(saved, "Trade")
+    if isinstance(trade, dict) and isinstance(runs := trade.get("Loop"), list):
+        return runs
+
+
+def trade_loop_snapshot(saved, profile, session):
     if not valid_profile_name(profile) or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session):
         return None
-    if isinstance(trade, dict) and isinstance(runs := trade.get("Loop"), list):
+    if (runs := saved_trade_loop(saved)) is not None:
         return {"runs": len(runs), "revision": mastery_revision(session, "trade-loop:" + profile, runs)}
 
 
@@ -9920,8 +9928,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
     data.pop("trade_loop", None)
+    data.pop("trade_loop_edit", None)
     if (loop := trade_loop_snapshot(profile, active_profile, data.get("game_session"))) is not None:
         data["trade_loop"] = loop
+        if (writable_profile and 1 <= loop["runs"] <= TRADE_LOOP_EDIT_LIMIT and data.get("bot_controls") is True
+                and setting_enabled(config, data, "trade_options", "set_profile")):
+            data["trade_loop_edit"] = True
     data.pop("lure_script_revision", None)
     lure_script = None
     lure_path = lure_script_path(profile)
@@ -12495,10 +12507,35 @@ def profile_write_spec(command):
     params = command.get("parameters")
     if standalone_condition_edit(command):
         return "standalone_conditions", "standalone_change"
+    if trade_loop_edit(command):
+        return "trade_options", "loop_order"
     if (command["action"] == "assign_training_script" and isinstance(params, dict)
             and params.get("scope") == "lure"):
         return "lure_script", "scope", "script_id"
     return PROFILE_WRITES[command["action"]]
+
+
+def trade_loop_edit(command):
+    params = command.get("parameters")
+    return command.get("action") == "set_trade_options" and isinstance(params, dict) and "loop_order" in params
+
+
+def prepare_trade_loop_edit(me, params, saved, session):
+    if me.get("trading") is not False:
+        return None
+    runs = saved_trade_loop(saved)
+    snapshot = trade_loop_snapshot(saved, params["profile"], session)
+    order = params["loop_order"]
+    if (runs is None or snapshot is None or snapshot["revision"] != params["expected_revision"]
+            or not 1 <= len(runs) <= TRADE_LOOP_EDIT_LIMIT or not isinstance(order, list) or len(order) > len(runs)
+            or not all(type(index) is int and 0 <= index < len(runs) for index in order)
+            or len(set(order)) != len(order) or order == list(range(len(runs)))):
+        return None
+    updated = deepcopy(saved)
+    original = updated["Trade"]["Loop"]
+    updated["Trade"]["Loop"] = [original[index] for index in order]
+    desired = trade_loop_snapshot(updated, params["profile"], session)["revision"]
+    return (desired, updated) if desired != snapshot["revision"] else None
 
 
 def matching_password_edit(command):
@@ -12587,6 +12624,8 @@ def prepare_profile_edit(config, me, command, saved):
     expected = params["expected_revision"]
     if standalone_condition_edit(command):
         return prepare_standalone_condition(config, me, command, saved, session)
+    if trade_loop_edit(command):
+        return prepare_trade_loop_edit(me, params, saved, session)
     if matching_password_edit(command):
         return prepare_matching_password(command, saved, session)
     if command["action"] == "assign_training_script":
@@ -12784,6 +12823,9 @@ class ProfileWriter:
             observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
         elif standalone_condition_edit(command):
             observed = standalone_condition_state(saved)
+        elif trade_loop_edit(command):
+            loop = trade_loop_snapshot(saved, job["profile"], game_session_id(game_epoch))
+            observed = loop["revision"] if loop is not None else None
         elif command["action"] == "assign_training_script":
             observed = (lure_script_path(saved) if command["parameters"].get("scope") == "lure"
                         else editable_training_areas(saved))

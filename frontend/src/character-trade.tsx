@@ -11,6 +11,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { SavedProfileSettings } from "./profile-settings";
 import { TradeItems } from "./trade-items";
+import { TradeLoopEditor } from "./trade-loop-editor";
 import { RequestErrorText } from "./request-error-text";
 
 const cargoSections = ["transport", "job_pouch"] as const;
@@ -74,7 +75,10 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
           <div><dt>{t("savedRuns")}</dt><dd>{character.trade_loop?.runs.toLocaleString(locale) ?? t("unavailable")}</dd></div>
         </dl>
         {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
-        {tab === "loop" && <TradeTransports choices={character.trade_transport_choices} />}
+        {tab === "loop" && <div className="actions">
+          <TradeLoopEditor id={id} character={character} csrf={csrf} canWrite={canWrite} />
+          <TradeTransports choices={character.trade_transport_choices} />
+        </div>}
       </section>
       {(jobType || nickname || level !== null || progress) ? <section className="panel">
         <h2 className="card-label">{t("jobProgress")}</h2>

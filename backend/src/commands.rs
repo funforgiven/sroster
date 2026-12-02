@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+pub(crate) const TRADE_LOOP_EDIT_LIMIT: u32 = 128;
 pub(crate) const RECEIPT_STATUS: &str =
     "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
           WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";
@@ -273,6 +274,7 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
 ) -> Result<bool> {
     let state: &[&str] = match action {
         "start_trade" | "stop_trade" => &["trading", "dead"],
+        "set_trade_options" if actions::is_trade_loop_edit(action, parameters) => &["trading"],
         "start_trace" | "job_suit_on" | "job_suit_off" => &["dead"],
         _ => return Ok(actions::enabled(action, parameters, &report)),
     };
@@ -303,6 +305,9 @@ fn control_enabled(db: &Connection, measurements: &Measurements, character: i64,
 }
 
 fn matches_saved_frame(db: &Connection, action: &str, actor: i64, character: i64, parameters: &Value) -> Result<bool> {
+    if actions::is_trade_loop_edit(action, parameters) {
+        return Ok(true); // The current report carries the revision of the entire native list.
+    }
     if matching_password::is_edit(parameters) {
         return matching_password::matches_frame(db, action, character, parameters);
     }

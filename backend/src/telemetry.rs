@@ -243,6 +243,11 @@ fn clean_with_instances(
         && let Some(revision) = loop_state["revision"].as_str().filter(|revision| hex_revision(revision))
     {
         out.insert("trade_loop".into(), json!({"runs":runs,"revision":revision}));
+        if (1..=crate::commands::TRADE_LOOP_EDIT_LIMIT).contains(&runs)
+            && input.get("bot_controls").and_then(Value::as_bool) == Some(true)
+            && input.get("trade_loop_edit").and_then(Value::as_bool) == Some(true) {
+            out.insert("trade_loop_edit".into(), json!(true));
+        }
     }
     if out.get("game_locale").and_then(Value::as_u64) == Some(22)
         && let Some(choices) = input.get("trade_transport_choices").and_then(trade_transport_choices)
