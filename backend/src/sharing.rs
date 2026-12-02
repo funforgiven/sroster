@@ -4,15 +4,17 @@ use crate::{
     commands,
     containers::{BAG_SLOT_LIMIT, BAG_START, JOB_SLOT},
     db::{ApiError, App, Result},
+    item_cards::art::{self, Art},
     live::Change,
     map::native as native_routes,
     roster::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS},
-    telemetry::label,
+    telemetry::{hex_revision, label},
 };
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
+    response::Response,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -169,30 +171,36 @@ fn fields(source: &Value, names: &[&str]) -> Value {
     safe
 }
 
-fn public_items(raw: Option<String>, includes_slot: impl Fn(u64) -> bool) -> Result<Value> {
+fn public_items(raw: Option<String>, includes_slot: impl Fn(u64) -> bool, art: Option<(&Art, &str)>) -> Result<Value> {
     let Some(raw) = raw else { return Ok(Value::Null) };
     let items: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
     let Some(items) = items.as_array() else { return Ok(Value::Null) };
     let mut rows: Vec<_> = items.iter().filter_map(|item| {
         let slot = item["slot"].as_u64().filter(|&slot| includes_slot(slot))?;
-        let row = fields(item, &["slot", "name", "quantity", "plus", "durability"]);
+        let mut row = fields(item, &["slot", "name", "quantity", "plus", "durability"]);
+        if let Some((art, server)) = art
+            && let Some(model) = item["model"].as_u64().and_then(|id| u32::try_from(id).ok())
+            && let Some(key) = art.key(server, model, item["code"].as_str(), item["name"].as_str(), true)
+        {
+            row["icon"] = json!(key);
+        }
         Some((slot, row))
     }).collect();
     rows.sort_unstable_by_key(|(slot, _)| *slot);
     Ok(json!(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()))
 }
 
-fn public_inventory(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
+fn public_inventory(db: &Connection, character: i64, art: Option<(&Art, &str)>) -> Result<(Value, Option<i64>)> {
     let (raw, expires) = db.query_row(
         "SELECT items,CASE WHEN live=1 THEN at+?2 END FROM current_carried_inventory WHERE character=?1",
         params![character, crate::containers::live::FRESH_SECONDS],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let slots = u64::from(BAG_START)..u64::from(BAG_SLOT_LIMIT);
-    Ok((public_items(raw, |slot| slots.contains(&slot))?, expires))
+    Ok((public_items(raw, |slot| slots.contains(&slot), art)?, expires))
 }
 
-fn public_worn(db: &Connection, character: i64, include_saved: bool) -> Result<(Value, Option<i64>)> {
+fn public_worn(db: &Connection, character: i64, include_saved: bool, art: Option<(&Art, &str)>) -> Result<(Value, Option<i64>)> {
     let (raw, expires) = db.query_row(
         "SELECT CASE WHEN l.character IS NOT NULL THEN json_extract(l.contents,'$.items')
                      WHEN json_extract(d.contents,'$.size')=?3 THEN json_extract(d.contents,'$.items') END,
@@ -205,7 +213,7 @@ fn public_worn(db: &Connection, character: i64, include_saved: bool) -> Result<(
         params![character, crate::containers::live::FRESH_SECONDS, BAG_START, include_saved],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    Ok((public_items(raw, |slot| slot < u64::from(BAG_START) && slot != u64::from(JOB_SLOT))?, expires))
+    Ok((public_items(raw, |slot| slot < u64::from(BAG_START) && slot != u64::from(JOB_SLOT), art)?, expires))
 }
 
 fn equipment_summary(report: &Value, current: Option<&[Value]>) -> Value {
@@ -235,13 +243,30 @@ fn public_digest(token: &str) -> Result<String> {
         .then(|| auth::digest(token)).ok_or_else(missing)
 }
 
-pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+fn public_request_digest(headers: &HeaderMap) -> Result<String> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .ok_or_else(missing)?;
-    Ok(Json(public_snapshot(&app, public_digest(token)?).await?.data))
+    public_digest(token)
+}
+
+pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    Ok(Json(public_snapshot(&app, public_request_digest(&headers)?).await?.data))
+}
+
+pub async fn public_profile_icon(State(app): State<App>, Path(key): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let art = app.item_art.as_ref().filter(|_| hex_revision(&key)).ok_or_else(missing)?;
+    let snapshot = public_snapshot(&app, public_request_digest(&headers)?).await?;
+    let visible = ["inventory", "worn"].into_iter().any(|section| {
+        snapshot.data["sections"][section].as_array().is_some_and(|items|
+            items.iter().any(|item| item["icon"].as_str() == Some(key.as_str())))
+    });
+    if !visible {
+        return Err(missing());
+    }
+    Ok(art::response(art.read(&key).await.ok_or_else(missing)?))
 }
 
 struct PublicSnapshot {
@@ -254,6 +279,7 @@ struct PublicSnapshot {
 
 async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
     let measurements = app.live_measurements.clone();
+    let art = app.item_art.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
         let (link, character, name, server, raw, selected, last_report, now, publisher_connected) = tx.query_row(
@@ -268,6 +294,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         )?;
         let source: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
         let selected: Vec<String> = serde_json::from_str(&selected).map_err(|_| missing())?;
+        let art = art.as_deref().map(|art| (art, server.as_str()));
         let shares_equipment = selected.iter().any(|section| section == "equipment");
         let shares_worn = selected.iter().any(|section| section == "worn");
         let offline_at = last_report + ONLINE_SECONDS + 1;
@@ -313,7 +340,7 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                     activity
                 }
                 "inventory" => {
-                    let (items, expires) = public_inventory(&tx, character)?;
+                    let (items, expires) = public_inventory(&tx, character, art)?;
                     next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
                     items
                 }
@@ -321,7 +348,8 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
             };
         }
         if shares_equipment || shares_worn {
-            let (items, expires) = public_worn(&tx, character, shares_worn)?;
+            let worn_art = if shares_worn { art } else { None };
+            let (items, expires) = public_worn(&tx, character, shares_worn, worn_art)?;
             next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
             if shares_equipment {
                 let current = items.as_array().filter(|_| expires.is_some()).map(Vec::as_slice);

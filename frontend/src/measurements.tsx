@@ -57,13 +57,16 @@ export function ItemTable(props: ComponentProps<typeof InventoryTable>) {
   );
 }
 
-export function Inventory({ items }: { items?: Item[] | null }) {
+export function Inventory({ items, renderItem }: {
+  items?: Item[] | null;
+  renderItem?: ComponentProps<typeof InventoryTable>["renderItem"];
+}) {
   const t = useCopy(inventoryCopy);
   return (
     <section className="panel">
       <h2>{t("inventory")}</h2>
       {items?.length ? (
-        <ItemTable items={items} />
+        <ItemTable items={items} label={t("inventory")} renderItem={renderItem} />
       ) : (
         <p>{t(items ? "bagEmpty" : "bagUnavailable")}</p>
       )}

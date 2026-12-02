@@ -1,4 +1,5 @@
 import { ItemCard, type CardTarget } from "./item-card";
+import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import type { Item } from "./lib/api";
 import { inventoryCopy } from "./lib/inventory-copy";
@@ -12,12 +13,16 @@ export default function ItemTable({
   items,
   target,
   slotName,
+  label,
+  renderItem,
   showEquipmentDetails = true,
   onPickRules,
 }: {
   items: Item[];
   target?: Omit<CardTarget, "index">;
   slotName?: (slot: number) => string;
+  label?: string;
+  renderItem?: (item: Item) => ReactNode;
   showEquipmentDetails?: boolean;
   onPickRules?: (item: Item & { model: number }, origin: HTMLButtonElement) => void;
 }) {
@@ -26,7 +31,8 @@ export default function ItemTable({
   const locale = useLocale();
   const number = (value: number | undefined) => value?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—";
   return (
-    <div className="table-scroll" lang={locale}>
+    <div className="table-scroll" lang={locale} role={label ? "region" : undefined}
+      tabIndex={label ? 0 : undefined} aria-label={label}>
       <table>
         <thead>
           <tr>
@@ -49,10 +55,10 @@ export default function ItemTable({
             })}>
               <td>{slotName?.(i.slot) ?? i.slot}</td>
               <td>
-                <ItemCard
+                {renderItem ? renderItem(i) : <ItemCard
                   item={i}
                   target={target && { ...target, index: i.slot }}
-                />
+                />}
               </td>
               <td>{number(i.quantity)}</td>
               {showEquipmentDetails && <>

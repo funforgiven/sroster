@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { inventoryCopy } from "./lib/inventory-copy";
+import { useItemArtUrl } from "./lib/item-art";
 import { useLiveView } from "./lib/live-views";
 import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
 import { overlayCopy } from "./lib/overlay-copy";
-import { publicOptions, usePublicToken, usePublicView } from "./lib/public";
+import { usePublicToken, usePublicView } from "./lib/public";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
 
@@ -129,32 +130,9 @@ function Meter({
   );
 }
 function DropIcon({ icon, token }: { icon: string; token?: string }) {
-  const { data: png } = useQuery({
-    queryKey: ["stream-drop-icon", token ?? null, icon],
-    retry: false,
-    staleTime: Infinity,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      const path = token ? "/api/public/stream/icons/" : "/api/overlay/preview/icons/";
-      const response = await fetch(path + encodeURIComponent(icon), {
-        credentials: "same-origin",
-        cache: "no-store",
-        ...(token ? publicOptions(token) : {}),
-        signal,
-      });
-      if (!response.ok) throw new Error("Drop icon unavailable.");
-      return response.blob();
-    },
-  });
-  const [image, setImage] = useState<{ png: Blob; url: string }>();
-  useEffect(() => {
-    if (!png) return;
-    const url = URL.createObjectURL(png);
-    setImage({ png, url });
-    return () => URL.revokeObjectURL(url);
-  }, [png]);
-  if (!image || image.png !== png) return null;
-  return <img src={image.url} alt="" width="24" height="24" />;
+  const path = token ? "/api/public/stream/icons/" : "/api/overlay/preview/icons/";
+  const url = useItemArtUrl(path + encodeURIComponent(icon), token);
+  return url ? <img src={url} alt="" width="24" height="24" /> : null;
 }
 
 function Output({ frame, token }: { frame: Frame; token?: string }) {

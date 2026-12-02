@@ -613,6 +613,143 @@ async fn public_inventory_uses_current_scoped_bag_and_keeps_the_public_allowlist
 }
 
 #[tokio::test]
+async fn shared_character_art_requires_the_current_link_scope_and_exact_native_item() {
+    use futures_util::{SinkExt, StreamExt};
+    use resvg::tiny_skia::{Color, Pixmap};
+    use sha2::{Digest, Sha256};
+    use std::time::Duration;
+    use tokio_tungstenite::{connect_async, tungstenite::{Message, client::IntoClientRequest}};
+
+    let (_tmp, mut app, _) = fixture().await;
+    let assets = tempfile::tempdir().unwrap();
+    let write_icon = |color: Color| {
+        let mut image = Pixmap::new(2, 2).unwrap();
+        image.fill(color);
+        let png = image.encode_png().unwrap();
+        let key = format!("{:x}", Sha256::digest(&png));
+        std::fs::write(assets.path().join(format!("{key}.png")), &png).unwrap();
+        (key, png)
+    };
+    let (bag_key, bag_png) = write_icon(Color::from_rgba8(86, 130, 153, 255));
+    let (worn_key, _) = write_icon(Color::from_rgba8(126, 90, 89, 255));
+    let install = |app: &mut crate::db::App, public: bool| {
+        let manifest = json!({"version":1,"sets":[{"server":"Legion","public":public,"items":[
+            {"model":19,"name":"Native potion","code":"ITEM_BAG","file":bag_key},
+            {"model":20,"name":"Native blade","code":"ITEM_WORN","file":worn_key}
+        ]}]});
+        std::fs::write(assets.path().join("manifest.json"), manifest.to_string()).unwrap();
+        app.item_art = Some(crate::item_cards::art::Art::load(assets.path()).unwrap().into());
+    };
+    install(&mut app, false);
+    let private = app.clone();
+    install(&mut app, true);
+
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let [basic, bag, worn] = std::array::from_fn::<_, 3, _>(|_| auth::random());
+    let owner_digest = auth::digest(&owner);
+    let installation_digest = auth::digest(&credential);
+    let digests = [auth::digest(&basic), auth::digest(&bag), auth::digest(&worn)];
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute(r#"INSERT INTO sroster_publiclink(id,character_id,digest,label,sections,created_at) VALUES
+            (1,1,?1,'Summary','["equipment"]',CURRENT_TIMESTAMP),
+            (2,1,?2,'Bag','["inventory"]',CURRENT_TIMESTAMP),
+            (3,1,?3,'Worn','["worn"]',CURRENT_TIMESTAMP)"#, digests)?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, value: Value| {
+        let result = api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+        assert_eq!(result.status(), 204);
+    };
+    let login = "a".repeat(32);
+    publish("/v1/report", json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
+        "game_session":login,"game_account_id":17,"weapon":"Native blade"})).await;
+    let carried = json!({"size":16,"items":[
+        {"slot":13,"name":"Native potion","quantity":4,"model":19},
+        {"slot":14,"name":"Native potion","quantity":2,"model":19,"code":"WRONG_CODE"}
+    ]});
+    let equipment = json!({"size":13,"items":[
+        {"slot":6,"name":"Native blade","quantity":1,"model":20,"code":"ITEM_WORN","durability":0}
+    ]});
+    publish("/v1/containers", json!({"at":at,"server":"Legion","name":"Blade",
+        "containers":{"carried":carried,"equipment":equipment}})).await;
+    let guest = async |state: &crate::db::App, path: &str, token: Option<&str>| {
+        let mut request = Request::get(path);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        router(state.clone()).oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let profile = async |state: &crate::db::App, token: &str| {
+        let response = guest(state, "/api/public/profile", Some(token)).await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let bag_icon = format!("/api/public/profile/icons/{bag_key}");
+    let worn_icon = format!("/api/public/profile/icons/{worn_key}");
+    assert_eq!(guest(&private, &bag_icon, Some(&bag)).await.status(), 404);
+    assert!(profile(&private, &bag).await["sections"]["inventory"][0].get("icon").is_none());
+    for token in [None, Some(basic.as_str()), Some(worn.as_str())] {
+        assert_eq!(guest(&app, &bag_icon, token).await.status(), 404);
+    }
+    assert_eq!(guest(&app, &worn_icon, Some(&bag)).await.status(), 404);
+    assert_eq!(guest(&app, &worn_icon, Some(&basic)).await.status(), 404);
+    assert_eq!(guest(&app, &worn_icon, Some(&worn)).await.status(), 200);
+    let image = guest(&app, &bag_icon, Some(&bag)).await;
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.headers()["cache-control"], "no-store");
+    assert_eq!(image.headers()["content-type"], "image/png");
+    assert_eq!(to_bytes(image.into_body(), 65536).await.unwrap().as_ref(), bag_png.as_slice());
+    assert_eq!(profile(&app, &worn).await["sections"]["worn"], json!([{
+        "slot":6,"name":"Native blade","quantity":1,"durability":0,"icon":worn_key
+    }]));
+    let bag_snapshot = profile(&app, &bag).await;
+    assert_eq!(bag_snapshot["sections"], json!({"inventory":[
+        {"slot":13,"name":"Native potion","quantity":4,"icon":bag_key},
+        {"slot":14,"name":"Native potion","quantity":2}
+    ]}));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{address}/api/public/profile/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    socket.send(Message::Text(json!({"token":bag}).to_string().into())).await.unwrap();
+    let mut next_frame = async || {
+        let message = tokio::time::timeout(Duration::from_secs(2), socket.next()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()["data"].clone()
+    };
+    assert_eq!(next_frame().await, bag_snapshot);
+    publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,"sequence":1,
+        "carried":{"size":16,"items":[]},"equipment":equipment})).await;
+    assert_eq!(next_frame().await["sections"]["inventory"], json!([]));
+    assert_eq!(guest(&app, &bag_icon, Some(&bag)).await.status(), 404);
+
+    let update = async |method: &str, path: &str, body: &str| {
+        api.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={owner}")).header("x-csrf-token", "csrf")
+            .header("content-type", "application/json").body(Body::from(body.to_owned())).unwrap()).await.unwrap().status()
+    };
+    assert_eq!(update("PUT", "/api/links/3/sections/worn", r#"{"included":false}"#).await, 204);
+    assert_eq!(guest(&app, &worn_icon, Some(&worn)).await.status(), 404);
+    assert_eq!(update("PUT", "/api/links/3/sections/worn", r#"{"included":true}"#).await, 204);
+    assert_eq!(guest(&app, &worn_icon, Some(&worn)).await.status(), 200);
+    assert_eq!(update("POST", "/api/links/3/revoke", "{}").await, 204);
+    assert_eq!(guest(&app, &worn_icon, Some(&worn)).await.status(), 404);
+    server.abort();
+}
+
+#[tokio::test]
 async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
     use axum::http::StatusCode;
     use futures_util::{SinkExt, StreamExt};

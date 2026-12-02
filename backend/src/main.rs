@@ -269,6 +269,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/profile", get(sharing::public_profile))
         .route("/api/public/profile/live", get(sharing::public_live::upgrade))
+        .route("/api/public/profile/icons/{key}", get(sharing::public_profile_icon))
         .merge(publisher_routes())
         .route(
             "/api/alerts/settings",

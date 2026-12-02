@@ -1,13 +1,15 @@
 import type { Item } from "./lib/api";
 import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
+import { useItemArtUrl } from "./lib/item-art";
 import { useCopy, useLocale } from "./lib/locale";
 import { usePublicToken, usePublicView } from "./lib/public";
 import {
   publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy,
 } from "./lib/public-character-copy";
 import { Inventory, ItemTable } from "./measurements";
+import { ItemCard } from "./item-card";
 
-type PublicItem = Pick<Item, "slot" | "name" | "quantity" | "plus" | "durability">;
+type PublicItem = Pick<Item, "slot" | "name" | "quantity" | "plus" | "durability"> & { icon?: string };
 type PublicProfile = {
   character: { name: string; server: string; level: number | null; role?: string | null };
   sections: Partial<Record<keyof typeof publicFacts, Record<string, unknown>>> & {
@@ -23,6 +25,12 @@ function validProfile(frame: PublicProfile) {
     && frame.sections != null && typeof frame.sections === "object" && !Array.isArray(frame.sections);
 }
 
+function SharedItem({ item, token }: { item: PublicItem; token: string }) {
+  const icon = typeof item.icon === "string" && /^[a-f0-9]{64}$/.test(item.icon) ? item.icon : undefined;
+  const url = useItemArtUrl(icon ? "/api/public/profile/icons/" + icon : null, token);
+  return <ItemCard item={item} publicIconIdentity={icon} publicIconUrl={url} />;
+}
+
 export function SharedCharacter() {
   const token = usePublicToken();
   const locale = useLocale();
@@ -34,6 +42,7 @@ export function SharedCharacter() {
   if (!token || query.data === null || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
   const { character, sections } = query.data;
+  const renderItem = (item: Item) => <SharedItem item={item} token={token} />;
   const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
     .filter((section) => sections[section] != null);
   return (
@@ -73,12 +82,12 @@ export function SharedCharacter() {
       </div>}
       {"worn" in sections && <section className="panel">
         <h2>{sectionLabel("worn")}</h2>
-        {sections.worn?.length ? <ItemTable items={sections.worn} slotName={(number) => {
+        {sections.worn?.length ? <ItemTable items={sections.worn} label={sectionLabel("worn")} renderItem={renderItem} slotName={(number) => {
           const slot = wornSlots.find((entry) => entry.slot === number);
           return slot ? slotLabel(slot.label) : slotLabel("slot", { number: number.toLocaleString(locale) });
         }} /> : <p>{t(sections.worn ? "wornEmpty" : "emptySection")}</p>}
       </section>}
-      {"inventory" in sections && <Inventory items={sections.inventory} />}
+      {"inventory" in sections && <Inventory items={sections.inventory} renderItem={renderItem} />}
     </div>
   );
 }

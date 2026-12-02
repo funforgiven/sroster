@@ -1,12 +1,41 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { itemArtOptions } from "../src/lib/item-art.ts";
 import { publicFallbackOptions, storePublicSnapshot } from "../src/lib/public.ts";
 
 type View = { name: string };
 const valid = (view: View) => typeof view?.name === "string";
 const token = "a".repeat(43);
 const secondToken = "b".repeat(43);
+
+test("shared item images use only the link bearer and isolate the same icon across links", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  const url = "/api/public/profile/icons/" + "a".repeat(64);
+  const request = context.mock.method(globalThis, "fetch", async (path: string, options: RequestInit) => {
+    assert.equal(path, url);
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.referrerPolicy, "no-referrer");
+    assert.equal(options.redirect, "error");
+    const bearer = new Headers(options.headers).get("Authorization");
+    if (bearer === "Bearer " + token) {
+      return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } });
+    }
+    assert.equal(bearer, "Bearer " + secondToken);
+    return new Response(null, { status: 404 });
+  });
+  const allowed = itemArtOptions(url, token);
+  const withdrawn = itemArtOptions(url, secondToken);
+  assert.equal(itemArtOptions(null, token).enabled, false);
+  const png = await client.fetchQuery(allowed);
+  assert.equal(png?.type, "image/png");
+  assert.equal(client.getQueryData(withdrawn.queryKey), undefined);
+  await assert.rejects(client.fetchQuery(withdrawn));
+  assert.equal(client.getQueryData(withdrawn.queryKey), undefined);
+  assert.equal(request.mock.callCount(), 2);
+});
 
 test("an HTTP denial clears just its public link and prevents a late socket frame", async (context) => {
   const client = new QueryClient();

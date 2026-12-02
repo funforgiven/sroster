@@ -117,6 +117,7 @@ export function ItemCard({
   target,
   artCharacter,
   publicIconUrl,
+  publicIconIdentity,
   children,
   triggerClassName,
   ariaLabel,
@@ -129,6 +130,7 @@ export function ItemCard({
   target?: CardTarget;
   artCharacter?: number;
   publicIconUrl?: string;
+  publicIconIdentity?: string;
   children?: ReactNode;
   triggerClassName?: string;
   ariaLabel?: string;
@@ -137,7 +139,7 @@ export function ItemCard({
   iconSize?: number;
 }) {
   const character = target?.character ?? artCharacter;
-  const selection = JSON.stringify([character, target?.source, target?.index, publicIconUrl]);
+  const selection = JSON.stringify([character, target?.source, target?.index, publicIconIdentity ?? publicIconUrl]);
   const [view, setView] = useState<{ selection: string; item: CardItem; picture: boolean } | null>(null);
   const [failedPublicIcon, setFailedPublicIcon] = useState<string>();
   const open = view?.selection === selection && sameCardModel(view.item, item);
