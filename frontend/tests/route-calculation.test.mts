@@ -7,6 +7,7 @@ const defaults = {
   key: first.key,
   lastDispatched: first.key,
   native: true,
+  active: true,
   blocked: false,
   rateLimited: false,
   attempt: first,
@@ -46,4 +47,16 @@ test("manual route compilation uses its own debounce and ignores a native cooldo
   assert.equal(nextRouteDispatch(busy), null);
   assert.deepEqual(nextRouteDispatch({ ...busy, key: "manual draft" }), { delay: 160 });
   assert.equal(nextRouteDispatch({ ...busy, key: "manual draft", blocked: true }), null);
+});
+
+test("an idle map defers new calculations and bounded retries until Continue", () => {
+  const draft = { ...defaults, key: "latest unseen draft" };
+  assert.equal(nextRouteDispatch({ ...draft, active: false }), null);
+  assert.equal(nextRouteDispatch({ ...draft, active: false, native: false }), null);
+  assert.deepEqual(nextRouteDispatch(draft), { delay: 320 });
+
+  const retry = { ...defaults, rateLimited: true, slotAvailableAt: 2_000 + slotRetryDelay };
+  assert.equal(nextRouteDispatch({ ...retry, active: false }), null);
+  assert.deepEqual(nextRouteDispatch(retry), { delay: slotRetryDelay, retry: first });
+  assert.equal(nextRouteDispatch({ ...retry, now: 51_001 }), null);
 });

@@ -37,6 +37,8 @@ export function RoutePlanner({
   character,
   reporter,
   region,
+  active,
+  isActive,
   origin,
   editor,
   style,
@@ -61,6 +63,8 @@ export function RoutePlanner({
   character: number;
   reporter: string;
   region: number;
+  active: boolean;
+  isActive: () => boolean;
   origin: Coordinates;
   editor: WaypointEditor;
   style: WaypointStyle;
@@ -103,7 +107,7 @@ export function RoutePlanner({
   const script = draft.applied;
   const pasteText = draft.pasted ?? script;
 
-  const calculation = useRouteCalculation(character);
+  const calculation = useRouteCalculation(character, active);
   const { csrf } = calculation;
   const { current } = editor;
   const areas = style === "allow_teleports" ? caveChoices : null;
@@ -137,7 +141,7 @@ export function RoutePlanner({
     mutationFn: (input: { script: string; fare_source?: FareSource; request_id?: string }) =>
       post<ScriptPreview | { id: string }>(`${url}/reverse`, csrf, input),
   });
-  const returnRoute = useRouteResult(character, queuedReverse?.id);
+  const returnRoute = useRouteResult(character, queuedReverse?.id, active);
   const returnStatus = returnRoute.data?.status;
   const waitingForReturn = !!queuedReverse && !returnRoute.isError
     && (returnRoute.isPending || returnStatus === "queued" || returnStatus === "running");
@@ -156,20 +160,20 @@ export function RoutePlanner({
   const blocked = importScript.isPending || reverse.isPending || waitingForReturn
     || (native ? calculation.pending : compile.isPending);
   const dispatchableKey = useRef<string | null>(null);
-  dispatchableKey.current = canCalculate && !blocked ? planKey : null;
+  dispatchableKey.current = active && isActive() && canCalculate && !blocked ? planKey : null;
   const sameAttempt = planKey !== null && activeAttempt.current?.key === planKey;
   const sameCompile = planKey !== null && compile.variables?.key === planKey;
   const rateLimited = calculation.create.error instanceof ApiError && calculation.create.error.status === 429;
   const now = performance.now();
   const dispatch = nextRouteDispatch({
-    key: canCalculate ? planKey : null, lastDispatched: lastDispatched.current, native, blocked,
+    key: canCalculate ? planKey : null, lastDispatched: lastDispatched.current, native, active, blocked,
     rateLimited, attempt: activeAttempt.current, slotAvailableAt: calculation.slotAvailableAt, now,
   });
   const delay = dispatch?.delay;
   const retry = dispatch?.retry;
 
   function runCalculation(retryAttempt?: NativeRouteAttempt) {
-    if (!planKey || planKey !== dispatchableKey.current) return;
+    if (!planKey || planKey !== dispatchableKey.current || !isActive()) return;
     dispatchableKey.current = null;
     lastDispatched.current = planKey;
     setCopyStatus(null);
@@ -197,24 +201,24 @@ export function RoutePlanner({
     && nativeResult?.status === "ready" ? nativeResult : undefined;
   const calculated = native ? ownNativeResult : sameCompile ? compile.data : undefined;
   useEffect(() => {
-    if (!calculated?.preview) return;
+    if (!active || !calculated?.preview) return;
     if (appliedCalculation.current?.result === calculated && appliedCalculation.current.plan === current) return;
     appliedCalculation.current = { result: calculated, plan: current };
     if (calculated.script !== null) onDraft({ applied: calculated.script });
     onPreview(calculated.preview, current);
-  }, [calculated, current, onDraft, onPreview]);
+  }, [active, calculated, current, onDraft, onPreview]);
 
   // Apply async reverse route result.
   useEffect(() => {
     const result = returnRoute.data;
-    if (!queuedReverse || result?.status !== "ready" || !result.preview) return;
+    if (!active || !queuedReverse || result?.status !== "ready" || !result.preview) return;
     setQueuedReverse(null);
     const { original } = queuedReverse;
     if (queuedReverse.key !== planKey || original.script !== script || original.preview !== route) return;
     setBeforeReverse(original);
     if (result.script !== null) onDraft({ applied: result.script });
     onPreview(result.preview);
-  }, [queuedReverse, returnRoute.data, script, route, planKey, onDraft, onPreview]);
+  }, [active, queuedReverse, returnRoute.data, script, route, planKey, onDraft, onPreview]);
 
   const waitingForSlot = canCalculate && native && !!planKey
     && (retry !== undefined || (lastDispatched.current !== planKey
@@ -230,7 +234,7 @@ export function RoutePlanner({
   }
 
   function loadOrPreview(source: string | number) {
-    if (busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
+    if (!isActive() || busy || activeImport.current || (typeof source === "string" && (!csrf || !source.trim()))) return;
     const request = new AbortController();
     activeImport.current = request;
     importScript.mutate({ source, signal: request.signal }, {
@@ -280,7 +284,7 @@ export function RoutePlanner({
   }
 
   function reverseExternalRoute() {
-    if (!route || !exportable) return;
+    if (!isActive() || !route || !exportable) return;
     setQueuedReverse(null);
     const recorded = route.teleport_steps?.some((step) => step.walk_on_trigger);
     reverse.mutate({
@@ -817,7 +821,7 @@ export function RoutePlanner({
       </div>
 
       <SaveRouteDialog
-        open={saveOpen}
+        open={active && saveOpen}
         onOpenChange={setSaveOpen}
         character={character}
         script={script}
@@ -826,7 +830,7 @@ export function RoutePlanner({
         busy={busy}
       />
       <LoadRouteDialog
-        open={loadOpen}
+        open={active && loadOpen}
         onOpenChange={(open) => {
           if (!open) cancelImport();
           setLoadOpen(open);
@@ -837,7 +841,7 @@ export function RoutePlanner({
         onLoad={loadOrPreview}
       />
       <PasteRouteDialog
-        open={pasteOpen}
+        open={active && pasteOpen}
         onOpenChange={(open) => {
           if (!open) cancelImport();
           setPasteOpen(open);

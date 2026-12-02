@@ -5,17 +5,18 @@ export type NativeRouteAttempt = { key: string; id: string; startedAt: number };
 export const slotRetryDelay = 5_000;
 const slotWaitLimit = 50_000;
 
-export function nextRouteDispatch({ key, lastDispatched, native, blocked, rateLimited, attempt, slotAvailableAt, now }: {
+export function nextRouteDispatch({ key, lastDispatched, native, active, blocked, rateLimited, attempt, slotAvailableAt, now }: {
   key: string | null;
   lastDispatched: string | null;
   native: boolean;
+  active: boolean;
   blocked: boolean;
   rateLimited: boolean;
   attempt: NativeRouteAttempt | null;
   slotAvailableAt: number;
   now: number;
 }): { delay: number; retry?: NativeRouteAttempt } | null {
-  if (!key || blocked) return null;
+  if (!key || !active || blocked) return null;
   if (!native) return key !== lastDispatched ? { delay: 160 } : null;
   const wait = Math.max(0, slotAvailableAt - now);
   if (key !== lastDispatched) return { delay: Math.max(320, wait) };

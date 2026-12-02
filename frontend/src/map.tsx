@@ -194,8 +194,8 @@ function Scene({
     (focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region) && typeof focus.z === "number";
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
-    enabled: canInspectRoutes,
-    queryFn: () => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`),
+    enabled: !paused && canInspectRoutes,
+    queryFn: ({ signal }) => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`, { signal }),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
@@ -1036,6 +1036,8 @@ function Scene({
             character={focus.id}
             reporter={focus.name}
             region={focus.region}
+            active={!paused}
+            isActive={isActive}
             origin={origin}
             editor={editor}
             style={waypointStyle}
