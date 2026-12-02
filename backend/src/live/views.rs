@@ -15,7 +15,8 @@ pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
     "alchemy_summary", "alchemy_history", "character", "console_uniques", "alert_inbox", "reminder_inbox", "map_events",
-    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory", "pets",
+    "history_head", "schedule_list", "schedule_run", "consignment", "stall_stock", "stall_sales", "guild_storage", "stall_inventory",
+    "pets", "taxi",
 ];
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -31,6 +32,9 @@ pub(super) enum View {
         character: i64,
     },
     Pets {
+        character: i64,
+    },
+    Taxi {
         character: i64,
     },
     Consignment {
@@ -98,6 +102,7 @@ pub(super) enum View {
 pub(crate) enum Change {
     Containers(i64),
     Pets(i64),
+    Taxi(i64),
     GuildStorage(i64),
     Consignment(i64),
     StallStock(i64),
@@ -134,6 +139,7 @@ impl View {
             Self::StallInventory { character, ref filter } => character > 0 && filter.valid(),
             Self::Character { character }
             | Self::Pets { character }
+            | Self::Taxi { character }
             | Self::Consignment { character }
             | Self::StallStock { character }
             | Self::StallSales { character }
@@ -165,6 +171,7 @@ impl View {
             }),
             (Self::Containers { character, .. }, Change::Containers(id))
             | (Self::Pets { character }, Change::Pets(id))
+            | (Self::Taxi { character }, Change::Taxi(id) | Change::Social(id))
             | (Self::Consignment { character }, Change::Consignment(id))
             | (Self::StallStock { character }, Change::StallStock(id))
             | (Self::StallInventory { character, .. }, Change::Containers(id) | Change::StallRules(id))
@@ -191,6 +198,9 @@ impl View {
     pub(super) fn expires_between_reports(&self, previous: Option<&Value>) -> bool {
         if matches!(self, Self::Pets { .. }) {
             return previous.is_some_and(|data| data["pets_live"] == true);
+        }
+        if matches!(self, Self::Taxi { .. }) {
+            return previous.is_some_and(|data| data["taxi_live"] == true);
         }
         if matches!(self, Self::StallInventory { .. }) {
             return previous.is_some_and(|data| data["live"] == true);
@@ -225,6 +235,7 @@ impl View {
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, true),
+            Self::Taxi { character } => social::taxi_snapshot(db, live_data, viewer, character),
             Self::Consignment { character } => consignment::snapshot(db, viewer, character),
             Self::StallStock { character } => market::stall_snapshot(db, viewer, character),
             Self::StallSales { character } => history::stall_sales_version(db, viewer, character),
@@ -263,12 +274,15 @@ impl View {
         if matches!(self, Self::Pets { .. }) && prior["pets_live"] == true && next["pets_live"] == true {
             return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
         }
+        if matches!(self, Self::Taxi { .. }) && prior["taxi_live"] == true && next["taxi_live"] == true {
+            return prior["observations"] == next["observations"] && prior["fresh"] == next["fresh"];
+        }
         if matches!(self, Self::MapEvents { .. }) {
             return ["server", "region", "markers", "truncated"].into_iter()
                 .all(|key| prior.get(key) == next.get(key));
         }
-        if matches!(self, Self::Social { .. }) && prior.is_object() && next.is_object() {
-            return ["at", "received_at", "fresh", "observations"]
+        if matches!(self, Self::Social { .. } | Self::Taxi { .. }) && prior.is_object() && next.is_object() {
+            return ["at", "received_at", "fresh", "observations", "taxi_live"]
                 .into_iter()
                 .all(|key| prior.get(key) == next.get(key));
         }
@@ -336,5 +350,21 @@ mod tests {
         let invalid: View = serde_json::from_value(json!({"topic":"stall_inventory","character":1,
             "filter":{"q":"x".repeat(121)}})).unwrap();
         assert!(!invalid.valid());
+    }
+
+    #[test]
+    fn taxi_stream_suppresses_renewals_and_exposes_native_timer_changes() {
+        let view = View::Taxi { character: 1 };
+        let first = json!({"at":20,"received_at":20,"now":20,"fresh":true,"taxi_live":true,
+            "observations":{"taxi":[{"name":"Guest","remaining":60}]}});
+        let mut later = first.clone();
+        later["received_at"] = json!(21);
+        later["now"] = json!(21);
+        assert!(view.same_snapshot(&first, &later));
+        later["observations"]["taxi"][0]["remaining"] = json!(59);
+        assert!(!view.same_snapshot(&first, &later));
+        later["observations"] = first["observations"].clone();
+        later.as_object_mut().unwrap().remove("taxi_live");
+        assert!(!view.same_snapshot(&first, &later));
     }
 }

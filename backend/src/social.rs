@@ -1,11 +1,17 @@
 use std::collections::HashSet;
 
-use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
+use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::{ReportTarget, installation_hash, label}};
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    live_measurements::Measurements,
+    roster::VISIBLE,
+    telemetry::{ReportTarget, installation_hash, label},
+};
 
 const VSRO_LOCALE: u8 = 22;
 
@@ -142,7 +148,7 @@ impl AcademyNotice {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TaxiPassenger {
     name: String,
@@ -151,6 +157,22 @@ struct TaxiPassenger {
     party: Option<bool>,
     exchanging: Option<bool>,
     dead: Option<bool>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TaxiFrame {
+    rows: Option<Vec<TaxiPassenger>>,
+}
+
+impl TaxiFrame {
+    pub(crate) fn valid(&self) -> bool {
+        valid_taxi(&self.rows)
+    }
+}
+
+fn valid_taxi(rows: &Option<Vec<TaxiPassenger>>) -> bool {
+    valid_roster(rows, 64, |m| m.name.as_str(), |m| m.level != Some(0))
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -244,7 +266,7 @@ impl Observations {
                     && self.academy.as_ref().is_some_and(|rows| rows.iter().any(|m| m.name == reporter))
             })
             && self.players.as_ref().is_none_or(Players::valid)
-            && valid_roster(&self.taxi, 64, |m| m.name.as_str(), |m| m.level != Some(0))
+            && valid_taxi(&self.taxi)
     }
 
     fn derive_guild_roles(&mut self, own_guild: &str) {
@@ -357,35 +379,66 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+pub struct Selection {
+    #[serde(default)]
+    taxi_only: bool,
+}
+
+pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    app.db(move |db| snapshot(db, viewer, id).map(Json)).await
+    let measurements = app.live_measurements.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        read_snapshot(&tx, viewer, id, selection.taxi_only.then_some(measurements.as_ref())).map(Json)
+    }).await
 }
 
 pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
-        let (at, fresh, raw, active, received_at, now, guild):
-            (Option<i64>, bool, Option<String>, bool, Option<i64>, i64, Option<String>) = db.query_row(
-            &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations,
-                EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
-                f.received,unixepoch(),f.guild
-             FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
-                AND f.installation=c.installation_id AND f.account IS c.account_id
-             WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
-        )?;
-        let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
-        if let Some(frame) = observations.as_mut() {
-            frame.derive_native_roles(guild.is_some());
-            if let Some(guild) = guild {
-                frame.derive_guild_roles(&guild);
-            }
-            if !active {
-                frame.players = None;
-                frame.taxi = None;
-            }
+    read_snapshot(db, viewer, id, None)
+}
+
+pub(crate) fn taxi_snapshot(db: &Connection, measurements: &Measurements, viewer: i64, id: i64) -> Result<Value> {
+    read_snapshot(db, viewer, id, Some(measurements))
+}
+
+fn read_snapshot(db: &Connection, viewer: i64, id: i64, taxi: Option<&Measurements>) -> Result<Value> {
+    let (at, fresh, raw, active, received_at, now, guild):
+        (Option<i64>, bool, Option<String>, bool, Option<i64>, i64, Option<String>) = db.query_row(
+        &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),
+            CASE WHEN ?3 THEN json_extract(f.observations,'$.taxi') ELSE f.observations END,
+            EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
+            f.received,unixepoch(),f.guild
+         FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
+            AND f.installation=c.installation_id AND f.account IS c.account_id
+         WHERE c.id=?2 AND {VISIBLE}"),
+        params![viewer,id,taxi.is_some()], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
+    )?;
+    if let Some(measurements) = taxi {
+        if let Some((observed_at, received_at, sample)) = measurements.current_taxi(db, id)? {
+            return Ok(json!({"at":observed_at,"received_at":received_at,"now":now,"fresh":true,
+                "taxi_live":true,"observations":{"taxi":sample.rows}}));
         }
-        Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}))
+        let rows = raw.filter(|_| active).map(|value| serde_json::from_str::<Vec<TaxiPassenger>>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+        let observations = at.map(|_| json!({"taxi":rows}));
+        return Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}));
+    }
+    let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+    if let Some(frame) = observations.as_mut() {
+        frame.derive_native_roles(guild.is_some());
+        if let Some(guild) = guild {
+            frame.derive_guild_roles(&guild);
+        }
+        if !active {
+            frame.players = None;
+            frame.taxi = None;
+        }
+    }
+    Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}))
 }
 
 #[cfg(test)]

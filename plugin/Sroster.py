@@ -4245,7 +4245,7 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024:
-        optional_fields = ("nearby", "nearby_objects", "pets")
+        optional_fields = ("nearby", "nearby_objects", "pets", "taxi")
         core = {key: value for key, value in data.items() if key not in optional_fields}
         body = payload_bytes(core)
         for field in optional_fields:
@@ -9372,6 +9372,7 @@ class LiveMeasurementPublisher:
         self.nearby = None
         self.nearby_objects = None
         self.pets = None
+        self.taxi = None
         self.inventory = None
         self.cargo_frame = None
         self.inventory_observed_at = None
@@ -9418,6 +9419,7 @@ class LiveMeasurementPublisher:
             party = optional_read("get_party")
             pets = optional_read("get_pets")
             self.pets = pet_observations(pets)
+            self.taxi = taxi_passengers(optional_read("get_taxi"))
             self.details = self.read_details(me["name"], bag, party)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
             rows = party_roster(party, observer)
@@ -9472,7 +9474,7 @@ class LiveMeasurementPublisher:
         if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
             return
         identity = (confirmed, session, gold_location_epoch, position, values,
-                    self.party, self.party_members, self.nearby, self.nearby_objects, self.pets)
+                    self.party, self.party_members, self.nearby, self.nearby_objects, self.pets, self.taxi)
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
@@ -9480,7 +9482,7 @@ class LiveMeasurementPublisher:
         self.sequence += 1
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
                 "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()),
-                "values": values, "pets": {"rows": self.pets}}
+                "values": values, "pets": {"rows": self.pets}, "taxi": {"rows": self.taxi}}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:

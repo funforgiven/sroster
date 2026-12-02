@@ -4,7 +4,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::{GroundDrop, Marker, MonsterMarker, coordinates::MapArea},
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::{PartyMember, valid_party_members, valid_session},
+    social::{PartyMember, TaxiFrame, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -52,6 +52,7 @@ pub struct Upload {
     nearby: Option<NearbyActors>,
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
+    taxi: Option<TaxiFrame>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -133,12 +134,14 @@ struct Sample {
     sequence: u64,
     teleport: u64,
     received: Instant,
+    received_at: i64,
     point: Option<Point>,
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
     nearby_objects: Option<NearbyObjects>,
     pets: Option<PetFrame>,
+    taxi: Option<TaxiFrame>,
     values: Map<String, Value>,
 }
 
@@ -157,6 +160,7 @@ impl Sample {
             self.nearby = None;
             self.nearby_objects = None;
             self.pets = None;
+            self.taxi = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -184,6 +188,14 @@ struct Frame {
     #[serde(skip_serializing_if = "Option::is_none")]
     nearby_objects: Option<NearbyObjects>,
     values: Map<String, Value>,
+}
+
+#[derive(Default)]
+struct Changes {
+    measurements: bool,
+    map_area: bool,
+    pets: bool,
+    taxi: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -221,7 +233,11 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.pets.clone()?)))
     }
 
-    fn record(&self, id: i64, sample: Sample) -> (bool, bool, bool) {
+    pub(crate) fn current_taxi(&self, db: &Connection, id: i64) -> Result<Option<(i64, i64, TaxiFrame)>> {
+        self.current(db, id, |sample| Some((sample.observed_at.unwrap_or(sample.at), sample.received_at, sample.taxi.clone()?)))
+    }
+
+    fn record(&self, id: i64, sample: Sample) -> Changes {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         let previous = latest.get(&id);
@@ -229,12 +245,13 @@ impl Measurements {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
         }) {
-            return (false, false, false);
+            return Changes::default();
         }
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let previous_area = previous.and_then(|previous| previous.point).map(Point::area);
         let area_changed = previous_area != sample.point.map(Point::area);
         let pets_changed = previous.and_then(|previous| previous.pets.as_ref()) != sample.pets.as_ref();
+        let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
         let changed = previous.is_none_or(|previous| {
             previous.teleport != sample.teleport
                 || previous.point != sample.point
@@ -248,7 +265,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
-        (changed, area_changed, pets_changed)
+        Changes { measurements: changed, map_area: area_changed, pets: pets_changed, taxi: taxi_changed }
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -349,18 +366,19 @@ pub async fn ingest(
     let values = values(upload.values);
     if !valid_session(&upload.game_session)
         || (point.is_none() && values.is_empty() && upload.party.is_none()
-            && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none())
+            && upload.party_members.is_none() && upload.nearby.is_none() && upload.pets.is_none() && upload.taxi.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
         || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
         || upload.nearby_objects.as_ref().is_some_and(|objects| point.is_none() || !objects.valid())
         || upload.pets.as_ref().is_some_and(|pets| !pets.valid())
+        || upload.taxi.as_ref().is_some_and(|taxi| !taxi.valid())
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
     let measurements = app.live_measurements.clone();
-    let (id, (changed, area_changed, pets_changed)) = app.db(move |db| {
+    let (id, changes) = app.db(move |db| {
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
@@ -368,25 +386,29 @@ pub async fn ingest(
         {
             return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
         }
-        let changed = measurements.record(id, Sample {
+        let received_at = chrono::Utc::now().timestamp();
+        let changes = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at: upload.observed_at.filter(|at| {
                 (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
-                    && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
+                    && at.abs_diff(received_at) <= REPORT_CLOCK_SKEW as u64
             }), sequence: upload.sequence, teleport: upload.teleport,
-            received: Instant::now(), point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, values,
+            received: Instant::now(), received_at, point, party: upload.party, party_members: upload.party_members,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, pets: upload.pets, taxi: upload.taxi, values,
         });
-        Ok((id, changed))
+        Ok((id, changes))
     }).await?;
-    if changed {
+    if changes.measurements {
         let _ = app.view_changes.send(crate::live::Change::Overview(id));
     }
-    if area_changed {
+    if changes.map_area {
         let _ = app.view_changes.send(crate::live::Change::MapFocus(id));
     }
-    if pets_changed {
+    if changes.pets {
         let _ = app.view_changes.send(crate::live::Change::Pets(id));
+    }
+    if changes.taxi {
+        let _ = app.view_changes.send(crate::live::Change::Taxi(id));
     }
     Ok(StatusCode::NO_CONTENT)
 }

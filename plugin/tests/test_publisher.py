@@ -1882,6 +1882,40 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_taxi", create=True, return_value=native):
             self.assertEqual(self.plugin.social_snapshot({"name": "Blade", "guild": ""}, {})["taxi"], expected)
 
+    def test_live_taxi_sends_native_time_and_state_changes_between_full_reports(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        guest = {"remaining": 70, "party": True, "exchanging": False, "player_id": 25110}
+        with patch.object(plugin.phBot, "get_taxi", create=True, return_value={"Guest": guest}) as source, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            first = thread.call_args.kwargs["args"][1]["taxi"]["rows"][0]
+            self.assertEqual(first["remaining"], 70)
+            self.assertNotIn("player_id", first)
+            publisher.tick(self.config, 2)
+            thread.assert_called_once()
+            guest.update(remaining=190, exchanging=True)
+            publisher.tick(self.config, 3)
+            paid = thread.call_args.kwargs["args"][1]
+            self.assertEqual(paid["at"], 50)
+            self.assertEqual(paid["taxi"]["rows"][0]["remaining"], 190)
+            self.assertTrue(paid["taxi"]["rows"][0]["exchanging"])
+            guest.update(remaining=-1, party=False, exchanging=False)
+            publisher.tick(self.config, 4)
+            expired = thread.call_args.kwargs["args"][1]["taxi"]["rows"][0]
+            self.assertEqual(expired["remaining"], -1)
+            self.assertFalse(expired["party"])
+            source.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["taxi"], {"rows": []})
+            source.return_value = None
+            publisher.tick(self.config, 6)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["taxi"], {"rows": None})
+
     def test_social_upload_uses_the_accepted_report_and_refreshes_unchanged_rosters(self):
         data = self.plugin.collect(self.plugin.get_character_data())
         observed = {"party": [], "guild": None, "guild_union": None, "academy": None}

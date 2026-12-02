@@ -36,11 +36,14 @@ type AcademyNotice = { title: string; body: string };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
 type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
-type SocialFrame = {
+type SocialObservationTime = {
   at: number | null;
   received_at: number | null;
   now: number;
   fresh: boolean;
+};
+type TaxiFrame = SocialObservationTime & { taxi_live?: true; observations: { taxi: TaxiPassenger[] | null } | null };
+type SocialFrame = SocialObservationTime & {
   observations: {
     party: PartyMember[] | null;
     guild: GuildMember[] | null;
@@ -65,7 +68,21 @@ export function useSocial(id: string, enabled = true) {
   });
 }
 
-function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
+function useTaxi(id: string) {
+  const queryKey = ["social", id, "taxi"];
+  const live = useLiveView({ topic: "taxi", character: Number(id) }, queryKey, true);
+  return useQuery({
+    queryKey,
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<TaxiFrame>(`/api/characters/${encodeURIComponent(id)}/social?taxi_only=true`, { signal }),
+    refetchInterval: live ? false : 3000,
+    refetchOnWindowFocus: !live,
+  });
+}
+
+function SocialStatus({ result }: { result: Pick<ReturnType<typeof useSocial>, "error" | "isPending"> & {
+  data: SocialObservationTime | undefined;
+} }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
   if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
@@ -368,15 +385,15 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
 export function TaxiRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const result = useSocial(id);
+  const result = useTaxi(id);
   const frame = result.data;
   const rows = frame?.observations?.taxi;
   const [tick, setTick] = useState(Date.now);
   const age = frame
     ? taxiObservationAge(frame.received_at, frame.now, (tick - result.dataUpdatedAt) / 1000)
     : null;
-  const live = frame?.fresh === true && age !== null && age <= 90;
-  const counting = live && rows?.some((row) => row.party === true && row.exchanging === false
+  const estimate = frame?.fresh === true && !frame.taxi_live && age !== null && age <= 90;
+  const counting = estimate && rows?.some((row) => row.party === true && row.exchanging === false
     && (row.remaining ?? 0) > 0) === true;
   useEffect(() => {
     if (!counting) return;
@@ -393,7 +410,7 @@ export function TaxiRoster({ id }: { id: string }) {
       : <RosterTable rows={rows} nameLabel="passenger" columns={[
         { label: "level", value: (row) => socialNumber(row.level, locale) },
         { label: "remaining", value: (row) => {
-          const elapsed = live && row.party === true && row.exchanging === false
+          const elapsed = estimate && row.party === true && row.exchanging === false
             && row.remaining !== null && row.remaining > 0 ? age : null;
           const time = taxiTimeLabel(row.remaining, elapsed, locale);
           return <span title={t(elapsed === null ? "taxiTimeObserved" : "taxiTimeEstimated")}>
