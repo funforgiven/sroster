@@ -51,6 +51,7 @@ from http.client import HTTPSConnection
 from importlib import util
 from itertools import chain, islice
 from pathlib import Path
+from types import SimpleNamespace
 from urllib import error, parse, request
 
 import phBot
@@ -4783,9 +4784,32 @@ class PublisherSocket:
 publisher_socket = PublisherSocket()
 
 
-ReportCapabilities = namedtuple("ReportCapabilities",
-                                "console stall_sales cargo guild academy quests players party_regions level_ups alchemy_attempts town_shops console_navigation storage avatar condition_functions condition_job_suit training_script_assignments quest_objectives console_script_teleport",
-                                defaults=(False,) * 16)
+class ReportCapabilities(SimpleNamespace):
+    @classmethod
+    def from_response(cls, response):
+        # phBot's embedded loader rejects the generated constructor of a
+        # namedtuple with this many fields.
+        return cls(
+            console=response.getheader("X-Sroster-Native-Console") == "1",
+            stall_sales=response.getheader("X-Sroster-Live-Stall-Sales") == "1",
+            cargo=response.getheader("X-Sroster-Live-Cargo") == "1",
+            guild=response.getheader("X-Sroster-Live-Guild") == "1",
+            academy=response.getheader("X-Sroster-Live-Academy") == "1",
+            quests=response.getheader("X-Sroster-Live-Quests") == "1",
+            players=response.getheader("X-Sroster-Live-Players") == "1",
+            party_regions=response.getheader("X-Sroster-Party-Regions") == "1",
+            level_ups=response.getheader("X-Sroster-Live-Level-Ups") == "1",
+            alchemy_attempts=response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
+            town_shops=response.getheader("X-Sroster-Live-Town-Shops") == "1",
+            console_navigation=response.getheader("X-Sroster-Console-Navigation") == "1",
+            storage=response.getheader("X-Sroster-Live-Storage") == "1",
+            avatar=response.getheader("X-Sroster-Live-Avatar") == "1",
+            condition_functions=response.getheader("X-Sroster-Condition-Functions") == "1",
+            condition_job_suit=response.getheader("X-Sroster-Condition-Job-Suit") == "1",
+            training_script_assignments=response.getheader("X-Sroster-Training-Script-Assignments") == "1",
+            quest_objectives=response.getheader("X-Sroster-Quest-Objectives") == "1",
+            console_script_teleport=response.getheader("X-Sroster-Console-Script-Teleport") == "1",
+        )
 
 
 def post(config, data, route="report", expected_credential=None):
@@ -4950,25 +4974,7 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:
         if response.status == 204:
             if route == "report":
-                return ReportCapabilities(response.getheader("X-Sroster-Native-Console") == "1",
-                                          response.getheader("X-Sroster-Live-Stall-Sales") == "1",
-                                          response.getheader("X-Sroster-Live-Cargo") == "1",
-                                          response.getheader("X-Sroster-Live-Guild") == "1",
-                                          response.getheader("X-Sroster-Live-Academy") == "1",
-                                          response.getheader("X-Sroster-Live-Quests") == "1",
-                                          response.getheader("X-Sroster-Live-Players") == "1",
-                                          response.getheader("X-Sroster-Party-Regions") == "1",
-                                          response.getheader("X-Sroster-Live-Level-Ups") == "1",
-                                          response.getheader("X-Sroster-Live-Alchemy-Attempts") == "1",
-                                          response.getheader("X-Sroster-Live-Town-Shops") == "1",
-                                          response.getheader("X-Sroster-Console-Navigation") == "1",
-                                          response.getheader("X-Sroster-Live-Storage") == "1",
-                                          response.getheader("X-Sroster-Live-Avatar") == "1",
-                                          response.getheader("X-Sroster-Condition-Functions") == "1",
-                                          response.getheader("X-Sroster-Condition-Job-Suit") == "1",
-                                          response.getheader("X-Sroster-Training-Script-Assignments") == "1",
-                                          response.getheader("X-Sroster-Quest-Objectives") == "1",
-                                          response.getheader("X-Sroster-Console-Script-Teleport") == "1")
+                return ReportCapabilities.from_response(response)
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
