@@ -6,7 +6,7 @@ export type AlchemyRange = "24h" | "7d" | "30d";
 type View = { character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
-  | { topic: "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
+  | { topic: "character" | "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
   | { topic: "alchemy_history"; range: AlchemyRange }

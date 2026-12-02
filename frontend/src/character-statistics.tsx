@@ -9,7 +9,7 @@ import type { Character, CharacterDetails } from "./lib/api";
 import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
 import { copyFor, useLocale } from "./lib/locale";
-import { LiveMeasurementsContext } from "./lib/live-measurements";
+import { LiveMeasurementsContext, matchingLiveFrame } from "./lib/live-measurements";
 import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
@@ -40,8 +40,8 @@ function activity(character: Character) {
 
 function Live({ character }: { character: Character }) {
   const locale = useLocale();
-  const frame = useContext(LiveMeasurementsContext).get(character.id);
-  const position = (character.online && frame?.position) || character;
+  const frames = useContext(LiveMeasurementsContext);
+  const position = matchingLiveFrame(character, frames.get(character.id))?.position ?? character;
   const t = copyFor(statisticsCopy, locale);
   const { number, percent } = formatStatistics(locale, 1);
   const duration = (value: unknown) => levelDuration(typeof value === "number" ? value : null, locale) ?? "—";

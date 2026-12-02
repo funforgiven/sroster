@@ -54,3 +54,21 @@ test("alchemy subscriptions use only advertised topics and isolate their history
   assert.deepEqual(weeklyFrames, [{ count: 20, latest_id: 42 }]);
   assert.deepEqual(dailyFrames, [{ count: 0, latest_id: null }]);
 });
+
+test("character detail subscribes only on supporting servers and clears after revocation", () => {
+  const views = new LiveViews();
+  const character = { topic: "character", character: 42 } as const;
+  const requests: unknown[] = [];
+  const received: unknown[] = [];
+  const close = views.add(character, (data, ready) => received.push([data, ready]));
+  views.connect((requested) => requests.push(requested));
+  assert.deepEqual(requests, [[]]);
+  views.connect((requested) => requests.push(requested), ["character"]);
+  assert.deepEqual(requests.at(-1), [character]);
+  const detail = { character: { id: 42, reported_at: 20 }, access: "read" };
+  views.receive(character, detail);
+  views.receive(character, null);
+  assert.deepEqual(received, [[detail, true], [null, true]]);
+  close();
+  assert.deepEqual(requests.at(-1), []);
+});

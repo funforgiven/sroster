@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { LiveMeasurementsContext, type LivePosition } from "./live-measurements.ts";
+import { LiveMeasurementsContext, matchingLiveFrame, type LivePosition } from "./live-measurements.ts";
 import { itineraryArea } from "./map-coordinates.ts";
 
 export type { LivePosition } from "./live-measurements.ts";
@@ -9,6 +9,7 @@ type ReportedPosition = Pick<MapPosition, "region" | "x" | "y"> & {
   id: number;
   server: string;
   online: boolean;
+  reported_at?: number;
   z?: unknown;
 };
 type Positions = ReadonlyMap<number, MapPosition>;
@@ -46,7 +47,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
     const positions = new Map<number, MapPosition>();
     for (const report of reports) {
       if (report.online && report.server === server) {
-        positions.set(report.id, frames.get(report.id)?.position ?? {
+        positions.set(report.id, matchingLiveFrame(report, frames.get(report.id))?.position ?? {
           region: report.region, x: report.x, y: report.y,
           z: typeof report.z === "number" ? report.z : undefined, motion: "",
         });
@@ -98,7 +99,10 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
   const animation = display.key === key ? display.positions : empty;
   return {
     targets,
-    party: (id: number) => key ? frames.get(id)?.party : undefined,
+    party(id: number) {
+      const report = key ? reports.find((candidate) => candidate.id === id && candidate.server === server) : undefined;
+      return report ? matchingLiveFrame(report, frames.get(id))?.party : undefined;
+    },
     visual(id: number) {
       const target = targets.get(id);
       const point = animation.get(id);

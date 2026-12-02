@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
+import { matchingLiveFrame, shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
   const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };
@@ -76,6 +76,24 @@ test("current native Statistics absences clear a previous reading while older fr
   assert.equal(measuredZero.gold_per_loop, 0);
   assert.equal(measuredZero.exp_ratio, 0);
   assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
+test("independent live and full report arrivals are joined only at the same accepted report time", () => {
+  const earlier = { id: 1, name: "Blade", server: "Legion", online: true, level: 114, received_at: 20,
+    reported_at: 15, xp_percent: 99 };
+  const next = { ...earlier, reported_at: 16, level: 115, xp_percent: 0 };
+  const position = { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" };
+  const fast: LiveFrame = { id: 1, reported_at: 16, position, party: [], values: { level: 115, xp_percent: 1 } };
+
+  assert.strictEqual(withLiveMeasurements(earlier, fast), earlier);
+  assert.strictEqual(withLiveMeasurements(next, { ...fast, reported_at: 15 }), next);
+  assert.equal(withLiveMeasurements(next, fast).xp_percent, 1);
+  assert.equal(matchingLiveFrame(next, fast)?.position, position);
+  assert.deepEqual(matchingLiveFrame(next, fast)?.party, []);
+  assert.equal(matchingLiveFrame({ ...next, online: false }, fast), undefined);
+  assert.equal(matchingLiveFrame(next, { ...fast, reported_at: undefined }), undefined);
+  assert.equal(matchingLiveFrame({ ...next, reported_at: undefined }, fast), undefined);
+  assert.equal(matchingLiveFrame({ ...next, reported_at: undefined }, { ...fast, reported_at: undefined })?.position, position);
 });
 
 test("live level and job changes never borrow experience readings from the previous context", () => {

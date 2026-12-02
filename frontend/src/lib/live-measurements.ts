@@ -35,6 +35,7 @@ type LiveNearbyObjects = {
 };
 export type LiveFrame = {
   id: number;
+  reported_at?: number;
   position: LivePosition | null;
   party?: { name: string; region: number; x: number; y: number }[];
   party_members?: PartyMember[];
@@ -132,8 +133,13 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
   return received?.scope === key ? received.frames : empty;
 }
 
-export function withLiveMeasurements(character: Character, frame: LiveFrame | undefined): Character {
-  if (!character.online || !frame || frame.id !== character.id) return character;
+export function matchingLiveFrame(report: Pick<Character, "id" | "online" | "reported_at">, frame: LiveFrame | undefined) {
+  if (report.online && frame?.id === report.id && frame.reported_at === report.reported_at) return frame;
+}
+
+export function withLiveMeasurements(character: Character, candidate: LiveFrame | undefined): Character {
+  const frame = matchingLiveFrame(character, candidate);
+  if (!frame) return character;
   const live = frame.values;
   const values = { ...character, ...live };
   const levelChanged = values.level !== character.level;

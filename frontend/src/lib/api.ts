@@ -74,6 +74,7 @@ export interface Character {
   server: string;
   level: number;
   received_at: number;
+  reported_at?: number;
   online: boolean;
   access?: CharacterDetails["access"];
   permissions?: GrantPermission[];

@@ -5,8 +5,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api, ApiError } from "./lib/api";
-import { LiveMeasurementsContext, type PartyMember } from "./lib/live-measurements";
+import { api, ApiError, type Character } from "./lib/api";
+import { LiveMeasurementsContext, matchingLiveFrame, type PartyMember } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "./lib/social-copy";
@@ -216,17 +216,19 @@ function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
   });
 }
 
-export function PartyRoster({ id, compact = false, reportedCount, memberActions }: {
-  id: string;
+export function PartyRoster({ character, compact = false, reportedCount, memberActions }: {
+  character: Pick<Character, "id" | "online" | "reported_at">;
   compact?: boolean;
   reportedCount?: number;
   memberActions?: (name: string) => ReactNode;
 }) {
+  const id = String(character.id);
   const result = useSocial(id);
   const t = useCopy(socialCopy);
   const locale = useLocale();
   const frame = result.data;
-  const liveFrame = useContext(LiveMeasurementsContext).get(Number(id));
+  const frames = useContext(LiveMeasurementsContext);
+  const liveFrame = matchingLiveFrame(character, frames.get(character.id));
   const denied = result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
   const liveRows = denied ? undefined : liveFrame?.party_members;
   const rows = liveRows ?? frame?.observations?.party;

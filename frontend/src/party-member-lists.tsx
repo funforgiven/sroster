@@ -105,7 +105,7 @@ export function PartyRosterLists({ id, character, csrf, canWrite, reportedCount 
       || frame.revision !== reportedSettingsRevision(panel, character)) frames[panel] = undefined;
   }
   return <>
-    <PartyRoster id={id} reportedCount={reportedCount} memberActions={canWrite ? (member) => (
+    <PartyRoster character={character} reportedCount={reportedCount} memberActions={canWrite ? (member) => (
       <MemberListMenu member={member} character={character} frames={frames} blocked={save.blocked} submit={save.submit} />
     ) : undefined} />
     {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}

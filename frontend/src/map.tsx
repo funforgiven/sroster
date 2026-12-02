@@ -23,7 +23,7 @@ import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { characterCopy } from "./lib/character-copy";
 import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
-import { useLiveMeasurements } from "./lib/live-measurements";
+import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { routeCopy } from "./lib/route-copy";
 import { useMapPositions } from "./lib/map-positions";
@@ -251,7 +251,8 @@ function Scene({
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
   const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
-  const actorFrame = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id).get(focus.id);
+  const actorFrames = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id);
+  const actorFrame = matchingLiveFrame(reportedFocus, actorFrames.get(focus.id));
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true
@@ -507,8 +508,8 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
-  const liveParty = focus.online ? positions.party(focus.id) : undefined;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
+  const liveParty = layerAccessLost ? undefined : positions.party(focus.id);
   const actorMotion = actorFrame?.position?.motion;
   const liveLayerAccess = !layerAccessLost && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
   const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;

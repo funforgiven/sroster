@@ -22,7 +22,7 @@ const ACCESS: &str =
     "CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM active_character_grants g
     WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id)
     THEN 'play' ELSE 'read' END";
-const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at)";
+const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at),c.reported_at";
 
 fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let raw: String = row.get(3)?;
@@ -34,12 +34,14 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["name"] = json!(row.get::<_, String>(1)?);
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
+    record["reported_at"] = json!(row.get::<_, i64>("reported_at")?);
     record["online"] = json!(now - seen <= ONLINE_SECONDS);
     if record["online"] == false && let Some(fields) = record.as_object_mut() {
         fields.remove("ping");
     }
-    record["permissions"] = serde_json::from_str(&row.get::<_, String>(6)?)
-        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error)))?;
+    const PERMISSIONS_INDEX: usize = 7;
+    record["permissions"] = serde_json::from_str(&row.get::<_, String>(PERMISSIONS_INDEX)?)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(PERMISSIONS_INDEX, Type::Text, Box::new(error)))?;
     let xp = record["xp"].as_f64();
     let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
     if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {
@@ -68,13 +70,13 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
         .query_map(params![owner, now - 86400], |r| {
             let mut record = member(r, now)?;
-            record["access"] = json!(r.get::<_, String>(5)?);
+            record["access"] = json!(r.get::<_, String>("access")?);
             Ok(record)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -100,16 +102,17 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    let sql =
-        format!("SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
-    Ok(Json(
-        app.db(move |db| {
-            Ok(db.query_row(&sql, params![player.id, id], |r| {
-                Ok(json!({
-                    "character":member(r,Utc::now().timestamp())?,"access":r.get::<_,String>(5)?
-                }))
-            })?)
-        })
-        .await?,
-    ))
+    app.db(move |db| detail_snapshot(db, player.id, id).map(Json)).await
+}
+
+pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
+    let sql = format!(
+        "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
+    );
+    Ok(db.query_row(&sql, params![viewer, id], |r| {
+        Ok(json!({
+            "character": member(r, Utc::now().timestamp())?,
+            "access": r.get::<_, String>("access")?,
+        }))
+    })?)
 }

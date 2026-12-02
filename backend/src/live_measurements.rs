@@ -163,6 +163,7 @@ struct Position {
 #[derive(PartialEq, Serialize)]
 struct Frame {
     id: i64,
+    reported_at: i64,
     position: Option<Position>,
     #[serde(skip_serializing_if = "Option::is_none")]
     party: Option<Vec<Marker>>,
@@ -259,7 +260,8 @@ impl Measurements {
 
     fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
         self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| Some(Frame {
-            id, values: sample.values.clone(), party: sample.party.clone(), party_members: sample.party_members.clone(),
+            id, reported_at: sample.at, values: sample.values.clone(), party: sample.party.clone(),
+            party_members: sample.party_members.clone(),
             nearby: scope.focus.and_then(|_| sample.nearby.clone()),
             nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
             position: sample.point.map(|point| Position {

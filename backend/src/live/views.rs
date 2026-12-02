@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, Result},
     history::{self, AlchemyRange},
     live_measurements::Measurements,
-    map, progress, social,
+    map, progress, roster, social,
 };
 use axum::http::StatusCode;
 use rusqlite::Connection;
@@ -14,12 +14,15 @@ use uuid::Uuid;
 pub(super) const MAX_VIEWS: usize = 12;
 pub(super) const TOPICS: &[&str] = &[
     "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
-    "alchemy_summary", "alchemy_history",
+    "alchemy_summary", "alchemy_history", "character",
 ];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum View {
+    Character {
+        character: i64,
+    },
     Containers {
         character: i64,
         carried_and_worn: bool,
@@ -69,7 +72,8 @@ pub(crate) enum Change {
 impl View {
     pub(super) fn valid(self) -> bool {
         match self {
-            Self::Containers { character, .. }
+            Self::Character { character }
+            | Self::Containers { character, .. }
             | Self::Overview { character, .. }
             | Self::Social { character }
             | Self::Nearby { character }
@@ -115,6 +119,7 @@ impl View {
         viewer: i64,
     ) -> Result<Option<Value>> {
         let result = match self {
+            Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::Containers {
                 character,
                 carried_and_worn,

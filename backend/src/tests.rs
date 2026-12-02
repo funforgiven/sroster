@@ -354,6 +354,78 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
 }
 
 #[tokio::test]
+async fn character_detail_socket_uses_the_same_report_and_access_as_http() {
+    use serde_json::json;
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let api = router(app.clone());
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{addr}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    async fn next_frame<S>(socket: &mut S, kind: &str) -> Value
+    where S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let data: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if data["type"] == kind {
+                        return data;
+                    }
+                }
+            }
+            panic!("waiting for {kind}");
+        }).await.unwrap()
+    }
+    let http = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let roster = next_frame(&mut socket, "roster").await;
+    assert!(roster["view_topics"].as_array().unwrap().contains(&json!("character")));
+    assert_eq!(roster["data"]["members"][0]["reported_at"], at - 1);
+    let view = json!({"topic":"character","character":1});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[view]}).to_string().into())).await.unwrap();
+    let first = next_frame(&mut socket, "view").await;
+    assert_eq!(first["view"], view);
+    assert_eq!(first["data"], http().await.1);
+    assert_eq!(first["data"]["access"], "read");
+
+    let new_report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":115,"xp":0,"max_xp":200});
+    let response = api.clone().oneshot(Request::post("/v1/report")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(new_report.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 204);
+    let update = next_frame(&mut socket, "view").await;
+    assert_eq!(update["data"], http().await.1);
+    assert_eq!(update["data"]["character"]["reported_at"], at);
+    assert_eq!(update["data"]["character"]["level"], 115);
+    assert_eq!(update["data"]["character"]["xp_percent"], 0.0);
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert_eq!(next_frame(&mut socket, "view").await, json!({"type":"view","view":view,"data":null}));
+    assert_eq!(http().await.0, StatusCode::NOT_FOUND);
+    server.abort();
+}
+
+#[tokio::test]
 async fn publisher_identity_rotation_order_and_xp_rollover() {
     use serde_json::json;
     let (_tmp, app, token) = fixture().await;

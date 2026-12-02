@@ -9,6 +9,7 @@ import {
 import { NavigationIcon } from "./components/navigation-icon";
 import { api, type Character, type CharacterDetails } from "./lib/api";
 import { LiveMeasurementsContext, withLiveMeasurements } from "./lib/live-measurements";
+import { useLiveView } from "./lib/live-views";
 import { PremiumSummary, VipSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
@@ -216,11 +217,14 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const t = useCopy(characterCopy);
   const shell = useCopy(shellCopy);
   const [mapDraft, setMapDraft] = useState("");
+  const queryKey = ["character", id];
+  const streaming = useLiveView({ topic: "character", character: Number(id) }, queryKey, true);
   const result = useQuery({
-    meta: { characterAccess: true },
-    queryKey: ["character", id],
-    queryFn: () => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`),
-    refetchInterval: 10000,
+    meta: { characterAccess: true, liveCharacter: streaming },
+    queryKey,
+    queryFn: ({ signal }) => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`, { signal }),
+    refetchInterval: streaming ? false : 10000,
+    refetchOnWindowFocus: !streaming,
   });
   if (result.isError) return (
     <>
@@ -267,7 +271,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         supplies: <Fields title={t("supplies")} character={character} fields={supplies} showGold />,
         training: <Fields title={t("training")} character={character} fields={training} />,
         party: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("party") })}</p>}>
-          <PartyRoster id={id} reportedCount={partyCount} compact />
+          <PartyRoster character={character} reportedCount={partyCount} compact />
         </Suspense>,
         stall: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("stall") })}</p>}>
           <CharacterStall {...gameplay("economy_settings")} canPublish={owner && unlocked} compact />

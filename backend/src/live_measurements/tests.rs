@@ -157,7 +157,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     missing_position["position"] = Value::Null;
     assert_eq!(push(missing_position).await, StatusCode::BAD_REQUEST);
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("Legion").await, json!([{"id":1,"position":{"motion":format!("{session}:3"),
+    assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":format!("{session}:3"),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
@@ -214,7 +214,9 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     point["at"] = json!(at + 1);
     point["sequence"] = json!(4);
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("Legion").await[0]["values"]["hp"], 0);
+    let latest = read("Legion").await;
+    assert_eq!(latest[0]["reported_at"], at + 1);
+    assert_eq!(latest[0]["values"]["hp"], 0);
 
     let anonymous = api.clone().oneshot(Request::get("/api/telemetry")
         .body(Body::empty()).unwrap()).await.unwrap();
@@ -286,6 +288,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     first.values.extend(values(json!({"native_sp":{"per_hour":0}}).as_object().unwrap().clone()));
     app.live_measurements.record(1, first);
     let updated = frame(&mut socket, 650).await;
+    assert_eq!(updated[0]["reported_at"], at);
     assert_eq!(updated[0]["position"]["x"], 8.0);
     assert_eq!(updated[0]["values"]["hp"], 38);
     assert_eq!(updated[0]["values"]["xp_percent"], 15.0);
