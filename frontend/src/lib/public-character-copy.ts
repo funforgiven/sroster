@@ -1,3 +1,5 @@
+import { characterCopy } from "./character-copy.ts";
+import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
 import { containerCopy, inventoryCopy } from "./inventory-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
 
@@ -17,8 +19,8 @@ export function isPublicSection(value: string): value is PublicSection {
 
 export const publicSectionHelp = {
   equipment: [
-    "Weapon, shield and lowest durability.", "Silah, kalkan ve en düşük dayanıklılık.", "Waffe, Schild und niedrigste Haltbarkeit.",
-    "Arma, escudo y durabilidad más baja.", "Arma, escudo e menor durabilidade.",
+    "Weapon, off hand and lowest durability.", "Silah, sol el ve en düşük dayanıklılık.", "Waffe, Nebenhand und niedrigste Haltbarkeit.",
+    "Arma, mano secundaria y durabilidad mínima.", "Arma, mão secundária e menor durabilidade.",
   ],
   worn: [
     "Worn items by slot, with enhancement and durability when reported.",
@@ -88,6 +90,7 @@ export const publicLinkCopy = {
     "No items are equipped.", "Takılı eşya yok.", "Es sind keine Gegenstände angelegt.",
     "No hay objetos equipados.", "Não há itens equipados.",
   ],
+  emptyHand: ["Empty slot", "Boş yuva", "Leerer Platz", "Espacio vacío", "Espaço vazio"],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "On-line"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Off-line"],
   noMonsters: ["None reported", "Bildirilmedi", "Keine gemeldet", "Ninguno registrado", "Nenhum registrado"],
@@ -95,9 +98,9 @@ export const publicLinkCopy = {
 } satisfies Record<string, Translation>;
 
 export const publicFactCopy = {
-  weapon: ["Weapon", "Silah", "Waffe", "Arma", "Arma"],
-  shield: ["Shield", "Kalkan", "Schild", "Escudo", "Escudo"],
-  durability: inventoryCopy.durability,
+  weapon: equipmentSlotCopy.weapon,
+  shield: equipmentSlotCopy.offHand,
+  durability: characterCopy.lowestDurability,
   zone: ["Zone", "Bölge", "Gebiet", "Zona", "Região"],
   x: ["X", "X", "X", "X", "X"],
   y: ["Y", "Y", "Y", "Y", "Y"],
@@ -114,6 +117,7 @@ export const publicFacts = {
 
 export function publicFactValue(key: keyof typeof publicFactCopy, value: unknown, locale: Locale): string | null {
   const t = copyFor(publicLinkCopy, locale);
+  if (value === null && (key === "weapon" || key === "shield")) return t("emptyHand");
   switch (key) {
     case "online":
       return typeof value === "boolean" ? t(value ? "online" : "offline") : null;

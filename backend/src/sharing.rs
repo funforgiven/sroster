@@ -191,20 +191,42 @@ fn public_inventory(db: &Connection, character: i64) -> Result<(Value, Option<i6
     Ok((public_items(raw, |slot| slots.contains(&slot))?, expires))
 }
 
-fn public_worn(db: &Connection, character: i64) -> Result<(Value, Option<i64>)> {
+fn public_worn(db: &Connection, character: i64, include_saved: bool) -> Result<(Value, Option<i64>)> {
     let (raw, expires) = db.query_row(
         "SELECT CASE WHEN l.character IS NOT NULL THEN json_extract(l.contents,'$.items')
                      WHEN json_extract(d.contents,'$.size')=?3 THEN json_extract(d.contents,'$.items') END,
                 l.at+?2
          FROM sroster_character c
          LEFT JOIN current_live_inventory l ON l.character=c.id AND l.kind='equipment'
-         LEFT JOIN inventory_containers d ON d.character=c.id AND d.kind='equipment' AND d.at=c.reported_at
+         LEFT JOIN inventory_containers d ON ?4 AND d.character=c.id AND d.kind='equipment' AND d.at=c.reported_at
            AND d.installation=c.installation_id AND d.account IS c.account_id
          WHERE c.id=?1",
-        params![character, crate::containers::live::FRESH_SECONDS, BAG_START],
+        params![character, crate::containers::live::FRESH_SECONDS, BAG_START, include_saved],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     Ok((public_items(raw, |slot| slot < u64::from(BAG_START) && slot != u64::from(JOB_SLOT))?, expires))
+}
+
+fn equipment_summary(report: &Value, current: Option<&[Value]>) -> Value {
+    const WEAPON_SLOT: u64 = 6;
+    const OFF_HAND_SLOT: u64 = 7;
+    let Some(items) = current else {
+        return fields(report, &["weapon", "shield", "durability"]);
+    };
+    let hand = |slot: u64| {
+        let item = items.iter().find(|item| item["slot"].as_u64() == Some(slot))?;
+        let name = item["name"].as_str()?;
+        Some(match item["plus"].as_u64().filter(|&plus| plus > 0) {
+            Some(plus) => format!("{name} +{plus}"),
+            None => name.to_owned(),
+        })
+    };
+    // The legacy PartyStats summary uses the first eight equipment slots.
+    let durability = items.iter()
+        .filter(|item| item["slot"].as_u64().is_some_and(|slot| slot <= OFF_HAND_SLOT))
+        .filter_map(|item| item["durability"].as_u64())
+        .min();
+    json!({"weapon":hand(WEAPON_SLOT),"shield":hand(OFF_HAND_SLOT),"durability":durability})
 }
 
 fn public_digest(token: &str) -> Result<String> {
@@ -245,13 +267,14 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
         )?;
         let source: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
         let selected: Vec<String> = serde_json::from_str(&selected).map_err(|_| missing())?;
+        let shares_equipment = selected.iter().any(|section| section == "equipment");
+        let shares_worn = selected.iter().any(|section| section == "worn");
         let offline_at = last_report + ONLINE_SECONDS + 1;
         let mut next_change = None;
         let mut measurement_expiry = None;
         let mut sections = json!({});
         for section in selected {
             sections[&section] = match section.as_str() {
-                "equipment" => fields(&source, &["weapon", "shield", "durability"]),
                 "location" => {
                     if let Some((point, zone, expires)) = measurements.current_location(&tx, character)? {
                         measurement_expiry = measurement_expiry.into_iter().chain([expires]).min();
@@ -281,17 +304,24 @@ async fn public_snapshot(app: &App, digest: String) -> Result<PublicSnapshot> {
                     }
                     activity
                 }
-                "inventory" | "worn" => {
-                    let (items, expires) = if section == "inventory" {
-                        public_inventory(&tx, character)?
-                    } else {
-                        public_worn(&tx, character)?
-                    };
+                "inventory" => {
+                    let (items, expires) = public_inventory(&tx, character)?;
                     next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
                     items
                 }
                 _ => continue,
             };
+        }
+        if shares_equipment || shares_worn {
+            let (items, expires) = public_worn(&tx, character, shares_worn)?;
+            next_change = next_change.into_iter().chain(expires.map(|at| at.min(offline_at))).min();
+            if shares_equipment {
+                let current = items.as_array().filter(|_| expires.is_some()).map(Vec::as_slice);
+                sections["equipment"] = equipment_summary(&source, current);
+            }
+            if shares_worn {
+                sections["worn"] = items;
+            }
         }
         let data = json!({
             "character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},

@@ -790,35 +790,65 @@ async fn public_profile_stream_follows_link_sections_expiry_and_revocation() {
         "sequence":2,"carried":{"size":16,"items":[{"name":"Private bag","slot":13,"quantity":2}]},
         "equipment":{"size":13,"items":[
             {"name":"Native arrows","slot":7,"model":733,"quantity":88,"facts":{"level":1}},
-            {"name":"Private job suit","slot":8,"model":732,"quantity":1}]}})).await;
+            {"name":"Current blade","slot":6,"model":734,"quantity":1,"plus":7,"durability":20},
+            {"name":"Headgear","slot":0,"quantity":1,"durability":5},
+            {"name":"Ring","slot":11,"quantity":1,"durability":0},
+            {"name":"Private job suit","slot":8,"model":732,"quantity":1,"durability":1}]}})).await;
     let live_worn = frame(&mut stream, 2).await;
-    assert_eq!(live_worn["sections"], json!({"worn":[{"name":"Native arrows","slot":7,"quantity":88}]}));
+    assert_eq!(live_worn["sections"], json!({"worn":[
+        {"name":"Headgear","slot":0,"quantity":1,"durability":5},
+        {"name":"Current blade","slot":6,"quantity":1,"plus":7,"durability":20},
+        {"name":"Native arrows","slot":7,"quantity":88},
+        {"name":"Ring","slot":11,"quantity":1,"durability":0},
+    ]}));
     let current = profile(&token).await;
     assert_eq!(live_worn, serde_json::from_slice::<Value>(&to_bytes(current.into_body(), 4096).await.unwrap()).unwrap());
-    let legacy = owner_request("POST", "/api/characters/1/links", json!({
-        "label":"Weapon only","sections":["equipment"]
+    let summary_link = owner_request("POST", "/api/characters/1/links", json!({
+        "label":"Equipment summary","sections":["equipment"]
     })).await;
-    assert_eq!(legacy.status(), StatusCode::CREATED);
-    let legacy: Value = serde_json::from_slice(&to_bytes(legacy.into_body(), 4096).await.unwrap()).unwrap();
-    let legacy_token = legacy["url"].as_str().unwrap().split_once('#').unwrap().1;
-    let legacy = profile(legacy_token).await;
-    let legacy: Value = serde_json::from_slice(&to_bytes(legacy.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(legacy["sections"], json!({"equipment":{"weapon":"Earlier weapon"}}));
+    assert_eq!(summary_link.status(), StatusCode::CREATED);
+    let summary_link: Value = serde_json::from_slice(&to_bytes(summary_link.into_body(), 4096).await.unwrap()).unwrap();
+    let summary_token = summary_link["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let (mut summary_stream, _) = connect(&app.origin).await.unwrap();
+    authorize(&mut summary_stream, summary_token).await;
+    let live_summary = frame(&mut summary_stream, 2).await;
+    assert_eq!(live_summary["sections"], json!({"equipment":{
+        "weapon":"Current blade +7","shield":"Native arrows","durability":5
+    }}));
+    assert_eq!(live_summary, serde_json::from_slice::<Value>(
+        &to_bytes(profile(summary_token).await.into_body(), 4096).await.unwrap()).unwrap());
 
     publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
         "sequence":3,"carried":{"size":16,"items":[]},"equipment":{"size":13,"items":[]}})).await;
     assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":[]}));
+    assert_eq!(frame(&mut summary_stream, 2).await["sections"],
+        json!({"equipment":{"weapon":null,"shield":null,"durability":null}}));
     app.db(|db| {
         db.execute("UPDATE live_inventory_frames SET at=unixepoch()-6 WHERE character=1 AND kind='equipment'", [])?;
         Ok(())
     }).await.unwrap();
     app.notify();
     assert_eq!(frame(&mut stream, 2).await, saved_worn);
+    let fallback = frame(&mut summary_stream, 2).await;
+    assert_eq!(fallback["sections"], json!({"equipment":{"weapon":"Earlier weapon"}}));
+    assert_eq!(fallback, serde_json::from_slice::<Value>(
+        &to_bytes(profile(summary_token).await.into_body(), 4096).await.unwrap()).unwrap());
+    publish("/v1/telemetry/inventory", json!({"at":at,"server":"Legion","name":"Blade","game_session":login,
+        "sequence":4,"carried":{"size":16,"items":[]},"equipment":{"size":13,"items":[
+            {"name":"Damaged blade","slot":6,"quantity":1,"durability":0}
+        ]}})).await;
+    assert_eq!(frame(&mut stream, 2).await["sections"]["worn"][0]["name"], "Damaged blade");
+    assert_eq!(frame(&mut summary_stream, 2).await["sections"],
+        json!({"equipment":{"weapon":"Damaged blade","shield":null,"durability":0}}));
     let next_login = "b".repeat(32);
     let activity_report = |at, login: &str| json!({"version":1,"at":at,"server":"Legion","name":"Blade","level":114,
         "game_session":login,"game_account_id":43,"mobs":["Reported monster"],"bank_gold":123});
     publish("/v1/report", activity_report(at+1, &next_login)).await;
     assert_eq!(frame(&mut stream, 2).await["sections"], json!({"worn":null}));
+    assert_eq!(frame(&mut summary_stream, 2).await["sections"], json!({"equipment":{}}));
+    let equipment = format!("/api/links/{}/sections/equipment", summary_link["id"]);
+    assert_eq!(owner_request("PUT", &equipment, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(frame(&mut summary_stream, 2).await, initial);
     assert_eq!(owner_request("PUT", &worn, json!({"included":false})).await.status(), StatusCode::NO_CONTENT);
     assert_eq!(frame(&mut stream, 2).await, initial);
 

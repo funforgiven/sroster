@@ -53,7 +53,8 @@ async fn stream(mut socket: WebSocket, app: App) {
             }
             Err(_) => return,
         };
-        let shares_items = data["sections"].get("inventory").is_some() || data["sections"].get("worn").is_some();
+        let shares_items = ["inventory", "equipment", "worn"].into_iter()
+            .any(|section| data["sections"].get(section).is_some());
         let shares_location = data["sections"].get("location").is_some();
         let shares_activity = data["sections"].get("activity").is_some();
         if previous.as_ref() != Some(&data) {
