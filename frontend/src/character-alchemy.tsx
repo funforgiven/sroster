@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -215,8 +216,10 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   const guidance = useCopy(alchemyGuidance);
   const commandLabel = useCopy(commandActionCopy);
   const locale = useLocale();
-  const [tab, setTab] = useState<"gear" | "history">("gear");
-  const [mode, setMode] = useState<AlchemyMode>("Plus");
+  const [view, setView] = useCharacterTab(id, "alchemy");
+  const [lastGear, setLastGear] = useState<AlchemyMode>("Plus");
+  const tab = view === "history" ? "history" : "gear";
+  const mode = view === "history" ? lastGear : view;
   const [selected, setSelected] = useState("");
   const [attempt, setAttempt] = useState<Request | null>(null);
   const [last, setLast] = useState<string | null>(null);
@@ -281,14 +284,14 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   return <div className="stack">
     <nav className="segmented" aria-label={text("panels")}>
       <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"}
-        onClick={() => setTab("gear")}>{text("gear")}</Button>
+        onClick={() => setView(mode)}>{text("gear")}</Button>
       <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"}
-        onClick={() => setTab("history")}>{text("history")}</Button>
+        onClick={() => { setLastGear(mode); setView("history"); }}>{text("history")}</Button>
     </nav>
     {tab === "history" ? <AttemptHistory id={id} /> : <div className="alchemy-workspace">
       <div className="alchemy-gear">
         <section className="panel stack" aria-label={text("gear")}>
-          <Tabs.Root value={mode} onValueChange={setMode} className="stack">
+          <Tabs.Root value={mode} onValueChange={setView} className="stack">
             <Tabs.List className="segmented inventory-tabs" aria-label={text("gearMode")}>
               {gearModes.map((value) => <Tabs.Tab key={value} value={value}
                 className={buttonVariants({ variant: "outline" })}>{modeLabel(value)}</Tabs.Tab>)}

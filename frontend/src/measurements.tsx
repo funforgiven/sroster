@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,6 +10,7 @@ import { api, ApiError, type Character, type Item } from "./lib/api";
 import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
 import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
@@ -140,10 +141,13 @@ export function CharacterInventory({
   const t = useCopy(inventoryCopy);
   const tab = useCopy(containerTabCopy);
   const locale = useLocale();
-  const [kind, setKind] = useState<Kind | "exchange">("carried");
+  const [kind, setKind] = useCharacterTab(id, "inventory");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [rule, setRule] = useState<{ kind: Kind; item: Item & { model: number } } | null>(null);
   const ruleTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setRule((current) => current?.kind === kind ? current : null);
+  }, [kind]);
   const carried = kind === "carried";
   const query = useCharacterContainers(id, kind !== "exchange",
     character.online && (carried || kind === "equipment" || kind === "job_equipment"));
@@ -279,7 +283,7 @@ export function CharacterInventory({
   return (
     <div className="stack">
       <InventoryPickRuleEditor id={id} character={character} csrf={csrf} canWrite={canEditPickRules}
-        item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
+        item={rule?.kind === kind ? rule.item : null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
         returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
       <Tabs.Root value={kind} onValueChange={setKind} className="stack">
         <Tabs.List className="segmented inventory-tabs" aria-label={t("containers")}>

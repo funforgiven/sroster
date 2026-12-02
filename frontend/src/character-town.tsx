@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { SavedProfileSettings } from "./profile-settings";
 import { TownBuy } from "./town-buy";
 
@@ -54,7 +55,7 @@ export default function CharacterTown({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
   const t = useCopy(commerceCopy);
-  const [view, setView] = useState<"buy" | "options">("buy");
+  const [view, setView] = useCharacterTab(id, "town");
   return <>
     <div className="segmented" role="group" aria-label={t("townViews")}>
       <Button type="button" variant={view === "buy" ? "default" : "outline"}

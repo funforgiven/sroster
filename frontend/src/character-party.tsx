@@ -1,15 +1,16 @@
-import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
 import type { Character } from "./lib/api";
+import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import { profileFieldLabel } from "./lib/profile-field-copy";
 import { socialCopy } from "./lib/social-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { SavedProfileSettings } from "./profile-settings";
 import { PartyRosterLists } from "./party-member-lists";
 import { TaxiRoster } from "./social";
 
-const views = ["Party", "Options", "Matching", "Taxi", "Taxi Options", "Forgotten World"] as const;
+const views = Object.values(characterTabs.party);
 const viewLabels = { Party: "party", Options: "options", Matching: "matching", Taxi: "taxi", "Taxi Options": "taxiOptions" } as const;
 
 export default function CharacterParty({ reportedCount, ...gameplay }: {
@@ -17,7 +18,7 @@ export default function CharacterParty({ reportedCount, ...gameplay }: {
 }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const [view, setView] = useState<(typeof views)[number]>("Party");
+  const [view, setView] = useCharacterTab(gameplay.id, "party");
   const roster = view === "Party";
   const settings = view !== "Party" && view !== "Taxi";
   return <>

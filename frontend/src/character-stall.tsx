@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -167,7 +168,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
   id: string; character: Character; csrf: string; canWrite: boolean; canPublish: boolean; compact?: boolean;
 }) {
   const t = useCopy(stallCopy);
-  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "consignment" | "sales" | "options">("stall");
+  const [tab, setTab] = useCharacterTab(id, "stall");
   const [filterItem, setFilterItem] = useState<number>();
   const [open, setOpen] = useState(true);
   const listing = <StallListing id={character.id} csrf={csrf} canPublish={canPublish} />;

@@ -20,7 +20,7 @@ import {
 import { useSession } from "./lib/session";
 import { display, CharacterInventory } from "./measurements";
 import { Gameplay } from "./gameplay";
-import { SavedProfileSettings } from "./profile-settings";
+import { CharacterProfileTabs, SavedProfileSettings } from "./profile-settings";
 import { ProfileBackups } from "./profile-backups";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
@@ -298,8 +298,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Fields title={t("activeTraining")} character={character} fields={training} />
         <Gameplay {...gameplay("training_area")} canOperate={canOperate} variant="training" />
       </CharacterTraining>;
-      case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite(active)}`}
-        {...gameplay(active)} panel={active} expanded />;
+      case "attack": case "protection": return <CharacterProfileTabs key={`${active}:${id}:${canWrite(active)}`}
+        {...gameplay(active)} panel={active} />;
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
       case "pick-filter": return <CharacterPickFilter key={id} {...gameplay("pick_filter")}
         canEditRules={canEditPickRules} canEditGold={canWrite("town")} />;
@@ -315,7 +315,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       </div>;
       case "notifications": return <div className="stack">
         <p className="muted">{t("notificationHelp")} <Link to="/alerts">{t("notificationLink")}</Link></p>
-        <SavedProfileSettings key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" expanded />
+        <CharacterProfileTabs key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" />
       </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
       case "union-party": return <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")}

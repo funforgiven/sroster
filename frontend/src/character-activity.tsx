@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { activityCopy } from "./lib/activity-copy";
+import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import { questCopy } from "./lib/quest-copy";
 import { api, type Character } from "./lib/api";
@@ -15,6 +16,7 @@ import {
 } from "./quest-catalog";
 import { RequestErrorText } from "./request-error-text";
 import { useLiveView } from "./lib/live-views";
+import { useCharacterTab } from "./lib/use-character-tab";
 
 type Quest = {
   id: number;
@@ -84,11 +86,11 @@ function questState(quest: Quest) {
   return questStates[3];
 }
 
-const questViews = ["active", "all", "options"] as const;
+const questViews = Object.values(characterTabs.quest);
 
 export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const t = useCopy(questCopy);
-  const [view, setView] = useState<(typeof questViews)[number]>("active");
+  const [view, setView] = useCharacterTab(id, "quest");
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>
       {questViews.map((name) => <Button key={name} type="button"
@@ -254,8 +256,8 @@ export function CharacterPets(props: CharacterPetsProps) {
   const t = useCopy(activityCopy);
   const locale = useLocale();
   const result = useActivity(id, "pets");
-  const [selected, setSelected] = useState(0);
-  const group = petGroups[selected];
+  const [selected, setSelected] = useCharacterTab(id, "pet");
+  const group = petGroups.find((category) => category.label === selected) ?? petGroups[0];
   const inventory = useCharacterContainers(id, compact || group.inventory !== null);
   const pets = result.error ? null : result.data?.observations?.pets;
   const visible = matchingPets(pets, group.kinds);
@@ -299,9 +301,9 @@ export function CharacterPets(props: CharacterPetsProps) {
 
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("petType")}>
-      {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
-        ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
-          aria-pressed={selected === index} onClick={() => setSelected(index)}>{t(category.label)}</Button> : null)}
+      {petGroups.map((category) => (category.label !== "unknown" || selected === "unknown" || matchingPets(pets, category.kinds)?.length)
+        ? <Button key={category.label} type="button" variant={selected === category.label ? "default" : "outline"}
+          aria-pressed={selected === category.label} onClick={() => setSelected(category.label)}>{t(category.label)}</Button> : null)}
     </div>
     {settingsSection ? (
       <div className="workspace-main-side">

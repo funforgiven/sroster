@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
@@ -107,7 +108,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const result = useActivity(id);
   const snapshot = result.error ? null : result.data?.observations?.mastery;
   const [school, setSchool] = useState("");
-  const [tab, setTab] = useState<"tree" | "learned" | "catalog">("tree");
+  const [tab, setTab] = useCharacterTab(id, "masteries");
   const [search, setSearch] = useState("");
   const [edit, setEdit] = useState<{ scope: string; settings: AutoMastery; review: boolean } | null>(null);
   const client = useQueryClient();

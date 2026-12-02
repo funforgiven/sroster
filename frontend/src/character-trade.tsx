@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
@@ -7,6 +6,7 @@ import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { commerceCopy } from "./lib/commerce-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { SavedProfileSettings } from "./profile-settings";
 import { TradeItems } from "./trade-items";
 import { RequestErrorText } from "./request-error-text";
@@ -22,7 +22,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
 }) {
   const t = useCopy(commerceCopy);
   const locale = useLocale();
-  const [tab, setTab] = useState<"loop" | "items" | "options">("loop");
+  const [tab, setTab] = useCharacterTab(id, "trade");
   const cargo = useCharacterContainers(id, tab === "loop");
   const jobType = typeof character.job_type === "string" ? character.job_type : "";
   const nickname = typeof character.job_name === "string" ? character.job_name : "";

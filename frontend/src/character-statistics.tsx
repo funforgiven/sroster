@@ -13,6 +13,7 @@ import { LiveMeasurementsContext, matchingLiveFrame } from "./lib/live-measureme
 import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 import { PremiumTimer, VipTimer } from "./premium-timer";
 import { RequestErrorText } from "./request-error-text";
@@ -160,7 +161,7 @@ export default function CharacterStatistics({ character, csrf, unlocked }: {
 }) {
   const locale = useLocale();
   const t = copyFor(statisticsCopy, locale);
-  const [view, setView] = useState<View>("Live");
+  const [view, setView] = useCharacterTab(String(character.id), "statistics");
   const [mark, setMark] = useState<string>();
   const id = character.id;
   return <div className="stack">

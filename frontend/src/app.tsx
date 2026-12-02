@@ -27,7 +27,7 @@ import { LiveViewsContext } from "./lib/live-views";
 import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
 import { LiveRosterContext } from "./lib/party";
 import { PartyView } from "./roster";
-import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
+import { characterSearch } from "./lib/character-tabs";
 import { gallerySearch } from "./lib/layout-gallery";
 import { historyDayParam } from "./lib/history-day";
 import { copyFor, LocaleContext, useBrowserLocale } from "./lib/locale";
@@ -175,12 +175,10 @@ const DetachedWorld3d = lazyRouteComponent(() => import("./world3d/viewer"), "De
 const character = createRoute({
   getParentRoute: () => root,
   path: "/characters/$id",
-  validateSearch: (search: Record<string, unknown>): { panel?: CharacterPanel } => ({
-    panel: parseCharacterPanel(search.panel),
-  }),
+  validateSearch: characterSearch,
   component: () => {
     const { id } = character.useParams();
-    const { panel } = character.useSearch();
+    const panel = character.useSearch({ select: (search) => search.panel });
     return <CharacterView key={id} id={id} panel={panel} />;
   },
 });

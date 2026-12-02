@@ -9,8 +9,32 @@ import {
   simpleCharacterPanels,
   simplePanels,
 } from "../src/lib/character-panels.ts";
+import { characterSearch, characterTabParam, characterTabs, selectedCharacterTab, type TabbedCharacterPanel } from "../src/lib/character-tabs.ts";
 import { nextMemberList, partyMemberActions, type PartyMemberAction } from "../src/lib/party-member-lists.ts";
 import { taxiObservationAge, taxiTimeLabel } from "../src/lib/taxi-time.ts";
+
+test("each character subview round-trips through a stable slug for its own panel", () => {
+  for (const panel of Object.keys(characterTabs) as TabbedCharacterPanel[]) {
+    const choices = Object.entries(characterTabs[panel]);
+    assert.equal(new Set(choices.map(([, value]) => value)).size, choices.length);
+    for (const [index, [slug, value]] of choices.entries()) {
+      assert.deepEqual(characterSearch({ panel, tab: slug }), { panel, tab: slug });
+      assert.equal(selectedCharacterTab(panel, slug), value);
+      assert.equal(characterTabParam(panel, value), index === 0 ? undefined : slug);
+    }
+    assert.equal(selectedCharacterTab(panel, undefined), choices[0][1]);
+  }
+});
+
+test("character subviews ignore URL values from other panels, unrecognized fields and localized text", () => {
+  assert.deepEqual(characterSearch({ panel: "party", tab: "taxi-options" }), { panel: "party", tab: "taxi-options" });
+  assert.deepEqual(characterSearch({ panel: "training", tab: "taxi-options" }), { panel: "training", tab: undefined });
+  assert.deepEqual(characterSearch({ panel: "chat", tab: "live" }), { panel: "chat", tab: undefined });
+  assert.deepEqual(characterSearch({ panel: "invalid", tab: "history" }), { panel: undefined, tab: undefined });
+  assert.equal(selectedCharacterTab("party", "Vergessene Welt"), "Party");
+  assert.equal(selectedCharacterTab("inventory", "constructor"), "carried");
+  assert.equal(selectedCharacterTab("pick-filter", "sell-attributes"), "Sell attributes");
+});
 
 test("taxi time keeps native expiry distinct from an elapsed browser estimate", () => {
   assert.equal(taxiObservationAge(90, 100, 1.9), 11);

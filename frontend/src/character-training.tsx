@@ -2,8 +2,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel, trainingAreaChoices, type TrainingAreaSelection } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
@@ -15,7 +17,7 @@ import { TrainingMonsterPicker, type MonsterAreaTarget } from "./training-monste
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
 import { RequestErrorText } from "./request-error-text";
 
-const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
+const views = Object.values(characterTabs.training);
 type EnableAreaRequest = { action: "set_training_area"; request_id: string; parameters: TrainingAreaSelection };
 
 function SavedTrainingAreas({ id, character, csrf, canWrite }: {
@@ -175,7 +177,7 @@ export default function CharacterTraining({ children, ...settings }: {
   id: string; character: Character; csrf: string; canWrite: boolean; children: ReactNode;
 }) {
   const t = useCopy(trainingAreaCopy);
-  const [view, setView] = useState<(typeof views)[number]>("Training");
+  const [view, setView] = useCharacterTab(settings.id, "training");
   const showAreas = view === "Training";
   return <div className="stack">
     <div className="segmented" role="group" aria-label={t("views")}>

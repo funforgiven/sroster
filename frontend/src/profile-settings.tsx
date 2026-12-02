@@ -8,6 +8,7 @@ import { useLiveView } from "./lib/live-views";
 import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileFieldLabel } from "./lib/profile-field-copy";
+import { useCharacterTab } from "./lib/use-character-tab";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
@@ -803,11 +804,19 @@ function LureScriptAssignment({ id, character, csrf, canWrite, sample, profile }
   </section>;
 }
 
+export function CharacterProfileTabs(props: {
+  id: string; character: Character; csrf: string; canWrite: boolean; panel: "attack" | "protection" | "bot_notifications";
+}) {
+  const [value, select] = useCharacterTab(props.id, props.panel === "bot_notifications" ? "notifications" : props.panel);
+  return <SavedProfileSettings {...props} expanded sectionSelection={{ value, select }} />;
+}
+
 export function SavedProfileSettings({
-  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
+  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true, sectionSelection,
 }: {
   id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel;
   expanded?: boolean; section?: string; visible?: boolean;
+  sectionSelection?: { value: string; select: (name: string) => void };
 }) {
   const locale = useLocale();
   const t = useCopy(profileEditorCopy);
@@ -821,7 +830,7 @@ export function SavedProfileSettings({
     bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options", stall_options: "Options",
     exchange: "Exchange", academy: "Options", guild: "Invitations",
   }[panel]);
-  const section = externalSection ?? localSection;
+  const section = externalSection ?? sectionSelection?.value ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
   const reportedRevision = reportedSettingsRevision(panel, character);
   const query = useSavedProfileSettings(id, character, panel, observe);
@@ -846,7 +855,7 @@ export function SavedProfileSettings({
       && <div className="segmented" role="group" aria-label={t("sections", { panel: title })}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
           <Button key={name} type="button" variant={section === name ? "default" : "outline"}
-            aria-pressed={section === name} onClick={() => setSection(name)}>{profileFieldLabel(name, locale)}</Button>
+            aria-pressed={section === name} onClick={() => (sectionSelection?.select ?? setSection)(name)}>{profileFieldLabel(name, locale)}</Button>
         ))}
     </div>}
     <p className="profile-meta-bar">
