@@ -240,14 +240,14 @@ async fn mastery_view_streams_changed_native_choices_and_staleness() {
     let session = "a".repeat(32);
     let revision = "b".repeat(64);
     let book = json!({"id":9,"mastery":3,"series":0,"name":"Future skill","required_level":65});
-    let report = |time, session: &str, catalog: Value| json!({"version":1,"at":time,"level":114,
+    let report = |time, session: &str, catalog: Value, game_locale: Option<i64>| json!({"version":1,"at":time,"level":114,
         "server":"Legion","name":"Blade","game_account_id":17,"game_session":session,"profile":"Hunt",
-        "mastery_edit_revision":revision,"bot_controls":true,"activity":{"quests":[],
+        "mastery_edit_revision":revision,"bot_controls":true,"game_locale":game_locale,"activity":{"quests":[],
             "pets":[{"kind":"horse","model":6}],"town_shops":{"shops":[],"limited":false},
             "mastery":{"profile":"Hunt","disciplines":[{"id":3,"name":"Fire","level":64}],
                 "skills":[{"id":99,"name":"Aura ","mastery":3,"level":18}],"catalog":catalog,
                 "auto":{"gap":2,"masteries":[],"skills":["Legacy"]},"edit_revision":revision}}});
-    assert_eq!(publish("/v1/report", report(at, &session, json!([book]))).await, 204);
+    assert_eq!(publish("/v1/report", report(at, &session, json!([book]), None)).await, 204);
     assert_eq!(read("mastery_only=true&pets_only=true").await.0, 400);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -272,14 +272,23 @@ async fn mastery_view_streams_changed_native_choices_and_staleness() {
     };
     let first = next(&mut socket).await;
     assert_eq!(first, read("mastery_only=true").await.1);
+    assert_eq!(first["search_locale"], Value::Null);
     assert!(first["observations"]["pets"].is_null());
     assert!(first["observations"]["quests"].is_null());
     assert!(first["observations"].get("town_shops").is_none());
     assert_eq!(first["observations"]["mastery"]["skills"][0]["name"], "Aura ");
 
-    assert_eq!(publish("/v1/report", report(at + 1, &session, json!([book]))).await, 204);
+    assert_eq!(publish("/v1/report", report(at + 1, &session, json!([book]), None)).await, 204);
     assert!(tokio::time::timeout(Duration::from_millis(125), next(&mut socket)).await.is_err());
-    assert_eq!(publish("/v1/report", report(at + 2, &session, json!([]))).await, 204);
+    let tr = Some(crate::native_labels::TRSRO_LOCALE);
+    assert_eq!(publish("/v1/report", report(at + 2, &session, json!([book]), tr)).await, 204);
+    let localized = next(&mut socket).await;
+    assert_eq!(localized, read("mastery_only=true").await.1);
+    assert_eq!(localized["search_locale"], "tr");
+    assert_eq!(localized["observations"], first["observations"]);
+    assert!(read("pets_only=true").await.1.get("search_locale").is_none());
+
+    assert_eq!(publish("/v1/report", report(at + 3, &session, json!([]), tr)).await, 204);
     let changed = next(&mut socket).await;
     assert_eq!(changed, read("mastery_only=true").await.1);
     assert_eq!(changed["observations"]["mastery"]["catalog"], json!([]));
@@ -298,13 +307,13 @@ async fn mastery_view_streams_changed_native_choices_and_staleness() {
     app.notify();
     assert_eq!(next(&mut socket).await["fresh"], true);
 
-    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+2,"events":[
-        {"id":uuid::Uuid::new_v4(),"at":at+3,"kind":"game_disconnect","disconnect_session":session}
+    assert_eq!(publish("/v1/events", json!({"server":"Legion","name":"Blade","at":at+3,"events":[
+        {"id":uuid::Uuid::new_v4(),"at":at+4,"kind":"game_disconnect","disconnect_session":session}
     ]})).await, 204);
     let disconnected = next(&mut socket).await;
     assert_eq!(disconnected["fresh"], false);
     assert_eq!(disconnected["observations"], changed["observations"]);
-    let mut recovered = report(at + 4, &"c".repeat(32), Value::Null);
+    let mut recovered = report(at + 5, &"c".repeat(32), Value::Null, tr);
     recovered.as_object_mut().unwrap().remove("activity");
     assert_eq!(publish("/v1/report", recovered).await, 204);
     assert!(next(&mut socket).await["observations"].is_null());

@@ -687,7 +687,7 @@ impl View {
             return prior.get("installations") == next.get("installations");
         }
         if matches!(self, Self::Masteries { .. }) {
-            return ["fresh", "observations"].into_iter().all(|key| prior.get(key) == next.get(key));
+            return ["fresh", "observations", "search_locale"].into_iter().all(|key| prior.get(key) == next.get(key));
         }
         if matches!(self, Self::TownShops { .. }) {
             return ["fresh", "observations", "town_shops_live"].into_iter().all(|key| prior.get(key) == next.get(key));

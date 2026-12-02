@@ -44,6 +44,7 @@ type TownShops = { shops: { model: number; name: string; items: ShopItem[] }[]; 
 type Activity = {
   at: number | null;
   fresh: boolean;
+  search_locale?: "tr" | null;
   observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery; town_shops?: TownShops } | null;
 };
 export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };

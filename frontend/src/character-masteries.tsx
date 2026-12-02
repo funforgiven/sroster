@@ -7,7 +7,7 @@ import type { Character } from "./lib/api";
 import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
-import { missingAutoNames } from "./lib/mastery-tree";
+import { missingAutoNames, nativeSkillMatcher } from "./lib/mastery-tree";
 import { MasteryTree } from "./mastery-tree";
 import { display, ReportedBuffs } from "./measurements";
 import { profileLabel } from "./native-selection";
@@ -129,9 +129,14 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
     }
   }, [client, id, save.status]);
   const disciplines = snapshot?.disciplines ?? [];
-  const disciplineName = (value: number | null) => disciplines.find((row) => row.id === value)?.name ?? "—";
-  const matches = (name: string, mastery: number | null) => (!school || String(mastery) === school)
-    && name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+  const disciplineNames = new Map(disciplines.map(({ id, name }) => [id, name]));
+  const disciplineName = (value: number | null) => value === null ? undefined : disciplineNames.get(value);
+  const matchesLabel = nativeSkillMatcher(search, result.data?.search_locale);
+  const matches = (name: string, mastery: number | null) => {
+    if (school && String(mastery) !== school) return false;
+    const discipline = disciplineName(mastery);
+    return matchesLabel(name) || (discipline !== undefined && matchesLabel(discipline));
+  };
   const learned = snapshot?.skills?.filter((row) => matches(row.name, row.mastery));
   const books = snapshot?.catalog?.filter((row) => matches(row.name, row.mastery));
   const revision = snapshot?.edit_revision;
@@ -183,9 +188,9 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
         <div className="row">
           <h2>{t("skills")}</h2>
           <div className="segmented" role="group" aria-label={t("views")}>
-            <Button type="button" size="sm" aria-pressed={tab === "tree"} variant={tab === "tree" ? "default" : "outline"} onClick={() => setTab("tree")}>{t("tree")}</Button>
-            <Button type="button" size="sm" aria-pressed={tab === "learned"} variant={tab === "learned" ? "default" : "outline"} onClick={() => setTab("learned")}>{t("learned")}</Button>
-            <Button type="button" size="sm" aria-pressed={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"} onClick={() => setTab("catalog")}>{t("catalog")}</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "tree"} variant="ghost" onClick={() => setTab("tree")}>{t("tree")}</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "learned"} variant="ghost" onClick={() => setTab("learned")}>{t("learned")}</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "catalog"} variant="ghost" onClick={() => setTab("catalog")}>{t("catalog")}</Button>
           </div>
         </div>
         <div className="filter-bar">
@@ -197,21 +202,21 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
           </select></label>
         </div>
         {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={draft} blocked={save.blocked}
-          school={school} search={search} change={scope !== null ? (next) => update(next, true) : undefined} />
+          school={school} matchesLabel={matchesLabel} change={scope !== null ? (next) => update(next, true) : undefined} />
           : <p>{t("missingMasteries")}</p>
           : tab === "learned" ? learned == null ? <p>{t("missingLearned")}</p>
-          : learned.length ? <div className="table-scroll"><table>
+          : learned.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("learned")}><table>
             <thead><tr><th>{t("skill")}</th><th>{t("mastery")}</th><th>{t("level")}</th><th>{t("state")}</th></tr></thead>
             <tbody>{learned.map((row) => <tr key={row.id}>
-              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery)}</td>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery) ?? "—"}</td>
               <td>{row.level?.toLocaleString(locale) ?? "—"}</td><td>{row.active ? t("active") : row.can_cast === true ? t("canCast") : row.can_cast === false ? t("unavailable") : "—"}</td>
             </tr>)}</tbody>
           </table></div> : <p>{t("noMatchingLearned")}</p>
           : books == null ? <p>{t("missingCatalog")}</p>
-          : books.length ? <div className="table-scroll"><table>
+          : books.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label={t("catalog")}><table>
             <thead><tr><th>{t("skillBook")}</th><th>{t("mastery")}</th><th>{t("series")}</th><th>{t("requiredLevel")}</th></tr></thead>
             <tbody>{books.map((row) => <tr key={`${row.mastery}:${row.id}`}>
-              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery)}</td>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery) ?? "—"}</td>
               <td>{row.series?.toLocaleString(locale) ?? "—"}</td><td>{row.required_level.toLocaleString(locale)}</td>
             </tr>)}</tbody>
           </table></div> : <p>{t("noBooks")}</p>}

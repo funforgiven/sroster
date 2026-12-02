@@ -1,6 +1,7 @@
 import type { Mastery } from "../character-activity";
 
 type Book = NonNullable<Mastery["catalog"]>[number];
+type LearnedSkill = NonNullable<Mastery["skills"]>[number];
 
 export function masteryBooks(catalog: Mastery["catalog"]) {
   const tree = new Map<number, Map<number | null, Book[]>>();
@@ -24,6 +25,24 @@ export function learnedBookLevels(skills: Mastery["skills"]) {
     levels.set(key, Math.max(levels.get(key) ?? 0, skill.level));
   }
   return levels;
+}
+
+export function learnedSkillsOutsideBooks(skills: Mastery["skills"], catalog: Mastery["catalog"]) {
+  const bookNames = new Map((catalog ?? []).map((book) => [`${book.mastery}:${book.id}`, book.name]));
+  const byMastery = new Map<number, LearnedSkill[]>();
+  for (const skill of skills ?? []) {
+    if (skill.mastery === null || (skill.book !== undefined && bookNames.get(`${skill.mastery}:${skill.book}`) === skill.name)) continue;
+    const rows = byMastery.get(skill.mastery) ?? [];
+    rows.push(skill);
+    byMastery.set(skill.mastery, rows);
+  }
+  return byMastery;
+}
+
+export function nativeSkillMatcher(search: string, searchLocale?: "tr" | null) {
+  const lower = searchLocale === "tr" ? (value: string) => value.toLocaleLowerCase("tr") : (value: string) => value.toLowerCase();
+  const term = lower(search.trim());
+  return (name: string) => lower(name).includes(term);
 }
 
 export function applyAutoNames(current: string[], names: string[], enable: boolean) {

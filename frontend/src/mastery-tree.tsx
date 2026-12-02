@@ -5,7 +5,7 @@ import type { AutoMastery, Mastery } from "./character-activity";
 import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
-import { applyAutoNames, learnedBookLevels, masteryBooks } from "./lib/mastery-tree";
+import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks } from "./lib/mastery-tree";
 
 type AutoField = "masteries" | "skills";
 type Action = { label: keyof typeof masteryCopy; disabled?: boolean; apply?: () => void };
@@ -46,16 +46,16 @@ function TreeRow({ name, detail, context, auto, actions, children }: {
   </li>;
 }
 
-export function MasteryTree({ snapshot, listed, change, blocked, school, search }: {
+export function MasteryTree({ snapshot, listed, change, blocked, school, matchesLabel }: {
   snapshot: Mastery; listed: AutoMastery | null; change?: (next: AutoMastery) => void;
-  blocked: boolean; school: string; search: string;
+  blocked: boolean; school: string; matchesLabel: (name: string) => boolean;
 }) {
   const t = useCopy(masteryCopy);
   const locale = useLocale();
   const branches = masteryBooks(snapshot.catalog);
   const levels = learnedBookLevels(snapshot.skills);
+  const separateSkills = learnedSkillsOutsideBooks(snapshot.skills, snapshot.catalog);
   const disciplines = snapshot.disciplines ?? [];
-  const term = search.trim().toLocaleLowerCase();
   function action(label: Action["label"], field: AutoField, names: string[], enable: boolean): Action {
     if (!listed || !change) return { label, disabled: true };
     const next = applyAutoNames(listed[field], names, enable);
@@ -72,10 +72,9 @@ export function MasteryTree({ snapshot, listed, change, blocked, school, search 
   }
   const visible = disciplines.filter((discipline) => {
     if (school && school !== String(discipline.id)) return false;
-    if (discipline.name.toLocaleLowerCase().includes(term)) return true;
-    return [...(branches.get(discipline.id)?.values() ?? [])].some((books) =>
-      books.some(({ name }) => name.toLocaleLowerCase().includes(term)))
-      || (snapshot.skills ?? []).some((skill) => skill.mastery === discipline.id && skill.name.toLocaleLowerCase().includes(term));
+    return matchesLabel(discipline.name)
+      || [...(branches.get(discipline.id)?.values() ?? [])].some((books) => books.some(({ name }) => matchesLabel(name)))
+      || separateSkills.get(discipline.id)?.some(({ name }) => matchesLabel(name));
   });
   if (!visible.length) return <p>{t(snapshot.disciplines == null ? "missingMasteries" : "noMasteries")}</p>;
 
@@ -83,13 +82,14 @@ export function MasteryTree({ snapshot, listed, change, blocked, school, search 
     {visible.map((discipline) => {
       const series = [...(branches.get(discipline.id)?.entries() ?? [])];
       const allNames = series.flatMap(([, books]) => books.map((book) => book.name));
-      const learned = (snapshot.skills ?? []).filter((skill) => skill.mastery === discipline.id);
-      const matches = (name: string) => discipline.name.toLocaleLowerCase().includes(term) || name.toLocaleLowerCase().includes(term);
+      const learned = separateSkills.get(discipline.id) ?? [];
+      const disciplineMatches = matchesLabel(discipline.name);
+      const matches = (name: string) => disciplineMatches || matchesLabel(name);
       const detail = [discipline.category, discipline.level == null ? t("unknownLevel") : t("levelBadge", { level: discipline.level.toLocaleString(locale) })]
         .filter(Boolean).join(" · ");
       return <TreeRow key={discipline.id} name={discipline.name} detail={detail} auto={listed?.masteries.includes(discipline.name)}
         actions={change && [single(discipline.name, "masteries"), { label: "levelNow", disabled: true }, ...bulk(allNames, true)]}>
-        {series.length ? series.map(([number, books]) => {
+        {series.map(([number, books]) => {
           const filtered = books.filter(({ name }) => matches(name));
           if (!filtered.length) return null;
           const name = number == null ? t("unassigned") : t("seriesNumber", { number: number.toLocaleString(locale) });
@@ -102,7 +102,8 @@ export function MasteryTree({ snapshot, listed, change, blocked, school, search 
                 auto={listed?.skills.includes(book.name)} actions={change && [single(book.name, "skills"), { label: "learnNow", disabled: true }]} />;
             })}
           </TreeRow>;
-        }) : learned.filter(({ name }) => matches(name)).map((skill) => <TreeRow key={skill.id} name={skill.name} context={discipline.name}
+        })}
+        {learned.filter(({ name }) => matches(name)).map((skill) => <TreeRow key={`skill:${skill.id}`} name={skill.name} context={discipline.name}
           detail={skill.level == null ? undefined : t("levelBadge", { level: skill.level.toLocaleString(locale) })} auto={listed?.skills.includes(skill.name)}
           actions={change && [single(skill.name, "skills"), { label: "learnNow", disabled: true }]} />)}
         {!series.length && !learned.length && <li className="muted">{t("missingBooks")}</li>}

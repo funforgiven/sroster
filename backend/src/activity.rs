@@ -466,17 +466,18 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
     let quests_only = matches!(focus, Focus::Quests);
     let mastery_only = matches!(focus, Focus::Mastery);
     let town_shops_only = matches!(focus, Focus::TownShops);
-    let (mut at, received_at, raw, live_shops, publisher_connected): (Option<i64>, Option<i64>, Option<String>, bool, bool) = db.query_row(
+    let (mut at, received_at, raw, live_shops, publisher_connected, game_locale):
+        (Option<i64>, Option<i64>, Option<String>, bool, bool, Option<i64>) = db.query_row(
         &format!("SELECT f.at,unixepoch(c.received_at),
             CASE WHEN ?3 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',json_extract(f.observations,'$.pets'))
                  WHEN ?4 AND f.at IS NOT NULL THEN json_object('quests',json_extract(f.observations,'$.quests'),'pets',NULL)
                  WHEN ?5 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'mastery',json_extract(f.observations,'$.mastery'))
                  WHEN ?6 AND f.at IS NOT NULL THEN json_object('quests',NULL,'pets',NULL,'town_shops',json_extract(f.observations,'$.town_shops'))
                 ELSE f.observations END, coalesce(c.latest->>'town_shops_live'=1,0),
-                {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL
+                {INSTALLATION_ACTIVE} AND {GAME_DISCONNECTED_AT} IS NULL,c.latest->>'game_locale'
          FROM sroster_character c LEFT JOIN activity_frames f ON f.character=c.id AND f.at=c.reported_at
          WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id, pets_only, quests_only, mastery_only, town_shops_only],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     )?;
     let report_age = received_at.map(|at| chrono::Utc::now().timestamp().saturating_sub(at));
     let report_fresh = at.is_some() && report_age.is_some_and(|age| age <= ONLINE_SECONDS);
@@ -528,7 +529,11 @@ pub(crate) fn snapshot(db: &Connection, measurements: &Measurements, viewer: i64
             }
         }
     }
+    let has_mastery = observations.as_ref().is_some_and(|reading| reading.mastery.is_some());
     let mut data = json!({"at":at,"fresh":fresh,"observations":observations});
+    if has_mastery {
+        data["search_locale"] = json!(crate::native_labels::search_locale(game_locale));
+    }
     if pets_live {
         data["pets_live"] = json!(true);
     }

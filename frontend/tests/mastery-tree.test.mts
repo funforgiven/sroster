@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAutoNames, learnedBookLevels, masteryBooks, missingAutoNames } from "../src/lib/mastery-tree.ts";
+import { applyAutoNames, learnedBookLevels, learnedSkillsOutsideBooks, masteryBooks, missingAutoNames,
+  nativeSkillMatcher } from "../src/lib/mastery-tree.ts";
 
 test("books stay scoped to a mastery and series zero uses unlock order", () => {
   const books = masteryBooks([
@@ -32,4 +33,31 @@ test("a mastery review retains saved native names and flags newly unavailable ch
   assert.deepEqual(missingAutoNames(saved, draft, ["Aura ", "New book"]), []);
   assert.deepEqual(missingAutoNames(saved, draft, ["Aura"]), ["Aura ", "New book"]);
   assert.deepEqual(missingAutoNames(saved, ["Legacy"], []), []);
+});
+
+test("partial book catalogs retain observed skill names and match book identity within each mastery", () => {
+  const base = { id: 10, name: "İnci", mastery: 3, book: 20, level: 18, active: false, can_cast: true };
+  const skills = [
+    base,
+    { ...base, id: 11, mastery: 4 },
+    { ...base, id: 12, name: "IŞIK " },
+    { ...base, id: 13, name: "İnci", book: undefined },
+    { ...base, id: 14, mastery: null, book: undefined },
+  ];
+  const catalog = [{ mastery: 3, id: 20, name: "İnci", series: 0, required_level: 12 }];
+  const byMastery = learnedSkillsOutsideBooks(skills, catalog);
+  assert.deepEqual(byMastery.get(3)?.map(({ id }) => id), [12, 13]);
+  assert.deepEqual(byMastery.get(4)?.map(({ id }) => id), [11]);
+  assert.equal(byMastery.size, 2);
+  assert.deepEqual(learnedSkillsOutsideBooks(skills, null).get(3)?.map(({ id }) => id), [10, 12, 13]);
+  const matched = byMastery.get(3)?.filter(({ name }) => nativeSkillMatcher("ışık", "tr")(name)) ?? [];
+  assert.deepEqual(applyAutoNames(["Legacy"], matched.map(({ name }) => name), true), ["Legacy", "IŞIK "]);
+});
+
+test("skill search distinguishes Turkish native names independently of browser locale", () => {
+  const names = ["IŞIK", "İŞİK", "I\u0307ŞİK", "Other"];
+  assert.deepEqual(names.filter(nativeSkillMatcher("  ışık ", "tr")), ["IŞIK"]);
+  assert.deepEqual(names.filter(nativeSkillMatcher("işik", "tr")), ["İŞİK", "I\u0307ŞİK"]);
+  assert.deepEqual(names.filter(nativeSkillMatcher("işik", null)), ["IŞIK"]);
+  assert.deepEqual(names.filter(nativeSkillMatcher(" ")), names);
 });
