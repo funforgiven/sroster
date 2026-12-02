@@ -381,12 +381,12 @@ async fn a_reconnecting_report_settles_an_overdue_interval_before_rearming() {
                 [], |row| row.get(0))?)
         };
         assert!(save(db, "test".into(), report(start), start)?);
-        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+        db.execute_batch(r#"INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
              VALUES(2,1,1,1,'["offline"]');
             INSERT INTO notes(id,owner,title,body,done,todos,revision,updated) VALUES
                 ('owner',1,'Owner reminder','',0,'[]',1,unixepoch()),
                 ('friend',2,'Shared reminder','',0,'[]',1,unixepoch());
-            INSERT INTO note_characters(note,character) VALUES('owner',1),('friend',1);")?;
+            INSERT INTO note_characters(note,character) VALUES('owner',1),('friend',1);"#)?;
         db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after) VALUES
             ('owner','offline','offline',1,NULL,1,?1),('friend','offline','offline',1,NULL,1,?1),
             ('owner','clock','time',NULL,?1,0,NULL)", [start + 20])?;

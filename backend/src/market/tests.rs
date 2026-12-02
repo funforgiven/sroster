@@ -168,7 +168,7 @@ async fn private_stall_frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStre
 #[tokio::test]
 async fn public_market_icons_require_a_current_matched_listing_and_public_art() {
     use sha2::{Digest, Sha256};
-    use tiny_skia::{Color, Pixmap};
+    use resvg::tiny_skia::{Color, Pixmap};
 
     let mut t = MarketTest::new().await;
     let art_dir = tempfile::tempdir().unwrap();
