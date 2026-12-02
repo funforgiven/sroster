@@ -28,7 +28,7 @@ function UniqueAnnouncements({ character, search, scope }: { character?: number;
   const path = character === undefined ? "/api/console/uniques" : `/api/console/uniques?character=${character}`;
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => api<{ announcements: Announcement[] }>(path, { signal }),
+    queryFn: ({ signal }) => api<{ announcements: Announcement[] }>(path, { signal, cacheScope: scope }),
     enabled: scope !== null && !live,
     meta: { characterAccess: true },
     refetchInterval: scope !== null && !live ? 5000 : false,

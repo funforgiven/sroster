@@ -72,7 +72,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
   const live = useContext(LiveRosterContext);
   const inbox = useQuery({
     queryKey: cache,
-    queryFn: ({ signal }) => api<Inbox>(path, { signal }),
+    queryFn: ({ signal }) => api<Inbox>(path, { signal, cacheScope: scope }),
     meta: { characterAccess: true },
     gcTime: 0,
     staleTime: 0,
@@ -154,6 +154,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
 
   async function change(revision: number, keyId: string | null) {
     const response = await api<{ pairing: Pairing }>(path + "/pairing", {
+      cacheScope: scope,
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify({ revision, key_id: keyId }),
@@ -273,7 +274,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
       {failure && <ChatError error={failure} fallback="operationUnavailable" />}
       {binding && key && (
         <div key={binding}>
-          <ChatMessages binding={binding} secret={key} inbox={ready} path={path} filter={filter}
+          <ChatMessages binding={binding} secret={key} inbox={ready} path={path} scope={scope} filter={filter}
             refresh={() => { void inbox.refetch(); }} />
           <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} character={character} />
         </div>
@@ -282,8 +283,8 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
   );
 }
 
-function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
-  binding: string; secret: CryptoKey; inbox: Inbox; path: string; refresh: () => void; filter: ChatFilter;
+function ChatMessages({ binding, secret, inbox, path, scope, refresh, filter }: {
+  binding: string; secret: CryptoKey; inbox: Inbox; path: string; scope: string; refresh: () => void; filter: ChatFilter;
 }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
@@ -319,7 +320,7 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
     setLoading(true);
     setFailure(undefined);
     try {
-      const page = await api<Inbox>(`${path}?before=${cursor}`, { signal: controller.signal });
+      const page = await api<Inbox>(`${path}?before=${cursor}`, { signal: controller.signal, cacheScope: scope });
       if (controller.signal.aborted) return;
       if (page.pairing.binding !== binding || page.pairing.key_id !== inbox.pairing.key_id) {
         refresh();

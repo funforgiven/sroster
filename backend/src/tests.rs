@@ -1,7 +1,7 @@
 use super::{auth, db::App, router};
 use axum::{
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{Method, Request, StatusCode},
 };
 use futures_util::{SinkExt, StreamExt};
 use rusqlite::params;
@@ -259,15 +259,61 @@ async fn browser_recovery_uses_the_session_that_owns_its_cache_scope() {
     let previous_scope = read_scope(&previous).await;
     let current_scope = read_scope(&current).await;
     assert_ne!(previous_scope, current_scope);
-    for path in ["/api/party", "/api/telemetry?focus=1", "/api/notes", "/api/character-choices", "/api/notifications"] {
+
+    let digest = auth::digest(&current);
+    let old_last_used = chrono::Utc::now().timestamp() - 120;
+    let update_digest = digest.clone();
+    app.db(move |db| {
+        db.execute("UPDATE browser_session_details SET last_used=?2 WHERE session=?1", params![update_digest, old_last_used])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/console/chat?before=2", Some(&current), Some(&previous_scope)).await.0, StatusCode::CONFLICT);
+    let last_used = app.db(move |db| {
+        Ok(db.query_row("SELECT last_used FROM browser_session_details WHERE session=?1", [digest], |row| row.get::<_, i64>(0))?)
+    }).await.unwrap();
+    assert_eq!(last_used, old_last_used);
+
+    for path in [
+        "/api/party", "/api/telemetry?focus=1", "/api/notes", "/api/character-choices", "/api/notifications",
+        "/api/characters/1/chat", "/api/characters/1/chat?before=2", "/api/console/chat", "/api/console/chat?before=2",
+        "/api/characters/1/chat/outgoing", "/api/preferences/chat", "/api/console/uniques?character=1",
+    ] {
         assert_eq!(read(path, Some(&current), Some(&current_scope)).await.0, StatusCode::OK, "{path}");
         assert_eq!(read(path, Some(&current), Some(&previous_scope)).await, (
             StatusCode::CONFLICT, serde_json::json!({"error": "The browser session changed. Try again."}),
         ), "{path}");
     }
     assert_eq!(read("/api/party", Some(&sibling), Some(&previous_scope)).await.0, StatusCode::CONFLICT);
+    assert_eq!(read("/api/console/chat", Some(&sibling), Some(&previous_scope)).await.0, StatusCode::CONFLICT);
+    assert_eq!(read("/api/console/chat", Some(&current), None).await.0, StatusCode::OK);
     assert_eq!(read("/api/party", None, Some(&current_scope)).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(read("/api/party", Some(&current), None).await.0, StatusCode::OK);
+
+    let (_, initial_inbox) = read("/api/characters/1/chat", Some(&current), Some(&current_scope)).await;
+    let (_, initial_preferences) = read("/api/preferences/chat", Some(&current), Some(&current_scope)).await;
+    for (method, path, body) in [
+        (Method::PUT, "/api/characters/1/chat/pairing",
+            serde_json::json!({"revision":initial_inbox["pairing"]["revision"],"key_id":"a".repeat(64)})),
+        (Method::PUT, "/api/preferences/chat",
+            serde_json::json!({"revision":initial_preferences["settings"]["revision"],"categories":["private"]})),
+        (Method::POST, "/api/characters/1/chat/outgoing", serde_json::json!({
+            "id":uuid::Uuid::new_v4(),"binding":uuid::Uuid::new_v4(),"session":"a".repeat(32),
+            "nonce":"A".repeat(16),"ciphertext":"A".repeat(24)
+        })),
+    ] {
+        let request = Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={current}"))
+            .header("x-sroster-cache-scope", previous_scope.as_str())
+            .header("x-csrf-token", "owner-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{path}");
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({"error":"The browser session changed. Try again."}));
+    }
+    assert_eq!(read("/api/characters/1/chat", Some(&current), Some(&current_scope)).await.1, initial_inbox);
+    assert_eq!(read("/api/preferences/chat", Some(&current), Some(&current_scope)).await.1, initial_preferences);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

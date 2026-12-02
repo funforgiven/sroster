@@ -390,6 +390,7 @@ impl User {
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     let device = sessions::device(headers);
+    let expected_scope = headers.get("x-sroster-cache-scope").cloned();
     let (user, changed) = app.db(move |db| {
         let (user, touch) = db.query_row("SELECT p.id,coalesce(n.nickname,p.display_name),p.friend_code,s.csrf,pin.player IS NOT NULL,
             pin.player IS NOT NULL AND u.session IS NULL,
@@ -401,6 +402,7 @@ pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
             WHERE s.digest=?1 AND s.expires>unixepoch()",params![hash,device],|r| Ok((User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
             session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?},r.get::<_,bool>(6)?)))
             .optional()?.ok_or_else(unauthenticated)?;
+        user.check_cache_scope(expected_scope.as_ref().map(HeaderValue::as_bytes))?;
         let changed = touch
             && db.execute("UPDATE browser_session_details SET device=coalesce(device,?2),last_used=unixepoch()
                 WHERE session=?1 AND (last_used IS NULL OR last_used<=unixepoch()-60 OR (device IS NULL AND ?2 IS NOT NULL))",
@@ -410,7 +412,6 @@ pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     if changed {
         let _ = app.view_changes.send(crate::live::Change::BrowserSessions(user.id));
     }
-    user.check_cache_scope(headers.get("x-sroster-cache-scope").map(HeaderValue::as_bytes))?;
     Ok(user)
 }
 

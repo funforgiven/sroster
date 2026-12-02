@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
-import { api, post } from "./lib/api";
+import { api } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "./lib/chat-copy";
 import {
@@ -30,7 +30,7 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
   const streaming = useLiveView({ topic: "chat_outgoing", character: Number(character) }, queryKey, true);
   const outgoing = useQuery({
     queryKey,
-    queryFn: ({ signal }) => api<Outgoing>(endpoint, { signal }),
+    queryFn: ({ signal }) => api<Outgoing>(endpoint, { signal, cacheScope: scope }),
     meta: { characterAccess: true },
     refetchOnMount: "always",
     staleTime: 0,
@@ -90,7 +90,12 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
     try {
       const sealed = retry ?? await sealChatSend(secret, binding, state.session, channel, addressed ? target.trim() : null, text);
       setAttempt(sealed);
-      const result = await post<{ id: string }>(endpoint, csrf, sealed);
+      const result = await api<{ id: string }>(endpoint, {
+        cacheScope: scope,
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify(sealed),
+      });
       setLocalReceipt(result.id);
       setAttempt(null);
       setText("");

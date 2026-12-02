@@ -18,12 +18,12 @@ export function useChatDisplay() {
   const scope = session.data?.cache_scope ?? null;
   const cache = useQueryClient();
   const key = chatPreferencesKey(scope);
-  const signedIn = !!session.data?.user;
+  const signedIn = !!session.data?.user && scope !== null;
   const [search, setSearch] = useState("");
-  const live = useLiveView({ topic: "chat_preferences" }, key, signedIn && !!scope);
+  const live = useLiveView({ topic: "chat_preferences" }, key, signedIn);
   const prefs = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => api<ChatDisplayOptions>(path, { signal }),
+    queryFn: ({ signal }) => api<ChatDisplayOptions>(path, { signal, cacheScope: scope }),
     enabled: signedIn,
     refetchInterval: signedIn && !live ? 15000 : false,
     refetchOnWindowFocus: !live,
@@ -32,7 +32,8 @@ export function useChatDisplay() {
     )),
   });
   const write = useMutation({
-    mutationFn: ({ settings, csrf }: { settings: ChatDisplaySettings; scope: string | null; csrf: string }) => api<ChatDisplayOptions>(path, {
+    mutationFn: ({ settings, scope, csrf }: { settings: ChatDisplaySettings; scope: string; csrf: string }) => api<ChatDisplayOptions>(path, {
+      cacheScope: scope,
       method: "PUT", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify(settings),
     }),
@@ -51,7 +52,7 @@ export function useChatDisplay() {
     disabled: !settings || !csrf || session.data?.user?.locked === true || write.isPending,
     error: write.error ?? prefs.error,
     toggle(category: ChatCategory) {
-      if (!settings) return;
+      if (!settings || !scope) return;
       const categories = settings.categories.includes(category)
         ? settings.categories.filter((item) => item !== category) : [...settings.categories, category];
       write.mutate({ settings: { ...settings, categories }, scope, csrf });

@@ -37,7 +37,7 @@ function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
   const live = useContext(LiveRosterContext);
   const inbox = useQuery({
     queryKey: ["chat-inbox", scope, "all"],
-    queryFn: ({ signal }) => api<ConsoleInbox>(path, { signal }),
+    queryFn: ({ signal }) => api<ConsoleInbox>(path, { signal, cacheScope: scope }),
     meta: { characterAccess: true },
     gcTime: 0,
     refetchOnMount: "always",
@@ -50,7 +50,7 @@ function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
     <p>{t("pickOwned")}</p>
     <Link to="/installations" hash="chat-keys">{t("setupInstructions")}</Link>
   </div>;
-  return <InboxHistory latest={inbox.data} refresh={() => inbox.refetch()} {...props} />;
+  return <InboxHistory latest={inbox.data} scope={scope} refresh={() => inbox.refetch()} {...props} />;
 }
 
 function useRememberedKeys(sources: ChatSource[]) {
@@ -92,8 +92,8 @@ function useRememberedKeys(sources: ChatSource[]) {
   }), [sources, loaded, identity]);
 }
 
-function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
-  latest: ConsoleInbox; refresh: () => Promise<unknown>;
+function InboxHistory({ latest, scope, refresh, filter, onReporter }: Props & {
+  latest: ConsoleInbox; scope: string; refresh: () => Promise<unknown>;
 }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
@@ -136,7 +136,7 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
     setPending(true);
     setFailure(undefined);
     try {
-      const page = await api<ConsoleInbox>(`${path}?before=${before}`, { signal: controller.signal });
+      const page = await api<ConsoleInbox>(`${path}?before=${before}`, { signal: controller.signal, cacheScope: scope });
       if (controller.signal.aborted) return;
       if (consoleSourceIdentity(page.sources) !== sourceIdentity) {
         await refresh();

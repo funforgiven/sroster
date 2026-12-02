@@ -1630,6 +1630,8 @@ The browser generates or imports the key locally with Web Crypto. The browser ca
 
 Both inbox reads check the current browser lock in the same database snapshot as the ciphertext. A locked inbox returns 423. On `chat_changed` with `locked: true`, the browser clears cached inbox pages for that session and reloads its session state. Unlocking prompts a fresh authorized read, including messages that arrived while the browser was locked. Independent unlocked sessions and publisher uploads continue normally.
 
+The browser sends its current expected `X-Sroster-Cache-Scope` with both inboxes, including older pages, pairing changes, outgoing status and sends, chat preferences and Console Unique announcements. The receiver compares it to the authenticated cookie before returning data or accepting a change. A stale scope returns 409, including when a new session belongs to the same player. A mismatch is rejected before recording activity on the new session. A correctly scoped request still needs the route’s current owner, lock and CSRF checks.
+
 Character Chat keeps a continuous loaded history while the newest pages overlap. If a burst replaces the entire newest page, Load earlier resumes from that page’s cursor. The browser cancels an older read when its cursor becomes obsolete or the paired view closes. An older response can extend the timeline only if the cursor, pairing binding and key fingerprint still match. Both Chat timelines keep unchanged authorized rows visible while new packets are decrypted in the browser. Packets outside the current retention or pairing scope leave the display immediately.
 
 ### Console inbox
