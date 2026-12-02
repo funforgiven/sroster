@@ -150,6 +150,7 @@ pub async fn queue(State(app): State<App>, Path(character): Path<i64>, headers: 
         });
         Ok(id)
     }).await?;
+    super::notify_changed(&app, [character]);
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))))
 }
 

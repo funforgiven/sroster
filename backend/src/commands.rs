@@ -27,6 +27,12 @@ pub(crate) const RECEIPT_STATUS: &str =
 pub(crate) const SHARED_PICK_RECEIPT: &str =
     "(g.action='edit_pick_rules' AND json_extract(g.parameters,'$.scope') IS 'locale_shared')";
 
+pub(crate) fn notify_changed(app: &App, targets: impl IntoIterator<Item = i64>) {
+    for target in targets {
+        let _ = app.view_changes.send(crate::live::Change::Commands(target));
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewCommand {
@@ -140,7 +146,7 @@ pub async fn queue(
             Ok(command)
         })
         .await?;
-    let _ = app.view_changes.send(crate::live::Change::Commands(id));
+    notify_changed(&app, [id]);
     Ok((StatusCode::ACCEPTED, Json(json!({"id":command}))))
 }
 
@@ -321,7 +327,7 @@ pub async fn next(
         }
     }).await?;
     if updated {
-        let _ = app.view_changes.send(crate::live::Change::Commands(id));
+        notify_changed(&app, [id]);
     }
     Ok(Json(json!({"command":command})))
 }
@@ -374,7 +380,7 @@ pub async fn ack(
     })
     .await?;
     if updated {
-        let _ = app.view_changes.send(crate::live::Change::Commands(id));
+        notify_changed(&app, [id]);
     }
     if reminders_changed {
         let _ = app.view_changes.send(crate::live::Change::ReminderInbox(None));

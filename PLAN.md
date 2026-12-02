@@ -600,6 +600,12 @@ The publisher tails qualified, complete phBot lines about once a second after th
 
 Regressions are written for the handoff checkpoint, raw lines staying local, a lost acknowledgement across a report rollover, Gold History’s original window, exact session scope, stable clear cursors and grant loss. In the final pass, upgrade a disposable schema 113 database with retained Console rows, compare a qualified append in both open dashboards, and verify partial lines, log rotation, label qualification, rollback with a legacy publisher, and account or installation changes. Notifications and additional native line formats still need qualified evidence.
 
+#### Live Console events and command receipts — 2026-12-02
+
+The existing Console Log connection now refreshes after a game event, a native log batch or a command state change commits. The connection still serves the same private HTTP projection with its reporter, current account, source and clear filters. Single, batch and scheduled queues signal the target scope, as do publisher claims, acknowledgements and cancellations from schedule edits, pauses and deletion. A periodic check still applies access, receipt expiry and retention. [Console API](docs/api.md#roster-dashboard-and-console)
+
+A written regression opens event-only and command-only streams, publishes an event between reports, replays it, uploads an observation from an inaccessible reporter, and follows a batch command from queue through acknowledgement. It also checks the scheduler’s reported targets, cancellation on pause, HTTP equivalence and live revocation. In the final pass, compare an open Console against SROverseer on the Blade and verify all sources, clear and restore behavior, and the HTTP fallback on reconnect.
+
 #### Live Unique announcements in Console Chat — 2026-12-02
 
 Console Chat subscribes to the same scoped Unique announcement read as HTTP for All or the selected reporter. An accepted named sighting wakes subscribed views after it commits. The projection groups exact native names on the same server, and each visible reporter can contribute once to a group. Revocation recomputes the aggregate and empties a previously shared reporter’s feed. The phBot callback supplies only the monster name, so simultaneous same-name sightings can still be ambiguous. [Console API](docs/api.md#roster-dashboard-and-console) · [Native event callback](https://plugins.phbot.org/phbot-api/events)

@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    commands::RECEIPT_STATUS,
+    commands::{RECEIPT_STATUS, notify_changed},
     db::{ApiError, App, Result},
     roster::ONLINE_SECONDS,
     sharing::permissions::{RUN_BOT, write_scope},
@@ -15,6 +15,7 @@ use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -109,10 +110,10 @@ pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     }).await?))
 }
 
-fn cancel_pending(db: &Connection, id: &str) -> Result<()> {
-    db.execute("UPDATE gameplay_commands SET status='cancelled', completed=unixepoch() WHERE status='queued'
-        AND id IN (SELECT command FROM schedule_commands WHERE schedule=?1)", [id])?;
-    Ok(())
+fn cancel_pending(db: &Connection, id: &str) -> Result<BTreeSet<i64>> {
+    let mut update = db.prepare("UPDATE gameplay_commands SET status='cancelled', completed=unixepoch()
+        WHERE status='queued' AND id IN (SELECT command FROM schedule_commands WHERE schedule=?1) RETURNING target")?;
+    Ok(update.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
 pub async fn receipts(
@@ -188,21 +189,24 @@ pub async fn save(
     }
     let zone: Tz = edit.timezone.parse().map_err(|_| invalid())?;
     let next = next_time(Utc::now().timestamp(), minute, mask, zone)?;
-    app.db(move|db|{
+    let (revision, cancelled) = app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior:Option<(i64,u32)>=tx.query_row("SELECT actor,revision FROM schedules WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if prior.is_some_and(|(owner,_)|owner!=actor){return Err(hidden());}
         if prior.map_or(0,|(_,r)|r)!=edit.revision{return Err(conflict());}
         require_target(&tx,actor,edit.character)?;
         let revision=edit.revision.checked_add(1).ok_or_else(conflict)?;
-        cancel_pending(&tx,&id)?;
+        let cancelled = cancel_pending(&tx, &id)?;
         tx.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET character=excluded.character,
             action=excluded.action,minute=excluded.minute,weekdays=excluded.weekdays,timezone=excluded.timezone,
             enabled=excluded.enabled,revision=excluded.revision,next_at=excluded.next_at",
             params![id,actor,edit.character,edit.action,minute,mask,zone.name(),edit.enabled,revision,next])?;
-        tx.commit()?;Ok(Json(json!({"revision":revision})))
-    }).await
+        tx.commit()?;
+        Ok((revision, cancelled))
+    }).await?;
+    notify_changed(&app, cancelled);
+    Ok(Json(json!({"revision":revision})))
 }
 
 #[derive(Deserialize)]
@@ -220,7 +224,7 @@ pub async fn set_enabled(
 ) -> Result<Json<Value>> {
     let actor = auth::writer(&app, &headers).await?.id;
     let id = id.to_string();
-    app.db(move |db| {
+    let (revision, cancelled) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (revision, target, minute, days, zone, next_at): (u32, Option<i64>, u32, u8, String, i64) =
             tx.query_row(
@@ -238,14 +242,16 @@ pub async fn set_enabled(
             next_at
         };
         let revision = revision.checked_add(1).ok_or_else(conflict)?;
-        cancel_pending(&tx, &id)?;
+        let cancelled = cancel_pending(&tx, &id)?;
         tx.execute(
             "UPDATE schedules SET enabled=?2,revision=?3,next_at=?4 WHERE id=?1",
             params![id, change.enabled, revision, next],
         )?;
         tx.commit()?;
-        Ok(Json(json!({"revision": revision})))
-    }).await
+        Ok((revision, cancelled))
+    }).await?;
+    notify_changed(&app, cancelled);
+    Ok(Json(json!({"revision":revision})))
 }
 
 #[derive(Deserialize)]
@@ -260,7 +266,7 @@ pub async fn remove(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let actor = auth::writer(&app, &headers).await?.id;
-    app.db(move |db| {
+    let cancelled = app.db(move |db| {
         let id = id.to_string();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let revision: u32 = tx.query_row(
@@ -271,12 +277,13 @@ pub async fn remove(
         if revision != query.revision {
             return Err(conflict());
         }
-        cancel_pending(&tx, &id)?;
+        let cancelled = cancel_pending(&tx, &id)?;
         tx.execute("DELETE FROM schedules WHERE id=?1", [id])?;
         tx.commit()?;
-        Ok(())
+        Ok(cancelled)
     })
     .await?;
+    notify_changed(&app, cancelled);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -291,13 +298,14 @@ struct Due {
     at: i64,
 }
 
-pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
+pub fn tick(db: &mut Connection, now: i64) -> Result<BTreeSet<i64>> {
+    let mut changed = BTreeSet::new();
     if !db.query_row(
         "SELECT EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND next_at<=?1)",
         [now],
         |r| r.get::<_, bool>(0),
     )? {
-        return Ok(());
+        return Ok(changed);
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let due=tx.prepare("SELECT id,actor,character,action,minute,weekdays,timezone,next_at FROM schedules WHERE enabled=1 AND next_at<=?1 ORDER BY next_at,id LIMIT 100")?
@@ -326,6 +334,7 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
                         params![job.id, id],
                     )?;
                     count += 1;
+                    changed.insert(target);
                 }
             }
         }
@@ -341,7 +350,7 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
         )?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(changed)
 }
 
 #[cfg(test)]

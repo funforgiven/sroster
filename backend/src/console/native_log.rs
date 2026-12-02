@@ -1,5 +1,6 @@
 use crate::{
     db::{ApiError, App, Result},
+    live::Change,
     social::valid_session,
     telemetry::{ReportTarget, installation_hash},
 };
@@ -193,10 +194,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
             store(&tx, character, owner, installation, account, observed, lines)?;
         }
         tx.commit()?;
-        Ok(accepted != 0)
+        Ok((accepted != 0).then_some(character))
     }).await?;
-    if accepted {
-        app.console_changes.send_modify(|version| *version = version.wrapping_add(1));
+    if let Some(character) = accepted {
+        let _ = app.view_changes.send(Change::ConsoleLog(character));
     }
     Ok(StatusCode::NO_CONTENT)
 }

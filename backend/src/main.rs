@@ -195,8 +195,9 @@ async fn clock(app: db::App) {
             Ok(_) => (),
             Err(_) => eprintln!("Reminder check unavailable."),
         }
-        if app.db(move |db| schedules::tick(db, now)).await.is_err() {
-            eprintln!("Schedule check unavailable.");
+        match app.db(move |db| schedules::tick(db, now)).await {
+            Ok(targets) => commands::notify_changed(&app, targets),
+            Err(_) => eprintln!("Schedule check unavailable."),
         }
     }
 }

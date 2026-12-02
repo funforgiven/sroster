@@ -1,4 +1,4 @@
-use super::{RECEIPT_STATUS, actions, enqueue};
+use super::{RECEIPT_STATUS, actions, enqueue, notify_changed};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -79,6 +79,7 @@ pub async fn queue(
             Ok(receipts)
         })
         .await?;
+    notify_changed(&app, characters);
     Ok((StatusCode::ACCEPTED, Json(json!({"commands":receipts}))))
 }
 

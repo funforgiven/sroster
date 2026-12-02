@@ -83,6 +83,7 @@ pub(crate) enum Change {
     Commands(i64),
     ChatOutgoing(i64),
     Alchemy(i64),
+    ConsoleLog(i64),
     ConsoleUniques(i64),
     OverlayEvent(i64),
     OverlaySettings(i64),
