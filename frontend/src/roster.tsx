@@ -38,7 +38,14 @@ export function PartyView({ csrf }: { csrf: string }) {
   });
   if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
   if (roster.error) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
-  const { online, members, mean_rate, now } = roster.data;
+  const { online, members, mean_rate, now, training } = roster.data;
+  const formatList = new Intl.ListFormat(locale, { type: "unit" });
+  const areas = training?.areas.length ? t(training.areas.length === 1 ? "trainingArea" : "trainingAreas", {
+    areas: formatList.format(training.areas),
+  }) : null;
+  const monsters = training?.nearby_monsters.length ? t("nearbyMonsters", {
+    names: formatList.format(training.nearby_monsters),
+  }) : null;
   const pending = review.data?.pending ?? 0;
   const reviewAction = pending > 0 && (
     <Link to="/installations" hash="new-characters" className={buttonVariants({ variant: "outline" })}>
@@ -58,6 +65,7 @@ export function PartyView({ csrf }: { csrf: string }) {
               )}
             </p>
           )}
+          {(areas || monsters) && <p className="summary muted">{[areas, monsters].filter(Boolean).join(" · ")}</p>}
         </div>
         {members.length > 0 && reviewAction}
       </div>

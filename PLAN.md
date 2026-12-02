@@ -2747,6 +2747,12 @@ The Blade’s private Sroster character view matched SROverseer on all 92 fields
 
 The reference regression suite is [test_reports.py](../infra/deployments/homelab/cluster/apps/legion-party/tests/test_reports.py). Run `python3 -B -m unittest discover -s tests -v` from the legacy app directory.
 
+#### Legacy roster training summary — 2026-12-02
+
+The PartyStats dashboard groups current training by reported zone with a saved camp fallback. It ranks up to three nearby monster names by how often they occur in the fresh reporters’ lists. Sroster now returns those two arrays in the authorized roster and displays them on the dashboard. The publisher’s native sources remain `get_zone_name(region)`, `get_training_area()` and `get_monsters()`. Ties follow first occurrence, and the mean XP/min still requires a rate from every online reporter. A confirmed native game disconnect excludes that character before the 90-second report deadline. [PartyStats rendering](../infra/deployments/homelab/cluster/apps/legion-party/app.js) · [Roster API](docs/api.md) · [phBot monsters](https://plugins.phbot.org/phbot-api/monsters)
+
+The written regression compares the HTTP and live roster, the 90-second boundary, a confirmed disconnect, authorization, zone and camp preference, duplicate zones, tied monster ranks, a missing XP sample and grant revocation. In the final pass, capture a common observation window for all six reporters on both dashboards. Compare one shared zone and a split-zone window, the native labels and ranking, and the roster count and mean. Exercise HTTP fallback, an empty observation and the disappearance of a stale or revoked reporter. Record native disconnect timing separately because PartyStats uses report freshness for its status.
+
 ## Frontend and backend separation
 
 Use a Vite/React/TypeScript frontend with shadcn/ui (Base UI), TanStack Router for navigation and TanStack Query for server state. Use a Rust/Axum backend with HTTP operations and WebSocket updates. Reuse the existing SQLite development data, phBot report contract and provisioned ZITADEL client during the migration. Run the standalone frontend and backend locally, with independent build and deployment entry points. A same-origin route can serve both through infra’s gateway while sending API, authentication and plugin requests to the backend. Keep the dedicated OIDC callback exact and sessions server-managed.

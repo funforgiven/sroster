@@ -11,6 +11,10 @@ use axum::{
 use chrono::Utc;
 use rusqlite::{Connection, Row, params, types::Type};
 use serde_json::{Map, Value, json};
+use std::{cmp::Reverse, collections::{HashMap, HashSet}};
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
 pub(crate) const GAME_DISCONNECTED_AT: &str = "(SELECT f.game_disconnected_at FROM social_frames f
@@ -97,6 +101,28 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+fn training_summary(online: &[&Value]) -> Value {
+    let mut areas = Vec::new();
+    let mut seen_areas = HashSet::new();
+    let mut sightings = HashMap::new();
+    for member in online {
+        let named = |key: &str| member[key].as_str().filter(|name| !name.is_empty());
+        if let Some(area) = named("zone").or_else(|| named("camp"))
+            && seen_areas.insert(area)
+        {
+            areas.push(area);
+        }
+        for name in member["mobs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let insertion_order = sightings.len();
+            sightings.entry(name).or_insert((0, insertion_order)).0 += 1;
+        }
+    }
+    let mut ranked = sightings.into_iter().collect::<Vec<_>>();
+    ranked.sort_unstable_by_key(|(_, (count, order))| (Reverse(*count), *order));
+    let nearby_monsters = ranked.into_iter().take(3).map(|(name, _)| name).collect::<Vec<_>>();
+    json!({"areas":areas,"nearby_monsters":nearby_monsters})
+}
+
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
         "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{GAME_DISCONNECTED_AT} AS game_disconnected_at
@@ -115,7 +141,8 @@ pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let mean = rates
         .filter(|v| !v.is_empty())
         .map(|v| v.iter().sum::<f64>() / v.len() as f64);
-    Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean}))
+    Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean,
+        "training":training_summary(&online)}))
 }
 
 pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

@@ -111,6 +111,7 @@ export interface Party {
   online: number;
   mean_rate: number | null;
   members: Character[];
+  training?: { areas: string[]; nearby_monsters: string[] };
 }
 export interface CharacterDetails {
   character: Character;
