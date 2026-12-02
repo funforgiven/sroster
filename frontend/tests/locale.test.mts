@@ -297,7 +297,7 @@ test("stall rules and publication copy cover the current backend category identi
       }
     }
   }
-  assert.equal(copyFor(stallCopy, "de")("openItemRule", { item: "Sun Spear", slot: "16" }), "Filterregel für Sun Spear an Platz 16 öffnen");
+  assert.equal(copyFor(stallCopy, "de")("itemOne", { count: "1" }), "1 Gegenstand");
 });
 
 test("Town and Trade captions preserve purchase targets and localize numeric limits", () => {

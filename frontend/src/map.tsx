@@ -26,7 +26,7 @@ import { overviewTileCopy } from "./lib/layout-copy";
 import { formatStatistics } from "./lib/statistics-format";
 import { matchingLiveFrame, useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
-import { routeCopy } from "./lib/route-copy";
+import { formatRouteDuration, routeCopy } from "./lib/route-copy";
 import { distinctMapActors, suppressedActorNames, useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
@@ -1084,7 +1084,7 @@ function Scene({
               <span>
                 {routeText("distance", { number: Math.round(route.distance).toLocaleString(locale) })}
                 {" · "}
-                {routeText("duration", { number: Math.round(route.estimated_seconds).toLocaleString(locale) })}
+                {formatRouteDuration(route.estimated_seconds, locale)}
                 {" · "}
                 {routeText(route.teleports === 1 ? "teleport" : "teleports", { number: route.teleports.toLocaleString(locale) })}
               </span>
