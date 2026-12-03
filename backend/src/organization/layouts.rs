@@ -51,13 +51,9 @@ impl Default for Devices {
                 width: if kind == Kind::Live { 1 } else { 2 },
             })
             .collect();
-        let phone = computer
-            .iter()
-            .cloned()
-            .map(|mut b| {
-                b.width = 2;
-                b
-            })
+        let phone = [Kind::Characters, Kind::Today, Kind::Live, Kind::Console]
+            .into_iter()
+            .map(|kind| Block { kind, width: 2, visible: true })
             .collect();
         Self { computer, phone }
     }

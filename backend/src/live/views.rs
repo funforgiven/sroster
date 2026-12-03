@@ -21,7 +21,7 @@ pub(super) const TOPICS: &[&str] = &[
     "admissions", "admission_review_count", "installations",
     "statistics_today", "statistics_history", "combat",
     "grants_given", "grants_received",
-    "training_area_map", "training_summary", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
+    "training_area_map", "training_summary", "town_returns", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
     "overlay_preview", "overlay_settings", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
     "map_preferences", "expiry_warning_preferences", "schedule_preview",
@@ -42,6 +42,7 @@ pub(super) enum View {
     ChatPreferences {},
     BrowserSessions {},
     TrainingSummary {},
+    TownReturns {},
     OverlayPreview {},
     OverlaySettings {},
     ScheduleList {},
@@ -285,7 +286,7 @@ impl View {
             | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
             | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
-            | Self::TrainingSummary {} | Self::OverlayPreview {} | Self::OverlaySettings {} => true,
+            | Self::TrainingSummary {} | Self::TownReturns {} | Self::OverlayPreview {} | Self::OverlaySettings {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
             Self::ConsoleUniques { character } | Self::HistoryHead { character }
@@ -342,6 +343,8 @@ impl View {
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
+            (Self::TownReturns {}, Change::ConsoleLog(id) | Change::Commands(id)) => previous
+                .is_none_or(|data| data["returns"].get(id.to_string()).is_some()),
             (Self::OverlayPreview {}, Change::OverlaySettings(owner) | Change::OverlayPreviewSamples(owner)) => owner == viewer,
             (Self::OverlaySettings {}, Change::OverlaySettings(owner)) => owner == viewer,
             (Self::OverlayPreview {}, Change::OverlayEvent(id) | Change::OverlayMeasurements(id)) => {
@@ -503,6 +506,12 @@ impl View {
                 sessions.iter().any(|entry| entry["expires"].as_i64().is_some_and(|end| end <= now))
             });
         }
+        if matches!(self, Self::TownReturns {}) {
+            let cutoff = chrono::Utc::now().timestamp() - 86400;
+            return previous.and_then(|data| data["returns"].as_object()).is_some_and(|returns| {
+                returns.values().any(|entry| entry["at"].as_i64().is_some_and(|at| at < cutoff))
+            });
+        }
         if matches!(self, Self::SchedulePreview { .. }) {
             return previous.and_then(|data| data["next_at"].as_i64())
                 .is_some_and(|at| at <= chrono::Utc::now().timestamp());
@@ -619,6 +628,7 @@ impl View {
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::TrainingSummary {} => roster::training_snapshot(db, live_data, viewer, chrono::Utc::now().timestamp()),
+            Self::TownReturns {} => roster::town_returns_snapshot(db, viewer),
             Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Pets),
             Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::QuestCatalog { character } => crate::quest_catalog::marker(db, viewer, character),

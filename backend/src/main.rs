@@ -421,6 +421,7 @@ fn router(state: db::App) -> Router {
         .route("/api/party", get(roster::party))
         .route("/api/character-choices", get(roster::character_choices))
         .route("/api/party/training", get(roster::training))
+        .route("/api/party/town-returns", get(roster::town_returns))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))
         .route(
