@@ -339,7 +339,7 @@ export function Gameplay({
           />
         ))}
       {overview && canUseItems && <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
-        disabled={!csrf || submit.isPending}
+        disabled={!csrf || submit.isPending} unavailableLabel={t("jobSuit")}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
       {overview && canOperate && (
         <>

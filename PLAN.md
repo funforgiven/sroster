@@ -4,6 +4,10 @@
 
 The [website layout and settings walkthrough](FEATURES.md#website-layout-and-settings-walkthrough) records the main agent’s inspections in the signed-in browser. The background catalog agent organized the evidence and lacked access to that browser. Start with the [navigation and evidence index](FEATURES.md#navigation-and-evidence-index). Use its `UI-*` entries for desktop and phone composition, navigation, nested settings, exact choices, observed values and dependencies. The [dated follow-up](#reference-follow-up-layouts-and-site-settings) records page-specific observations. Use the existing evidence with Sroster’s own visual design and reopen the browser for a named [remaining fixture](FEATURES.md#remaining-browser-fixtures) or a change in the reference.
 
+## Steady job suit controls — 2026-12-03
+
+The Overview Controls heading reserves one line for the job-suit status. Missing telemetry displays a localized unavailable state. The adjacent gameplay section keeps a disabled job-suit button in place while no validated action is available. Final verification covers missing and observed states, long item names, and control positions on desktop and phone. [Job suit controls](FEATURES.md#commands-and-group-actions)
+
 ## Personal roster groups across the dashboard — 2026-12-02
 
 Character shortcuts and Daily Summary use the signed-in player’s roster grouping and order, as do Console, Map, History and dashboard character pickers. Each view groups only the characters it can display. Sidebar groups collapse independently. Roster group titles keep their name on one line and show the full name on hover when space is limited. The existing private API stores one document per player and continues filtering memberships by current access. [Roster API](docs/api.md#personal-roster-organization)

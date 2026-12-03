@@ -16,10 +16,11 @@ function alreadyInState(character: Character, action: NativeTransitionAction) {
   return character.job_suit_worn === (action === "job_suit_on");
 }
 
-export function NativeTransitionControls({ members, actions, disabled, send }: {
+export function NativeTransitionControls({ members, actions, disabled, unavailableLabel, send }: {
   members: Character[];
   actions: NativeTransitionAction[];
   disabled: boolean;
+  unavailableLabel?: string;
   send: (action: NativeTransitionAction, targets: TransitionTarget[]) => void;
 }) {
   const t = useCopy(gameplayCopy);
@@ -37,9 +38,10 @@ export function NativeTransitionControls({ members, actions, disabled, send }: {
   });
   const current = preview && choices.find((choice) => preview.action === choice.action && preview.fingerprint === choice.fingerprint);
   const ready = !disabled && members.every((member) => member.online);
-  if (!choices.length) return null;
+  if (!choices.length && !unavailableLabel) return null;
 
   return <div className="actions" aria-label={t("transitions")}>
+    {!choices.length && <Button type="button" variant="outline" disabled>{unavailableLabel}</Button>}
     {choices.map(({ action, fingerprint }) => (
       <Button key={action} type="button" variant="outline" disabled={!ready}
         onClick={() => setPreview({ action, fingerprint })}>
