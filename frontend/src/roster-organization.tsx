@@ -514,6 +514,10 @@ export function OrganizedRoster({
       )}
       {groups.map(({ group, members: rows }) => {
         const editingThisGroup = editor?.group.id === group.id;
+        const presenceCount = {
+          online: rows.filter((member) => member.online).length.toLocaleString(locale),
+          total: rows.length.toLocaleString(locale),
+        };
         return (
           <section
             className="roster-group"
@@ -549,7 +553,7 @@ export function OrganizedRoster({
                   </button>
                 </h2>
                 <span className="badge">
-                  {t("onlineCount", { online: rows.filter((m) => m.online).length.toLocaleString(locale), total: rows.length.toLocaleString(locale) })}
+                  {showTable ? t("onlineCount", presenceCount) : summaryText("groupPresence", presenceCount)}
                 </span>
               </div>
               <div className="actions">

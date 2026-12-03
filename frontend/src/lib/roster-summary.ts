@@ -8,6 +8,7 @@ export const rosterSummaryCopy = {
   summary: ["Summary", "Özet", "Übersicht", "Resumen", "Resumo"],
   table: ["Table", "Tablo", "Tabelle", "Tabla", "Tabela"],
   view: ["Roster view", "Kadro görünümü", "Kaderansicht", "Vista de la lista", "Visualização da lista"],
+  groupPresence: ["{online}/{total} online", "{online}/{total} çevrimiçi", "{online}/{total} online", "{online}/{total} en línea", "{online}/{total} online"],
   level: ["Level {level}", "Seviye {level}", "Stufe {level}", "Nivel {level}", "Nível {level}"],
   nextLevel: ["Level-up estimate", "Seviye tahmini", "Aufstieg in ca.", "Subida estimada", "Próximo nível (est.)"],
   lastReturn: ["Last town return", "Şehre son dönüş", "Letzte Stadtrückkehr", "Último regreso a la ciudad", "Último retorno à cidade"],
