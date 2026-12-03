@@ -54,15 +54,18 @@ export function RosterSummary({ members, returns, select }: {
             <dd>{eta === undefined ? t("unavailable") : minutes.format(eta)}</dd>
           </div>
           <div>
+            <dt>{t("training")}</dt>
+            <dd>{point ? <>
+              <span>{coordinates(point)}</span>
+              {member.camp && <small>{member.camp}</small>}
+            </> : member.camp || t("unavailable")}</dd>
+          </div>
+          <div>
             <dt>{t("lastReturn")}</dt>
             <dd>{when && returned ? <>
               <time dateTime={when.toISOString()}>{date.format(when)}</time>
               <small>{t(Object.hasOwn(rosterSummaryCopy, returned.reason) ? returned.reason : "unknownReason")}</small>
             </> : t(returns ? "noReturn" : "unavailable")}</dd>
-          </div>
-          <div className="roster-summary-camp">
-            <dt>{t("training")}</dt>
-            <dd>{member.camp || (!point && t("unavailable"))}{point && <small>{coordinates(point)}</small>}</dd>
           </div>
         </dl>
       </article>;
