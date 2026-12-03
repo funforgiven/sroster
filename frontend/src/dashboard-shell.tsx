@@ -83,7 +83,7 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
   const t = useCopy(shellCopy);
   const locale = useLocale();
   const [label, Icon, tone] = entries[page];
-  const name = t(mobile && page === "/map" ? "shortMap" : label);
+  const name = t(mobile && page === "/" ? "home" : mobile && page === "/map" ? "shortMap" : label);
   const active = page === current || (page === "/" && current === "character");
   let count: string | undefined;
   let accessibleName = name;
@@ -107,23 +107,18 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
   </Link>;
 }
 
-function CharacterShortcuts({ members, characterId, open: initiallyOpen, onClick }: {
+function CharacterShortcuts({ members, characterId, open: initiallyOpen, expanded, onClick }: {
   members: Party["members"];
   characterId?: string;
   open?: boolean;
+  expanded?: boolean;
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const t = useCopy(shellCopy);
   const rosterText = useCopy(rosterTableCopy);
-  const [open, setOpen] = useState(initiallyOpen ?? false);
   const sections = useCharacterSections(members);
   if (!members.length) return null;
-  return <details className="dashboard-characters" open={open}
-    onToggle={(event) => {
-      if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
-    }}>
-    <summary>{t("characterShortcuts")}</summary>
-    {sections.map(({ group, members }) => {
+  const lists = sections.map(({ group, members }) => {
       const label = group?.name ?? (sections.length > 1 ? rosterText("ungrouped") : undefined);
       const links = <ul aria-label={label}>
         {members.map((member) => {
@@ -145,8 +140,11 @@ function CharacterShortcuts({ members, characterId, open: initiallyOpen, onClick
         <summary className="character-group-label">{label}</summary>
         {links}
       </details> : <div key="ungrouped">{links}</div>;
-    })}
-  </details>;
+  });
+  return expanded ? <div className="dashboard-characters">{lists}</div>
+    : <details className="dashboard-characters" open={initiallyOpen}>
+      <summary>{t("characterShortcuts")}</summary>{lists}
+    </details>;
 }
 
 function DesktopRail({ collapsed, toggle, current, party, characterId, iconStyle, unreadReminders }: {
@@ -191,18 +189,45 @@ function MobileNavigation({ current, pathname, members, characterId, iconStyle, 
 }) {
   const t = useCopy(shellCopy);
   const [open, setOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const navigated = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => { setOpen(false); }, [pathname]);
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setOpen(false); setPickerOpen(false); }, [pathname]);
 
   function follow(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     navigated.current = true;
     setOpen(false);
+    setPickerOpen(false);
   }
 
   return <nav className="dashboard-bottom" aria-label={t("navigation")} data-icon-style={iconStyle}>
     {primaryPages.map((page) => <DashboardLink key={page} page={page} current={current} mobile />)}
+    <Dialog.Root open={pickerOpen} onOpenChange={(next) => {
+      if (next) navigated.current = false;
+      setPickerOpen(next);
+    }}>
+      <Dialog.Trigger render={<Button ref={pickerTrigger} variant="ghost" className="dashboard-nav-link" />}
+        aria-label={t("switchCharacter")} data-current={current === "character" || undefined}>
+        <NavigationIcon icon={Users} />
+        <span className="dashboard-nav-label">{t("characters")}</span>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop dashboard-more-backdrop" />
+        <Dialog.Popup className="dashboard-more dashboard-character-picker" data-icon-style={iconStyle}
+          finalFocus={() => navigated.current ? document.getElementById(contentId) : pickerTrigger.current}>
+          <div className="dashboard-more-header">
+            <Dialog.Title>{t("switchCharacter")}</Dialog.Title>
+            <Dialog.Close render={<Button variant="ghost" className="dashboard-tool" aria-label={t("closeNavigation")} />}>
+              <X aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          {members.length ? <CharacterShortcuts members={members} characterId={characterId} expanded onClick={follow} />
+            : <p>{t("noCharacters")}</p>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
     <Dialog.Root open={open} onOpenChange={(next) => {
       if (next) navigated.current = false;
       setOpen(next);
@@ -230,7 +255,6 @@ function MobileNavigation({ current, pathname, members, characterId, iconStyle, 
               <span className="dashboard-nav-label">{t("account")}</span>
             </Link>
           </nav>
-          <CharacterShortcuts key={characterId} members={members} characterId={characterId} onClick={follow} />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

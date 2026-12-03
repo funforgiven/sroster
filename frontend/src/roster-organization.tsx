@@ -23,6 +23,8 @@ import { organizeCharacters } from "./lib/roster-grouping";
 import { RequestErrorText } from "./request-error-text";
 import { GroupedCharacterChoices } from "./roster-character-choices";
 import { RosterGroupActions } from "./roster-group-actions";
+import { RosterSummary, useRosterTownReturns } from "./roster-summary";
+import { rosterSummaryCopy } from "./lib/roster-summary";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -256,12 +258,16 @@ export function OrganizedRoster({
   label: string;
 }) {
   const t = useCopy(rosterTableCopy);
+  const summaryText = useCopy(rosterSummaryCopy);
   const locale = useLocale();
   const queries = useQueryClient();
   const { query: current, key: queryKey, live, scope } = useRosterOrganization();
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
   const [sharing, setSharing] = useState(false);
   const [arranging, setArranging] = useState(false);
+  const [view, setView] = useState<"summary" | "table">("summary");
+  const showTable = arranging || view === "table";
+  const returns = useRosterTownReturns(scope, !showTable && members.length > 0);
   const [editor, setEditor] = useState<{ group: RosterGroup; revision: number } | null>(null);
   const [remove, setRemove] = useState<{ id: string; revision: number } | null>(null);
   const [tableArea, setTableArea] = useState<HTMLElement | null>(null);
@@ -328,12 +334,24 @@ export function OrganizedRoster({
   const markAction = <Suspense key="roster-mark" fallback={null}>
     <MarkButton targets={org ? selected : []} csrf={csrf} draft="roster" />
   </Suspense>;
+  const viewPicker = <div className="segmented" role="group" aria-label={summaryText("view")}>
+    <Button variant="ghost" size="sm" aria-pressed={!showTable} disabled={arranging}
+      onClick={() => setView("summary")}>{summaryText("summary")}</Button>
+    <Button variant="ghost" size="sm" aria-pressed={showTable}
+      onClick={() => setView("table")}>{summaryText("table")}</Button>
+  </div>;
+  const summary = (rows: Character[], selectable = true) => <RosterSummary members={rows}
+    returns={returns.isError ? undefined : returns.data?.returns}
+    select={selectable ? (row) => <PickRows rows={[row]}
+      label={t("pickCharacter", { name: row.name, server: row.server })} selection={selection} /> : undefined} />;
   if (!org)
     return (
       <section aria-label={label} className="roster-tables" ref={setTableArea}>
         {markAction}
         {current.error && <p role="alert"><RequestErrorText error={current.error} /></p>}
-        <RosterTable controls={controls} members={members} now={now} availableWidth={availableWidth} />
+        {viewPicker}
+        {showTable ? <RosterTable controls={controls} members={members} now={now} availableWidth={availableWidth} />
+          : summary(members, false)}
       </section>
     );
   const { ordered, groups, ungrouped } = organizeCharacters(members, org);
@@ -406,7 +424,8 @@ export function OrganizedRoster({
           )}
         </div>
         <div className="actions">
-          <ColumnPicker controls={controls} compact={compact} />
+          {viewPicker}
+          {showTable && <ColumnPicker controls={controls} compact={compact} />}
           <Button
             variant="outline"
             size="sm"
@@ -596,7 +615,7 @@ export function OrganizedRoster({
               />
             )}
             {!group.collapsed &&
-              (rows.length ? (
+              (rows.length ? showTable ? (
                 <RosterTable
                   controls={controls}
                   members={rows}
@@ -606,7 +625,7 @@ export function OrganizedRoster({
                   move={arranging ? move : undefined}
                   moveDisabled={moveDisabled}
                 />
-              ) : (
+              ) : summary(rows) : (
                 <p>{t("noReports")}</p>
               ))}
           </section>
@@ -615,7 +634,7 @@ export function OrganizedRoster({
       {ungrouped.length > 0 && (
         <>
           {org.groups.length > 0 && <h2>{t("ungrouped")}</h2>}
-          <RosterTable
+          {showTable ? <RosterTable
             controls={controls}
             members={ungrouped}
             selection={selection}
@@ -623,7 +642,7 @@ export function OrganizedRoster({
             now={now}
             move={arranging ? move : undefined}
             moveDisabled={moveDisabled}
-          />
+          /> : summary(ungrouped)}
         </>
       )}
     </section>

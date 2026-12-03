@@ -1,7 +1,7 @@
-export const primaryPages = ["/", "/map", "/history", "/alerts"] as const;
+export const primaryPages = ["/", "/map", "/history"] as const;
 export const otherDashboardPages = [
   "/schedules", "/notes", "/items", "/market", "/overlay", "/layouts",
-  "/notifications", "/installations", "/sharing", "/preferences",
+  "/alerts", "/notifications", "/installations", "/sharing", "/preferences",
 ] as const;
 export const desktopGroups = [
   ["/", "/map", "/history", "/schedules", "/notes", "/items", "/market"],
