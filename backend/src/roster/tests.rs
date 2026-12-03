@@ -12,6 +12,39 @@ use tokio_tungstenite::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn town_returns_use_current_bindings_and_confirmed_arrivals() {
+    let (_tmp, app, friend) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Old PC','old',CURRENT_TIMESTAMP,1);
+            INSERT INTO native_console_log(character,owner,installation,at,category,kind) VALUES
+              (1,1,1,unixepoch()-360,'town','return_to_town_plugin'),
+              (1,1,1,unixepoch()-10,'other','town_loaded'),
+              (1,1,2,unixepoch()-5,'town','return_to_town_plugin');
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed,arrival_observed) VALUES
+              ('old','old',1,1,1,'return_to_town','done',unixepoch()-121,unixepoch()+10,unixepoch()-120,1),
+              ('unconfirmed','unconfirmed',1,1,1,'return_to_town','done',unixepoch()-3,unixepoch()+10,unixepoch()-2,0);")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async || {
+        let reply = api.clone().oneshot(Request::get("/api/party/town-returns")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let current = read().await;
+    assert_eq!(current["returns"]["1"]["reason"], "dashboard");
+    assert!((now - 122..=now - 117).contains(&current["returns"]["1"]["at"].as_i64().unwrap()));
+    app.db(|db| { db.execute("DELETE FROM gameplay_commands", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read().await["returns"]["1"]["reason"], "plugin");
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read().await, json!({"returns":{}}));
+}
+
+#[tokio::test]
 async fn experience_rate_restarts_after_login_handoff_or_report_gap() {
     use crate::telemetry::{self, Report};
     use rusqlite::Connection;

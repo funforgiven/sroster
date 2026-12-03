@@ -216,6 +216,43 @@ pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json
     }).await
 }
 
+pub async fn town_returns(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| town_returns_snapshot(db, viewer)).await?))
+}
+
+pub(crate) fn town_returns_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+    let mut statement = db.prepare(&format!(
+        "SELECT c.id,
+            (SELECT n.at FROM native_console_log n
+             WHERE n.character=c.id AND n.owner=c.owner_id AND n.installation=c.installation_id
+               AND n.account IS c.account_id AND n.kind='return_to_town_plugin' AND n.at>=unixepoch()-86400
+             ORDER BY n.at DESC,n.id DESC LIMIT 1),
+            (SELECT json_object('at',g.completed,'reason',CASE WHEN s.command IS NULL THEN 'dashboard' ELSE 'schedule' END)
+             FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
+             LEFT JOIN schedule_commands s ON s.command=g.id
+             WHERE g.target=c.id AND g.installation=c.installation_id AND g.action='return_to_town'
+               AND g.status='done' AND g.arrival_observed=1 AND g.created>=unixepoch()-86460
+               AND g.completed>=unixepoch()-86400 ORDER BY g.completed DESC,g.rowid DESC LIMIT 1)
+         FROM sroster_character c WHERE {VISIBLE} AND {INSTALLATION_ACTIVE} AND unixepoch(c.received_at)>=unixepoch()-86400"
+    ))?;
+    let mut returns = Map::new();
+    let rows = statement.query_map([viewer], |row| Ok((
+        row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Option<String>>(2)?,
+    )))?;
+    for row in rows {
+        let (character, native, command) = row?;
+        let command = command.and_then(|value| serde_json::from_str::<Value>(&value).ok());
+        let command_time = command.as_ref().and_then(|value| value["at"].as_i64());
+        let newest = match native {
+            Some(at) if command_time.is_none_or(|time| at > time) => json!({"at":at,"reason":"plugin"}),
+            _ => command.unwrap_or(Value::Null),
+        };
+        returns.insert(character.to_string(), newest);
+    }
+    Ok(json!({"returns":returns}))
+}
+
 pub async fn detail(
     State(app): State<App>,
     Path(id): Path<i64>,

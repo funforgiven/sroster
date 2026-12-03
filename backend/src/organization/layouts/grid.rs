@@ -66,8 +66,8 @@ impl Board<Kind> {
                 (Console, 0, 22, 12, 12),
             ],
             Device::Phone => [
-                (Today, 0, 0, 12, 4),
-                (Characters, 0, 4, 12, 16),
+                (Characters, 0, 0, 12, 16),
+                (Today, 0, 16, 12, 4),
                 (Live, 0, 20, 12, 18),
                 (Console, 0, 38, 12, 12),
             ],
