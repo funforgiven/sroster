@@ -7,6 +7,8 @@ export const shellCopy = {
   language: ["Language", "Dil", "Sprache", "Idioma", "Idioma"],
   navigation: ["Main", "Ana gezinme", "Hauptnavigation", "Navegación principal", "Navegação principal"],
   roster: ["Roster", "Karakterler", "Charaktere", "Personajes", "Personagens"],
+  home: ["Home", "Ana sayfa", "Start", "Inicio", "Início"],
+  characters: ["Characters", "Karakterler", "Charaktere", "Personajes", "Personagens"],
   rosterOnline: [
     "Roster: {online} of {total} online", "Karakterler: {total} karakterden {online} tanesi çevrimiçi",
     "Charaktere: {online} von {total} online", "Personajes: {online} de {total} en línea",
@@ -46,6 +48,8 @@ export const shellCopy = {
   backToRoster: ["Back to roster", "Karakterlere dön", "Zurück zur Charakterliste", "Volver a personajes", "Voltar aos personagens"],
   character: ["Character", "Karakter", "Charakter", "Personaje", "Personagem"],
   characterShortcuts: ["Character shortcuts", "Karakter kısayolları", "Charakter-Kurzlinks", "Accesos a personajes", "Atalhos de personagens"],
+  switchCharacter: ["Switch character", "Karakter değiştir", "Charakter wechseln", "Cambiar de personaje", "Trocar de personagem"],
+  noCharacters: ["No characters available.", "Kullanılabilir karakter yok.", "Keine Charaktere verfügbar.", "No hay personajes disponibles.", "Nenhum personagem disponível."],
   online: ["Online", "Çevrimiçi", "Online", "En línea", "Online"],
   gameDisconnected: ["Disconnected from the game", "Oyun bağlantısı kesildi", "Spielverbindung getrennt", "Desconectado del juego", "Desconectado do jogo"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Offline"],

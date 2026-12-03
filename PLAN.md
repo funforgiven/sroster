@@ -4,6 +4,12 @@
 
 The [website layout and settings walkthrough](FEATURES.md#website-layout-and-settings-walkthrough) records the main agent’s inspections in the signed-in browser. The background catalog agent organized the evidence and lacked access to that browser. Start with the [navigation and evidence index](FEATURES.md#navigation-and-evidence-index). Use its `UI-*` entries for desktop and phone composition, navigation, nested settings, exact choices, observed values and dependencies. The [dated follow-up](#reference-follow-up-layouts-and-site-settings) records page-specific observations. Use the existing evidence with Sroster’s own visual design and reopen the browser for a named [remaining fixture](FEATURES.md#remaining-browser-fixtures) or a change in the reference.
 
+## Phone character switcher and Home summary — 2026-12-03
+
+The mobile bar opens the personal grouped character picker in one tap. The built-in phone layout opens with character cards, followed by Today. Home defaults to Summary and offers the existing configurable Table. The cards use the current roster’s ETA and trained-area coordinates and subscribe to the private town-return projection. Return records distinguish a phBot plugin request, a confirmed dashboard arrival, and a confirmed scheduled arrival. Unqualified native protection reasons stay unavailable until an exact source is verified. [Town-return API](docs/api.md#roster-town-returns) · [phBot Protection](https://guide.phbot.org/phbot/protection#return)
+
+Verify written regressions and the release build, then check the picker, Summary and Table on desktop and phone in both themes. Exercise an authorized friend, revoked grant, recent native log, confirmed arrival and missing reason.
+
 ## Steady job suit controls — 2026-12-03
 
 The Overview Controls heading reserves one line for the job-suit status. Missing telemetry displays a localized unavailable state. The adjacent gameplay section keeps a disabled job-suit button in place while no validated action is available. Final verification covers missing and observed states, long item names, and control positions on desktop and phone. [Job suit controls](FEATURES.md#commands-and-group-actions)

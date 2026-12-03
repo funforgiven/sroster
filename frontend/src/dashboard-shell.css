@@ -299,11 +299,12 @@
   gap: .25rem .55rem;
   padding-block: .35rem;
 }
-.dashboard-more .dashboard-characters {
+.dashboard-character-picker .dashboard-characters {
   padding: .3rem 0 0;
   margin-top: .3rem;
   border-top: 1px solid var(--line);
 }
+.dashboard-character-picker .dashboard-character-link { min-height: 3rem; }
 .dashboard-shell[data-view="mobile"] :is(main, .site-footer, .dashboard-topbar-inner) {
   padding-inline: max(var(--dashboard-gutter), env(safe-area-inset-left))
     max(var(--dashboard-gutter), env(safe-area-inset-right));

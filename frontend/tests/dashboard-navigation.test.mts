@@ -15,7 +15,7 @@ test("desktop and phone offer the same navigation destinations", () => {
   const mobile = [...primaryPages, ...otherDashboardPages];
   assert.deepEqual([...desktop].sort(), [...mobile].sort());
   assert.equal(new Set(desktop).size, desktop.length);
-  assert.deepEqual(primaryPages, ["/", "/map", "/history", "/alerts"]);
+  assert.deepEqual(primaryPages, ["/", "/map", "/history"]);
   for (const path of desktop) assert.equal(currentDashboardPage(path), path);
 });
 
