@@ -3724,6 +3724,21 @@ body:has(.stream-page) {
   font-weight: 600;
   color: var(--soft);
 }
+.overview-controls-heading {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: .65rem;
+  margin-block-end: .75rem;
+}
+.overview-controls-heading .card-label { margin: 0; }
+.overview-job-suit-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: end;
+  white-space: nowrap;
+}
 .overview-controls-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

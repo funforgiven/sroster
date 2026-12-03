@@ -1,6 +1,6 @@
 import { characterPanels } from "./character-panels.ts";
 import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
-import type { Translation } from "./locale";
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 
 export const characterCopy = {
   ...characterPanels,
@@ -25,6 +25,7 @@ export const characterCopy = {
   console: ["Console", "Konsol", "Konsole", "Consola", "Console"],
   jobSuitOn: ["Job suit equipped", "Meslek kıyafeti takılı", "Berufskleidung angelegt", "Traje de profesión equipado", "Traje de profissão equipado"],
   jobSuitOff: ["Job suit not equipped", "Meslek kıyafeti takılı değil", "Berufskleidung abgelegt", "Traje de profesión sin equipar", "Traje de profissão desequipado"],
+  jobSuitUnavailable: ["Job suit status unavailable", "Meslek kıyafeti durumu bilinmiyor", "Berufskleidungsstatus nicht verfügbar", "Estado del traje de profesión no disponible", "Estado do traje de profissão indisponível"],
   openBot: ["Open bot controls", "Bot kontrollerini aç", "Botsteuerung öffnen", "Abrir controles del bot", "Abrir controles do bot"],
   nearbyPlayers: ["Nearby players", "Yakındaki oyuncular", "Spieler in der Nähe", "Jugadores cercanos", "Jogadores próximos"],
   supplies: ["Supplies", "Malzemeler", "Vorräte", "Suministros", "Suprimentos"],
@@ -66,3 +67,10 @@ export const characterCopy = {
   vigorPotions: ["Vigor potions", "Vigor iksirleri", "Vigor-Tränke", "Pociones de vigor", "Poções de vigor"],
   returnScrolls: ["Return scrolls", "Dönüş parşömenleri", "Rückkehrschriftrollen", "Pergaminos de retorno", "Pergaminhos de retorno"],
 } satisfies Record<string, Translation>;
+
+export function jobSuitStatusLabel(worn: unknown, name: unknown, locale: Locale) {
+  const t = copyFor(characterCopy, locale);
+  if (typeof worn !== "boolean") return t("jobSuitUnavailable");
+  const status = t(worn ? "jobSuitOn" : "jobSuitOff");
+  return typeof name === "string" && name ? `${status} · ${name}` : status;
+}

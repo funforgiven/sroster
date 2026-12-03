@@ -31,7 +31,7 @@ import { describe, type HistoryEvent } from "./lib/history-events";
 import { GuildDonation } from "./guild-donation";
 import { GuildInvite } from "./guild-invite";
 import { useCopy, useLocale } from "./lib/locale";
-import { characterCopy } from "./lib/character-copy";
+import { characterCopy, jobSuitStatusLabel } from "./lib/character-copy";
 import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { RequestErrorText } from "./request-error-text";
@@ -285,6 +285,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const active = selectedCharacterPanel(panel, owner);
   const gameplay = (permission: GrantPermission) => ({ id, csrf, character, canWrite: canWrite(permission) });
   const partyCount = typeof character.party_size === "number" ? character.party_size : undefined;
+  const jobSuitStatus = jobSuitStatusLabel(character.job_suit_worn, character.job_suit_name, locale);
 
   function renderPanel() {
     switch (active) {
@@ -295,11 +296,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="deaths" />,
         controls: <section className="panel">
-          <h2 className="card-label">{t("controls")}</h2>
-          {typeof character.job_suit_worn === "boolean" && <p>
-            {t(character.job_suit_worn ? "jobSuitOn" : "jobSuitOff")}
-            {typeof character.job_suit_name === "string" && ` · ${character.job_suit_name}`}
-          </p>}
+          <div className="overview-controls-heading">
+            <h2 className="card-label">{t("controls")}</h2>
+            <small className="overview-job-suit-status" title={jobSuitStatus}>{jobSuitStatus}</small>
+          </div>
           {(canOperate || canUseItems) && <Gameplay key={id} {...gameplay("run_bot")} canUseItems={canUseItems} variant="overview" />}
           <div className="actions">
             <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>{t("openBot")}</Link>

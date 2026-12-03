@@ -18,6 +18,10 @@ The rebase onto `main` preserved live map handoffs, time-window charts, and save
 
 The signed-in production roster in System dark mode filled its 1,127 px desktop table container at a 1,440 px viewport. At a 390 px viewport, the compact table filled its 341 px container. Neither check showed horizontal document overflow. The inline group editor opened inside the target group and Cancel closed it without saving. The API remained on `b695c88`.
 
+## Steady job suit controls — 2026-12-03
+
+The Overview Controls heading reserves one line for the job-suit status. Missing telemetry displays a localized unavailable state. The adjacent gameplay section keeps a disabled job-suit button in place while no validated action is available. Final verification covers missing and observed states, long item names, and control positions on desktop and phone. [Job suit controls](FEATURES.md#commands-and-group-actions)
+
 ## Personal roster groups across the dashboard — 2026-12-02
 
 Character shortcuts and Daily Summary use the signed-in player’s roster grouping and order, as do Console, Map, History and dashboard character pickers. Each view groups only the characters it can display. Sidebar groups collapse independently. Roster group titles keep their name on one line and show the full name on hover when space is limited. The existing private API stores one document per player and continues filtering memberships by current access. [Roster API](docs/api.md#personal-roster-organization)

@@ -1,4 +1,5 @@
 import { characterCopy } from "./character-copy.ts";
+import { equipmentSlotCopy } from "./equipment-slot-copy.ts";
 import { profileEditorCopy } from "./profile-editor-copy.ts";
 import { rosterTableCopy } from "./roster-table-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
@@ -46,6 +47,7 @@ export const gameplayCopy = {
   donation: ["Donate {count} SP to {guild}", "{guild} loncasına {count} BP bağışla", "{count} FP an {guild} spenden", "Donar {count} PH a {guild}", "Doar {count} PH à {guild}"],
   invite: ["Invite {name} to {guild}", "{name} oyuncusunu {guild} loncasına davet et", "{name} zu {guild} einladen", "Invitar a {name} a {guild}", "Convidar {name} para {guild}"],
   transitions: ["Character actions", "Karakter işlemleri", "Charakteraktionen", "Acciones del personaje", "Ações do personagem"],
+  jobSuit: equipmentSlotCopy.jobSuit,
   suitOn: ["Put on the job suit for {names}?", "{names} için meslek kıyafeti giyilsin mi?", "Berufskleidung für {names} anlegen?", "¿Poner el traje de profesión a {names}?", "Vestir o traje de profissão em {names}?"],
   suitOff: ["Take off the job suit for {names}?", "{names} için meslek kıyafeti çıkarılsın mı?", "Berufskleidung für {names} ablegen?", "¿Quitar el traje de profesión a {names}?", "Tirar o traje de profissão de {names}?"],
   leave: ["Leave the party with {names}?", "{names} gruptan ayrılsın mı?", "Mit {names} die Gruppe verlassen?", "¿Salir del grupo con {names}?", "Sair do grupo com {names}?"],
