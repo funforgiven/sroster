@@ -20,7 +20,11 @@ The signed-in production roster in System dark mode filled its 1,127 px desktop 
 
 ## Steady job suit controls — 2026-12-03
 
-The Overview Controls heading reserves one line for the job-suit status. Missing telemetry displays a localized unavailable state. The adjacent gameplay section keeps a disabled job-suit button in place while no validated action is available. Final verification covers missing and observed states, long item names, and control positions on desktop and phone. [Job suit controls](FEATURES.md#commands-and-group-actions)
+The Overview Controls heading reserves one line for the job-suit status. Missing telemetry displays a localized unavailable state. The adjacent gameplay section keeps a disabled job-suit button in place while no validated action is available. [Job suit controls](FEATURES.md#commands-and-recurring-schedules)
+
+The job-suit copy regression passed for all five locales, the visible JSX source check passed, and the production frontend built. A browser fixture exercised unavailable, equipped, and unequipped Turkish states at 1,440 px and 390 px in both themes. Each transition held the heading, bot buttons, suit button, and following form control at the same positions. A long native name clipped within its status track, the document had zero horizontal overflow, and the unavailable button was disabled.
+
+Both production web replicas rolled out from the existing deployed runtime and the new frontend build. Public HTTPS returned the exact release index at the root and the character deep link. The signed-in Turkish Overview showed the one-line status and the reserved action at both checked widths, with zero horizontal document overflow. The production observation was the unavailable state. [Web release](https://github.com/funforgiven/sroster/commit/10def0c) · [Infra rollout](https://github.com/funforgiven/infra/commit/e6752597800c490135aaafeb85bf0af9215f5e17)
 
 ## Personal roster groups across the dashboard — 2026-12-02
 
