@@ -15,7 +15,28 @@ During steady play Sroster now sends a complete HTTPS report every 30 seconds. G
 | Browser layout | A compiled local roster with two synthetic characters received changing level estimates and alternating empty and populated training summaries. During a socket interruption, forced HTTP 503 and reconnect, the focused, selected card stayed mounted without horizontal overflow or vertical movement. The final Turkish dark phone check covered 21 updates at 390 px. The English light desktop check covered 51 updates at 1,440 px. A revoked character disappeared while the other remained visible. Additional checks covered the collapsed rail and zero telemetry sockets after navigating to Notes. |
 | Automated verification | 544 Rust tests, 321 frontend tests, 255 plugin tests, 11 cadence comparison tests and three backup/restore tests passed. The plugin suite used the freshly built local Axum service. Its Windows CNG check requires Windows. The production web bundle built successfully. |
 
-The code and wire measurements above use local fixtures. Production promotion, a Blade-first canary, and comparable device measurements remain pending. At the canary, compare phBot CPU during the same gameplay activity, foreground and background phone load, full-report spacing, and event and command latency before rolling out to the other five clients. [Fleet comparison procedure](docs/deployment.md#compare-the-two-rosters)
+The measurements above use local fixtures. The production observations below cover full-report spacing, inventory renewals and Gorgonzola process CPU. Foreground and background phone load, device temperatures and live event and command latency still lack comparable measurements. [Fleet comparison procedure](docs/deployment.md#compare-the-two-rosters)
+
+## Production rollout to Gorgonzola’s six publishers — 2026-12-04
+
+Promoted the reporting and dashboard refresh changes on the existing production release lines to preserve the deployed 3D viewer. Flux applied the pinned API and web images. The one API replica and both web replicas were ready with zero restarts after the fleet update. The public dashboard, the 3D route and its viewer bundle returned HTTP 200. An anonymous request to the private party API returned HTTP 401. [Infrastructure release](https://github.com/funforgiven/infra/commit/fc7f9c5006ddee39621f64ef3908ad9e42450f23) · [API release](https://github.com/funforgiven/sroster/commit/8d24bded96224400bc2db16f751728809c3e8a16) · [Web release](https://github.com/funforgiven/sroster/commit/cc387d7673de363ff7a41c46ab42e0b8ea732a76)
+
+Verified the pre-release SQLite backup and retained the volume snapshot `sroster/pre-efficient-live-20261204`. Before promotion, the release image migrated a clone of production schema 149 to 150, retained all 13 characters and passed integrity, foreign-key and view checks. A rollback to API `734cf28` requires restoring the pre-upgrade database. The previous web revision was `de2c5a7`.
+
+All six Legion characters reported to Sroster and PartyStats before the update. After deploying the server, installed the verified publisher in the shared phBot Testing plugin directory and reloaded only Rooftrollen (the Blade). Production accepted a compact inventory renewal and recorded three consecutive 30-second full-report intervals. PartyStats also showed the Blade online. The five peers kept their previous cadence during that observation. Then reloaded W, M, C, B and L individually. All six phBot processes kept their original Windows process IDs. [Publisher release](https://github.com/funforgiven/sroster/commit/d8f2ba8462ecb67b1a8d4faa8551912913786dbf)
+
+The final 100-second Sroster observation captured the following intervals between complete reports. The last column is the age of each independent PartyStats report at the end of the check. All six were online in both systems.
+
+| Character | Full-report intervals (seconds) | Compact inventory renewal accepted | Final Sroster report age | Final PartyStats report age |
+| --- | --- | --- | --- | --- |
+| Rooftrollen | 30, 30, 31, 30 | Yes | 9 s | 10 s |
+| RooftrollenW | 30, 30, 30 | Yes | 12 s | 13 s |
+| RooftrollenM | 30, 30, 31, 30 | Yes | 8 s | 9 s |
+| RooftrollenC | 29, 30, 31, 30 | Yes | 5 s | 6 s |
+| RooftrollenB | 30, 30, 30, 30 | Yes | 2 s | 3 s |
+| RooftrollenL | 30, 31, 30 | Yes | 27 s | 20 s |
+
+Two 30-second Windows samples across the same six phBot processes during gameplay averaged 3.37 CPU cores combined before the plugin reloads and 1.39 afterward. The samples measure the whole phBot processes and gameplay activity can vary.
 
 ## Gorgonzola phBot recovery — 2026-12-04
 
