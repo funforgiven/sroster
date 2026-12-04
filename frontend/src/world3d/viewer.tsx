@@ -852,7 +852,7 @@ export function World3dViewer({
 }
 
 export function DetachedWorld3d({ id }: { id: string }) {
-  const session = useSession();
+  const session = useSession(true, 5000);
   const user = session.data?.user;
   const appearance = useAppearance(Boolean(user));
   useDashboardTheme(session.data, appearance.data);

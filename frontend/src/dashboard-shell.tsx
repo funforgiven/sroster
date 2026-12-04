@@ -13,15 +13,15 @@ import { Button } from "./components/ui/button";
 import { NavigationIcon, type NavigationTone } from "./components/navigation-icon";
 import { DashboardLock } from "./dashboard-lock";
 import { useNotifications } from "./reminders";
-import type { Party, Session } from "./lib/api";
+import { readableQueryData, type Session } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
 import type { NavigationIconStyle } from "./lib/appearance";
 import {
   currentDashboardPage, dashboardCharacterId, desktopGroups, isPrimaryPage, otherDashboardPages, primaryPages,
-  type DashboardPage,
+  type DashboardPage, type NavigationRoster,
 } from "./lib/dashboard-navigation";
 import { useCopy, useLocale } from "./lib/locale";
-import { useParty } from "./lib/party";
+import { useNavigationRoster } from "./lib/party";
 import { useCharacterSections } from "./lib/roster-organization";
 import type { DashboardConnection } from "./lib/roster-connection";
 import { rosterTableCopy } from "./lib/roster-table-copy";
@@ -76,7 +76,7 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
   current: ActivePage;
   collapsed?: boolean;
   mobile?: boolean;
-  party?: Party;
+  party?: NavigationRoster;
   unreadReminders?: number;
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -108,7 +108,7 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
 }
 
 function CharacterShortcuts({ members, characterId, open: initiallyOpen, expanded, onClick }: {
-  members: Party["members"];
+  members: NavigationRoster["members"];
   characterId?: string;
   open?: boolean;
   expanded?: boolean;
@@ -151,7 +151,7 @@ function DesktopRail({ collapsed, toggle, current, party, characterId, iconStyle
   collapsed: boolean;
   toggle: () => void;
   current: ActivePage;
-  party?: Party;
+  party?: NavigationRoster;
   characterId?: string;
   iconStyle: NavigationIconStyle;
   unreadReminders?: number;
@@ -182,7 +182,7 @@ function DesktopRail({ collapsed, toggle, current, party, characterId, iconStyle
 function MobileNavigation({ current, pathname, members, characterId, iconStyle, unreadReminders }: {
   current: ActivePage;
   pathname: string;
-  members: Party["members"];
+  members: NavigationRoster["members"];
   characterId?: string;
   iconStyle: NavigationIconStyle;
   unreadReminders?: number;
@@ -312,9 +312,9 @@ export function DashboardShell({ children, footer, user, csrf, connection, iconS
   const previousDesktop = useRef(desktop);
   const main = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(collapsedByDefault);
-  const roster = useParty({ refetchInterval: 15000 });
+  const roster = readableQueryData(useNavigationRoster());
   const reminders = useNotifications();
-  const member = roster.data?.members.find(({ id }) => String(id) === characterId);
+  const member = roster?.members.find(({ id }) => String(id) === characterId);
   const title = current === "character" ? member?.name ?? t("character")
     : current === "/account" ? t("account")
     : current === "feedback" ? t("feedbackInbox")
@@ -340,7 +340,7 @@ export function DashboardShell({ children, footer, user, csrf, connection, iconS
 
   return <div className="dashboard-shell" data-view={desktop ? "desktop" : "mobile"} data-collapsed={collapsed || undefined}>
     <a className="dashboard-skip" href={`#${contentId}`}>{t("skipContent")}</a>
-    {desktop && <DesktopRail collapsed={collapsed} toggle={toggleRail} current={current} party={roster.data}
+    {desktop && <DesktopRail collapsed={collapsed} toggle={toggleRail} current={current} party={roster}
       characterId={characterId} iconStyle={iconStyle} unreadReminders={reminders.data?.unread} />}
     <div className="dashboard-workspace">
       <header className="dashboard-topbar">
@@ -364,7 +364,7 @@ export function DashboardShell({ children, footer, user, csrf, connection, iconS
       <main id={contentId} ref={main} tabIndex={-1}>{children}</main>
       {footer}
     </div>
-    {!desktop && <MobileNavigation current={current} pathname={pathname} members={roster.data?.members ?? []}
+    {!desktop && <MobileNavigation current={current} pathname={pathname} members={roster?.members ?? []}
       characterId={characterId} iconStyle={iconStyle} unreadReminders={reminders.data?.unread} />}
   </div>;
 }

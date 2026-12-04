@@ -15,7 +15,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { InstallApp } from "./app-install";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
@@ -59,16 +59,19 @@ function DashboardLayout() {
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const scope = user && !publicPage ? session.data?.cache_scope ?? null : null;
   const { online, connection, views } = useLiveRoster(scope);
-  const measurements = useLiveMeasurements(scope);
   return (
-    <LiveMeasurementsContext.Provider value={measurements}>
-      <LiveRosterContext.Provider value={online}>
-        <LiveViewsContext.Provider value={views}>
-          <DashboardContent session={session} pathname={pathname} publicPage={publicPage} connection={connection} />
-        </LiveViewsContext.Provider>
-      </LiveRosterContext.Provider>
-    </LiveMeasurementsContext.Provider>
+    <LiveRosterContext.Provider value={online}>
+      <LiveViewsContext.Provider value={views}>
+        <DashboardContent session={session} pathname={pathname} publicPage={publicPage} connection={connection} />
+      </LiveViewsContext.Provider>
+    </LiveRosterContext.Provider>
   );
+}
+
+function PageMeasurements({ children, focus }: { children: ReactNode; focus?: number }) {
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const frames = useLiveMeasurements(scope, focus, focus === undefined);
+  return <LiveMeasurementsContext.Provider value={frames}>{children}</LiveMeasurementsContext.Provider>;
 }
 
 function DashboardContent({ session, pathname, publicPage, connection }: {
@@ -78,6 +81,7 @@ function DashboardContent({ session, pathname, publicPage, connection }: {
   connection: DashboardConnection;
 }) {
   const user = session.data?.user;
+  useSession(true, connection === "live" ? 60_000 : 5000);
   const marketPage = pathname.replace(/\/$/, "") === "/market";
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
@@ -183,7 +187,7 @@ const preferences = createRoute({
 const party = createRoute({
   getParentRoute: () => root,
   path: "/",
-  component: () => <PartyView csrf={useSession().data?.csrf_token ?? ""} />,
+  component: () => <PageMeasurements><PartyView csrf={useSession().data?.csrf_token ?? ""} /></PageMeasurements>,
 });
 const CharacterView = lazyRouteComponent(() => import("./character"), "CharacterView");
 const DetachedWorld3d = lazyRouteComponent(() => import("./world3d/viewer"), "DetachedWorld3d");
@@ -194,7 +198,10 @@ const character = createRoute({
   component: () => {
     const { id } = character.useParams();
     const panel = character.useSearch({ select: (search) => search.panel });
-    return <CharacterView key={id} id={id} panel={panel} />;
+    const showFleet = !panel || panel === "overview" || panel === "map";
+    return <PageMeasurements focus={showFleet ? undefined : Number(id)}>
+      <CharacterView key={id} id={id} panel={panel} />
+    </PageMeasurements>;
   },
 });
 const character3d = createRoute({
@@ -248,7 +255,7 @@ const mapRoute = createRoute({
   },
   component: () => {
     const { character } = mapRoute.useSearch();
-    return <WorldMap key={character ?? "fleet"} character={character} />;
+    return <PageMeasurements><WorldMap key={character ?? "fleet"} character={character} /></PageMeasurements>;
   },
 });
 const schedules = createRoute({

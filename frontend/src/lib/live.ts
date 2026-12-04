@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { sessionSocketUrl, type Party } from "./api";
 import { partyKey } from "./party";
-import { LiveViews } from "./live-views";
+import { batchViewRequests, LiveViews } from "./live-views";
 import { watchRosterAccess, watchRosterSocket, type DashboardConnection } from "./roster-connection";
 
 type LiveEvent =
@@ -29,7 +29,7 @@ export function useLiveRoster(scope: string | null) {
     let stopWatching: (() => void) | undefined;
     let delay = 1000;
     let visibilitySupported = false;
-    let viewsSupported = false;
+    let requests: ReturnType<typeof batchViewRequests> | undefined;
     const key = partyKey(sessionScope);
     const access = watchRosterAccess(client, key, () => {
       resetCharacterAccess();
@@ -41,8 +41,10 @@ export function useLiveRoster(scope: string | null) {
       void client.resetQueries({ predicate: (query) => query.meta?.characterAccess === true });
     }
     function reportVisibility() {
+      const visible = document.visibilityState !== "hidden";
+      requests?.setVisible(visible);
       if (visibilitySupported && socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "visibility", visible: document.visibilityState !== "hidden" }));
+        socket.send(JSON.stringify({ type: "visibility", visible }));
       }
     }
     function disconnect() {
@@ -65,7 +67,7 @@ export function useLiveRoster(scope: string | null) {
       if (stopped) return;
       const url = sessionSocketUrl("/api/live", location.href, sessionScope);
       visibilitySupported = false;
-      viewsSupported = false;
+      requests = undefined;
       let current: WebSocket;
       try {
         current = new WebSocket(url);
@@ -99,15 +101,16 @@ export function useLiveRoster(scope: string | null) {
             visibilitySupported = true;
             reportVisibility();
           }
-          if (!viewsSupported && event.view_subscriptions) {
-            viewsSupported = true;
-            views?.connect((requested) => {
-              if (socket === current && current.readyState === WebSocket.OPEN) {
-                current.send(JSON.stringify({ type: "subscribe", views: requested }));
-              }
-            }, event.view_topics);
+          if (!requests && event.view_subscriptions) {
+            requests = batchViewRequests((message) => {
+              if (socket === current && current.readyState === WebSocket.OPEN) current.send(message);
+            }, !document.hidden);
+            views?.connect(requests.update, event.view_topics);
           }
-          void client.cancelQueries({ queryKey: key, exact: true });
+          const fetching = client.getQueryState(key)?.fetchStatus;
+          if (fetching === "fetching" || fetching === "paused") {
+            void client.cancelQueries({ queryKey: key, exact: true });
+          }
           const accessChanged = access.changed(event.data.access_revision, event.access_changed);
           client.setQueryData(key, event.data);
           setStatus((previous) => previous?.scope === sessionScope && previous.state === "live"

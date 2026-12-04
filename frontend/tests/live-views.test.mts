@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient } from "@tanstack/react-query";
 import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
-import { apiResponse, ApiError, sessionSocketUrl } from "../src/lib/api.ts";
-import { LiveViews } from "../src/lib/live-views.ts";
+import { apiResponse, ApiError, readableQueryData, sessionSocketUrl } from "../src/lib/api.ts";
+import { batchViewRequests, LiveViews } from "../src/lib/live-views.ts";
 import { noteDetailKey, notePageKey, notesKey } from "../src/lib/note-queries.ts";
 
 test("private dashboard recovery sockets keep their expected session and telemetry filters", () => {
@@ -605,4 +605,35 @@ test("historical chart subscriptions scope marks and periods to one character", 
   views.receive({ ...daily, character: 2 }, { sample_at: 100 });
   views.receive(marked, null);
   assert.deepEqual(changes, [["weekly", { sample_at: 90 }], ["mark", null]]);
+});
+
+test("dashboard view requests batch mount effects and restore the latest visible selection once", async () => {
+  const messages: unknown[] = [];
+  const sender = batchViewRequests((message) => messages.push(JSON.parse(message).views), true);
+  const inbox = { topic: "alert_inbox" } as const;
+  const list = { topic: "schedule_list" } as const;
+  sender.update([inbox]);
+  sender.update([inbox, list]);
+  await Promise.resolve();
+  sender.update([inbox, list]);
+  await Promise.resolve();
+  sender.setVisible(false);
+  sender.update([list]);
+  await Promise.resolve();
+  sender.update([inbox]);
+  await Promise.resolve();
+  sender.setVisible(true);
+  await Promise.resolve();
+  assert.deepEqual(messages, [[inbox, list], [], [inbox]]);
+});
+
+test("background refreshes keep current content through outages and hide rejected data", () => {
+  const data = { characters: [17] };
+  for (const error of [null, new Error("disconnected"), new ApiError(503, "unavailable"), new ApiError(429, "busy")]) {
+    assert.equal(readableQueryData({ data, error }), data);
+    assert.equal(readableQueryData({ data: undefined, error }), undefined);
+  }
+  for (const status of [400, 401, 403, 404, 409]) {
+    assert.equal(readableQueryData({ data, error: new ApiError(status, "rejected") }), undefined);
+  }
 });

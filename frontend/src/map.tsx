@@ -1,11 +1,11 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Layers as LayersIcon, Route as RouteIcon } from "lucide-react";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
-import { api, ApiError, type Character } from "./lib/api";
+import { api, ApiError, readableQueryData, type Character } from "./lib/api";
 import { useParty } from "./lib/party";
 import { Button } from "./components/ui/button";
 import type { RoutePreview } from "./route-preview";
@@ -127,7 +127,16 @@ function Scene({
   const session = useSession();
   const { preferences, paused, isActive } = viewer;
   const cacheScope = session.data?.cache_scope ?? null;
-  const positions = useMapPositions(reportedFocus.server, cacheScope, !paused, [reportedFocus, ...reportedMembers]);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [canvasVisible, setCanvasVisible] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!svgRef.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setCanvasVisible(entry.isIntersecting), { rootMargin: "128px" });
+    observer.observe(svgRef.current);
+    return () => observer.disconnect();
+  }, []);
+  const reports = useMemo(() => [reportedFocus, ...reportedMembers], [reportedFocus, reportedMembers]);
+  const positions = useMapPositions(reportedFocus.server, cacheScope, !paused, reports, canvasVisible);
   const latestFocus = reportedFocus.online ? positions.targets.get(reportedFocus.id) : undefined;
   const focus: Located = latestFocus ? {
     ...reportedFocus,
@@ -141,9 +150,9 @@ function Scene({
   const locale = useLocale();
   const t = useCopy(mapCopy);
   const routeText = useCopy(routeCopy);
-  const coordinatesLabel = mapPointFormatter(locale);
-  const portalCoordinates = mapPointFormatter(locale, true);
-  const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  const coordinatesLabel = useMemo(() => mapPointFormatter(locale), [locale]);
+  const portalCoordinates = useMemo(() => mapPointFormatter(locale, true), [locale]);
+  const relativeTime = useMemo(() => new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" }), [locale]);
   const dropText = useCopy(dropCopy);
   const radarText = useCopy(mapRadarCopy);
   const radarSourceId = useId();
@@ -179,7 +188,6 @@ function Scene({
     world: (x: number, y: number) => Coordinates; x: number; y: number } | null>(null);
   const panDrag = useRef<{ pointer: number; x: number; y: number; startSvg: Point;
     startOffset: Point; factor: number; project: (x: number, y: number) => Point; captured: boolean } | null>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
   const [panning, setPanning] = useState(false);
   const moved = useRef(false);
   const canInspectRoutes =
@@ -251,7 +259,7 @@ function Scene({
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
-  const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
+  const observeNearby = canvasVisible && !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
   const actorFrames = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id);
   const actorFrame = matchingLiveMapFrame(reportedFocus, actorFrames.get(focus.id));
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
@@ -1287,16 +1295,18 @@ function FleetMap({
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   const { query: organization } = useRosterOrganization(!viewer.paused);
-  if (roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
-  if (!roster.data) return viewer.paused
+  const party = readableQueryData(roster);
+  if (!party && roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
+  if (!party) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
     : <p role="status">{t("loading")}</p>;
-  const positions = roster.data.members.filter(located);
+  const positions = party.members.filter(located);
   const routeReporters = positions.filter((member) => member.online);
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
-  const groups = organization.isError ? [] : organization.data?.groups ?? [];
-  const reporterSections = characterSections(routeReporters, organization.isError ? undefined : organization.data);
+  const organized = readableQueryData(organization);
+  const groups = organized?.groups ?? [];
+  const reporterSections = characterSections(routeReporters, organized);
   const radarGroup = groups.find(({ id }) => id === workspace.radarGroup)?.id ?? "";
   return (
     <>
@@ -1389,7 +1399,7 @@ function FleetMap({
                   }))
                 }
                 members={positions.filter((c) => c.server === focus.server)}
-                at={roster.data.now}
+                at={party.now}
                 worldEvents={!embedded}
                 viewer={viewer}
                 routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 1,

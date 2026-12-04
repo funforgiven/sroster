@@ -160,6 +160,13 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+// A transient refresh failure can leave a usable snapshot in the current query.
+// A rejected request (including a revoked grant or replaced session) cannot.
+export function readableQueryData<T>({ data, error }: { data: T | undefined; error: unknown }) {
+  if (error instanceof ApiError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
+  return data;
+}
+
 type ApiOptions = RequestInit & { cacheScope?: string | null };
 
 export async function apiResponse(

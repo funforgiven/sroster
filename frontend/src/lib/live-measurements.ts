@@ -75,17 +75,17 @@ function framesById(rows: unknown): Frames {
   return new Map(rows.map((row: LiveFrame) => [row.id, row]));
 }
 
-function focusSearch(focus: number | undefined) {
-  return focus === undefined ? "" : `?focus=${focus}`;
+function focusSearch(focus: number | undefined, actors: boolean) {
+  return focus === undefined ? "" : `?focus=${focus}${actors ? "" : "&actors=false"}`;
 }
 
-export function telemetryFallbackOptions(scope: string | null, focus?: number) {
+export function telemetryFallbackOptions(scope: string | null, focus?: number, actors = true) {
   return queryOptions({
-    queryKey: ["telemetry-fallback", scope, scope ? focus ?? null : null],
-    queryFn: ({ signal }) => api<unknown>(`/api/telemetry${focusSearch(focus)}`, { signal, cacheScope: scope }),
+    queryKey: ["telemetry-fallback", scope, scope ? focus ?? null : null, actors],
+    queryFn: ({ signal }) => api<unknown>(`/api/telemetry${focusSearch(focus, actors)}`, { signal, cacheScope: scope }),
     enabled: !!scope,
     select: framesById,
-    refetchInterval: scope ? 2000 : false,
+    refetchInterval: scope ? 5000 : false,
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: 6000,
@@ -101,22 +101,25 @@ function subscribeVisibility(change: () => void) {
 
 const pageIsVisible = () => !document.hidden;
 
-export function useLiveMeasurements(scope: string | null, focus?: number) {
+export function useLiveMeasurements(scope: string | null, focus?: number, actors = true) {
   const [received, setReceived] = useState<{ scope: string; frames: Frames }>();
   const visible = useSyncExternalStore(subscribeVisibility, pageIsVisible, () => false);
-  const key = scope ? JSON.stringify([scope, focus ?? null]) : null;
+  const key = scope ? JSON.stringify([scope, focus ?? null, actors]) : null;
   const live = visible && received && received.scope === key ? received.frames : undefined;
   // Leaving the active query key removes its observer and aborts an unneeded read.
-  const pollingScope = visible && live === undefined ? scope : null;
-  const fallback = useQuery(telemetryFallbackOptions(pollingScope, focus));
+  const [fallbackKey, setFallbackKey] = useState<string | null>(null);
+  const pollingScope = visible && fallbackKey === key && live === undefined ? scope : null;
+  const fallback = useQuery(telemetryFallbackOptions(pollingScope, focus, actors));
 
   useEffect(() => {
     if (!scope || !key || !visible) return;
     const activeKey = key;
-    const url = sessionSocketUrl(`/api/telemetry/live${focusSearch(focus)}`, location.href, scope);
+    const url = sessionSocketUrl(`/api/telemetry/live${focusSearch(focus, actors)}`, location.href, scope);
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let delay = 500;
+    // Give the socket its first frame before issuing a duplicate HTTP read.
+    const grace = setTimeout(() => setFallbackKey(activeKey), 1500);
     function scheduleRetry() {
       retry = setTimeout(connect, delay);
       delay = Math.min(delay * 2, 10_000);
@@ -130,6 +133,7 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
         if (socket !== current) return;
         let frames: Frames;
         try { frames = framesById(JSON.parse(data)); } catch { return; }
+        clearTimeout(grace);
         delay = 500;
         setReceived((current) => {
           const previous = current?.scope === activeKey ? current.frames : empty;
@@ -140,19 +144,22 @@ export function useLiveMeasurements(scope: string | null, focus?: number) {
       current.onclose = () => {
         if (socket !== current) return;
         socket = undefined;
+        setFallbackKey(activeKey);
         setReceived(undefined);
         scheduleRetry();
       };
     }
     connect();
     return () => {
+      clearTimeout(grace);
       clearTimeout(retry);
       const previous = socket;
       socket = undefined;
       previous?.close();
+      setFallbackKey(null);
       setReceived(undefined);
     };
-  }, [key, scope, focus, visible]);
+  }, [key, scope, focus, actors, visible]);
 
   return live ?? (pollingScope && fallback.isSuccess && !fallback.isStale ? fallback.data : empty);
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import { goldAmount, useTodayGold } from "./lib/gold";
 import { historyDayParam, historySampleTime, localDay, observesDailySummary, offsetHistoryDay } from "./lib/history-day";
@@ -119,7 +119,7 @@ export function TodayPanel() {
   const t = useCopy(dailyCopy);
   const today = useLocalDay();
   const { result } = useDay(today, today);
-  const data = result.data;
+  const data = readableQueryData(result);
   return (
     <section className="today-summary" lang={locale} aria-label={t("today")}>
       <div className="row">
@@ -129,7 +129,7 @@ export function TodayPanel() {
           <Link to="/history" search={{ view: "summary", date: today }}>{t("daySummary")}</Link>
         </div>
       </div>
-      {result.error ? (
+      {!data && result.error ? (
         <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : !data ? (
         <p role="status">{t("loadingToday")}</p>
@@ -172,10 +172,11 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
   const today = useLocalDay();
   const day = date && date <= today ? date : today;
   const { result, timezone } = useDay(day, today);
-  const sections = useCharacterSections(result.data?.characters ?? []);
+  const data = readableQueryData(result);
+  const sections = useCharacterSections(data?.characters ?? []);
   const sampleTime = useMemo(() => historySampleTime(timezone, locale), [timezone, locale]);
   const gold = new Map<number, number | null>(
-    result.data?.gold.characters.map((row) => [row.id, row.change]),
+    data?.gold.characters.map((row) => [row.id, row.change]),
   );
   return (
     <>
@@ -206,28 +207,28 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
         </Button>
         <span className="badge">{timezone}</span>
       </div>
-      {result.isError ? (
+      {!data && result.isError ? (
         <p role="alert"><RequestErrorText error={result.error} /></p>
-      ) : result.isPending ? (
+      ) : !data ? (
         <p role="status">{t("loadingSummary")}</p>
-      ) : result.data.characters.length === 0 && result.data.gold.change == null ? (
+      ) : data.characters.length === 0 && data.gold.change == null ? (
         <p>{t("noActivity")}</p>
       ) : (
         <>
           <dl className="kpi-grid" aria-label={t("fleetTotals")}>
             <div className="kpi" data-tone="warn">
               <dt className="kpi-label">{t("goldChange")}</dt>
-              <dd className="kpi-value">{number(result.data.gold.change, locale)}</dd>
+              <dd className="kpi-value">{number(data.gold.change, locale)}</dd>
             </div>
             {measures.map(([key, title]) => (
               <div className="kpi" key={key}
-                data-tone={key === "deaths" && result.data.totals[key] ? "danger" : key === "rare_drops" && result.data.totals[key] ? "warn" : undefined}>
+                data-tone={key === "deaths" && data.totals[key] ? "danger" : key === "rare_drops" && data.totals[key] ? "warn" : undefined}>
                 <dt className="kpi-label">{t(title)}</dt>
                 <dd className="kpi-value">
                   {key === "bot_seconds"
-                    ? levelDuration(result.data.totals[key], locale) ?? "—"
+                    ? levelDuration(data.totals[key], locale) ?? "—"
                     : number(
-                        result.data.totals[key],
+                        data.totals[key],
                         locale,
                         key === "levels_change" ? 2 : 0,
                       )}

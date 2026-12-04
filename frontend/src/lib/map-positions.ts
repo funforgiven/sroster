@@ -74,7 +74,7 @@ function samePositions(previous: Positions, next: Positions) {
   });
 }
 
-export function useMapPositions(server: string, scope: string | null, enabled: boolean, reports: readonly ReportedPosition[]) {
+export function useMapPositions(server: string, scope: string | null, enabled: boolean, reports: readonly ReportedPosition[], animate = true) {
   const frames = useContext(LiveMeasurementsContext);
   const key = enabled && scope ? JSON.stringify([server, scope]) : null;
   const targets = useMemo<Positions>(() => {
@@ -98,7 +98,8 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
   }, []);
 
   useEffect(() => {
-    if (requested.current.key === key && samePositions(requested.current.positions, targets)) return;
+    if (requested.current.key === key && samePositions(requested.current.positions, targets)
+      && (animate || handle.current === undefined)) return;
     if (handle.current !== undefined) cancelAnimationFrame(handle.current);
     requested.current = { key, positions: targets };
     const prior = rendered.current.key === key ? rendered.current.positions : empty;
@@ -111,7 +112,8 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
       const from = start.get(id);
       return from?.x !== to.x || from.y !== to.y;
     });
-    if (!moving || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!moving || !animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      handle.current = undefined;
       draw(targets);
       return;
     }
@@ -126,7 +128,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
       draw(new Map([...targets].map(([id, to]) => [id, interpolatePosition(start.get(id), to, progress)])));
       handle.current = requestAnimationFrame(animate);
     });
-  }, [key, targets]);
+  }, [animate, key, targets]);
 
   const animation = display.key === key ? display.positions : empty;
   return {

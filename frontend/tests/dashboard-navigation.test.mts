@@ -6,6 +6,7 @@ import {
   dashboardCharacterId,
   desktopGroups,
   isPrimaryPage,
+  navigationRoster,
   otherDashboardPages,
   primaryPages,
 } from "../src/lib/dashboard-navigation.ts";
@@ -179,4 +180,13 @@ test("a revision handled by the socket does not trigger a second fallback reset"
   assert.equal(fallbackChanges, 1);
   watch.stop();
   client.clear();
+});
+
+test("navigation only observes changes to character identities and connection status", () => {
+  const member = { id: 1, name: "Blade", server: "Legion", online: true, level: 22, hp: 93, received_at: 100 };
+  const party = { online: 1, now: 100, mean_rate: null, members: [member] };
+  const nav = navigationRoster(party);
+  assert.deepEqual(navigationRoster({ ...party, now: 105, members: [{ ...member, hp: 7, received_at: 105 }] }), nav);
+  assert.notDeepEqual(navigationRoster({ ...party, members: [{ ...member, online: false }] }), nav);
+  assert.notDeepEqual(navigationRoster({ ...party, members: [] }), nav);
 });

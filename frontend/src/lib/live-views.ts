@@ -120,6 +120,30 @@ function identity(view: View): string {
                     : ""].join(":");
 }
 
+// Effects for all the panels on a page can mount or unmount in the same turn.
+// Send only the final list, relative to the last request on this connection.
+export function batchViewRequests(send: (message: string) => void, visible: boolean) {
+  let requested: readonly View[] = [];
+  let queued = false;
+  let last: string | undefined;
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      const message = JSON.stringify({ type: "subscribe", views: visible ? requested : [] });
+      if (message !== last) {
+        last = message;
+        send(message);
+      }
+    });
+  }
+  return {
+    update(views: readonly View[]) { requested = views; schedule(); },
+    setVisible(next: boolean) { visible = next; schedule(); },
+  };
+}
+
 type ViewListener = (data: unknown, connected: boolean) => void;
 type Subscription = { view: View; listeners: Set<ViewListener>; latest?: { data: unknown } };
 
@@ -202,17 +226,19 @@ export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean, { 
     if ("character" in target && target.character !== null &&
         (!Number.isSafeInteger(target.character) || target.character <= 0)) return;
     const query = { queryKey: JSON.parse(cache) as QueryKey, exact: true };
+    const connectedView = { views, key };
     return views.add(target, (data, connected) => {
       if (!connected) {
         setReady(null);
         void client.invalidateQueries(query);
       } else if (data === null && !cacheNull) {
-        setReady({ views, key });
+        setReady(connectedView);
         void client.resetQueries(query);
       } else {
-        void client.cancelQueries(query);
+        const fetching = client.getQueryState(query.queryKey)?.fetchStatus;
+        if (fetching === "fetching" || fetching === "paused") void client.cancelQueries(query);
         client.setQueryData(query.queryKey, data);
-        setReady({ views, key });
+        setReady(connectedView);
       }
     });
   }, [cache, cacheNull, client, enabled, key, views, wire]);

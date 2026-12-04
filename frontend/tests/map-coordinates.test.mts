@@ -72,6 +72,21 @@ test("equal WebSocket frames keep stable references while a missing character is
   assert.equal(shareLiveFrames(next, new Map()).size, 0);
 });
 
+test("foreground telemetry retries after five seconds and its last reading expires at six", (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  let now = 20_000;
+  context.mock.method(Date, "now", () => now);
+  const options = telemetryFallbackOptions("viewer", 7, false);
+  assert.equal(options.refetchInterval, 5000);
+  assert.equal(options.refetchIntervalInBackground, false);
+  client.setQueryData(options.queryKey, []);
+  now += 5999;
+  assert.equal(new QueryObserver(client, options).getCurrentResult().isStale, false);
+  now += 1;
+  assert.equal(new QueryObserver(client, options).getCurrentResult().isStale, true);
+});
+
 test("private telemetry fallback uses the focused endpoint and replaces its whole frame", async (context) => {
   const client = new QueryClient();
   context.after(() => client.clear());
@@ -567,4 +582,16 @@ test("mouse wheel zoom keeps the world point under the cursor stationary and res
   assert.equal(wheelDeltaY(120, 0), 120);
   assert.equal(wheelDeltaY(3, 1), 96);
   assert.equal(wheelDeltaY(-1, 2), -240);
+});
+
+test("a focused character read omits map actors and cannot reuse the map query cache", async (context) => {
+  const client = new QueryClient();
+  context.after(() => client.clear());
+  context.mock.method(globalThis, "fetch", async (path: string) => {
+    assert.equal(path, "/api/telemetry?focus=7&actors=false");
+    return Response.json([]);
+  });
+  const summary = telemetryFallbackOptions("viewer", 7, false);
+  await client.fetchQuery(summary);
+  assert.equal(client.getQueryData(telemetryFallbackOptions("viewer", 7).queryKey), undefined);
 });
