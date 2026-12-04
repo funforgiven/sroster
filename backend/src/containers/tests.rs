@@ -8,6 +8,107 @@ use tower::ServiceExt;
 use crate::{auth, router, tests::fixture};
 
 #[tokio::test]
+async fn inventory_renewals_require_the_complete_fresh_frame_and_leave_item_rows_untouched() {
+    let (_tmp, app, _) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let anchor = chrono::Utc::now().timestamp() - 15;
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [anchor-1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, data: Value| {
+        api.clone().oneshot(Request::post(path).header(header::AUTHORIZATION,format!("Bearer {credential}"))
+            .header(header::CONTENT_TYPE,"application/json").body(Body::from(data.to_string())).unwrap()).await.unwrap()
+    };
+    let report = |at| json!({"server":"Legion","name":"Blade","version":1,"level":114,
+        "at":at,"game_account_id":17,"game_session":session});
+    let ack = post("/v1/report", report(anchor)).await;
+    assert_eq!(ack.status(), 204);
+    assert_eq!(ack.headers()["x-sroster-inventory-renewal"], "1");
+    let send = async |data: Value| post("/v1/telemetry/inventory",data).await.status();
+    let full = |seq, name| json!({"server":"Legion","name":"Blade","at":anchor,"game_session":session,
+        "sequence":seq,"observed_at":anchor+seq,"carried":{"size":16,"items":[{"slot":13,"name":name,"quantity":1}]},
+        "equipment":{"size":13,"items":[]},"containers":{"pickup_pet":null,"job_pouch":null,"avatar":null},
+        "job_goods":{"pouch_units":null}});
+    let renew = |seq,previous| json!({"server":"Legion","name":"Blade","at":anchor,"game_session":session,
+        "sequence":seq,"renew_sequence":previous,"observed_at":anchor+seq});
+    let stored = async || app.db(|db| {
+        Ok(db.prepare("SELECT kind,at,changed_at,observed_at,sequence,contents,job_units FROM live_inventory_frames
+            WHERE character=1 ORDER BY kind")?.query_map([],|r| Ok((
+                r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,
+                r.get::<_,i64>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?,
+            )))?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await.unwrap();
+    assert_eq!(send(renew(2,1)).await, 409);
+    assert_eq!(send(full(1,"Potion")).await, 204);
+    let rows = stored().await;
+    assert_eq!(rows.len(), 5);
+    let mut mixed = renew(2,1);
+    mixed["containers"] = json!({"transport":null});
+    assert_eq!(send(mixed).await, 400);
+    let mut wrong_session = renew(2,1);
+    wrong_session["game_session"] = json!("b".repeat(32));
+    assert_eq!(send(wrong_session).await, 409);
+    let mut changes = app.view_changes.subscribe();
+    assert_eq!(send(renew(2,1)).await, 204);
+    assert_eq!(send(renew(2,1)).await, 204);
+    assert_eq!(send(renew(4,1)).await, 409);
+    assert_eq!(send(renew(5,4)).await, 409);
+    assert_eq!(send(renew(3,2)).await, 204);
+    let lease_time = app.db(|db| {
+        db.execute("UPDATE live_inventory_leases SET renewed_at=unixepoch()-1 WHERE character=1", [])?;
+        Ok(db.query_row("SELECT renewed_at FROM live_inventory_leases WHERE character=1", [], |r| r.get::<_,i64>(0))?)
+    }).await.unwrap();
+    assert_eq!(send(full(2,"Stale replay")).await, 204);
+    assert_eq!(send(full(3,"Conflicting replay")).await, 204);
+    assert_eq!(send(renew(3,2)).await, 204);
+    assert_eq!(stored().await, rows);
+    assert!(matches!(changes.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    app.db(move |db| {
+        let observed = anchor+3;
+        assert_eq!(db.query_row("SELECT renewed_at FROM live_inventory_leases WHERE character=1", [],
+            |r| r.get::<_,i64>(0))?, lease_time);
+        assert_eq!(db.query_row("SELECT count(*) FROM current_live_inventory WHERE character=1 AND observed_at=?1",
+            [observed], |r| r.get::<_,i64>(0))?, 5);
+        assert!(db.prepare("SELECT 1 FROM current_live_inventory WHERE kind='job_pouch' AND contents IS NULL
+            AND job_units='null'")?.exists([])?);
+        assert!(db.prepare("SELECT 1 FROM inventory_containers WHERE character=1 AND kind='avatar'
+            AND at=?1 AND contents IS NULL")?.exists([observed])?);
+        db.execute("UPDATE live_inventory_leases SET renewed_at=unixepoch()-6 WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(renew(3,2)).await, 409);
+    assert_eq!(send(renew(4,3)).await, 409);
+    assert_eq!(send(full(5,"Recovered")).await, 204);
+    assert!(stored().await.iter().any(|row| row.0 == "carried" && row.4 == 5
+        && row.5.as_deref().is_some_and(|contents| contents.contains("Recovered"))));
+    assert_eq!(send(renew(3,2)).await, 409);
+    assert_eq!(send(renew(6,5)).await, 204);
+    // A partial replacement of one member of the acknowledged set invalidates the whole lease.
+    assert_eq!(send(json!({"server":"Legion","name":"Blade","at":anchor,"game_session":session,
+        "sequence":7,"observed_at":anchor+7,"containers":{"pickup_pet":null}})).await, 204);
+    assert_eq!(send(renew(8,6)).await, 409);
+    assert_eq!(send(full(9,"Current")).await, 204);
+    let new_credential = format!("sroster_{}", auth::random());
+    let rotated = auth::digest(&new_credential);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [rotated])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(renew(10,9)).await, 401);
+    let rotated_post = async |path: &str, data: Value| api.clone().oneshot(Request::post(path)
+        .header(header::AUTHORIZATION,format!("Bearer {new_credential}"))
+        .header(header::CONTENT_TYPE,"application/json").body(Body::from(data.to_string())).unwrap()).await.unwrap().status();
+    assert_eq!(rotated_post("/v1/telemetry/inventory",renew(10,9)).await, 409);
+    assert_eq!(rotated_post("/v1/report",report(anchor+1)).await, 204);
+    assert_eq!(rotated_post("/v1/telemetry/inventory",renew(10,9)).await, 409);
+}
+
+#[tokio::test]
 async fn disconnect_ends_live_inventory_and_restores_saved_views_until_a_new_login() {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;

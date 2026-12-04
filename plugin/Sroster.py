@@ -4862,6 +4862,7 @@ class ReportCapabilities(SimpleNamespace):
             console=get_header("X-Sroster-Native-Console") == "1",
             stall_sales=get_header("X-Sroster-Live-Stall-Sales") == "1",
             cargo=get_header("X-Sroster-Live-Cargo") == "1",
+            inventory_renewal=get_header("X-Sroster-Inventory-Renewal") == "1",
             guild=get_header("X-Sroster-Live-Guild") == "1",
             academy=get_header("X-Sroster-Live-Academy") == "1",
             quests=get_header("X-Sroster-Live-Quests") == "1",
@@ -5035,7 +5036,9 @@ def post(config, data, route="report", expected_credential=None):
         body = payload_bytes(dict(data, observations=dict(observations, players=reduced)))
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
-    if route == "telemetry/inventory" and len(body) > 262144:
+    # A compact renewal may refer only to the complete inventory frame accepted on the wire.
+    complete_inventory = len(body) <= 262144 if route == "telemetry/inventory" else None
+    if complete_inventory is False:
         frame = {key: value for key, value in data.items() if key not in ("containers", "job_goods")}
         for kind in ("carried", "equipment"):
             if kind in frame:
@@ -5050,7 +5053,7 @@ def post(config, data, route="report", expected_credential=None):
             if len(encoded) <= 262144:
                 cargo, body = candidate, encoded
         if not cargo and "carried" not in frame:
-            return None  # A complete oversized source can still use the regular container report.
+            return False  # A complete oversized source can still use the regular container report.
     if route == "containers" and len(body) > 1_048_576:
         trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
@@ -5058,7 +5061,7 @@ def post(config, data, route="report", expected_credential=None):
     if receipt is not None:
         if receipt["status"] != 204:
             raise error.HTTPError(endpoint, receipt["status"], "Publisher rejected the frame", {}, None)
-        return None
+        return complete_inventory
     ca_file = config.get("ca_file")
     context = publisher_tls_context(CONFIG.parent / ca_file if ca_file else None)
     client = publisher_client(context)
@@ -5068,7 +5071,7 @@ def post(config, data, route="report", expected_credential=None):
         if response.status == 204:
             if route == "report":
                 return ReportCapabilities.from_response(response)
-            return None
+            return complete_inventory
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
@@ -11324,6 +11327,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
     live_game_events.alchemy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.alchemy_attempts else None
     live_game_events.accept_report(confirmed, data)
+    live_measurements.inventory_renewal_frame = confirmed if getattr(capabilities, "inventory_renewal", False) is True else None
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
     live_measurements.storage_same_second = getattr(capabilities, "storage_same_second", False)
@@ -11858,6 +11862,8 @@ class LiveMeasurementPublisher:
         self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
+        self.inventory_renewal_frame = None
+        self.acknowledged_inventory = None
         self.next_inventory = 0
         self.inventory_retry = 0
         self.inventory_sequence = 0
@@ -12103,32 +12109,56 @@ class LiveMeasurementPublisher:
             self.sent_players = None
 
     def publish_inventory(self, config, confirmed, session, now):
-        if (self.inventory is None or now < self.inventory_retry
-                or (self.inventory_worker and self.inventory_worker.is_alive())):
+        negotiated = self.inventory_renewal_frame == confirmed
+        if self.inventory is None:
+            if negotiated:
+                self.acknowledged_inventory = self.last_inventory = None
+            return
+        if now < self.inventory_retry or (self.inventory_worker and self.inventory_worker.is_alive()):
+            return
+        scope, at = confirmed
+        observed = self.inventory_observed_at
+        if negotiated and (observed is None or observed < at or not 0 <= int(time.time()) - observed <= LIVE_DETAIL_SECONDS):
             return
         identity = confirmed, session, self.inventory
         if identity == self.last_inventory and now < self.next_inventory:
             return
+        baseline = self.acknowledged_inventory
+        eligible = negotiated and "carried" in self.inventory and "equipment" in self.inventory
+        unchanged = eligible and baseline is not None and baseline[0] == identity
+        if unchanged and observed <= baseline[2]:
+            return  # A timer tick without a new native observation cannot renew a lease.
         self.last_inventory = identity
         self.next_inventory = now + 3
         self.inventory_sequence += 1
-        scope, at = confirmed
-        body = dict(self.inventory, server=scope[0], name=scope[1], at=at, game_session=session,
-                    sequence=self.inventory_sequence, observed_at=self.inventory_observed_at)
-        self.inventory_worker = threading.Thread(target=self.send_inventory, args=(config, body, scope[-1]), daemon=True)
+        body = dict(server=scope[0], name=scope[1], at=at, game_session=session,
+                    sequence=self.inventory_sequence, observed_at=observed)
+        if unchanged:
+            body["renew_sequence"] = baseline[1]
+        else:
+            body.update(self.inventory)
+        self.inventory_worker = threading.Thread(target=self.send_inventory,
+                                                 args=(config, body, scope[-1], identity if eligible else None), daemon=True)
         self.inventory_worker.start()
 
-    def send_inventory(self, config, body, credential):
+    def send_inventory(self, config, body, credential, identity):
         try:
-            post(config, body, "telemetry/inventory", credential)
+            complete = post(config, body, "telemetry/inventory", credential)
         except error.HTTPError as exc:
             retry = {404: 30, 409: 0}.get(exc.code, 2)
             exc.close()
-            self.inventory_retry = time.monotonic() + retry
-            self.last_inventory = None
         except (OSError, ValueError):
-            self.inventory_retry = time.monotonic() + 2
-            self.last_inventory = None
+            retry = 2
+        else:
+            if complete is True and identity is not None and identity is self.last_inventory:
+                self.acknowledged_inventory = identity, body["sequence"], body["observed_at"]
+                return
+            self.acknowledged_inventory = None
+            if identity is None or (complete is False and "renew_sequence" not in body):
+                return  # A size-limited or legacy upload can still deliver its contents normally.
+            retry = 0
+        self.acknowledged_inventory = self.last_inventory = None
+        self.inventory_retry = time.monotonic() + (0 if "renew_sequence" in body else retry)
 
     def publish_storage(self, config, me, confirmed, session, now):
         if (self.storage_frame != confirmed or now < self.next_storage_read

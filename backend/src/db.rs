@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 156;
+const SCHEMA_VERSION: i64 = 157;
 
 #[derive(Clone)]
 pub struct App {
@@ -358,20 +358,23 @@ fn initialize(db: &mut Connection) -> Result<()> {
             CHECK(job_units IS NULL OR job_units='null' OR
                 (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991))")?;
     }
-    if version < 149 {
+    if version < 157 {
         tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
             DROP VIEW IF EXISTS inventory_display_containers;
             DROP VIEW IF EXISTS current_live_inventory;")?;
     }
     tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
-        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at,f.job_units
+        SELECT f.character,f.kind,f.installation,f.account,coalesce(r.renewed_at,f.at) AS at,
+            f.changed_at,f.contents,CASE WHEN r.renewed_at IS NULL THEN f.observed_at ELSE r.observed_at END AS observed_at,f.job_units
         FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
           AND c.account_id IS f.account
           AND (c.reported_at=f.report_at OR c.latest->>'previous_snapshot_at'=f.report_at)
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
         JOIN social_frames s ON s.character=f.character AND s.installation=f.installation
           AND s.account IS f.account AND s.session=f.game_session AND s.game_disconnected_at IS NULL
-        WHERE f.at>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
+        LEFT JOIN live_inventory_leases r ON r.character=f.character AND r.report_at=f.report_at
+          AND r.frame_sequence=f.sequence AND r.credential_digest=i.credential_digest
+        WHERE coalesce(r.renewed_at,f.at)>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
         CREATE VIEW IF NOT EXISTS inventory_display_containers AS
         SELECT character,kind,installation,account,at,changed_at,contents,1 AS live FROM current_live_inventory
         UNION ALL

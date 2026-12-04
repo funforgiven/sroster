@@ -164,6 +164,7 @@ async fn clock(app: db::App) {
                     map::events::prune(db, now)?;
                     map::monsters::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
+                    db.execute("DELETE FROM live_inventory_leases WHERE report_at<?1", [now - telemetry::REPORT_CLOCK_SKEW])?;
                     db.execute("DELETE FROM live_inventory_frames WHERE report_at<?1", [now - telemetry::REPORT_CLOCK_SKEW])?;
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;

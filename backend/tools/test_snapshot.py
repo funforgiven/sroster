@@ -21,6 +21,8 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
                     INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
                     INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+                    INSERT INTO live_inventory_leases(character,report_at,frame_sequence,credential_digest,parts,sequence,observed_at)
+                        VALUES(1,unixepoch(),1,'digest',3,1,unixepoch());
                     INSERT INTO alert_presence VALUES(1,unixepoch()+91);
                     INSERT INTO alert_no_progress_episodes VALUES(1,'session',unixepoch()-600,unixepoch()-600);
                     INSERT INTO character_events(id,character,event_key,at,kind,amount)
@@ -92,7 +94,7 @@ class SnapshotTest(unittest.TestCase):
                     for table in (
                         "web_sessions", "browser_session_details", "oidc_attempts",
                         "oidc_deletion_attempts", "account_deletion_proofs",
-                        "discord_alert_deliveries", "dashboard_unlocks",
+                        "discord_alert_deliveries", "dashboard_unlocks", "live_inventory_leases",
                         "push_devices", "push_alert_deliveries",
                         "telegram_link_codes", "telegram_alert_settings", "telegram_alert_deliveries",
                     ):
@@ -184,7 +186,7 @@ class SnapshotTest(unittest.TestCase):
                     UPDATE friend_grant_expirations SET expires_at=expires_at-60 WHERE grant_id=13;
                     UPDATE sroster_publiclink SET revoked_at=CURRENT_TIMESTAMP WHERE id=16;
                     UPDATE sroster_publiclink SET sections='["equipment"]' WHERE id=17;
-                    UPDATE sroster_publiclink SET sections=NULL WHERE id=18;
+                    UPDATE sroster_publiclink SET digest='rotated-basic-link' WHERE id=18;
                     UPDATE layout_gallery SET visibility='link' WHERE id='board';
                 """)
 

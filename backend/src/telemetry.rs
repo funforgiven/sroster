@@ -1081,6 +1081,7 @@ pub async fn ingest(
         (crate::console::native_log::SCRIPT_TELEPORT_HEADER, "1"),
         ("x-sroster-live-stall-sales", "1"),
         ("x-sroster-live-cargo", "1"),
+        ("x-sroster-inventory-renewal", "1"),
         ("x-sroster-live-storage", "1"),
         ("x-sroster-live-storage-same-second", "1"),
         ("x-sroster-live-avatar", "1"),

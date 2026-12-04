@@ -1606,6 +1606,21 @@ CREATE TABLE IF NOT EXISTS live_inventory_frames (
     PRIMARY KEY(character,kind)
 );
 
+-- A small receipt extends its original live rows without rewriting their item blobs.
+CREATE TABLE IF NOT EXISTS live_inventory_leases (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    frame_sequence INTEGER NOT NULL,
+    credential_digest TEXT NOT NULL,
+    parts INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    renewed_from INTEGER,
+    renewed_at INTEGER,
+    observed_at INTEGER NOT NULL,
+    avatar_at INTEGER,
+    PRIMARY KEY(character, report_at, frame_sequence)
+);
+
 CREATE TRIGGER IF NOT EXISTS reset_picture_links AFTER UPDATE OF owner_id,account_id,installation_id ON sroster_character
 WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
 BEGIN

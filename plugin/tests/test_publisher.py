@@ -69,6 +69,7 @@ class PublisherTests(unittest.TestCase):
         opener.open.return_value.__enter__.return_value.status = 204
         opener.open.return_value.__enter__.return_value.getheader.side_effect = {
             "X-Sroster-Native-Console": "1", "X-Sroster-Live-Stall-Sales": "1", "X-Sroster-Live-Cargo": "1",
+            "X-Sroster-Inventory-Renewal": "1",
             "X-Sroster-Console-Navigation": "1",
             "X-Sroster-Console-Script-Teleport": "1",
             "X-Sroster-Live-Guild": "1", "X-Sroster-Live-Academy": "1",
@@ -91,7 +92,7 @@ class PublisherTests(unittest.TestCase):
         }.get
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             result = self.plugin.send(self.config, report)
-            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True,
+            self.assertEqual(result, self.plugin.ReportCapabilities(console=True, stall_sales=True, cargo=True, inventory_renewal=True,
                                                                     guild=True, academy=True, quests=True, players=True,
                                                                     party_regions=True, level_ups=True, alchemy_attempts=True,
                                                                     town_shops=True, console_navigation=True, storage=True,
@@ -1631,6 +1632,90 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(body["carried"], {"size": 16, "items": []})
             slots[14] = {"model": 123}
             self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
+
+    def test_inventory_renewal_carries_only_fresh_acknowledged_equivalent_native_reads(self):
+        plugin = self.plugin
+        publisher = plugin.LiveMeasurementPublisher()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        confirmed = scope, 100
+        publisher.inventory_renewal_frame = confirmed
+        session = plugin.game_session_id(plugin.game_epoch)
+        bag = {"size": 112, "items": [{"slot": n, "name": "Potion", "quantity": 80} for n in range(13, 112)]}
+        inventory = {"carried": bag, "equipment": {"size": 13, "items": []}, "containers": {"pickup_pet": None}}
+
+        def immediate(*, target, args, daemon):
+            return SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False)
+
+        connection = MagicMock()
+        connection.getstatus.return_value = 101
+        connection.recv.return_value = '{"status":204}'
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        with patch.object(plugin, "websocket", transport), patch.object(plugin.threading, "Thread", side_effect=immediate), \
+             patch.object(plugin.time, "monotonic") as now, patch.object(plugin.time, "time") as wall:
+            def send(at, current=inventory, observed=None):
+                wall.return_value = now.return_value = at
+                publisher.inventory, publisher.inventory_observed_at = current, observed if observed is not None else at
+                before = connection.send.call_count
+                publisher.publish_inventory(self.config, confirmed, session, at)
+                if connection.send.call_count != before:
+                    return json.loads(connection.send.call_args.args[0])["payload"]
+
+            first = send(101)
+            self.assertEqual(first["carried"], bag)
+            self.assertIsNone(send(103))
+            self.assertIsNone(send(104, observed=101))
+            self.assertIsNone(send(105, observed=101))
+            renewal = send(106)
+            self.assertEqual(renewal, {"server": "Legion", "name": "Blade", "at": 100, "game_session": session,
+                                       "sequence": 2, "renew_sequence": 1, "observed_at": 106})
+            self.assertLess(len(plugin.payload_bytes(renewal)), len(plugin.payload_bytes(first)) // 10)
+            self.assertEqual(send(110)["renew_sequence"], 2)
+            # Empty and missing are distinct. A lost or rejected ACK requires a new full baseline.
+            empty = dict(inventory, containers={"pickup_pet": {"size": 4, "items": []}})
+            self.assertEqual(send(111, empty)["containers"], empty["containers"])
+            omitted = {key: value for key, value in inventory.items() if key != "containers"}
+            self.assertEqual(send(112, omitted)["carried"], bag)
+            connection.recv.return_value = '{"status":409}'
+            self.assertEqual(send(115, omitted)["renew_sequence"], 5)
+            connection.recv.return_value = '{"status":204}'
+            self.assertEqual(send(116, omitted)["carried"], bag)
+            self.assertEqual(send(119, omitted)["renew_sequence"], 7)
+            with patch.object(plugin, "post", return_value=None):
+                send(122, omitted)
+            self.assertEqual(send(123, omitted)["carried"], bag)
+
+            # An unreadable bag cannot renew any prior carried contents.
+            self.assertIsNone(send(126, None))
+            partial = {"containers": {"pickup_pet": None}}
+            self.assertEqual(send(127, partial)["containers"], partial["containers"])
+            self.assertNotIn("renew_sequence", send(130, partial))
+            self.assertEqual(send(131)["carried"], bag)
+            confirmed = scope, 132
+            publisher.inventory_renewal_frame = confirmed
+            self.assertEqual(send(133)["carried"], bag)
+            session = plugin.game_session_id(plugin.game_epoch + 1)
+            self.assertEqual(send(134)["carried"], bag)
+            publisher.inventory_renewal_frame = None
+            self.assertNotIn("renew_sequence", send(137))
+
+    def test_size_limited_inventory_acknowledgement_cannot_start_a_compact_lease(self):
+        plugin = self.plugin
+        https = MagicMock()
+        https.open.return_value.__enter__.return_value.status = 204
+        complete = {"carried": {"size": 32, "items": [{"slot": 13, "name": "Potion",
+                                                        "facts": {"requirements": "x" * 270000}}]},
+                    "equipment": {"size": 13, "items": []}}
+        with patch.object(plugin, "publisher_client", return_value=https):
+            self.assertIs(plugin.post(self.config, complete, "telemetry/inventory"), False)
+            body = json.loads(https.open.call_args.args[0].data)
+            self.assertNotIn("requirements", body["carried"]["items"][0]["facts"])
+            self.assertIs(plugin.post(self.config, body, "telemetry/inventory"), True)
+        publisher = plugin.LiveMeasurementPublisher()
+        identity = publisher.last_inventory = object()
+        with patch.object(plugin, "post", return_value=False):
+            publisher.send_inventory(self.config, {"sequence": 1, "observed_at": 50}, b"credential", identity)
+        self.assertIsNone(publisher.acknowledged_inventory)
 
     def test_native_move_refreshes_carried_inventory_on_the_next_scalar_sample(self):
         plugin = self.plugin
