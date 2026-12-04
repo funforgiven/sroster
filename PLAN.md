@@ -4,6 +4,14 @@
 
 The [website layout and settings walkthrough](FEATURES.md#website-layout-and-settings-walkthrough) records the main agent’s inspections in the signed-in browser. The background catalog agent organized the evidence and lacked access to that browser. Start with the [navigation and evidence index](FEATURES.md#navigation-and-evidence-index). Use its `UI-*` entries for desktop and phone composition, navigation, nested settings, exact choices, observed values and dependencies. The [dated follow-up](#reference-follow-up-layouts-and-site-settings) records page-specific observations. Use the existing evidence with Sroster’s own visual design and reopen the browser for a named [remaining fixture](FEATURES.md#remaining-browser-fixtures) or a change in the reference.
 
+## Gorgonzola phBot recovery — 2026-12-04
+
+Gorgonzola remained up during the incident. Direct game snapshots and phBot logs showed connected characters still gaining experience while the Sroster and PartyStats publishers logged TLS errors. Windows recorded two phBot Testing 35.1.3 crashes at 14:40 and 14:46 local. Three disconnected clients reached phBot's 35.1.6 update dialog, which held their saved-login controls behind a modal.
+
+Deferred the update once per affected client and reconnected the Blade, Bard, and Warrior with their saved logins. Reloading the Wizard's plugins preserved its game session but did not restore publishing. Replacing the Wizard process with its existing LegionOvernight launch arguments restored reports. The Cleric was live in Sroster while its independent PartyStats feed remained stale, so it was recovered individually with its existing profile. The exact cause of the phBot TLS errors remains unverified. The recurring Windows reconnect task retains its existing update behavior. [Gorgonzola console runbook](../infra/deployments/homelab/pikvm/README.md) · [Legacy monitor](../infra/deployments/homelab/cluster/apps/legion-party/README.md)
+
+At 17:23 Istanbul time, all six phBot windows showed their named characters connected. Each production Sroster report was one second old at the final ingestion check. All six PartyStats entries were online and their latest reports were 3 to 17 seconds old.
+
 ## Project-wide layout and interaction polish — 2026-12-03
 
 Audited the full signed-in and public Sroster UI in a running Playwright browser populated with realistic short and long Silkroad names across widths from phone (`390px`) through intermediate desktop sizes (`640px`, `768px`, `900px`, `1024px`, `1150px`, `1280px` expanded and collapsed rail) to wide desktop (`1440px`, `1680px`) in light and dark themes, tracing recurring space-allocation, wrapping, alignment, and interaction issues back to shared rules and registering the resulting standing guidelines in [AGENTS.md](AGENTS.md#ui-layout-and-styling):
