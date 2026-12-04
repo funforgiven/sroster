@@ -54,7 +54,24 @@ export const shellCopy = {
   gameDisconnected: ["Disconnected from the game", "Oyun bağlantısı kesildi", "Spielverbindung getrennt", "Desconectado del juego", "Desconectado do jogo"],
   offline: ["Offline", "Çevrimdışı", "Offline", "Sin conexión", "Offline"],
   live: ["Live", "Canlı", "Live", "En directo", "Ao vivo"],
-  connecting: ["Connecting", "Bağlanıyor", "Verbindung wird hergestellt", "Conectando", "Conectando"],
+  connecting: ["Connecting", "Bağlanıyor", "Verbindungsaufbau", "Conectando", "Conectando"],
+  refreshing: ["Periodic refresh", "Düzenli yenileme", "Regelmäßige Abfrage", "Actualización periódica", "Atualização periódica"],
+  liveDetail: [
+    "Dashboard updates are live.", "Panel güncellemeleri canlı.", "Das Dashboard wird live aktualisiert.",
+    "El panel se actualiza en directo.", "O painel é atualizado ao vivo.",
+  ],
+  connectingDetail: [
+    "Connecting to live dashboard updates.", "Panelin canlı güncellemelerine bağlanılıyor.",
+    "Die Verbindung zu den Live-Updates des Dashboards wird hergestellt.",
+    "Conectando con las actualizaciones en directo del panel.", "Conectando às atualizações ao vivo do painel.",
+  ],
+  refreshingDetail: [
+    "Live dashboard updates were interrupted. Checking periodically while reconnecting.",
+    "Panelin canlı güncellemeleri kesildi. Yeniden bağlanırken düzenli olarak kontrol ediliyor.",
+    "Die Live-Updates des Dashboards wurden unterbrochen. Während des Neuverbindens wird regelmäßig abgefragt.",
+    "Se interrumpieron las actualizaciones en directo del panel. Se buscan cambios periódicamente mientras se restablece la conexión.",
+    "As atualizações ao vivo do painel foram interrompidas. O painel verifica mudanças periodicamente enquanto tenta se reconectar.",
+  ],
   switchAccount: ["Switch account", "Hesap değiştir", "Konto wechseln", "Cambiar de cuenta", "Trocar de conta"],
   signOut: ["Sign out", "Oturumu kapat", "Abmelden", "Cerrar sesión", "Sair"],
   locked: [

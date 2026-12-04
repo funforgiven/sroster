@@ -90,6 +90,8 @@ export interface Character {
   received_at: number;
   reported_at?: number;
   previous_snapshot_at?: number;
+  position_motion?: string;
+  region?: number;
   online: boolean;
   publisher_fresh?: boolean;
   game_disconnected_at?: number | null;
@@ -139,6 +141,7 @@ export interface Character {
 }
 export interface Party {
   now: number;
+  access_revision?: string;
   online: number;
   mean_rate: number | null;
   members: Character[];
@@ -157,10 +160,24 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-export async function api<T>(
+// A transient refresh failure can leave a usable snapshot in the current query.
+// A rejected request (including a revoked grant or replaced session) cannot.
+export function readableQueryData<T>({ data, error }: { data: T | undefined; error: unknown }) {
+  if (error instanceof ApiError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
+  return data;
+}
+
+type ApiOptions = RequestInit & { cacheScope?: string | null };
+
+export async function apiResponse(
   url: string,
-  options: RequestInit = {},
-): Promise<T> {
+  { cacheScope, ...options }: ApiOptions = {},
+): Promise<Response> {
+  if (cacheScope) {
+    const headers = new Headers(options.headers);
+    headers.set("X-Sroster-Cache-Scope", cacheScope);
+    options.headers = headers;
+  }
   let response: Response;
   try {
     response = await fetch(url, {
@@ -179,6 +196,11 @@ export async function api<T>(
       typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`,
     );
   }
+  return response;
+}
+
+export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> {
+  const response = await apiResponse(url, options);
   if (response.status === 204) return undefined as T;
   try {
     return await response.json();
@@ -186,6 +208,12 @@ export async function api<T>(
     if (options.signal?.aborted) throw error;
     throw new Error("The server response could not be read.", { cause: error });
   }
+}
+export function sessionSocketUrl(path: string, base: string, scope: string | null) {
+  const url = new URL(path, base);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  if (scope !== null) url.searchParams.set("cache_scope", scope);
+  return url;
 }
 export function post<T>(url: string, csrf: string, data: unknown = {}, signal?: AbortSignal) {
   return api<T>(url, {

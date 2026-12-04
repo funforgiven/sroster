@@ -11,7 +11,7 @@ import {
 import { ColumnResize } from "./roster-column-resize";
 import { compactRosterWidth, defaultColumnWidth, distributeRosterColumns, fitRosterColumns } from "./lib/roster-column-widths";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { api, readableQueryData, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform } from "./lib/grant-permissions";
@@ -317,7 +317,7 @@ export function OrganizedRoster({
       if (!live) await queries.invalidateQueries({ queryKey, exact: true });
     },
   });
-  const org = current.isError ? undefined : current.data;
+  const org = readableQueryData(current);
   const markAction = <Suspense key="roster-mark" fallback={null}>
     <MarkButton targets={org ? selected : []} csrf={csrf} draft="roster" />
   </Suspense>;
@@ -328,7 +328,7 @@ export function OrganizedRoster({
       onClick={() => setView("table")}>{summaryText("table")}</Button>
   </div>;
   const summary = (rows: Character[], selectable = true) => <RosterSummary members={rows}
-    returns={returns.isError ? undefined : returns.data?.returns}
+    returns={readableQueryData(returns)?.returns}
     select={selectable ? (row) => <PickRows rows={[row]}
       label={t("pickCharacter", { name: row.name, server: row.server })} selection={selection} /> : undefined} />;
   if (!org)

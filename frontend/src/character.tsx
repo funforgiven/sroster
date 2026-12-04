@@ -7,7 +7,7 @@ import {
   Package, PawPrint, ScrollText, Settings, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
-import { api, type Character, type CharacterDetails } from "./lib/api";
+import { api, readableQueryData, type Character, type CharacterDetails } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
 import { LiveMeasurementsContext, withLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
@@ -263,16 +263,17 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
     refetchInterval: streaming ? false : 10000,
     refetchOnWindowFocus: !streaming,
   });
-  if (result.isError) return (
+  const details = readableQueryData(result);
+  if (!details && result.isError) return (
     <>
       <p role="alert"><RequestErrorText error={result.error} /></p>
       {draftText && <label>{t("draft")}<textarea readOnly value={draftText} rows={5} /></label>}
       <Link to="/">{shell("backToRoster")}</Link>
     </>
   );
-  if (!result.data) return <p role="status">{t("loading")}</p>;
-  const { access } = result.data;
-  const character = withLiveMeasurements(result.data.character, measurements.get(Number(id)));
+  if (!details) return <p role="status">{t("loading")}</p>;
+  const { access } = details;
+  const character = withLiveMeasurements(details.character, measurements.get(Number(id)));
   const presence = characterPresence(character);
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";

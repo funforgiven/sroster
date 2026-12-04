@@ -13,16 +13,17 @@ import { Button } from "./components/ui/button";
 import { NavigationIcon, type NavigationTone } from "./components/navigation-icon";
 import { DashboardLock } from "./dashboard-lock";
 import { useNotifications } from "./reminders";
-import type { Party, Session } from "./lib/api";
+import { readableQueryData, type Session } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
 import type { NavigationIconStyle } from "./lib/appearance";
 import {
   currentDashboardPage, dashboardCharacterId, desktopGroups, isPrimaryPage, otherDashboardPages, primaryPages,
-  type DashboardPage,
+  type DashboardPage, type NavigationRoster,
 } from "./lib/dashboard-navigation";
 import { useCopy, useLocale } from "./lib/locale";
-import { useParty } from "./lib/party";
+import { useNavigationRoster } from "./lib/party";
 import { useCharacterSections } from "./lib/roster-organization";
+import type { DashboardConnection } from "./lib/roster-connection";
 import { rosterTableCopy } from "./lib/roster-table-copy";
 import { shellCopy } from "./lib/shell-copy";
 import "./dashboard-shell.css";
@@ -75,7 +76,7 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
   current: ActivePage;
   collapsed?: boolean;
   mobile?: boolean;
-  party?: Party;
+  party?: NavigationRoster;
   unreadReminders?: number;
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -107,7 +108,7 @@ function DashboardLink({ page, current, collapsed, mobile, party, unreadReminder
 }
 
 function CharacterShortcuts({ members, characterId, open: initiallyOpen, expanded, onClick }: {
-  members: Party["members"];
+  members: NavigationRoster["members"];
   characterId?: string;
   open?: boolean;
   expanded?: boolean;
@@ -150,7 +151,7 @@ function DesktopRail({ collapsed, toggle, current, party, characterId, iconStyle
   collapsed: boolean;
   toggle: () => void;
   current: ActivePage;
-  party?: Party;
+  party?: NavigationRoster;
   characterId?: string;
   iconStyle: NavigationIconStyle;
   unreadReminders?: number;
@@ -181,7 +182,7 @@ function DesktopRail({ collapsed, toggle, current, party, characterId, iconStyle
 function MobileNavigation({ current, pathname, members, characterId, iconStyle, unreadReminders }: {
   current: ActivePage;
   pathname: string;
-  members: Party["members"];
+  members: NavigationRoster["members"];
   characterId?: string;
   iconStyle: NavigationIconStyle;
   unreadReminders?: number;
@@ -290,12 +291,16 @@ function AccountMenu({ user, desktop, signOut }: {
   </Menu.Root>;
 }
 
-export function DashboardShell({ children, footer, user, csrf, online, iconStyle, signOut }: {
+const connectionDetails = {
+  connecting: "connectingDetail", live: "liveDetail", refreshing: "refreshingDetail",
+} as const satisfies Record<DashboardConnection, keyof typeof shellCopy>;
+
+export function DashboardShell({ children, footer, user, csrf, connection, iconStyle, signOut }: {
   children: ReactNode;
   footer: ReactNode;
   user: NonNullable<Session["user"]>;
   csrf: string;
-  online: boolean;
+  connection: DashboardConnection;
   iconStyle: NavigationIconStyle;
   signOut: () => Promise<void>;
 }) {
@@ -307,14 +312,14 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
   const previousDesktop = useRef(desktop);
   const main = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(collapsedByDefault);
-  const roster = useParty({ refetchInterval: 15000 });
+  const roster = readableQueryData(useNavigationRoster());
   const reminders = useNotifications();
-  const member = roster.data?.members.find(({ id }) => String(id) === characterId);
+  const member = roster?.members.find(({ id }) => String(id) === characterId);
   const title = current === "character" ? member?.name ?? t("character")
     : current === "/account" ? t("account")
     : current === "feedback" ? t("feedbackInbox")
     : current ? t(entries[current][0]) : "Sroster";
-  const status = t(online ? "live" : "connecting");
+  const connectionDetail = t(connectionDetails[connection]);
 
   useLayoutEffect(() => {
     if (previousDesktop.current !== desktop && document.activeElement === document.body) {
@@ -335,7 +340,7 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
 
   return <div className="dashboard-shell" data-view={desktop ? "desktop" : "mobile"} data-collapsed={collapsed || undefined}>
     <a className="dashboard-skip" href={`#${contentId}`}>{t("skipContent")}</a>
-    {desktop && <DesktopRail collapsed={collapsed} toggle={toggleRail} current={current} party={roster.data}
+    {desktop && <DesktopRail collapsed={collapsed} toggle={toggleRail} current={current} party={roster}
       characterId={characterId} iconStyle={iconStyle} unreadReminders={reminders.data?.unread} />}
     <div className="dashboard-workspace">
       <header className="dashboard-topbar">
@@ -344,9 +349,10 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
             aria-label={t("backToRoster")} title={t("backToRoster")}><ArrowLeft size={19} aria-hidden="true" /></Link>}
           <span className="dashboard-location">{title}</span>
           <div className="dashboard-utilities">
-            <span className="dashboard-connection" title={status}>
-              <span className="dashboard-status-dot" data-online={online || undefined} aria-hidden="true" />
-              <span>{status}</span>
+            <span className="badge dashboard-connection" data-dot role="status" title={connectionDetail}
+              data-tone={connection === "live" ? "ok" : connection === "refreshing" ? "warn" : undefined}>
+              <span aria-hidden="true">{t(connection)}</span>
+              <span className="sr-only">{connectionDetail}</span>
             </span>
             <InstallApp pathname={pathname} />
             <AlertBell csrf={csrf} locked={user.locked} />
@@ -358,7 +364,7 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
       <main id={contentId} ref={main} tabIndex={-1}>{children}</main>
       {footer}
     </div>
-    {!desktop && <MobileNavigation current={current} pathname={pathname} members={roster.data?.members ?? []}
+    {!desktop && <MobileNavigation current={current} pathname={pathname} members={roster?.members ?? []}
       characterId={characterId} iconStyle={iconStyle} unreadReminders={reminders.data?.unread} />}
   </div>;
 }

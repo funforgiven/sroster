@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "./components/ui/button";
-import { api, type Party } from "./lib/api";
+import { api, readableQueryData, type Party } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
 import { useParty } from "./lib/party";
@@ -49,10 +49,11 @@ export function PartyView({ csrf }: { csrf: string }) {
     queryFn: () => api<{ pending: number }>("/api/admissions/review-count"),
     refetchInterval: liveReview ? false : 5000,
   });
-  if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
-  if (roster.error) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
-  const { online, members, mean_rate, now } = roster.data;
-  const training = trainingSummary.isError ? roster.data.training : trainingSummary.data ?? roster.data.training;
+  const party = readableQueryData(roster);
+  if (!party) return roster.error ? <p role="alert"><RequestErrorText error={roster.error} /></p>
+    : <p role="status">{t("loadingReports")}</p>;
+  const { online, members, mean_rate, now } = party;
+  const training = readableQueryData(trainingSummary) ?? party.training;
   const formatList = new Intl.ListFormat(locale, { type: "unit" });
   const areas = training?.areas.length ? t(training.areas.length === 1 ? "trainingArea" : "trainingAreas", {
     areas: formatList.format(training.areas),
@@ -60,7 +61,8 @@ export function PartyView({ csrf }: { csrf: string }) {
   const monsters = training?.nearby_monsters.length ? t("nearbyMonsters", {
     names: formatList.format(training.nearby_monsters),
   }) : null;
-  const pending = review.data?.pending ?? 0;
+  const activity = [areas, monsters].filter(Boolean).join(" · ");
+  const pending = readableQueryData(review)?.pending ?? 0;
   const reviewAction = pending > 0 && (
     <Link to="/installations" hash="new-characters" className={buttonVariants({ variant: "outline" })}>
       {admission("reviewCount", { count: pending.toLocaleString(locale) })}
@@ -79,7 +81,7 @@ export function PartyView({ csrf }: { csrf: string }) {
               )}
             </p>
           )}
-          {(areas || monsters) && <p className="summary muted">{[areas, monsters].filter(Boolean).join(" · ")}</p>}
+          {members.length > 0 && <p className="summary muted roster-training-summary">{activity}</p>}
         </div>
         {members.length > 0 && reviewAction}
       </div>

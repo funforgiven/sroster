@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, readableQueryData } from "./api";
 import { useLiveView } from "./live-views";
 import { useSession } from "./session";
 import { characterSections, type Organization } from "./roster-grouping";
@@ -25,5 +25,5 @@ export function useRosterOrganization(enabled = true) {
 
 export function useCharacterSections<T extends { id: number }>(characters: readonly T[]) {
   const { query } = useRosterOrganization(characters.length > 0);
-  return characterSections(characters, query.isError ? undefined : query.data);
+  return characterSections(characters, readableQueryData(query));
 }

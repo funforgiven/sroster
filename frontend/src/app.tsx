@@ -15,7 +15,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { InstallApp } from "./app-install";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
@@ -23,6 +23,7 @@ import { ApiError, post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
+import type { DashboardConnection } from "./lib/roster-connection";
 import { LiveViewsContext } from "./lib/live-views";
 import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
 import { LiveRosterContext } from "./lib/party";
@@ -56,26 +57,30 @@ function DashboardLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const scope = user && !publicPage ? session.data?.cache_scope ?? null : null;
-  const { online, views } = useLiveRoster(scope);
-  const measurements = useLiveMeasurements(scope);
+  const { online, connection, views } = useLiveRoster(scope);
   return (
-    <LiveMeasurementsContext.Provider value={measurements}>
-      <LiveRosterContext.Provider value={online}>
-        <LiveViewsContext.Provider value={views}>
-          <DashboardContent session={session} pathname={pathname} publicPage={publicPage} online={online} />
-        </LiveViewsContext.Provider>
-      </LiveRosterContext.Provider>
-    </LiveMeasurementsContext.Provider>
+    <LiveRosterContext.Provider value={online}>
+      <LiveViewsContext.Provider value={views}>
+        <DashboardContent session={session} pathname={pathname} publicPage={publicPage} connection={connection} />
+      </LiveViewsContext.Provider>
+    </LiveRosterContext.Provider>
   );
 }
 
-function DashboardContent({ session, pathname, publicPage, online }: {
+function PageMeasurements({ children, focus }: { children: ReactNode; focus?: number }) {
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const frames = useLiveMeasurements(scope, focus, focus === undefined);
+  return <LiveMeasurementsContext.Provider value={frames}>{children}</LiveMeasurementsContext.Provider>;
+}
+
+function DashboardContent({ session, pathname, publicPage, connection }: {
   session: ReturnType<typeof useSession>;
   pathname: string;
   publicPage: boolean;
-  online: boolean;
+  connection: DashboardConnection;
 }) {
   const user = session.data?.user;
+  useSession(true, connection === "live" ? 60_000 : 5000);
   const marketPage = pathname.replace(/\/$/, "") === "/market";
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
@@ -134,7 +139,7 @@ function DashboardContent({ session, pathname, publicPage, online }: {
   return (
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
-        <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
+        <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} connection={connection}
           iconStyle={appearance.data?.icon_style ?? "standard"}
           signOut={signOut} footer={footer}>
           {content}
@@ -181,7 +186,7 @@ const preferences = createRoute({
 const party = createRoute({
   getParentRoute: () => root,
   path: "/",
-  component: () => <PartyView csrf={useSession().data?.csrf_token ?? ""} />,
+  component: () => <PageMeasurements><PartyView csrf={useSession().data?.csrf_token ?? ""} /></PageMeasurements>,
 });
 const CharacterView = lazyRouteComponent(() => import("./character"), "CharacterView");
 const DetachedWorld3d = lazyRouteComponent(() => import("./world3d/viewer"), "DetachedWorld3d");
@@ -192,7 +197,10 @@ const character = createRoute({
   component: () => {
     const { id } = character.useParams();
     const panel = character.useSearch({ select: (search) => search.panel });
-    return <CharacterView key={id} id={id} panel={panel} />;
+    const showFleet = !panel || panel === "overview" || panel === "map";
+    return <PageMeasurements focus={showFleet ? undefined : Number(id)}>
+      <CharacterView key={id} id={id} panel={panel} />
+    </PageMeasurements>;
   },
 });
 const character3d = createRoute({
@@ -246,7 +254,7 @@ const mapRoute = createRoute({
   },
   component: () => {
     const { character } = mapRoute.useSearch();
-    return <WorldMap key={character ?? "fleet"} character={character} />;
+    return <PageMeasurements><WorldMap key={character ?? "fleet"} character={character} /></PageMeasurements>;
   },
 });
 const schedules = createRoute({

@@ -1,3 +1,15 @@
+import type { Party } from "./api";
+
+export function navigationRoster({ online, members }: Party) {
+  return {
+    online,
+    members: members.map(({ id, name, server, online, publisher_fresh, game_disconnected_at }) =>
+      ({ id, name, server, online, publisher_fresh, game_disconnected_at })),
+  };
+}
+
+export type NavigationRoster = ReturnType<typeof navigationRoster>;
+
 export const primaryPages = ["/", "/map", "/history"] as const;
 export const otherDashboardPages = [
   "/schedules", "/notes", "/items", "/market", "/overlay", "/layouts",
