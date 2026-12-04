@@ -12,7 +12,7 @@ FRESH_SECONDS = 90
 MAX_CADENCE_CAPTURE_GAP = 5
 MIN_CADENCE_INTERVALS = 3
 PARTYSTATS_REPORT_RANGE = (18, 22)
-SROSTER_UPDATE_RANGE = (1, 4)
+SROSTER_UPDATE_RANGE = (28, 35)
 NUMBER_FIELDS = (
     "level", "hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "xp_rate", "sp",
     "radius", "x", "y", "party_size", "free_slots", "durability", "gold", "bank_gold",
@@ -192,7 +192,6 @@ def index_cadence_captures(snapshots, source):
 def cadence(captures, source, expected, common_window):
     sroster = source == "Sroster"
     minimum, maximum = SROSTER_UPDATE_RANGE if sroster else PARTYSTATS_REPORT_RANGE
-    max_capture_gap = 1 if sroster else MAX_CADENCE_CAPTURE_GAP
     members = {
         key: {"report_times": [], "unavailable_at": []}
         for key in sorted(expected)
@@ -206,7 +205,7 @@ def cadence(captures, source, expected, common_window):
         times = [start, *(now for now, _ in covered), end]
         capture_gaps = [
             {"from": before, "to": after}
-            for before, after in zip(times, times[1:]) if after - before > max_capture_gap
+            for before, after in zip(times, times[1:]) if after - before > MAX_CADENCE_CAPTURE_GAP
         ]
     for now, roster in covered:
         unexpected.update(roster.keys() - expected)
@@ -240,7 +239,7 @@ def cadence(captures, source, expected, common_window):
         "capture_window": {"from": captures[0][0], "to": captures[-1][0]},
         "captures_in_common_window": len(covered),
         "capture_gaps": capture_gaps, "unexpected": sorted(unexpected), "characters": characters,
-        "interval_range_seconds": [minimum, maximum], "max_capture_gap_seconds": max_capture_gap,
+        "interval_range_seconds": [minimum, maximum], "max_capture_gap_seconds": MAX_CADENCE_CAPTURE_GAP,
         "matches": bool(covered) and not capture_gaps and not unexpected
             and all(row["within_report_cadence"] for row in characters),
     }

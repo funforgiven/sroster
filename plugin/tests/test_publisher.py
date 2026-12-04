@@ -54,6 +54,12 @@ class PublisherTests(unittest.TestCase):
                        "characters": [{"server": "Legion", "name": "Blade"}]}
         self.plugin.CONFIG.write_text(json.dumps(self.config))
 
+    def scripted_measurement_publisher(self):
+        # Projection fixtures feed exact reads on a synthetic one-second detail clock.
+        self.enterContext(patch.object(self.plugin, "LIVE_MEASUREMENT_SECONDS", 0))
+        self.enterContext(patch.object(self.plugin, "LIVE_DETAIL_SECONDS", 1))
+        return self.plugin.LiveMeasurementPublisher()
+
     def test_request_sends_native_fields_over_verified_https_without_redirects(self):
         report = self.plugin.collect(self.plugin.get_character_data())
         self.assertLess(abs(report["at"] - time.time()), 2)
@@ -198,32 +204,33 @@ class PublisherTests(unittest.TestCase):
         wrap.assert_called_once_with(tcp, server_hostname="local.example")
         self.assertIs(transport.create_connection.call_args.kwargs["socket"], tls)
 
-    def test_socket_sends_current_snapshots_with_capabilities_when_the_receiver_supports_them(self):
+    def test_durable_snapshots_use_https_and_events_share_the_negotiated_socket(self):
         plugin = self.plugin
         connection = MagicMock()
         connection.getstatus.return_value = 101
         connection.getheaders.return_value = {"x-sroster-socket-snapshots": "1"}
-        connection.recv.side_effect = [
-            '{"status":204,"capabilities":["x-sroster-native-console","x-sroster-live-combat"]}',
-            '{"status":204}',
-        ]
+        connection.recv.return_value = '{"status":204}'
         transport = MagicMock(WebSocketException=RuntimeError)
         transport.create_connection.return_value = connection
+        https = MagicMock()
+        response = https.open.return_value.__enter__.return_value
+        response.status = 204
+        response.getheader.side_effect = {"X-Sroster-Native-Console": "1", "X-Sroster-Live-Combat": "1"}.get
         report = plugin.collect(plugin.get_character_data())
-        settings = {"server": report["server"], "name": report["name"], "at": report["at"]}
-        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client") as https:
+        target = {key: report[key] for key in ("server", "name", "at")}
+        event = dict(target, events=[{"kind": "death"}])
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client", return_value=https):
             capabilities = plugin.post(self.config, report)
             self.assertTrue(capabilities.console)
             self.assertTrue(capabilities.combat)
             self.assertFalse(capabilities.guild)
-            plugin.post(self.config, settings, "training")
-        https.assert_not_called()
-        self.assertEqual([json.loads(call.args[0]) for call in connection.send.call_args_list], [
-            {"kind": "snapshot", "route": "report", "payload": report},
-            {"kind": "snapshot", "route": "training", "payload": settings},
-        ])
+            plugin.post(self.config, target, "training")
+            transport.create_connection.assert_not_called()
+            plugin.post(self.config, event, "events")
+        self.assertEqual([json.loads(call.args[0].data) for call in https.open.call_args_list], [report, target])
+        self.assertEqual(json.loads(connection.send.call_args.args[0]), {"kind": "snapshot", "route": "events", "payload": event})
 
-    def test_old_receiver_still_gets_current_snapshots_over_https(self):
+    def test_event_batch_uses_https_if_the_receiver_lacks_generic_socket_envelopes(self):
         plugin = self.plugin
         connection = MagicMock()
         connection.getstatus.return_value = 101
@@ -233,9 +240,20 @@ class PublisherTests(unittest.TestCase):
         https = MagicMock()
         https.open.return_value.__enter__.return_value.status = 204
         with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client", return_value=https):
-            plugin.post(self.config, plugin.collect(plugin.get_character_data()))
+            plugin.post(self.config, {"events": []}, "events")
         connection.send.assert_not_called()
         https.open.assert_called_once()
+
+    def test_control_polls_reuse_system_trust_and_reload_a_custom_trust_store(self):
+        plugin = self.plugin
+        with patch.object(plugin.ssl, "create_default_context") as create:
+            self.assertIs(plugin.publisher_tls_context(None), plugin.publisher_tls_context(None))
+            create.assert_called_once_with()
+            bundle = self.root / "receiver-ca.pem"
+            plugin.publisher_tls_context(bundle)
+            plugin.publisher_tls_context(bundle)
+            self.assertEqual(create.call_count, 3)
+            create.assert_called_with(cafile=str(bundle))
 
     def test_publisher_never_sends_a_frame_after_a_redirect_response(self):
         plugin = self.plugin
@@ -345,7 +363,7 @@ class PublisherTests(unittest.TestCase):
         bag = plugin.get_inventory()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         native = {"region": 25000, "x": 6428.25, "y": 1086.7, "z": 10}
         with patch.object(plugin.phBot, "get_position", create=True, return_value=native), \
              patch.object(publisher, "publish_inventory"), \
@@ -453,7 +471,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         observer = {"region": 25000, "x": 6527.9, "y": 1095, "z": 10}
         scout = {"name": "Scout", "player_id": 22, "x": 6528, "y": 1095, "hp_percent": 10, "mp_percent": 8}
         members = {
@@ -551,7 +569,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(scout()["distance"], 10.0)
         native[75] = dict(native[75], player_id=0, x=0, y=0)
 
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         with patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
@@ -626,7 +644,7 @@ class PublisherTests(unittest.TestCase):
             70: {"name": "Wolf", "model": 1933, "type": 0},
             71: {"name": "Wolf", "model": 1934, "type": 1},
         }
-        plugin.get_active_skills.return_value = {5: {"name": "Shield"}, 4: {"name": "Shield"}}
+        plugin.phBot.get_active_skills.return_value = {5: {"name": "Shield"}, 4: {"name": "Shield"}}
 
         def start(cast, caster, flags):
             return struct.pack("<BHIIIIB", 1, 0x3002, 714, caster, cast, 82, flags)
@@ -670,7 +688,7 @@ class PublisherTests(unittest.TestCase):
         new_context = (scope, 10, 1)
         capture.observe(new_context, me, 38)
         delayed(5, 42, 78, 39)
-        plugin.get_active_skills.return_value = None
+        plugin.phBot.get_active_skills.return_value = None
         recap = capture.finish(new_context, dict(me, hp=0, dead=True), 40)["death_recap"]
         self.assertEqual(recap["context"]["hits"], [])
         self.assertIsNone(recap["context"]["buffs"])
@@ -1243,7 +1261,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         position = {"region": 32769, "x": 20, "y": 30, "z": -10}
         plugin.get_party.return_value = {1: {"name": "Scout", "player_id": 22, "x": 21, "y": 31}}
         with patch.object(plugin.phBot, "get_position", create=True, return_value=position), \
@@ -1268,7 +1286,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         observer = {"region": 25000, "x": 6428.2, "y": 1086.7, "z": 0}
         plugin.get_party.return_value = {1: {"name": "Bard", "player_id": 7, "x": 6426, "y": 1088}}
         visitor = {"name": "Visitor", "region": 25000, "x": 6429, "y": 1086, "_spawn_position_estimated": True}
@@ -1318,7 +1336,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
         config = dict(self.config, command_characters=[{"server": "Legion", "name": "Blade", "actions": ["start_trace"]}])
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         region = plugin.outdoor_map_region(180, 100)
         observer = {"region": region, "x": 180, "y": 100, "z": 0}
         visitor = {"name": "Native Visitor", "region": region, "x": 181, "y": 100, "_spawn_life_state": 1}
@@ -1355,7 +1373,7 @@ class PublisherTests(unittest.TestCase):
         entry = {"server": "Legion", "name": "Blade", "actions": ["reverse_return"],
                  "reverse_party": True, "reverse_places": ["Native place"]}
         config = dict(self.config, command_characters=[entry])
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         inventory = plugin.get_inventory.return_value
         slot = {"servername": plugin.REVERSE_SCROLL, "quantity": 3}
         inventory["items"][14] = slot
@@ -1416,7 +1434,7 @@ class PublisherTests(unittest.TestCase):
              patch.object(plugin.phBot, "get_pets", create=True, return_value=pets), \
              patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
-            publisher = plugin.LiveMeasurementPublisher()
+            publisher = self.scripted_measurement_publisher()
             publisher.tick(self.config, 10)
             state(90, 2)  # An unrelated actor died next to the reporter.
             state(11, 2, kind=1)
@@ -1503,7 +1521,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         observer = {"region": 25000, "x": 6428.2, "y": 1086.7, "z": 0}
         npc = {"name": "Jangan", "region": 25000, "x": 6426, "y": 1087}
         first = {"name": "Blade", "region": 25000, "x": 6429, "y": 1087, "model": 4085,
@@ -1555,7 +1573,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         publisher.retry_after = 30
         bag = plugin.get_inventory.return_value
         slots = bag["items"]
@@ -1614,7 +1632,7 @@ class PublisherTests(unittest.TestCase):
             slots[14] = {"model": 123}
             self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
 
-    def test_native_move_refreshes_carried_inventory_on_the_next_event_loop_tick(self):
+    def test_native_move_refreshes_carried_inventory_on_the_next_scalar_sample(self):
         plugin = self.plugin
         scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
@@ -1628,6 +1646,8 @@ class PublisherTests(unittest.TestCase):
             bag[13], bag[14] = None, bag[13]
             plugin.handle_joymax(0xB034, bytes((1, 0, 13, 14, 0, 0, 0)))
             publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            publisher.tick(self.config, 2)
             self.assertEqual(thread.call_count, 2)
             frame = thread.call_args.kwargs["args"][1]
             self.assertEqual(frame["at"], 50)
@@ -1638,7 +1658,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         publisher.retry_after = 30
         plugin.get_inventory.return_value = None
         native_item = {"name": "Native potion", "model": 8, "servername": "ITEM_ETC_HP_POTION_01", "quantity": 3}
@@ -1716,7 +1736,7 @@ class PublisherTests(unittest.TestCase):
         native.model = me["model"]
         native.login_publisher = scope[3:]
         native.slots = {2: plugin.AvatarItem(92, "Native dress", 4, "dress", None)}
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         publisher.retry_after = 30
         with patch.object(plugin.threading, "Thread") as thread, patch.object(plugin.time, "time", return_value=51) as clock:
             thread.return_value.is_alive.return_value = False
@@ -1752,7 +1772,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         horse = {"type": "horse", "model": 831, "name": "Native horse", "servername": "COS_HORSE_TEST", "hp": 60, "hp_max": 100,
                  "mounted": False, "items": [None]}
         with patch.object(plugin.phBot, "get_pets", return_value={67001: horse}, create=True) as read, \
@@ -1820,7 +1840,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         confirmed = (scope, 50)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         member = {"name": "Scout", "online": 0, "region": 25000, "authority": 0, "model": 1907}
         roster = {986101: {"name": "Blade", "online": 1, "authority": 1}, 986102: member}
         unions = {5310: {"name": "Native Guild", "count": 2, "master": "Blade"}}
@@ -1889,7 +1909,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         confirmed = (scope, 50)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         scout = {"name": "Scout", "online": 1, "type": 2, "x": 1234, "y": 5678}
         members = {"id": 237, 986101: {"name": "Blade", "online": 1, "type": 0}, 986102: scout}
         plugin.academy_notice.record = (237, {"title": "First notice", "body": "Meet at the gate"})
@@ -1940,7 +1960,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         confirmed = (scope, 50)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         quest = {"name": "Native quest", "servername": "Q_LIVE", "npc": [2914],
                  "objectives_completed": False, "completed": False,
                  "objectives": [{"id": 0, "servername": "Q_STEP_1", "notice": "Collect a quest item",
@@ -2039,7 +2059,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         confirmed = (scope, 50)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         merchant = {9: {"model": 20, "name": "Herbalist", "region": 12, "x": 21, "y": 29}}
         stock = {0: {2: {"model": 132, "name": "Potion"}}, 1: {3: {"model": 132, "name": "Potion"}}}
         with patch.object(plugin, "native_position", return_value=(12, 20, 30, 0)) as position, \
@@ -2083,7 +2103,7 @@ class PublisherTests(unittest.TestCase):
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         confirmed = (scope, 50)
         plugin.last_confirmed_game_frame = plugin.active_game_frame = confirmed
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         player = {"name": "Scout", "guild": "Native guild", "x": 4, "y": 5, "region": 12,
                   "items": [{"model": 1203, "name": "Native blade", "plus": 0}]}
         with patch.object(plugin.phBot, "get_players", create=True, return_value={98: player}) as native, \
@@ -3485,7 +3505,7 @@ class PublisherTests(unittest.TestCase):
         me = plugin.get_character_data()
         scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
-        publisher = plugin.LiveMeasurementPublisher()
+        publisher = self.scripted_measurement_publisher()
         guest = {"remaining": 70, "party": True, "exchanging": False, "player_id": 25110}
         with patch.object(plugin.phBot, "get_taxi", create=True, return_value={"Guest": guest}) as source, \
              patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
@@ -5907,50 +5927,65 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(read(420))
             self.assertIsNone(read(440))
 
-    def test_staged_enrollment_reloads_config_and_obeys_interval(self):
-        initial_wall_time = int(time.time())
-        with patch.object(self.plugin.threading, "Thread") as worker, patch.object(
-            self.plugin.time, "monotonic", return_value=100
-        ) as clock, patch.object(self.plugin.time, "time", side_effect=lambda: initial_wall_time + clock.return_value - 100):
+    def test_snapshot_cadence_recovers_enrollment_failed_upload_and_forced_readback(self):
+        plugin = self.plugin
+        wall = int(time.time())
+        with patch.object(plugin.threading, "Thread") as worker, patch.object(
+            plugin.time, "monotonic", return_value=100
+        ) as clock, patch.object(plugin.time, "time", side_effect=lambda: wall + clock.return_value - 100):
             worker.return_value.is_alive.return_value = False
-            self.plugin.CONFIG.write_text(json.dumps({
-                **self.config, "report_interval_seconds": 60, "characters": [{"name": "Blade", "server": "Other"}],
-            }))
-            self.plugin.event_loop()
-            self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 100.5
-            self.plugin.event_loop()
-            worker.assert_not_called()
+            plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
+            plugin.event_loop()
+            plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
             clock.return_value = 101
-            self.plugin.event_loop()
-            worker.return_value.start.assert_called_once()
-            first = worker.call_args.kwargs["args"][1]
-            self.assertTrue(first["continuous_snapshot"])
-            self.plugin.next_report = 0
-            clock.return_value = 101.5
-            self.plugin.event_loop()
-            worker.return_value.start.assert_called_once()
-            worker.return_value.is_alive.return_value = True
-            clock.return_value = 102
-            self.plugin.event_loop()
-            worker.return_value.start.assert_called_once()
-            clock.return_value = 104
-            self.plugin.event_loop()
-            worker.return_value.start.assert_called_once()
-            worker.return_value.is_alive.return_value = False
+            plugin.event_loop()
+            worker.assert_not_called()
             clock.return_value = 105
-            self.plugin.event_loop()
-            self.assertEqual(worker.return_value.start.call_count, 2)
-            self.plugin.gold_log.source = "previous selection"
-            self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 105.5
-            self.plugin.event_loop()
-            self.assertEqual(worker.return_value.start.call_count, 2)
-            self.assertEqual(self.plugin.gold_log.source, "previous selection")
+            plugin.event_loop()
+            worker.return_value.start.assert_called_once()
+            self.assertTrue(worker.call_args.kwargs["args"][1]["continuous_snapshot"])
+            # Failure to acknowledge an attempted anchor must not pause live data for 30s.
             clock.return_value = 106
-            self.plugin.event_loop()
+            plugin.event_loop()
+            clock.return_value = 111
+            plugin.event_loop()
             self.assertEqual(worker.return_value.start.call_count, 2)
-            self.assertIsNone(self.plugin.gold_log.source)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame
+            # Isolate full report workers from independent command, event and measurement workers.
+            with patch.object(plugin.live_measurements, "tick"), patch.object(plugin.world3d_publisher, "tick"), \
+                 patch.object(plugin.radar_publisher, "tick"):
+                clock.return_value = 140.9
+                plugin.event_loop()
+                self.assertEqual(worker.return_value.start.call_count, 2)
+                worker.return_value.is_alive.return_value = True
+                clock.return_value = 141
+                plugin.event_loop()
+                self.assertEqual(worker.return_value.start.call_count, 2)
+                worker.return_value.is_alive.return_value = False
+                clock.return_value = 142
+                plugin.event_loop()
+                self.assertEqual(worker.return_value.start.call_count, 3)
+                plugin.next_report = 0
+                clock.return_value = 142.5
+                plugin.event_loop()
+                self.assertEqual(worker.return_value.start.call_count, 3)
+                clock.return_value = 143
+                plugin.event_loop()
+                self.assertEqual(worker.return_value.start.call_count, 4)
+
+    def test_idle_native_ticks_limit_readers_and_renew_the_measurement_lease(self):
+        plugin = self.plugin
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.live_measurements
+        with patch.object(plugin.threading, "Thread") as thread, patch.object(publisher, "publish_inventory"):
+            thread.return_value.is_alive.return_value = False
+            for tick in range(100, 460, 10):
+                publisher.tick(self.config, tick / 100)
+            self.assertEqual(plugin.phBot.get_character_data.call_count, 4)
+            self.assertEqual(plugin.phBot.get_inventory.call_count, 2)
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual([call.kwargs["args"][1]["sequence"] for call in thread.call_args_list], [1, 2])
 
     def test_console_reports_a_quiet_readable_source_separately_from_missing_or_disabled(self):
         plugin = self.plugin
@@ -10930,14 +10965,14 @@ class PublisherTests(unittest.TestCase):
             publisher.publish_storage(self.config, me, confirmed, session, 4)
             self.assertEqual(post.call_count, 1)
             read_storage.return_value = dict(storage, gold=0)
-            clock.return_value = 103
-            publisher.publish_storage(self.config, me, confirmed, session, 5)
+            clock.return_value = 104
+            publisher.publish_storage(self.config, me, confirmed, session, 6)
             self.assertEqual(post.call_count, 2)
             self.assertEqual(post.call_args.args[1]["containers"]["storage"]["bank_gold"], 0)
 
             read_guild.reset_mock()
-            clock.return_value = 104
-            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 6)
+            clock.return_value = 107
+            publisher.publish_storage(self.config, dict(me, guild="Other"), confirmed, session, 9)
             payload = post.call_args.args[1]
             self.assertEqual(set(payload["containers"]), {"storage"})
             self.assertIsNone(payload["storage_observation"]["guild"])

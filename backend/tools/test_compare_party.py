@@ -96,7 +96,7 @@ class PartyComparisonTest(unittest.TestCase):
 
     def captures(self, baseline, report_field, interval, *, start_at=1000):
         captures = []
-        for now in range(start_at, start_at + 76, 1 if report_field == "reported_at" else 5):
+        for now in range(start_at, start_at + 121, 1 if report_field == "reported_at" else 5):
             capture = deepcopy(baseline)
             capture["now"] = now
             for row in capture["members"]:
@@ -108,28 +108,32 @@ class PartyComparisonTest(unittest.TestCase):
 
     def test_cadence_ignores_repeated_captures_and_checks_each_reporter(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2)
+        second = self.captures(self.sroster, "reported_at", 30)
         result = compare_cadence(first, second, self.expected)
         self.assertTrue(result["cadence_agrees"])
-        self.assertEqual(result["common_capture_window"], {"from": 1000, "to": 1075})
+        self.assertEqual(result["common_capture_window"], {"from": 1000, "to": 1120})
         self.assertEqual(result["partystats"]["interval_range_seconds"], [18, 22])
-        self.assertEqual(result["sroster"]["interval_range_seconds"], [1, 4])
+        self.assertEqual(result["sroster"]["interval_range_seconds"], [28, 35])
         blade, other = result["partystats"]["characters"]
-        self.assertEqual(blade["report_times"], [997, 1017, 1037, 1057])
-        self.assertEqual(other["report_times"], [999, 1019, 1039, 1059])
-        self.assertEqual(blade["intervals_seconds"], [20, 20, 20])
-        self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {2})
-        slow = self.captures(self.sroster, "reported_at", 10)
-        for snapshot, slow_snapshot in zip(second, slow):
-            snapshot["members"][1] = slow_snapshot["members"][1]
+        self.assertEqual(blade["report_times"], [997, 1017, 1037, 1057, 1077, 1097, 1117])
+        self.assertEqual(other["report_times"], [999, 1019, 1039, 1059, 1079, 1099, 1119])
+        self.assertEqual(blade["intervals_seconds"], [20] * 6)
+        self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {30})
+        fast = self.captures(self.sroster, "reported_at", 10)
+        for snapshot, fast_snapshot in zip(second, fast):
+            snapshot["members"][1] = fast_snapshot["members"][1]
         result = compare_cadence(first, second, self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertEqual(set(result["sroster"]["characters"][0]["intervals_seconds"]), {10})
         self.assertTrue(result["sroster"]["characters"][1]["within_report_cadence"])
+        late = self.captures(self.sroster, "reported_at", 40)
+        self.assertFalse(compare_cadence(first, late, self.expected)["cadence_agrees"])
+        normal = self.captures(self.sroster, "reported_at", 30)
+        self.assertTrue(compare_cadence(first, normal[::5], self.expected)["cadence_agrees"])
 
     def test_cadence_requires_enough_observations_with_no_capture_gaps(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2)
+        second = self.captures(self.sroster, "reported_at", 30)
         result = compare_cadence(first, second[:4], self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertFalse(result["partystats"]["matches"])
@@ -142,38 +146,38 @@ class PartyComparisonTest(unittest.TestCase):
 
     def test_cadence_rejects_individually_sufficient_but_disjoint_captures(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2, start_at=1120)
+        second = self.captures(self.sroster, "reported_at", 30, start_at=1140)
         result = compare_cadence(first, second, self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertIsNone(result["common_capture_window"])
-        self.assertEqual(result["partystats"]["capture_window"], {"from": 1000, "to": 1075})
-        self.assertEqual(result["sroster"]["capture_window"], {"from": 1120, "to": 1195})
+        self.assertEqual(result["partystats"]["capture_window"], {"from": 1000, "to": 1120})
+        self.assertEqual(result["sroster"]["capture_window"], {"from": 1140, "to": 1260})
         self.assertEqual(result["sroster"]["captures_in_common_window"], 0)
 
     def test_cadence_requires_enough_observations_inside_the_overlap(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2, start_at=1068)
+        second = self.captures(self.sroster, "reported_at", 30, start_at=1113)
         result = compare_cadence(first, second, self.expected)
         self.assertFalse(result["cadence_agrees"])
-        self.assertEqual(result["common_capture_window"], {"from": 1068, "to": 1075})
+        self.assertEqual(result["common_capture_window"], {"from": 1113, "to": 1120})
         self.assertEqual(result["partystats"]["captures_in_common_window"], 2)
-        self.assertTrue(result["sroster"]["matches"])
+        self.assertFalse(result["sroster"]["matches"])
 
     def test_cadence_checks_shared_boundaries_and_ignores_earlier_observations(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2)
+        second = self.captures(self.sroster, "reported_at", 30)
         del first[0]["members"][0]
         result = compare_cadence(first, second[3:], self.expected)
         self.assertTrue(result["cadence_agrees"])
-        self.assertEqual(result["common_capture_window"], {"from": 1003, "to": 1075})
-        self.assertEqual(result["partystats"]["captures_in_common_window"], 15)
+        self.assertEqual(result["common_capture_window"], {"from": 1003, "to": 1120})
+        self.assertEqual(result["partystats"]["captures_in_common_window"], 24)
         result = compare_cadence(first[:1] + first[3:], second[3:], self.expected)
         self.assertFalse(result["cadence_agrees"])
         self.assertIn({"from": 1003, "to": 1015}, result["partystats"]["capture_gaps"])
 
     def test_cadence_detects_membership_access_and_disconnect_changes(self):
         first = self.captures(self.legacy, "at", 20)
-        second = self.captures(self.sroster, "reported_at", 2)
+        second = self.captures(self.sroster, "reported_at", 30)
         del first[1]["members"][0]
         first[2]["members"].append(dict(first[2]["members"][0], name="Unexpected"))
         second[3]["members"][0]["access"] = "read"

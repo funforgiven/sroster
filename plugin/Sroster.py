@@ -85,7 +85,12 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-PUBLISHER_SNAPSHOT_SECONDS = 1
+# The durable report anchors the live streams. Native callbacks and changed readings
+# have independent delivery, and a forced readback can advance the next report.
+PUBLISHER_SNAPSHOT_SECONDS = 30
+PUBLISHER_RETRY_SECONDS = 5
+LIVE_MEASUREMENT_SECONDS = 1
+LIVE_DETAIL_SECONDS = 3
 LIVE_WORK_POLL_SECONDS = 2
 NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
@@ -4662,6 +4667,15 @@ class SourceHTTPSHandler(request.HTTPSHandler):
         return self.do_open(partial(SourceHTTPSConnection, self.source), req, context=self._context)
 
 
+@lru_cache(maxsize=1)
+def system_tls_context():
+    return ssl.create_default_context()
+
+
+def publisher_tls_context(ca_path):
+    return ssl.create_default_context(cafile=str(ca_path)) if ca_path else system_tls_context()
+
+
 def publisher_client(context):
     source = read_network_source()
     if source is None:
@@ -4733,13 +4747,8 @@ PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
     "telemetry/combat": "combat",
 }
-PUBLISHER_SOCKET_SNAPSHOTS = {
-    "report", "containers", "telemetry/consignment", "telemetry/stall", "map", "events", "social",
-    "protection", "attack", "town", "town-buy", "pick_filter", "pick-rules", "pick-rules/shared",
-    "party", "training", "trace", "auto_configure", "bot_notifications", "pet", "quest_options",
-    "trade_options", "stall_options", "exchange", "academy", "guild", "stall-rules", "trade-items",
-    "quest-catalog", "quest-rules", "chat/messages",
-}
+# These event routes use the negotiated generic envelope on compatible receivers.
+PUBLISHER_SOCKET_EVENTS = {"events", "chat/messages", "telemetry/consignment", "telemetry/stall"}
 
 
 class PublisherSocket:
@@ -4760,7 +4769,7 @@ class PublisherSocket:
 
     def upload(self, config, url, token, route, body):
         kind = PUBLISHER_SOCKET_KINDS.get(route)
-        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_SNAPSHOTS):
+        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_EVENTS):
             return None
         limit = ({"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
                  if kind is not None else 262144)
@@ -4801,8 +4810,6 @@ class PublisherSocket:
                     self.close()
                     self.retry_at = time.monotonic() + 15
                 if status == 204:
-                    if route == "report" and not isinstance(response.get("capabilities"), list):
-                        raise ValueError("Missing publisher capabilities")
                     self.accepted = True
                 return response
             except (websocket.WebSocketException, OSError, ValueError):
@@ -5051,12 +5058,9 @@ def post(config, data, route="report", expected_credential=None):
     if receipt is not None:
         if receipt["status"] != 204:
             raise error.HTTPError(endpoint, receipt["status"], "Publisher rejected the frame", {}, None)
-        if route == "report":
-            capabilities = receipt["capabilities"]
-            return ReportCapabilities.from_headers(lambda name: "1" if name.lower() in capabilities else None)
         return None
     ca_file = config.get("ca_file")
-    context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
+    context = publisher_tls_context(CONFIG.parent / ca_file if ca_file else None)
     client = publisher_client(context)
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
@@ -10618,6 +10622,8 @@ class LiveGameEvents:
         self.scoped_frame = None
 
     def tick_disconnects(self, config, now):
+        if not event_buffer:
+            return
         token_file = (config or {}).get("token_file")
         if not isinstance(token_file, str) or not token_file or now < self.next_disconnect_attempt:
             return
@@ -10674,7 +10680,7 @@ class LiveGameEvents:
         return field is not None and event.get(field) == session
 
     def tick(self, config, now):
-        if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
+        if not event_buffer or game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
             return
         frame = last_confirmed_game_frame
         if frame is None or frame != active_game_frame:
@@ -11807,6 +11813,8 @@ class LiveMeasurementPublisher:
         self.next_refresh = 0
         self.retry_after = 0
         self.sequence = 0
+        self.sample_frame = None
+        self.next_sample = 0
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
@@ -11876,6 +11884,10 @@ class LiveMeasurementPublisher:
         if (not confirmed or active_game_frame != confirmed
                 or not any_reporters_allowed(config, "live_measurement_characters")):
             return
+        if self.sample_frame == confirmed and now < self.next_sample:
+            return
+        self.sample_frame = confirmed
+        self.next_sample = now + LIVE_MEASUREMENT_SECONDS
         scope, report_at = confirmed
         me = optional_read("get_character_data") or {}
         account = social_int(me.get("account_id"), 1, 2**63 - 1)
@@ -11898,7 +11910,7 @@ class LiveMeasurementPublisher:
                         reverse_entry, suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
-            self.next_detail = now + 1
+            self.next_detail = now + LIVE_DETAIL_SECONDS
             native_region = me.get("region")
             if social_region(native_region) != region:
                 native_region = region
@@ -12087,6 +12099,8 @@ class LiveMeasurementPublisher:
             self.sent_quests = None
         if "town_shops" in body:
             self.sent_town_shops = None
+        if "players" in body:
+            self.sent_players = None
 
     def publish_inventory(self, config, confirmed, session, now):
         if (self.inventory is None or now < self.inventory_retry
@@ -12124,7 +12138,7 @@ class LiveMeasurementPublisher:
         observed_at = int(time.time())
         if observed_at < report_at or observed_at == report_at and not self.storage_same_second:
             return
-        self.next_storage_read = now + 1
+        self.next_storage_read = now + LIVE_DETAIL_SECONDS
         catalog = read_item_catalog(config, scope[0])
         state = character_inventory.roll_state
         observed = state.chests.copy() if state is not None else {}
@@ -14953,11 +14967,14 @@ def event_loop():
     handle_route()
     chat_capture.dispatch_send()
     now = time.monotonic()
-    wall_now = time.time()
-    wall_time = int(wall_now)
+    wall_time = int(time.time())
+    if (active_game_frame is not None and active_game_frame != last_confirmed_game_frame
+            and worker and not worker.is_alive()):
+        next_report = min(next_report, now + PUBLISHER_RETRY_SECONDS)
     if (now >= next_report and not (worker and worker.is_alive())
             and (last_snapshot_at is None or wall_time > last_snapshot_at)):
-        next_report = now + (wall_time + PUBLISHER_SNAPSHOT_SECONDS - wall_now)
+        # Check enrollment and incomplete logins cheaply until a full sample is possible.
+        next_report = now + PUBLISHER_RETRY_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
@@ -15118,6 +15135,7 @@ def event_loop():
                                                       "asset_discovery": asset_discovery,
                                                       "flower_choices": training_flower_choices() if protection is not None else None},
                                               daemon=True)
+                    next_report = now + PUBLISHER_SNAPSHOT_SECONDS
                     worker.start()
                 else:
                     gold_log.source = None
