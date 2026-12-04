@@ -12,6 +12,10 @@ Deferred the update once per affected client and reconnected the Blade, Bard, an
 
 At 17:23 Istanbul time, all six phBot windows showed their named characters connected. Each production Sroster report was one second old at the final ingestion check. All six PartyStats entries were online and their latest reports were 3 to 17 seconds old.
 
+Windows Error Reporting identified two different phBot 35.1.3.0 crash signatures. At 14:40:36 the process raised `0xE000000B` through `KERNELBASE.dll`. At 14:46:09 it exited with `0xC0000409`, subcode 7 (`FAST_FAIL_FATAL_APP_EXIT`). The Bard's local snapshot stopped immediately before the first event. The Warrior was still gaining XP 14 seconds before the second. Process-creation records for those PIDs and crash dumps were unavailable, so the character association and initiating code paths remain unconfirmed. [Microsoft fast-fail code explanation](https://devblogs.microsoft.com/oldnewthing/20190108-00/?p=100655%2F)
+
+The Wizard already recorded a PartyStats `SSLError` at 13:34 and the Cleric recorded one at 14:14. The Wizard logged a Sroster `SSLError` at 17:18 and continued gaining XP. Both publishers record the error class without the underlying TLS alert or certificate verification reason. At least some telemetry failures therefore predated the two recorded crashes. Clearing the update dialog restored access to saved login on the disconnected instances. The dialog explains the prolonged reconnect failure, while the point of origin for the crashes and TLS errors remains unknown.
+
 ## Project-wide layout and interaction polish — 2026-12-03
 
 Audited the full signed-in and public Sroster UI in a running Playwright browser populated with realistic short and long Silkroad names across widths from phone (`390px`) through intermediate desktop sizes (`640px`, `768px`, `900px`, `1024px`, `1150px`, `1280px` expanded and collapsed rail) to wide desktop (`1440px`, `1680px`) in light and dark themes, tracing recurring space-allocation, wrapping, alignment, and interaction issues back to shared rules and registering the resulting standing guidelines in [AGENTS.md](AGENTS.md#ui-layout-and-styling):
