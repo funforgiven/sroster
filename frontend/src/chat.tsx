@@ -6,6 +6,7 @@ import { ChatError } from "./chat-error";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { ChatTimeline } from "./chat-timeline";
 import { api } from "./lib/api";
+import { useConfirmedChatData } from "./lib/chat-query";
 import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import { copyFor, useCopy, useLocale } from "./lib/locale";
@@ -80,7 +81,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     refetchInterval: live ? false : 10000,
     refetchOnWindowFocus: !live,
   });
-  const ready = inbox.isSuccess && inbox.isFetchedAfterMount ? inbox.data : null;
+  const ready = useConfirmedChatData(inbox);
   const pairing = ready?.pairing;
   const binding = pairing?.binding;
   const fingerprint = pairing?.key_id;
@@ -187,7 +188,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     });
   }
 
-  if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
+  if (!ready && inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
   if (!ready || !pairing) return <p role="status">{t("openingEncrypted")}</p>;
   const revision = pairing.revision;
   const currentDraft = draft?.revision === revision ? draft : null;
@@ -221,12 +222,12 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
           })}>{t("forgetKey")}</Button>
         )}
         {csrf && !currentDraft && !wantsRemoval && (
-          <Button variant="outline" disabled={pending} onClick={() => void work(async () => {
+          <Button variant="outline" disabled={pending || inbox.isError} onClick={() => void work(async () => {
             setDraft({ ...(await generateChatKey()), revision });
           })}>{t(binding ? "replaceKey" : "createKey")}</Button>
         )}
         {csrf && binding && !currentDraft && !wantsRemoval && (
-          <Button variant="outline" disabled={pending} onClick={() => setConfirmRemoval(revision)}>
+          <Button variant="outline" disabled={pending || inbox.isError} onClick={() => setConfirmRemoval(revision)}>
             {t("removePairing")}
           </Button>
         )}
@@ -245,7 +246,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
               await navigator.clipboard.writeText(currentDraft.token);
               setFeedback("keyCopied");
             })}>{t("copyKey")}</Button>
-            <Button disabled={pending || !csrf} onClick={() => void work(async () => {
+            <Button disabled={pending || !csrf || inbox.isError} onClick={() => void work(async () => {
               const saved = await change(currentDraft.revision, currentDraft.keyId);
               if (!saved.binding) throw new ChatInputError("pairingUnavailable");
               await install(saved.binding, currentDraft);
@@ -261,7 +262,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
         <div className="stack chat-transfer">
           <p>{t("removalEffect")}</p>
           <div className="actions">
-            <Button disabled={pending || !csrf} onClick={() => void work(async () => {
+            <Button disabled={pending || !csrf || inbox.isError} onClick={() => void work(async () => {
               await change(revision, null);
               setConfirmRemoval(null);
             })}>{t("removeAndClear")}</Button>
@@ -275,7 +276,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
         <div key={binding}>
           <ChatMessages binding={binding} secret={key} inbox={ready} path={path} filter={filter}
             refresh={() => { void inbox.refetch(); }} />
-          <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} character={character} />
+          <ChatComposer binding={binding} secret={key} scope={scope} csrf={inbox.isError ? "" : csrf} path={path} character={character} />
         </div>
       )}
     </>

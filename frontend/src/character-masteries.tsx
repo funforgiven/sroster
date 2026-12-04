@@ -3,7 +3,7 @@ import { useCharacterTab } from "./lib/use-character-tab";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
@@ -119,7 +119,8 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const t = useCopy(masteryCopy);
   const locale = useLocale();
   const result = useActivity(id, "mastery");
-  const snapshot = result.error ? null : result.data?.observations?.mastery;
+  const activity = readableQueryData(result);
+  const snapshot = activity?.observations?.mastery;
   const [school, setSchool] = useState("");
   const [tab, setTab] = useCharacterTab(id, "masteries");
   const [search, setSearch] = useState("");
@@ -140,7 +141,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const books = snapshot?.catalog?.filter((row) => matches(row.name, row.mastery));
   const revision = snapshot?.edit_revision;
   const profile = snapshot?.profile;
-  const writable = canWrite && Boolean(csrf) && character.online && result.data?.fresh === true && profile != null && profile === character.profile
+  const writable = canWrite && Boolean(csrf) && character.online && !result.error && activity?.fresh === true && profile != null && profile === character.profile
     && revision != null && revision === character.mastery_edit_revision;
   const scope = writable && snapshot?.auto ? JSON.stringify([id, profile, revision]) : null;
   const activeEdit = edit?.scope === scope ? edit : null;

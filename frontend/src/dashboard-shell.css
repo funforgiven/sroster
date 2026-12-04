@@ -208,11 +208,18 @@
   max-width: min(10rem, 30vw);
 }
 .dashboard-connection::before { flex: 0 0 .4rem; }
-.dashboard-connection > [aria-hidden] {
+/* Reserve the translated connection labels' footprint while the socket reconnects. */
+.dashboard-connection-label {
+  display: grid;
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.dashboard-connection-label > span,
+.dashboard-connection-label::before,
+.dashboard-connection-label::after { grid-area: 1 / 1; }
+.dashboard-connection-label::before { content: attr(data-connecting); visibility: hidden; }
+.dashboard-connection-label::after { content: attr(data-refreshing); visibility: hidden; }
 .dashboard-status-dot {
   inline-size: .52rem;
   block-size: .52rem;

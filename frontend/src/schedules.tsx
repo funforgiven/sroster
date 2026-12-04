@@ -2,7 +2,7 @@ import { botActions } from "./lib/commands";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { commandActionCopy } from "./lib/console-copy";
 import { commandReceiptStatus } from "./lib/console-events";
 import { useLiveView } from "./lib/live-views";
@@ -140,14 +140,15 @@ function ScheduleReceipts({ id, at, scope }: { id: string; at: number; scope: st
       ),
     refetchInterval: !live && scope !== null ? 5000 : false,
   });
-  if (result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
-  if (!result.data || result.data.at !== at)
+  const run = readableQueryData(result);
+  if (!run && result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
+  if (!run || run.at !== at)
     return <p role="status">{t("loadingResults")}</p>;
-  if (result.data.commands.length === 0)
+  if (run.commands.length === 0)
     return <p>{t("noResults")}</p>;
   return (
     <ul aria-label={t("commandResults")}>
-      {result.data.commands.map((command) => (
+      {run.commands.map((command) => (
         <li key={command.id}>
           {command.server} · {command.name} — {Object.hasOwn(commandActionCopy, command.action)
             ? actionLabel(command.action as keyof typeof commandActionCopy) : t("unknownAction")} (
@@ -169,7 +170,6 @@ export function Schedules({ csrf }: { csrf: string }) {
   const client = useQueryClient();
   const session = useSession();
   const scope = session.data?.cache_scope ?? null;
-  const canWrite = !!csrf && !session.data?.user?.locked;
   const [notice, setNotice] = useState<ScheduleNotice | null>(null);
   const key = ["schedules", scope];
   const live = useLiveView({ topic: "schedule_list" }, key, scope !== null);
@@ -181,6 +181,9 @@ export function Schedules({ csrf }: { csrf: string }) {
       api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal }),
     refetchInterval: !live && scope !== null ? 10000 : false,
   });
+  const list = readableQueryData(result);
+  const editable = !!csrf && !session.data?.user?.locked;
+  const canWrite = editable && !result.isError;
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const change = useMutation({
     mutationFn: async (
@@ -228,19 +231,18 @@ export function Schedules({ csrf }: { csrf: string }) {
     setNotice(null);
     if (values.time !== undefined) setInvalidTime(false);
   }
-  const currentTarget = result.data?.characters.find((target) => String(target.id) === draft.target);
+  const currentTarget = list?.characters.find((target) => String(target.id) === draft.target);
   const targetChanged = currentTarget !== undefined && currentTarget.binding !== draft.targetBinding;
-  const targetAllowed = draft.target === "all" || (!result.isError
-    && draft.targetBinding !== null && currentTarget?.binding === draft.targetBinding);
-  const editChanged = draft.revision > 0 && result.data != null
-    && result.data.schedules.find((saved) => saved.id === draft.id)?.revision !== draft.revision;
+  const targetAllowed = draft.target === "all" || (draft.targetBinding !== null && currentTarget?.binding === draft.targetBinding);
+  const editChanged = draft.revision > 0 && list != null
+    && list.schedules.find((saved) => saved.id === draft.id)?.revision !== draft.revision;
   const draftBody = JSON.stringify(scheduleFields(draft));
   const [previewBody, setPreviewBody] = useState(draftBody);
   useEffect(() => {
     const timer = window.setTimeout(() => setPreviewBody(draftBody), 250);
     return () => window.clearTimeout(timer);
   }, [draftBody]);
-  const completeDraft = scope !== null && canWrite && !editChanged && targetAllowed && scheduleClockPattern.test(draft.time)
+  const completeDraft = editable && list !== undefined && !editChanged && targetAllowed && scheduleClockPattern.test(draft.time)
     && draft.days.length > 0 && draft.timezone.trim().length > 0;
   const previewReady = completeDraft && draftBody === previewBody;
   const preview = useQuery({
@@ -253,7 +255,7 @@ export function Schedules({ csrf }: { csrf: string }) {
     refetchInterval: previewReady ? 15_000 : false,
     retry: false,
   });
-  const previewData = previewReady && !preview.isError ? preview.data : undefined;
+  const previewData = previewReady ? readableQueryData(preview) : undefined;
   const previewTarget = previewData?.scope === "all_owned" ? t("everyOwned")
     : previewData?.character ? `${previewData.character.server} · ${previewData.character.name}` : t("missingCharacter");
   function submit(e: FormEvent) {
@@ -275,12 +277,12 @@ export function Schedules({ csrf }: { csrf: string }) {
           <h2>{t(draft.revision ? "editSchedule" : "newSchedule")}</h2>
           <label>
             {t("who")}
-            <GroupedCharacterSelect characters={result.data?.characters}
+            <GroupedCharacterSelect characters={list?.characters}
               value={targetAllowed ? draft.target : ""}
               required
               onChange={(e) => {
                 const target = e.target.value;
-                const choice = result.data?.characters.find((candidate) => String(candidate.id) === target);
+                const choice = list?.characters.find((candidate) => String(candidate.id) === target);
                 patch({ target, targetBinding: choice?.binding ?? null });
               }}
             >
@@ -380,7 +382,7 @@ export function Schedules({ csrf }: { csrf: string }) {
             {t("enabled")}
           </label>
           {completeDraft && <p role="status" className="schedule-item-meta">
-            {previewReady && preview.isError ? <RequestErrorText error={preview.error} /> : previewData ? <>
+            {previewReady && !previewData && preview.isError ? <RequestErrorText error={preview.error} /> : previewData ? <>
               {previewTarget} · {previewData.next_at === null ? t("pausedState") : t("nextRun", {
                 time: `${scheduleOccurrence(previewData.next_at, previewData.timezone, locale,
                   previewData.utc_offset_seconds)} (${previewData.timezone})`,
@@ -414,22 +416,22 @@ export function Schedules({ csrf }: { csrf: string }) {
           <div className="row">
             <h2 id="schedules-list-heading">
               {t("mySchedules")}{" "}
-              {result.data && (
-                <span className="badge">{result.data.schedules.length.toLocaleString(locale)}</span>
+              {list && (
+                <span className="badge">{list.schedules.length.toLocaleString(locale)}</span>
               )}
             </h2>
           </div>
-          {result.isError ? (
+          {!list && result.isError ? (
             <p role="alert"><RequestErrorText error={result.error} /></p>
-          ) : result.isPending ? (
+          ) : !list ? (
             <p role="status">{t("loading")}</p>
-          ) : !result.data.schedules.length ? (
+          ) : !list.schedules.length ? (
             <p>{t("empty")}</p>
           ) : (
             <div className="divided-list">
-              {result.data.schedules.map((s) => {
+              {list.schedules.map((s) => {
                 const timezoneUnavailable = s.timezone_supported === false;
-                const c = result.data.characters.find(
+                const c = list.characters.find(
                   (c) => c.id === s.character,
                 );
                 const name = s.all_owned

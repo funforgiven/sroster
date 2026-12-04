@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ActivityStatus, useActivity } from "./character-activity";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useCharacterTab } from "./lib/use-character-tab";
@@ -14,7 +14,8 @@ function TownGoods({ id }: { id: string }) {
   const result = useActivity(id, "town_shops");
   const [search, setSearch] = useState("");
   const [merchant, setMerchant] = useState("");
-  const stock = result.data?.observations?.town_shops;
+  const activity = readableQueryData(result);
+  const stock = activity?.observations?.town_shops;
   const selected = stock?.shops.some((shop) => String(shop.model) === merchant) ? merchant : "";
   const term = search.trim().toLocaleLowerCase();
   const rows = stock?.shops.filter((shop) => !selected || String(shop.model) === selected)
@@ -24,7 +25,7 @@ function TownGoods({ id }: { id: string }) {
   return <section className="panel" aria-labelledby="town-goods-heading">
     <h2 id="town-goods-heading">{t("nearbyGoods")}</h2>
     <ActivityStatus result={result} />
-    {result.isSuccess && (stock ? <>
+    {activity && (stock ? <>
       <div className="actions">
         <label>{t("itemQuery")}{" "}<input type="search" value={search}
           onChange={(event) => setSearch(event.target.value)} /></label>

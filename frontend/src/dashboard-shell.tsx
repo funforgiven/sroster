@@ -351,7 +351,10 @@ export function DashboardShell({ children, footer, user, csrf, connection, iconS
           <div className="dashboard-utilities">
             <span className="badge dashboard-connection" data-dot role="status" title={connectionDetail}
               data-tone={connection === "live" ? "ok" : connection === "refreshing" ? "warn" : undefined}>
-              <span aria-hidden="true">{t(connection)}</span>
+              <span className="dashboard-connection-label" aria-hidden="true"
+                data-connecting={t("connecting")} data-refreshing={t("refreshing")}>
+                <span>{t(connection)}</span>
+              </span>
               <span className="sr-only">{connectionDetail}</span>
             </span>
             <InstallApp pathname={pathname} />

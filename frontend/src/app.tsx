@@ -20,6 +20,7 @@ import { InstallApp } from "./app-install";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
 import { ApiError, post } from "./lib/api";
+import { dashboardQueryCache } from "./lib/query-cache";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
@@ -40,6 +41,7 @@ import "./app.css";
 import { RequestErrorText } from "./request-error-text";
 
 const queries = new QueryClient({
+  queryCache: dashboardQueryCache(),
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
 });
 function Layout() {
