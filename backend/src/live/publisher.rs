@@ -232,13 +232,15 @@ mod tests {
         let frame = |kind: &str, session: &str, sequence: u64| {
             json!({"kind":kind,"payload":{
                 "server":"Legion","name":"Blade","at":at,"game_session":session,"sequence":sequence,
-                "teleport":0,"values":{"hp":13}, "carried":{"size":16,"items":[]},
+                "teleport":0,"observed_at":at,"values":{"hp":13}, "carried":{"size":16,"items":[]},
                 "equipment":{"size":13,"items":[]}
             }})
         };
         for (payload, status) in [
             (frame("measurements", &session, 1), 204),
             (frame("inventory", &session, 2), 204),
+            (json!({"kind":"inventory","payload":{"server":"Legion","name":"Blade","at":at,
+                "game_session":session,"sequence":3,"observed_at":at+1,"renew_sequence":2}}), 204),
             (frame("measurements", &"b".repeat(32), 3), 409),
             (frame("unexpected", &session, 4), 400),
             (json!({"kind":"snapshot","route":"commands/next","payload":{}}), 400),

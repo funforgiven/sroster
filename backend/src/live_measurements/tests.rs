@@ -11,7 +11,7 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
     let (_temp, app, viewer) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let hash = auth::digest(&token);
-    let at = chrono::Utc::now().timestamp() - 4;
+    let at = chrono::Utc::now().timestamp() - 33;
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
@@ -28,19 +28,22 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap()).unwrap()
     };
     let session = "a".repeat(32);
-    let report = |offset, region, session: &str| json!({
+    let report = |offset: i64, session: &str, epoch: u32, x: f64| json!({
         "version":1,"server":"Legion","name":"Blade","at":at+offset,"level":114,
-        "game_account_id":17,"game_session":session,"region":region,"continuous_snapshot":true
+        "game_account_id":17,"game_session":session,"region":25000,"x":x,"y":1080.0,"z":0.0,
+        "continuous_snapshot":true,"location_epoch":epoch
     });
-    assert_eq!(send("/v1/report", report(0, 25000, &session)).await, 204);
-    let native_position = json!({"region":25000,"x":6500.0,"y":1080.0,"z":0.0});
-    let movement = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
-        "sequence":1,"teleport":0,"observed_at":at,"position":native_position,"values":{"hp":13}});
+    let movement = |offset: i64, sequence: u64, teleport: u64, x: f64| json!({
+        "server":"Legion","name":"Blade","at":at+offset,"game_session":session,
+        "sequence":sequence,"teleport":teleport,"observed_at":at+offset,
+        "position":{"region":25000,"x":x,"y":1080.0,"z":0.0},"values":{"hp":13}
+    });
+    assert_eq!(send("/v1/report", report(0, &session, 0, 6500.0)).await, 204);
     let carried = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":1,"observed_at":at,
         "carried":{"size":16,"items":[{"slot":13,"name":"Native potion","model":21,"quantity":1,"plus":0}]},
         "equipment":{"size":13,"items":[]}});
-    assert_eq!(send("/v1/telemetry/live", movement).await, 204);
+    assert_eq!(send("/v1/telemetry/live", movement(0, 1, 0, 6501.0)).await, 204);
     assert_eq!(send("/v1/telemetry/inventory", carried).await, 204);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "storage_observation":{"at":at,"game_session":session,"guild":null},
@@ -49,17 +52,46 @@ async fn continuous_snapshots_keep_map_and_inventory_stable_across_the_next_repo
     let telemetry = "/api/telemetry?focus=1";
     let inventory = "/api/characters/1/containers?carried_and_worn=true";
     let original_motion = read(telemetry).await[0]["position"]["motion"].clone();
+    let original_character = read("/api/characters/1").await;
+    assert_eq!(original_character["character"]["position_motion"], original_motion);
+    assert!(original_character["character"].get("location_epoch").is_none());
     let original_bag = read(inventory).await["containers"]["carried"]["contents"].clone();
     assert_eq!(original_bag["items"][0]["name"], "Native potion");
-    assert_eq!(send("/v1/report", report(1, 25000, &session)).await, 204);
+    assert_eq!(send("/v1/report", report(30, &session, 0, 6501.0)).await, 204);
     let bridged = read(telemetry).await;
     assert_eq!(bridged[0]["position"]["motion"], original_motion);
-    assert_eq!(bridged[0]["reported_at"], at + 1);
+    assert_eq!(bridged[0]["reported_at"], at + 30);
+    assert_eq!(bridged[0]["position_snapshot_at"], at);
     assert_eq!(bridged[0]["values"], json!({}));
     assert_eq!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
-    assert_eq!(send("/v1/report", report(2, 25000, &"b".repeat(32))).await, 204);
+    assert_eq!(send("/v1/telemetry/live", movement(30, 2, 0, 6502.0)).await, 204);
+    assert_eq!(send("/v1/report", report(31, &session, 1, 6510.0)).await, 204);
+    let teleported = read("/api/characters/1").await;
+    assert_eq!(teleported["character"]["previous_snapshot_at"], at + 30);
+    assert_ne!(teleported["character"]["position_motion"], original_motion);
+    assert_eq!(read(telemetry).await, json!([]));
+
+    assert_eq!(send("/v1/telemetry/live", movement(31, 3, 1, 6511.0)).await, 204);
+    assert_eq!(read(telemetry).await[0]["position"]["motion"], teleported["character"]["position_motion"]);
+    assert_eq!(send("/v1/telemetry/live", movement(31, 4, 2, 6520.0)).await, 204);
+    let live_first = read(telemetry).await;
+    assert_ne!(live_first[0]["position"]["motion"], teleported["character"]["position_motion"]);
+    assert_eq!(send("/v1/report", report(32, &session, 2, 6520.0)).await, 204);
+    let already_teleported = read(telemetry).await;
+    assert_eq!(already_teleported[0]["position"], live_first[0]["position"]);
+    assert_eq!(already_teleported[0]["position_snapshot_at"], at + 31);
+
+    assert_eq!(send("/v1/report", report(33, &"b".repeat(32), 2, 6520.0)).await, 204);
     assert_eq!(read(telemetry).await, json!([]));
     assert_ne!(read(inventory).await["containers"]["carried"]["contents"], original_bag);
+
+    let mut replacement = movement(33, 5, 2, 6520.0);
+    replacement["game_session"] = json!("b".repeat(32));
+    assert_eq!(send("/v1/telemetry/live", replacement).await, 204);
+    assert_eq!(read(telemetry).await[0]["values"]["hp"], 13);
+    assert_eq!(send("/v1/report", report(79, &"b".repeat(32), 2, 6520.0)).await, 204);
+    assert!(read("/api/characters/1").await["character"].get("previous_snapshot_at").is_none());
+    assert_eq!(read(telemetry).await, json!([]));
 }
 
 #[tokio::test]
@@ -790,7 +822,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     for sequence in [1, 2] {
         measurements.record(1, sample(sequence, Instant::now()));
     }
-    assert!(!changes.has_changed().unwrap());
+    assert!(matches!(changes.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
     {
         let latest = measurements.latest.lock().unwrap();
         assert_eq!(latest[&1].sequence, 2);
@@ -811,8 +843,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(latest[&1].observed_at.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
-    assert!(changes.has_changed().unwrap());
-    changes.borrow_and_update();
+    assert_eq!(changes.try_recv().unwrap().character, 1);
     assert!(measurements.latest.lock().unwrap()[&1].current(&reporter(), 25));
     {
         let mut latest = measurements.latest.lock().unwrap();
@@ -1220,7 +1251,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     missing_position["position"] = Value::Null;
     assert_eq!(push(missing_position).await, StatusCode::BAD_REQUEST);
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":format!("{session}:3"),
+    assert_eq!(read("Legion").await, json!([{"id":1,"reported_at":at,"position":{"motion":position_motion(&session, 3),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "party":[{"name":"Guard","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
@@ -1414,6 +1445,18 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     let focused = frame(&mut actors, 650).await;
     assert_eq!(focused[0]["nearby"]["players"][0]["x"], 10.0);
     assert_eq!(read("/api/telemetry?focus=1").await, focused);
+    let compact = read("/api/telemetry?focus=1&actors=false").await;
+    assert_eq!(compact[0]["position"], focused[0]["position"]);
+    assert_eq!(compact[0]["values"], focused[0]["values"]);
+    for omitted in ["party", "party_members", "map_observer", "nearby", "nearby_objects"] {
+        assert!(compact[0].get(omitted).is_none());
+    }
+    let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1&actors=false").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut compact_socket, _) = connect_async(request).await.unwrap();
+    assert_eq!(frame(&mut compact_socket, 1000).await, compact);
+
     let general = frame(&mut socket, 650).await;
     assert!(general[0].get("nearby").is_none());
     assert!(general[0]["values"].get("shield").is_none());
@@ -1430,16 +1473,18 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     app.live_measurements.record(1, drops);
     assert_eq!(frame(&mut actors, 650).await[0]["nearby_objects"]["drops"][0]["model"], 2147);
     let mut picked_up = sample(10, json!([]), Some(4));
+    // Deliver a valid sample whose lease ends shortly, without a later report or event.
+    picked_up.received = Instant::now() - MAX_AGE + Duration::from_millis(700);
     picked_up.nearby_objects = Some(NearbyObjects { npcs: None, drops: Some(Vec::new()) });
     app.live_measurements.record(1, picked_up);
     let cleared = frame(&mut actors, 650).await;
     assert_eq!(cleared[0]["nearby_objects"]["drops"], json!([]));
     assert!(cleared[0]["nearby_objects"].get("npcs").is_none());
 
-    app.live_measurements.latest.lock().unwrap().get_mut(&1).unwrap().received = Instant::now() - MAX_AGE;
-    assert_eq!(read("/api/telemetry?focus=1").await, json!([]));
-    assert_eq!(frame(&mut socket, 1500).await, json!([]));
+    assert!(tokio::time::timeout(Duration::from_millis(100), compact_socket.next()).await.is_err());
     assert_eq!(frame(&mut actors, 1500).await, json!([]));
+    assert_eq!(frame(&mut socket, 1500).await, json!([]));
+    assert_eq!(read("/api/telemetry?focus=1").await, json!([]));
     app.live_measurements.record(1, sample(11, json!([]), Some(4)));
     assert_eq!(frame(&mut socket, 650).await[0]["values"]["hp"], 38);
     assert_eq!(frame(&mut actors, 650).await[0]["values"]["hp"], 38);

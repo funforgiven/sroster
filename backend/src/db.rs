@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 149;
+const SCHEMA_VERSION: i64 = 150;
 
 #[derive(Clone)]
 pub struct App {
@@ -352,20 +352,23 @@ fn initialize(db: &mut Connection) -> Result<()> {
             CHECK(job_units IS NULL OR job_units='null' OR
                 (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991))")?;
     }
-    if version < 149 {
+    if version < 150 {
         tx.execute_batch("DROP VIEW IF EXISTS current_carried_inventory;
             DROP VIEW IF EXISTS inventory_display_containers;
             DROP VIEW IF EXISTS current_live_inventory;")?;
     }
     tx.execute_batch(&format!("CREATE VIEW IF NOT EXISTS current_live_inventory AS
-        SELECT f.character,f.kind,f.installation,f.account,f.at,f.changed_at,f.contents,f.observed_at,f.job_units
+        SELECT f.character,f.kind,f.installation,f.account,coalesce(r.renewed_at,f.at) AS at,
+            f.changed_at,f.contents,CASE WHEN r.renewed_at IS NULL THEN f.observed_at ELSE r.observed_at END AS observed_at,f.job_units
         FROM live_inventory_frames f JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation
           AND c.account_id IS f.account
           AND (c.reported_at=f.report_at OR c.latest->>'previous_snapshot_at'=f.report_at)
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
         JOIN social_frames s ON s.character=f.character AND s.installation=f.installation
           AND s.account IS f.account AND s.session=f.game_session AND s.game_disconnected_at IS NULL
-        WHERE f.at>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
+        LEFT JOIN live_inventory_leases r ON r.character=f.character AND r.report_at=f.report_at
+          AND r.frame_sequence=f.sequence AND r.credential_digest=i.credential_digest
+        WHERE coalesce(r.renewed_at,f.at)>unixepoch()-{FRESH_SECONDS} AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS};
         CREATE VIEW IF NOT EXISTS inventory_display_containers AS
         SELECT character,kind,installation,account,at,changed_at,contents,1 AS live FROM current_live_inventory
         UNION ALL
@@ -394,6 +397,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='watch_terms'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='watch_term_labels'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN watch_term_labels TEXT CHECK(json_type(watch_term_labels)='array')")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alchemy_attempts') WHERE name='model'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alchemy_attempts ADD COLUMN model INTEGER CHECK(model BETWEEN 1 AND 4294967295)")?;
@@ -2244,6 +2250,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
         let event = db.query_row("SELECT kind,private_owner FROM character_events WHERE id=1", [],
             |row| Ok((row.get::<_,String>(0)?,row.get::<_,Option<i64>>(1)?))).unwrap();
         assert_eq!(event, ("drop".to_owned(), None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_149_keeps_existing_watch_terms_available_after_the_label_upgrade() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"ALTER TABLE alert_preferences DROP COLUMN watch_term_labels;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms)
+                VALUES(1,7,1,0,'[]','["ébène bow","ring"]');
+            PRAGMA user_version=149;"#).unwrap();
+        initialize(&mut db).unwrap();
+        let settings = crate::alerts::settings_snapshot(&db, 1).unwrap();
+        assert_eq!(settings["settings"]["revision"], 7);
+        assert_eq!(settings["settings"]["watch_terms"], serde_json::json!(["ébène bow", "ring"]));
+        let labels = db.query_row("SELECT watch_term_labels FROM alert_preferences WHERE player=1",
+            [], |row| row.get::<_, Option<String>>(0)).unwrap();
+        assert!(labels.is_none());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 

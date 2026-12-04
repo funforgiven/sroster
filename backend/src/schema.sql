@@ -766,7 +766,8 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     shared INTEGER NOT NULL,
     kinds TEXT NOT NULL CHECK(json_valid(kinds)),
     no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60)),
-    watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')
+    watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array'),
+    watch_term_labels TEXT CHECK(json_type(watch_term_labels)='array')
 );
 
 CREATE TABLE IF NOT EXISTS alert_group_mutes (
@@ -1588,6 +1589,21 @@ CREATE TABLE IF NOT EXISTS live_inventory_frames (
     job_units TEXT CHECK(job_units IS NULL OR job_units='null' OR
         (json_type(job_units)='integer' AND CAST(job_units AS INTEGER) BETWEEN 0 AND 9007199254740991)),
     PRIMARY KEY(character,kind)
+);
+
+-- A small receipt extends its original live rows without rewriting their item blobs.
+CREATE TABLE IF NOT EXISTS live_inventory_leases (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    frame_sequence INTEGER NOT NULL,
+    credential_digest TEXT NOT NULL,
+    parts INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    renewed_from INTEGER,
+    renewed_at INTEGER,
+    observed_at INTEGER NOT NULL,
+    avatar_at INTEGER,
+    PRIMARY KEY(character, report_at, frame_sequence)
 );
 
 CREATE TRIGGER IF NOT EXISTS reset_picture_links AFTER UPDATE OF owner_id,account_id,installation_id ON sroster_character

@@ -44,7 +44,7 @@ enum ClientMessage {
 enum Wake {
     Roster { refresh: bool },
     Expiry,
-    Changed(Change),
+    Changed(Vec<Change>),
     AllViews,
     Subscribe(Vec<View>),
 }
@@ -75,6 +75,8 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
     let mut expiry = tokio::time::interval(Duration::from_secs(2));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     expiry.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    ticker.tick().await;
+    expiry.tick().await;
     let mut last: Option<Value> = None;
     let mut last_scope = None;
     let mut last_chat = None;
@@ -92,9 +94,26 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                 if version.is_err() { return; }
                 Wake::Roster { refresh: false }
             },
-            _ = expiry.tick(), if !views.is_empty() => Wake::Expiry,
-            change = view_changes.recv(), if !views.is_empty() => match change {
-                Ok(change) => Wake::Changed(change),
+            _ = expiry.tick(), if visible && !views.is_empty() => Wake::Expiry,
+            change = view_changes.recv(), if visible && !views.is_empty() => match change {
+                Ok(change) => {
+                    // A single native observation can invalidate several subscribed
+                    // topics. Read those snapshots once from one transaction.
+                    let mut batch = vec![change];
+                    let mut lagged = false;
+                    while batch.len() < 64 {
+                        match view_changes.try_recv() {
+                            Ok(next) => batch.push(next),
+                            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                                lagged = true;
+                                break;
+                            }
+                            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                        }
+                    }
+                    if lagged { Wake::AllViews } else { Wake::Changed(batch) }
+                }
                 Err(RecvError::Lagged(_)) => Wake::AllViews,
                 Err(RecvError::Closed) => return,
             },
@@ -105,6 +124,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                             if visible == next { continue; }
                             visible = next;
                             if !visible { continue; }
+                            view_changes = app.view_changes.subscribe();
                             Wake::Roster { refresh: true }
                         }
                         Ok(ClientMessage::Subscribe { views }) if views.len() <= MAX_VIEWS
@@ -121,15 +141,18 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
             }
         }};
         if let Wake::Subscribe(next) = &wake {
+            if views.is_empty() {
+                view_changes = app.view_changes.subscribe();
+            }
             views = next.iter().cloned().collect();
             sent.retain(|view, _| views.contains(view));
         }
         let selected = views
             .iter()
-            .filter(|&view| match &wake {
+            .filter(|&view| visible && match &wake {
                 Wake::Roster { .. } | Wake::AllViews => true,
                 Wake::Expiry => view.expires_between_reports(sent.get(view)),
-                Wake::Changed(change) => view.affected(*change, viewer, sent.get(view)),
+                Wake::Changed(batch) => batch.iter().any(|change| view.affected(*change, viewer, sent.get(view))),
                 Wake::Subscribe(_) => !sent.contains_key(view),
             })
             .cloned()

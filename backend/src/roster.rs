@@ -48,6 +48,9 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     let mut record: Value = serde_json::from_str(&raw).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
     })?;
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("location_epoch");
+    }
     let seen: i64 = row.get(4)?;
     record["id"] = json!(row.get::<_, i64>(0)?);
     record["name"] = json!(row.get::<_, String>(1)?);
