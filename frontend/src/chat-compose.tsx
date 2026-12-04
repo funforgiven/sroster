@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
 import { api } from "./lib/api";
+import { useConfirmedChatData } from "./lib/chat-query";
 import { useLiveView } from "./lib/live-views";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "./lib/chat-copy";
 import {
@@ -38,8 +39,8 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
     refetchInterval: (query) => streaming ? false : query.state.data?.receipts.some(isPending) ? 2000 : 8000,
     refetchOnWindowFocus: !streaming,
   });
-  const state = outgoing.isSuccess && outgoing.isFetchedAfterMount && outgoing.data.binding === binding
-    ? outgoing.data : null;
+  const confirmed = useConfirmedChatData(outgoing);
+  const state = confirmed?.binding === binding ? confirmed : null;
   const [chosen, setChosen] = useState("");
   const [target, setTarget] = useState("");
   const [text, setText] = useState("");
@@ -56,7 +57,7 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
   const staleAttempt = attempt && state?.session && attempt.session !== state.session;
   const pending = receipts.some(isPending) || (!!localReceipt && !receipts.some((receipt) => receipt.id === localReceipt));
   const addressed = channel !== null && needsChatTarget(channel);
-  const canCompose = Boolean(csrf && state?.session && channel && !sending && !pending && !recovered && !staleAttempt);
+  const canCompose = Boolean(csrf && !outgoing.isError && state?.session && channel && !sending && !pending && !recovered && !staleAttempt);
 
   useEffect(() => {
     if (!recovered) return;
@@ -108,7 +109,7 @@ export function ChatComposer({ path, scope, csrf, binding, secret, character }: 
     }
   }
 
-  if (outgoing.isError) return <ChatError error={outgoing.error} fallback="sendUnavailable" />;
+  if (!state && outgoing.isError) return <ChatError error={outgoing.error} fallback="sendUnavailable" />;
   if (!state) return <p role="status">{t("checkingChannels")}</p>;
   return (
     <div className="chat-compose">

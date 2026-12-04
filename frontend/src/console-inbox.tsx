@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
 import { ChatTimeline } from "./chat-timeline";
 import { api } from "./lib/api";
+import { useConfirmedChatData } from "./lib/chat-query";
 import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import type { ChatKey } from "./lib/chat-crypto";
@@ -44,13 +45,14 @@ function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
     refetchInterval: live ? false : 10000,
     refetchOnWindowFocus: !live,
   });
-  if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
-  if (!inbox.isSuccess || !inbox.isFetchedAfterMount) return <p role="status">{t("openingEncrypted")}</p>;
-  if (!inbox.data.sources.length) return <div className="stack">
+  const data = useConfirmedChatData(inbox);
+  if (!data && inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
+  if (!data) return <p role="status">{t("openingEncrypted")}</p>;
+  if (!data.sources.length) return <div className="stack">
     <p>{t("pickOwned")}</p>
     <Link to="/installations" hash="chat-keys">{t("setupInstructions")}</Link>
   </div>;
-  return <InboxHistory latest={inbox.data} scope={scope} refresh={() => inbox.refetch()} {...props} />;
+  return <InboxHistory latest={data} scope={scope} refresh={() => inbox.refetch()} {...props} />;
 }
 
 function useRememberedKeys(sources: ChatSource[]) {

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { ActivityStatus, useActivity } from "./character-activity";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { filterTownGoods } from "./lib/town-goods";
@@ -17,8 +17,9 @@ function TownGoods({ id }: { id: string }) {
   const shopId = useId();
   const [search, setSearch] = useState("");
   const [merchant, setMerchant] = useState<number | null>(null);
-  const stock = result.isSuccess ? result.data.observations?.town_shops : undefined;
-  const { merchantMissing, status, rows } = filterTownGoods(stock, merchant, search, result.data?.search_locale);
+  const activity = readableQueryData(result);
+  const stock = activity?.observations?.town_shops;
+  const { merchantMissing, status, rows } = filterTownGoods(stock, merchant, search, activity?.search_locale);
   const emptyCopy = {
     unavailable: "noGoodsSource",
     merchantUnavailable: "shopNotReported",
@@ -29,7 +30,7 @@ function TownGoods({ id }: { id: string }) {
   return <section className="stack" aria-labelledby="town-goods-heading">
     <h2 id="town-goods-heading">{t("nearbyGoods")}</h2>
     <ActivityStatus result={result} />
-    {result.isSuccess && <>
+    {activity && <>
       {stock?.limited && <p role="status">{t("limited")}</p>}
       <div className="data-card">
         <div className="data-card-toolbar">

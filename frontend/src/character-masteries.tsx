@@ -3,7 +3,7 @@ import { useCharacterTab } from "./lib/use-character-tab";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { equipmentHandValue } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { masteryCopy } from "./lib/mastery-copy";
@@ -123,7 +123,8 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const t = useCopy(masteryCopy);
   const locale = useLocale();
   const result = useActivity(id, "mastery");
-  const snapshot = result.error ? null : result.data?.observations?.mastery;
+  const activity = readableQueryData(result);
+  const snapshot = activity?.observations?.mastery;
   const [school, setSchool] = useState("");
   const [tab, setTab] = useCharacterTab(id, "masteries");
   const [search, setSearch] = useState("");
@@ -146,7 +147,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const disciplines = snapshot?.disciplines ?? [];
   const disciplineNames = new Map(disciplines.map(({ id, name }) => [id, name]));
   const disciplineName = (value: number | null) => value === null ? undefined : disciplineNames.get(value);
-  const matchesLabel = nativeNameMatcher(search, result.data?.search_locale);
+  const matchesLabel = nativeNameMatcher(search, activity?.search_locale);
   const matches = (name: string, mastery: number | null) => {
     if (school && String(mastery) !== school) return false;
     const discipline = disciplineName(mastery);
@@ -157,7 +158,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   const revision = snapshot?.edit_revision;
   const profile = snapshot?.profile;
   const awaitingReadback = !!appliedReceipt && submittedScope === scope && submitted?.revision === revision;
-  const writable = scope !== null && canWrite && Boolean(csrf) && character.online && result.data?.fresh === true && profile != null && profile === character.profile
+  const writable = scope !== null && canWrite && Boolean(csrf) && character.online && !result.error && activity?.fresh === true && profile != null && profile === character.profile
     && revision != null && revision === character.mastery_edit_revision;
   const activeEdit = edit?.scope === scope ? edit : null;
   const saved = snapshot?.auto;

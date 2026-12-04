@@ -115,7 +115,7 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
       await Promise.all(
         keys.map((queryKey) =>
           client.refetchQueries(
-            { queryKey, exact: queryKey[0] !== "containers", type: "active" },
+            { queryKey, exact: queryKey[0] === "guild-storage", type: "active" },
             { throwOnError: true },
           ),
         ),

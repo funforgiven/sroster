@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { TimeSeriesChart } from "./components/charts";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { deathRecapCopy, recapAge, recapMonsterLabels, recapThreatHint } from "./lib/death-recap-copy";
 import { eventDetailCopy } from "./lib/history-copy";
 import { useCopy, useLocale } from "./lib/locale";
@@ -68,10 +68,11 @@ function DeathRecapDetail({ event }: { event: number }) {
     queryFn: ({ signal }) => api<Recap>(`/api/history/deaths/${event}/recap`, { signal, cacheScope: scope }),
     enabled: scope !== null,
   });
-  if (recap.isError) return <p role="alert"><RequestErrorText error={recap.error} /></p>;
-  if (scope === null || recap.isPending) return <p role="status">{t("loading")}</p>;
+  const data = readableQueryData(recap);
+  if (!data && recap.isError) return <p role="alert"><RequestErrorText error={recap.error} /></p>;
+  if (scope === null || !data) return <p role="status">{t("loading")}</p>;
 
-  const { hits, hp, buffs, potions, fatal_pvp } = recap.data;
+  const { hits, hp, buffs, potions, fatal_pvp } = data;
   const threat = recapThreatHint(hits, fatal_pvp);
   const samples = hp.map((sample) => ({ at: -sample.before_ms, hp: sample.hp, max: sample.max }));
   return <>

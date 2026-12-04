@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { HourlyBarChart, TimeSeriesChart, type ChartSeries } from "./components/charts";
 import { useHistoryMarks, type Mark } from "./history-mark";
+import { useSession } from "./lib/session";
 import { useLiveView, type StatisticsPeriod } from "./lib/live-views";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
@@ -57,17 +58,20 @@ export function LiveExperienceChart({ id }: { id: number }) {
   const { percent } = formatStatistics(locale);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ range: "today", timezone });
-  const queryKey = ["statistics", id, "today", timezone];
-  const live = useLiveView({ topic: "statistics_today", character: id, timezone }, queryKey, true);
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const queryKey = ["statistics", id, "today", timezone, scope];
+  const live = useLiveView({ topic: "statistics_today", character: id, timezone }, queryKey, scope !== null);
   const query = useQuery({
     queryKey,
     meta: { characterAccess: true },
+    enabled: scope !== null,
     refetchInterval: live ? false : 20000,
-    queryFn: ({ signal }) => api<Result>(`/api/characters/${id}/statistics?${params}`, { signal }),
+    queryFn: ({ signal }) => api<Result>(`/api/characters/${id}/statistics?${params}`, { signal, cacheScope: scope }),
   });
-  if (query.error) return <p role="alert"><RequestErrorText error={query.error} /></p>;
-  if (!query.data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
-  const buckets = query.data.buckets;
+  const data = readableQueryData(query);
+  if (!data && query.error) return <p role="alert"><RequestErrorText error={query.error} /></p>;
+  if (!data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
+  const buckets = data.buckets;
   const numeric = buckets.flatMap((b) =>
     typeof b.xp_percent_per_hour === "number" && Number.isFinite(b.xp_percent_per_hour)
       ? [b.xp_percent_per_hour]
@@ -110,22 +114,23 @@ type HistoryMarker = { sample_at: number | null; latest_event: number | null; ma
 
 function useStatisticsHistory(id: number, period: StatisticsPeriod, mark: Mark | undefined, enabled: boolean) {
   const client = useQueryClient();
+  const scope = useSession(false).data?.cache_scope ?? null;
   const markId = mark?.id;
   const markAt = mark?.at ?? null;
   const selection = markId ? { kind: "mark", mark: markId } as const : { kind: "range", range: period } as const;
   const range = markId ?? period;
-  const markerKey = ["statistics-history-marker", id, range, markAt];
-  const queryKey = useMemo(() => ["statistics", id, range, markAt], [id, range, markAt]);
-  const live = useLiveView({ topic: "statistics_history", character: id, selection }, markerKey, enabled);
+  const markerKey = ["statistics-history-marker", id, range, markAt, scope];
+  const queryKey = useMemo(() => ["statistics", id, range, markAt, scope], [id, range, markAt, scope]);
+  const live = useLiveView({ topic: "statistics_history", character: id, selection }, markerKey, enabled && scope !== null);
   const marker = useQuery<HistoryMarker>({ queryKey: markerKey, meta: { characterAccess: true }, enabled: false }).data;
   const wasLive = useRef(false);
   const query = useQuery({
     queryKey,
     meta: { characterAccess: true },
-    enabled,
+    enabled: enabled && scope !== null,
     queryFn: ({ signal }) => {
       const filter = new URLSearchParams(markId ? { mark: markId } : { range: period });
-      return api<Result>(`/api/characters/${id}/statistics?${filter}`, { signal });
+      return api<Result>(`/api/characters/${id}/statistics?${filter}`, { signal, cacheScope: scope });
     },
     refetchInterval: ({ state }) => {
       if (!enabled) return false;
@@ -175,13 +180,13 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
   const changeMark = markSelection?.onChange ?? setLocalMark;
   const marks = useHistoryMarks(active);
   const available =
-    marks.data?.marks.filter((m) => m.characters.some((c) => c.id === id)) ??
+    readableQueryData(marks)?.marks.filter((m) => m.characters.some((c) => c.id === id)) ??
     [];
   const selectedMark = available.find((entry) => entry.id === mark);
-  const readAllowed = !mark || (marks.isSuccess && selectedMark !== undefined);
+  const readAllowed = !mark || selectedMark !== undefined;
   const query = useStatisticsHistory(id, period, selectedMark, active && readAllowed);
 
-  const series = readAllowed ? query.data : undefined;
+  const series = readAllowed ? readableQueryData(query) : undefined;
   const buckets = series?.buckets ?? [];
   const metricValues = (metric: Metric) =>
     buckets.flatMap((bucket) => {
@@ -282,7 +287,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
       {marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
       {!readAllowed && marks.isSuccess ? (
         <p role="alert"><RequestErrorText error="Mark unavailable." /></p>
-      ) : query.error ? (
+      ) : !series && query.error ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : !series ? (
         <p role="status">{t("loadingStatistics")}</p>

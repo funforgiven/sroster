@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { admissionListKey, admissionReviewCountKey, invalidateAdmissions } from "../src/lib/admission-queries.ts";
 import { apiResponse, ApiError, readableQueryData, sessionSocketUrl } from "../src/lib/api.ts";
+import { dashboardQueryCache } from "../src/lib/query-cache.ts";
 import { batchViewRequests, LiveViews } from "../src/lib/live-views.ts";
 import { noteDetailKey, notePageKey, notesKey } from "../src/lib/note-queries.ts";
 
@@ -636,4 +637,31 @@ test("background refreshes keep current content through outages and hide rejecte
   for (const status of [400, 401, 403, 404, 409]) {
     assert.equal(readableQueryData({ data, error: new ApiError(status, "rejected") }), undefined);
   }
+});
+
+test("losing authorization permanently discards that query's earlier successful read", async (t) => {
+  const client = new QueryClient({ queryCache: dashboardQueryCache() });
+  t.after(() => client.clear());
+  let error: Error | undefined;
+  const options = {
+    queryKey: ["social", "17", "owner"],
+    retry: false,
+    queryFn: async () => {
+      if (error) throw error;
+      return { members: ["authorized"] };
+    },
+  };
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  t.after(unsubscribe);
+  assert.deepEqual((await observer.refetch()).data, { members: ["authorized"] });
+  error = new ApiError(503, "temporarily unavailable");
+  assert.deepEqual(readableQueryData(await observer.refetch()), { members: ["authorized"] });
+  error = new ApiError(403, "revoked");
+  assert.equal(readableQueryData(await observer.refetch()), undefined);
+  assert.equal(client.getQueryData(options.queryKey), undefined);
+  error = new Error("offline");
+  assert.equal(readableQueryData(await observer.refetch()), undefined);
+  error = undefined;
+  assert.deepEqual(readableQueryData(await observer.refetch()), { members: ["authorized"] });
 });

@@ -254,12 +254,14 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   function updateMapDraft(change: Partial<MapScriptDraft>) {
     setMapDraft((previous) => ({ ...previous, ...change }));
   }
-  const queryKey = ["character", id];
-  const streaming = useLiveView({ topic: "character", character: Number(id) }, queryKey, true);
+  const scope = session.data?.cache_scope ?? null;
+  const queryKey = ["character", id, scope];
+  const streaming = useLiveView({ topic: "character", character: Number(id) }, queryKey, scope !== null);
   const result = useQuery({
     meta: { characterAccess: true, liveCharacter: streaming },
     queryKey,
-    queryFn: ({ signal }) => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`, { signal }),
+    queryFn: ({ signal }) => api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`, { signal, cacheScope: scope }),
+    enabled: scope !== null,
     refetchInterval: streaming ? false : 10000,
     refetchOnWindowFocus: !streaming,
   });

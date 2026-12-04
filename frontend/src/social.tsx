@@ -5,8 +5,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { api, readableQueryData, type Character } from "./lib/api";
 import type { PartyMember } from "./lib/live-measurements";
+import { useSession } from "./lib/session";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "./lib/social-copy";
@@ -71,13 +72,15 @@ type SocialFrame = SocialObservationTime & {
 };
 
 export function useSocial(id: string, enabled = true) {
-  const queryKey = ["social", id];
-  const live = useLiveView({ topic: "social", character: Number(id) }, queryKey, enabled);
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const active = enabled && scope !== null;
+  const queryKey = ["social", id, scope];
+  const live = useLiveView({ topic: "social", character: Number(id) }, queryKey, active);
   return useQuery({
     queryKey,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<SocialFrame>(`/api/characters/${encodeURIComponent(id)}/social`, { signal }),
-    enabled,
+    queryFn: ({ signal }) => api<SocialFrame>(`/api/characters/${encodeURIComponent(id)}/social`, { signal, cacheScope: scope }),
+    enabled: active,
     refetchInterval: live ? false : 12000,
     refetchOnWindowFocus: !live,
   });
@@ -88,12 +91,14 @@ const socialFilters = {
 } as const;
 
 function useFocusedSocial<T extends SocialObservationTime>(id: string, topic: keyof typeof socialFilters) {
-  const queryKey = ["social", id, topic];
-  const live = useLiveView({ topic, character: Number(id) }, queryKey, true);
+  const scope = useSession(false).data?.cache_scope ?? null;
+  const queryKey = ["social", id, topic, scope];
+  const live = useLiveView({ topic, character: Number(id) }, queryKey, scope !== null);
   return useQuery({
     queryKey,
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<T>(`/api/characters/${encodeURIComponent(id)}/social?${socialFilters[topic]}=true`, { signal }),
+    queryFn: ({ signal }) => api<T>(`/api/characters/${encodeURIComponent(id)}/social?${socialFilters[topic]}=true`, { signal, cacheScope: scope }),
+    enabled: scope !== null,
     refetchInterval: live ? false : 3000,
     refetchOnWindowFocus: !live,
   });
@@ -104,12 +109,12 @@ function SocialStatus({ result }: { result: Pick<ReturnType<typeof useSocial>, "
 } }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
+  const frame = readableQueryData(result);
+  if (!frame && result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (result.isPending) return <p role="status">{t("loading")}</p>;
-  const frame = result.data;
   if (frame?.at == null) return <p role="status">{t("waiting")}</p>;
   const time = new Date(frame.at * 1000);
-  const [before, after] = t(frame.fresh ? "observed" : "stale").split("{time}");
+  const [before, after] = t(frame.fresh && !result.error ? "observed" : "stale").split("{time}");
   return <p className="muted">{before}<time dateTime={time.toISOString()}>{time.toLocaleString(locale)}</time>{after}</p>;
 }
 
@@ -189,7 +194,7 @@ export function PlayersRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
   const result = useFocusedSocial<PlayersFrame>(id, "nearby_players");
-  const frame = result.data;
+  const frame = readableQueryData(result);
   const players = frame?.observations?.players;
   const observation = useMemo(() => players ? JSON.stringify(players) : null, [players]);
   const [clearedObservation, setClearedObservation] = useState<string | null>(null);
@@ -197,7 +202,7 @@ export function PlayersRoster({ id }: { id: string }) {
   useEffect(() => {
     setClearedObservation((previous) => previous === observation ? previous : null);
   }, [observation]);
-  const rows = !result.error && !cleared ? players?.rows : undefined;
+  const rows = !cleared ? players?.rows : undefined;
 
   return <section className="panel">
     <div className="row">
@@ -214,7 +219,7 @@ export function PlayersRoster({ id }: { id: string }) {
     </div>
     {!result.error && frame?.players_live ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
     {players?.source === "spawns" && <p className="muted">{t("spawnCoverage")}</p>}
-    {!result.error && frame?.at != null && (
+    {frame?.at != null && (
       !players ? <p>{t("nearbyUnavailable")}</p>
       : cleared ? <p>{t("nearbyCleared")}</p>
       : !rows?.length ? <p>{t(players.source === "spawns" ? "noSpawnPlayers"
@@ -267,7 +272,7 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
   const result = useFocusedSocial<PartyFrame>(id, "party_roster");
   const t = useCopy(socialCopy);
   const locale = useLocale();
-  const frame = result.data;
+  const frame = readableQueryData(result);
   const rows = frame?.observations?.party;
   const [openMember, setOpenMember] = useState<string | null>(null);
   const actions = !compact && character.online && frame?.fresh && !result.error ? memberActions : undefined;
@@ -278,8 +283,8 @@ export function PartyRoster({ character, compact = false, reportedCount, memberA
   return <section className="panel">
     <h2>{t("party")}</h2>
     {showingLive ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
-    {!result.error && rows == null && reportedCount != null && <p>{t("partySize", { count: socialNumber(reportedCount, locale) })}</p>}
-    {!result.error && frame?.at != null && (
+    {frame && rows == null && reportedCount != null && <p>{t("partySize", { count: socialNumber(reportedCount, locale) })}</p>}
+    {frame?.at != null && (
       rows == null ? <p>{t("partyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul className="divided-list">{rows.map((row) => <li key={row.name}>
@@ -337,7 +342,7 @@ export function GuildRoster({ id, reporter, name, canInvite }: { id: string; rep
   const [selected, setSelected] = useState<{ guild: string | undefined | null; name: string } | null>(null);
   const authorityTrigger = useRef<HTMLButtonElement>(null);
   const result = useFocusedSocial<GuildFrame>(id, "guild_roster");
-  const frame = result.data;
+  const frame = readableQueryData(result);
   const guildName = frame?.guild_name === undefined ? name : frame.guild_name;
   const guild = frame?.observations?.guild;
   const union = frame?.observations?.guild_union;
@@ -345,7 +350,7 @@ export function GuildRoster({ id, reporter, name, canInvite }: { id: string; rep
   const inviteAuthority = frame?.guild_live
     ? guild?.find((row) => row.name === reporter)?.authorities?.join
     : reportedInviteAuthority;
-  const member = tab === "guild" && !result.error && selected && selected.guild === guildName
+  const member = tab === "guild" && selected && selected.guild === guildName
     ? guild?.find((row) => row.name === selected.name) : undefined;
   return <section className="panel">
     <div className="row">
@@ -366,7 +371,7 @@ export function GuildRoster({ id, reporter, name, canInvite }: { id: string; rep
     {!result.error && frame?.guild_live && frame.fresh
       ? <p className="muted">{t("live")}</p>
       : <SocialStatus result={result} />}
-    {!result.error && frame?.at != null && (tab === "guild" ? (
+    {frame?.at != null && (tab === "guild" ? (
       guild == null ? <p>{t("guildUnavailable")}</p>
       : guild.length === 0 ? <p>{t("noGuildMembers")}</p>
       : <RosterTable rows={guild} onRowContextMenu={(event, row) => {
@@ -424,13 +429,13 @@ export function TaxiRoster({ id }: { id: string }) {
   const t = useCopy(socialCopy);
   const locale = useLocale();
   const result = useFocusedSocial<TaxiFrame>(id, "taxi");
-  const frame = result.data;
+  const frame = readableQueryData(result);
   const rows = frame?.observations?.taxi;
   const [tick, setTick] = useState(Date.now);
   const age = frame
     ? taxiObservationAge(frame.received_at, frame.now, (tick - result.dataUpdatedAt) / 1000)
     : null;
-  const estimate = frame?.fresh === true && !frame.taxi_live && age !== null && age <= 90;
+  const estimate = !result.error && frame?.fresh === true && !frame.taxi_live && age !== null && age <= 90;
   const counting = estimate && rows?.some((row) => row.party === true && row.exchanging === false
     && (row.remaining ?? 0) > 0) === true;
   useEffect(() => {
@@ -442,7 +447,7 @@ export function TaxiRoster({ id }: { id: string }) {
   return <section className="panel">
     <h2>{t("taxiPassengers")}</h2>
     <SocialStatus result={result} />
-    {!result.error && frame?.at != null && (
+    {frame?.at != null && (
       rows == null ? <p>{t("taxiUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noTaxiPassengers")}</p>
       : <RosterTable rows={rows} nameLabel="passenger" columns={[
@@ -468,19 +473,19 @@ export function AcademyRoster({ id }: { id: string }) {
   const role = useCopy(academyRoleCopy);
   const locale = useLocale();
   const result = useFocusedSocial<AcademyFrame>(id, "academy");
-  const frame = result.data;
+  const frame = readableQueryData(result);
   const rows = frame?.observations?.academy;
   const notice = frame?.observations?.academy_notice;
   return <section className="panel">
     <div className="row">
       <h2>{t("academy")}</h2>
-      {!result.error && !!rows?.length && <Dialog.Root>
+      {!!rows?.length && <Dialog.Root>
         <Dialog.Trigger render={<Button variant="outline" />}>{t("viewNotice")}</Dialog.Trigger>
         <Dialog.Portal>
           <Dialog.Backdrop className="pin-backdrop" />
           <Dialog.Popup className="panel pin-dialog stack">
             <Dialog.Title>{t("academyNotice")}</Dialog.Title>
-            <Dialog.Description>{t(notice ? frame?.fresh ? "noticeFresh" : "noticeStale" : "noticeUnknown")}</Dialog.Description>
+            <Dialog.Description>{t(notice ? frame?.fresh && !result.error ? "noticeFresh" : "noticeStale" : "noticeUnknown")}</Dialog.Description>
             {notice && (notice.title || notice.body ? <>
               {notice.title && <h3>{notice.title}</h3>}
               {notice.body && <p className="academy-notice">{notice.body}</p>}
@@ -493,7 +498,7 @@ export function AcademyRoster({ id }: { id: string }) {
     {!result.error && frame?.academy_live && frame.fresh
       ? <p className="muted">{t("live")}</p>
       : <SocialStatus result={result} />}
-    {!result.error && frame?.at != null && (
+    {frame?.at != null && (
       rows == null ? <p>{t("academyUnavailable")}</p>
       : rows.length === 0 ? <p>{t("noAcademyMembers")}</p>
       : <RosterTable rows={rows} columns={[
