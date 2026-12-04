@@ -349,13 +349,17 @@ export function DashboardShell({ children, footer, user, csrf, connection, iconS
             aria-label={t("backToRoster")} title={t("backToRoster")}><ArrowLeft size={19} aria-hidden="true" /></Link>}
           <span className="dashboard-location">{title}</span>
           <div className="dashboard-utilities">
-            <span className="badge dashboard-connection" data-dot role="status" title={connectionDetail}
-              data-tone={connection === "live" ? "ok" : connection === "refreshing" ? "warn" : undefined}>
-              <span className="dashboard-connection-label" aria-hidden="true"
-                data-connecting={t("connecting")} data-refreshing={t("refreshing")}>
-                <span>{t(connection)}</span>
+            <span className="dashboard-connection-slot" role="status" title={connectionDetail}>
+              <span className="badge dashboard-connection" data-dot
+                data-tone={connection === "live" ? "ok" : connection === "refreshing" ? "warn" : undefined}>
+                <span aria-hidden="true">{t(connection)}</span>
+                <span className="sr-only">{connectionDetail}</span>
               </span>
-              <span className="sr-only">{connectionDetail}</span>
+              {(["connecting", "refreshing"] as const).map((state) => (
+                <span key={state} className="badge dashboard-connection dashboard-connection-size" data-dot aria-hidden="true">
+                  <span>{t(state)}</span>
+                </span>
+              ))}
             </span>
             <InstallApp pathname={pathname} />
             <AlertBell csrf={csrf} locked={user.locked} />

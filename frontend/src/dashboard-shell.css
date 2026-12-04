@@ -203,23 +203,26 @@
   align-items: center;
   gap: .4rem;
 }
-.dashboard-connection {
+/* Reserve the space needed by translated status changes while the visible badge hugs its label. */
+.dashboard-connection-slot {
+  display: grid;
+  align-items: center;
   min-width: 0;
   max-width: min(10rem, 30vw);
 }
+.dashboard-connection {
+  grid-area: 1 / 1;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+}
 .dashboard-connection::before { flex: 0 0 .4rem; }
-/* Reserve the translated connection labels' footprint while the socket reconnects. */
-.dashboard-connection-label {
-  display: grid;
+.dashboard-connection > span {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.dashboard-connection-label > span,
-.dashboard-connection-label::before,
-.dashboard-connection-label::after { grid-area: 1 / 1; }
-.dashboard-connection-label::before { content: attr(data-connecting); visibility: hidden; }
-.dashboard-connection-label::after { content: attr(data-refreshing); visibility: hidden; }
+.dashboard-connection-size { visibility: hidden; pointer-events: none; }
 .dashboard-status-dot {
   inline-size: .52rem;
   block-size: .52rem;
