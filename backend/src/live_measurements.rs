@@ -27,7 +27,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::broadcast;
 
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(6);
 const PARTY_LIMIT: usize = 16;
@@ -35,10 +35,21 @@ const NEARBY_MARKER_LIMIT: usize = 128;
 // An accepted report timestamp can be ahead of the receiver's clock on upload.
 const SEQUENCE_AGE: Duration = Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64);
 
-#[derive(Default)]
 pub(crate) struct Measurements {
     latest: Mutex<HashMap<i64, Sample>>,
-    changes: watch::Sender<u64>,
+    changes: broadcast::Sender<MeasurementChange>,
+}
+
+#[derive(Clone, Copy)]
+struct MeasurementChange {
+    character: i64,
+    values_or_position: bool,
+}
+
+impl Default for Measurements {
+    fn default() -> Self {
+        Self { latest: Mutex::default(), changes: broadcast::channel(64).0 }
+    }
 }
 
 #[derive(Deserialize)]
@@ -423,6 +434,7 @@ pub(crate) enum TownShopsReading {
 pub struct Scope {
     server: Option<String>,
     focus: Option<i64>,
+    actors: Option<bool>,
     cache_scope: Option<String>,
 }
 
@@ -486,7 +498,7 @@ impl Measurements {
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
-        Ok(self.scoped(db, viewer, None, None, ScopeKind::ExactLive, |id, sample, _, report| {
+        Ok(self.scoped(db, viewer, None, None, ScopeKind::ExactLive, |id, sample, _, report, _| {
             Some((id, TrainingSighting::observed(sample, report)))
         })?.into_iter().collect())
     }
@@ -630,20 +642,19 @@ impl Measurements {
         let taxi_changed = previous.and_then(|previous| previous.taxi.as_ref()) != sample.taxi.as_ref();
         let overlay_panels = crate::overlays::panel_measurements_changed(previous.map(|sample| &sample.values), &sample.values)
             || previous.and_then(|sample| sample.observed_at).is_some() != sample.observed_at.is_some();
-        let changed = previous.is_none_or(|previous| {
-            previous.teleport != sample.teleport
-                || previous.point != sample.point
-                || previous.map_observer != sample.map_observer
+        let values_or_position = previous.is_none_or(|previous| previous.teleport != sample.teleport
+            || previous.point != sample.point || previous.values != sample.values
+            || previous.bot_run.and_then(BotRun::elapsed) != sample.bot_run.and_then(BotRun::elapsed));
+        let changed = values_or_position || previous.is_some_and(|previous| {
+            previous.map_observer != sample.map_observer
                 || previous.party != sample.party
                 || party_roster_changed
                 || previous.nearby != sample.nearby
                 || previous.nearby_objects != sample.nearby_objects
-                || previous.bot_run.and_then(BotRun::elapsed) != sample.bot_run.and_then(BotRun::elapsed)
-                || previous.values != sample.values
         });
         latest.insert(id, sample);
         if changed {
-            self.changes.send_modify(|version| *version = version.wrapping_add(1));
+            let _ = self.changes.send(MeasurementChange { character: id, values_or_position });
         }
         Ok(Changes { measurements: changed, character_level, map_area: area_changed, map_motion: !same_teleport,
             map_height, location: location_changed,
@@ -655,10 +666,10 @@ impl Measurements {
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
-        kind: ScopeKind, select: impl Fn(i64, &Sample, i64, ReportLocation) -> Option<T>) -> Result<Vec<T>> {
+        kind: ScopeKind, mut select: impl FnMut(i64, &Sample, i64, ReportLocation, i64) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at,
-                c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch'
+                c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch',unixepoch(c.received_at)+{ONLINE_SECONDS}+1
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
@@ -672,11 +683,11 @@ impl Measurements {
             Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
             row.get::<_, i64>(5)?,
             ReportLocation { region: row.get(6)?, epoch: row.get(8)? },
-            row.get::<_, Option<i64>>(7)?,
+            row.get::<_, Option<i64>>(7)?, row.get::<_, i64>(9)?,
         )))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, sample| sample.retain_sequence());
-        Ok(rows.into_iter().filter_map(|(id, reporter, at, location, previous)| {
+        Ok(rows.into_iter().filter_map(|(id, reporter, at, location, previous, online_until)| {
             let sample = latest.get(&id)?;
             let allowed = match kind {
                 ScopeKind::LiveFrames => sample.current(&reporter, at)
@@ -687,12 +698,18 @@ impl Measurements {
                 // so expiry cannot revive pre-teleport map observations.
                 ScopeKind::MapContext => sample.reporter == reporter && sample.at == at,
             };
-            if allowed { select(id, sample, at, location) } else { None }
+            if allowed { select(id, sample, at, location, online_until) } else { None }
         }).collect())
     }
 
-    fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, ScopeKind::LiveFrames, |id, sample, reported_at, _| {
+    fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<(Vec<Frame>, Option<Instant>)> {
+        let mut expires: Option<Instant> = None;
+        let now = Instant::now();
+        let wall_now = chrono::Utc::now().timestamp_millis();
+        let actors = scope.actors != Some(false);
+        let frames = self.scoped(db, viewer, scope.server.as_deref(), scope.focus, ScopeKind::LiveFrames, |id, sample, reported_at, _, online_until| {
+            let until_offline = (online_until.saturating_mul(1000) - wall_now).max(0) as u64;
+            let mut deadline = (sample.received + MAX_AGE).min(now + Duration::from_millis(until_offline));
             // Hold the map layer across one new snapshot. Only the exact anchor
             // supplies measurements and revisioned gameplay choices.
             let current = sample.at == reported_at;
@@ -700,28 +717,31 @@ impl Measurements {
             if current {
                 values.clone_from(&sample.values);
                 if let Some(run) = sample.bot_run.filter(|run| run.received.elapsed() < MAX_AGE) {
+                    deadline = deadline.min(run.received + MAX_AGE);
                     values.insert("botting".into(), json!(run.since.is_some()));
                     values.insert("botting_seconds".into(), json!(run.elapsed()));
                 } else if values.get("botting").and_then(Value::as_bool) == Some(false) {
                     values.insert("botting_seconds".into(), Value::Null);
                 }
             }
+            expires = Some(expires.map_or(deadline, |previous| previous.min(deadline)));
             Some(Frame {
                 id, reported_at, position_snapshot_at: (!current).then_some(sample.at),
-                values, party: sample.party.clone(),
-                map_observer: sample.map_observer.filter(|_| scope.focus.is_some() || sample.party.is_some()),
-                party_members: sample.party_members.clone(),
-                nearby: scope.focus.and_then(|_| sample.nearby.clone()),
-                nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
+                values, party: sample.party.as_ref().filter(|_| actors).cloned(),
+                map_observer: sample.map_observer.filter(|_| actors && (scope.focus.is_some() || sample.party.is_some())),
+                party_members: sample.party_members.as_ref().filter(|_| actors).cloned(),
+                nearby: sample.nearby.as_ref().filter(|_| actors && scope.focus.is_some()).cloned(),
+                nearby_objects: sample.nearby_objects.as_ref().filter(|_| actors && scope.focus.is_some()).cloned(),
                 position: sample.point.map(|point| Position {
                     point, motion: position_motion(&sample.reporter.session, sample.teleport),
                 }),
             })
-        })
+        })?;
+        Ok((frames, expires))
     }
 
     pub(crate) fn map_contexts(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, MapContext>> {
-        Ok(self.scoped(db, viewer, Some(server), None, ScopeKind::MapContext, |id, sample, _, _| {
+        Ok(self.scoped(db, viewer, Some(server), None, ScopeKind::MapContext, |id, sample, _, _, _| {
             Some((id, MapContext::observed(sample)))
         })?
             .into_iter().collect())
@@ -1101,7 +1121,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap, Query(scope): Query
     let viewer = auth::user(&app, &headers).await?.id;
     validate_scope(&scope)?;
     let measurements = app.live_measurements.clone();
-    let frame = app.db(move |db| measurements.snapshot(db, viewer, &scope)).await?;
+    let (frame, _) = app.db(move |db| measurements.snapshot(db, viewer, &scope)).await?;
     Ok(Json(frame).into_response())
 }
 
@@ -1123,51 +1143,65 @@ pub async fn upgrade(
 async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, scope: Scope) {
     let mut measurements_changed = app.live_measurements.changes.subscribe();
     let mut roster_changed = app.changes.subscribe();
-    let mut ticker = tokio::time::interval(Duration::from_millis(150));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut ping = tokio::time::interval(Duration::from_secs(15));
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    ping.tick().await;
     let mut last = None;
-    let mut last_check = Instant::now();
-    let mut last_ping = Instant::now();
     loop {
-        let scope_changed = tokio::select! {
-            _ = ticker.tick() => false,
-            _ = roster_changed.changed() => true,
-            message = socket.recv() => match message {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                _ => return,
-            },
-        };
-        let sample_changed = measurements_changed.has_changed().unwrap_or(false);
-        // Idle viewers still see expiry and revocation without waiting for movement.
-        if last.is_some() && !sample_changed && !scope_changed && last_check.elapsed() < Duration::from_secs(1) {
-            continue;
-        }
-        measurements_changed.borrow_and_update();
-        last_check = Instant::now();
         let measurements = app.live_measurements.clone();
         let session = viewer.session_digest().to_owned();
-        let scope = scope.clone();
-        let viewer = viewer.id;
-        let Ok(frame) = app.db(move |db| {
+        let projection = scope.clone();
+        let player = viewer.id;
+        let Ok(state) = app.db(move |db| {
             let tx = db.transaction()?;
-            let active: Option<i64> = tx.query_row(
-                "SELECT player FROM web_sessions WHERE digest=?1 AND player=?2 AND expires>unixepoch()",
-                params![session, viewer], |row| row.get(0),
+            // Access expires at the stored deadline even on a completely idle socket.
+            let access_until: Option<i64> = tx.query_row(
+                "SELECT min(s.expires,coalesce((
+                    SELECT min(x.expires_at) FROM friend_grant_expirations x
+                    JOIN sroster_friendgrant g ON g.id=x.grant_id
+                    WHERE g.grantee_id=s.player AND x.expires_at>unixepoch()
+                ),s.expires)) FROM web_sessions s WHERE s.digest=?1 AND s.player=?2 AND s.expires>unixepoch()",
+                params![session, player], |row| row.get(0),
             ).optional()?;
-            active.map(|user| measurements.snapshot(&tx, user, &scope)).transpose()
+            access_until.map(|until| Ok((measurements.snapshot(&tx, player, &projection)?, until))).transpose()
         }).await else { return };
-        let Some(frame) = frame else {
+        let Some(((frame, expires), access_until)) = state else {
             let _ = socket.send(Message::Close(None)).await;
             return;
         };
-        if last_ping.elapsed() >= Duration::from_secs(15) {
-            if socket.send(Message::Ping(Default::default())).await.is_err() { return; }
-            last_ping = Instant::now();
-        }
         if last.as_ref() != Some(&frame) {
             let Ok(body) = serde_json::to_string(&frame) else { return };
-            if socket.send(Message::Text(body.into())).await.is_err() { return; }
+            if !crate::live::send(&mut socket, Message::Text(body.into())).await { return; }
             last = Some(frame);
+        }
+        // Coalesce a burst from multiple bots. Quiet sockets sleep until a
+        // relevant sample, lease, permission, or connection deadline.
+        let next_frame = tokio::time::Instant::now() + Duration::from_millis(250);
+        let mut dirty = false;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(next_frame), if dirty => break,
+                _ = crate::live::until_unix(Some(access_until)) => break,
+                _ = crate::live::until_instant(expires) => break,
+                result = roster_changed.changed() => {
+                    if result.is_err() { return; }
+                    break;
+                }
+                result = measurements_changed.recv() => match result {
+                    Ok(change) if scope.focus.is_none_or(|id| id == change.character)
+                        && (scope.actors != Some(false) || change.values_or_position) => dirty = true,
+                    Ok(_) => (),
+                    Err(broadcast::error::RecvError::Lagged(_)) => dirty = true,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+                _ = ping.tick() => {
+                    if !crate::live::send(&mut socket, Message::Ping(Default::default())).await { return; }
+                }
+                message = socket.recv() => match message {
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
+                    _ => return,
+                }
+            }
         }
     }
 }

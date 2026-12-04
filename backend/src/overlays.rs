@@ -157,8 +157,10 @@ fn initial_settings() -> Settings {
 
 pub async fn manage(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    app.db(move |db| management_snapshot(&db.transaction()?, owner).map(Json))
-        .await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        management_snapshot(&tx, owner).map(Json)
+    }).await
 }
 
 fn source_version(digest: &str) -> String {

@@ -64,6 +64,9 @@ fn trade_transport_choices(input: &Value) -> Option<Vec<Value>> {
 
 type Sample = (i64, i64, f64, Option<f64>, f64);
 const XP_RATE_WINDOW_SECONDS: i64 = 330;
+// Allow one 30-second report cycle and scheduling jitter. Individual live
+// frames must still meet their six-second lease during the handoff.
+const MAX_SNAPSHOT_HANDOFF_SECONDS: i64 = 45;
 pub(crate) const REPORT_CLOCK_SKEW: i64 = 75;
 
 #[derive(Deserialize)]
@@ -817,7 +820,8 @@ fn persist_report(db: &mut Connection, token_hash: String, report: Report, now: 
     }
     let same_run = continuous.filter(|_| session.is_some());
     if measurements.get("continuous_snapshot").and_then(Value::as_bool) == Some(true)
-        && let Some(previous) = same_run.filter(|old| old.game_disconnected_at.is_none() && report.at - old.at == 1)
+        && let Some(previous) = same_run.filter(|old| old.game_disconnected_at.is_none()
+            && report.at - old.at <= MAX_SNAPSHOT_HANDOFF_SECONDS && now - old.received <= MAX_SNAPSHOT_HANDOFF_SECONDS)
     {
         measurements.insert("previous_snapshot_at".into(), json!(previous.at));
     }

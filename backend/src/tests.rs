@@ -589,6 +589,10 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
     let frame: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{},"counts":{}}}));
 
+    socket.send(Message::Text(r#"{"type":"visibility","visible":false}"#.into())).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
+    assert_eq!(socket.next().await.unwrap().unwrap().to_text().unwrap(), r#"{"type":"heartbeat"}"#);
+
     let response = api.clone().oneshot(Request::post("/v1/containers")
         .header("authorization", format!("Bearer {credential}"))
         .header("content-type", "application/json")
@@ -605,6 +609,10 @@ async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
             ]}
         }}).to_string())).unwrap()).await.unwrap();
     assert_eq!(response.status(), 204);
+    assert!(tokio::time::timeout(Duration::from_millis(200), socket.next()).await.is_err());
+    socket.send(Message::Text(r#"{"type":"visibility","visible":true}"#.into())).await.unwrap();
+    let resumed: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(resumed["type"], "roster");
     let update = tokio::time::timeout(Duration::from_secs(1), socket.next()).await.unwrap().unwrap().unwrap();
     let update: Value = serde_json::from_str(update.to_text().unwrap()).unwrap();
     let ordinary = api.clone().oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
