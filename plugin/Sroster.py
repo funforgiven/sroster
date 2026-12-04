@@ -86,7 +86,12 @@ except ImportError:
 finally:
     sys.path.remove(publisher_dependencies)
 
-PUBLISHER_SNAPSHOT_SECONDS = 1
+# The durable report anchors the live streams. Native callbacks and changed readings
+# have independent delivery, and a forced readback can advance the next report.
+PUBLISHER_SNAPSHOT_SECONDS = 30
+PUBLISHER_RETRY_SECONDS = 5
+LIVE_MEASUREMENT_SECONDS = 1
+LIVE_DETAIL_SECONDS = 3
 LIVE_WORK_POLL_SECONDS = 2
 NATIVE_ROUTE_COOLDOWN_SECONDS = 5
 next_report = 0
@@ -4635,6 +4640,15 @@ class SourceHTTPSHandler(request.HTTPSHandler):
         return self.do_open(partial(SourceHTTPSConnection, self.source), req, context=self._context)
 
 
+@lru_cache(maxsize=1)
+def system_tls_context():
+    return ssl.create_default_context()
+
+
+def publisher_tls_context(ca_path):
+    return ssl.create_default_context(cafile=str(ca_path)) if ca_path else system_tls_context()
+
+
 def publisher_client(context):
     source = read_network_source()
     if source is None:
@@ -4706,13 +4720,8 @@ PUBLISHER_SOCKET_KINDS = {
     "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
     "telemetry/combat": "combat",
 }
-PUBLISHER_SOCKET_SNAPSHOTS = {
-    "report", "containers", "telemetry/consignment", "telemetry/stall", "map", "events", "social",
-    "protection", "attack", "town", "town-buy", "pick_filter", "pick-rules", "pick-rules/shared",
-    "party", "training", "trace", "auto_configure", "bot_notifications", "pet", "quest_options",
-    "trade_options", "stall_options", "exchange", "academy", "guild", "stall-rules", "trade-items",
-    "quest-catalog", "quest-rules", "chat/messages",
-}
+# These event routes use the negotiated generic envelope on compatible receivers.
+PUBLISHER_SOCKET_EVENTS = {"events", "chat/messages", "telemetry/consignment", "telemetry/stall"}
 
 
 class PublisherSocket:
@@ -4733,7 +4742,7 @@ class PublisherSocket:
 
     def upload(self, config, url, token, route, body):
         kind = PUBLISHER_SOCKET_KINDS.get(route)
-        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_SNAPSHOTS):
+        if websocket is None or (kind is None and route not in PUBLISHER_SOCKET_EVENTS):
             return None
         limit = ({"telemetry/inventory": 262144, "telemetry/combat": 65536}.get(route, 32 * 1024)
                  if kind is not None else 262144)
@@ -4774,8 +4783,6 @@ class PublisherSocket:
                     self.close()
                     self.retry_at = time.monotonic() + 15
                 if status == 204:
-                    if route == "report" and not isinstance(response.get("capabilities"), list):
-                        raise ValueError("Missing publisher capabilities")
                     self.accepted = True
                 return response
             except (websocket.WebSocketException, OSError, ValueError):
@@ -4828,6 +4835,7 @@ class ReportCapabilities(SimpleNamespace):
             console=get_header("X-Sroster-Native-Console") == "1",
             stall_sales=get_header("X-Sroster-Live-Stall-Sales") == "1",
             cargo=get_header("X-Sroster-Live-Cargo") == "1",
+            inventory_renewal=get_header("X-Sroster-Inventory-Renewal") == "1",
             guild=get_header("X-Sroster-Live-Guild") == "1",
             academy=get_header("X-Sroster-Live-Academy") == "1",
             quests=get_header("X-Sroster-Live-Quests") == "1",
@@ -4998,7 +5006,9 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
         body = payload_bytes(dict(data, observations=dict(observations, players=reduced)))
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
-    if route == "telemetry/inventory" and len(body) > 262144:
+    # A compact renewal may refer only to the complete inventory frame accepted on the wire.
+    complete_inventory = len(body) <= 262144 if route == "telemetry/inventory" else None
+    if complete_inventory is False:
         frame = {key: value for key, value in data.items() if key not in ("containers", "job_goods")}
         for kind in ("carried", "equipment"):
             if kind in frame:
@@ -5013,7 +5023,7 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
             if len(encoded) <= 262144:
                 cargo, body = candidate, encoded
         if not cargo and "carried" not in frame:
-            return None  # A complete oversized source can still use the regular container report.
+            return False  # A complete oversized source can still use the regular container report.
     if route == "containers" and len(body) > 1_048_576:
         trimmed = {kind: trim_inventory_details(value) for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
@@ -5021,12 +5031,9 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
     if receipt is not None:
         if receipt["status"] != 204:
             raise error.HTTPError(endpoint, receipt["status"], "Publisher rejected the frame", {}, None)
-        if route == "report":
-            capabilities = receipt["capabilities"]
-            return ReportCapabilities.from_headers(lambda name: "1" if name.lower() in capabilities else None)
-        return None
+        return complete_inventory
     ca_file = config.get("ca_file")
-    context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
+    context = publisher_tls_context(CONFIG.parent / ca_file if ca_file else None)
     client = publisher_client(context)
     req_headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
     wire_body = body
@@ -5045,7 +5052,7 @@ def post(config, data, route="report", expected_credential=None, *, query=""):
         if response.status == 204:
             if route == "report":
                 return ReportCapabilities.from_response(response)
-            return None
+            return complete_inventory
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
                                                 "native-assets/next", "map/radar/next", "3d/live/next",
                                                 "3d/assets/next", "3d/assets/results"):
@@ -10345,6 +10352,8 @@ class LiveGameEvents:
         self.scoped_frame = None
 
     def tick_disconnects(self, config, now):
+        if not event_buffer:
+            return
         token_file = (config or {}).get("token_file")
         if not isinstance(token_file, str) or not token_file or now < self.next_disconnect_attempt:
             return
@@ -10401,7 +10410,7 @@ class LiveGameEvents:
         return field is not None and event.get(field) == session
 
     def tick(self, config, now):
-        if game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
+        if not event_buffer or game_loading or now < self.next_attempt or (self.worker and self.worker.is_alive()):
             return
         frame = last_confirmed_game_frame
         if frame is None or frame != active_game_frame:
@@ -11174,6 +11183,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     live_game_events.level_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.level_ups else None
     live_game_events.alchemy_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.alchemy_attempts else None
     live_game_events.accept_report(confirmed, data)
+    live_measurements.inventory_renewal_frame = confirmed if getattr(capabilities, "inventory_renewal", False) is True else None
     live_measurements.cargo_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.cargo else None
     live_measurements.storage_frame = confirmed if isinstance(capabilities, ReportCapabilities) and capabilities.storage else None
     live_measurements.storage_same_second = getattr(capabilities, "storage_same_second", False)
@@ -11660,6 +11670,8 @@ class LiveMeasurementPublisher:
         self.next_refresh = 0
         self.retry_after = 0
         self.sequence = 0
+        self.sample_frame = None
+        self.next_sample = 0
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
@@ -11702,6 +11714,8 @@ class LiveMeasurementPublisher:
         self.inventory_observed_at = None
         self.inventory_worker = None
         self.last_inventory = None
+        self.inventory_renewal_frame = None
+        self.acknowledged_inventory = None
         self.next_inventory = 0
         self.inventory_retry = 0
         self.inventory_sequence = 0
@@ -11728,6 +11742,10 @@ class LiveMeasurementPublisher:
         if (not confirmed or active_game_frame != confirmed
                 or not any_reporters_allowed(config, "live_measurement_characters")):
             return
+        if self.sample_frame == confirmed and now < self.next_sample:
+            return
+        self.sample_frame = confirmed
+        self.next_sample = now + LIVE_MEASUREMENT_SECONDS
         scope, report_at = confirmed
         me = optional_read("get_character_data") or {}
         account = social_int(me.get("account_id"), 1, 2**63 - 1)
@@ -11750,7 +11768,7 @@ class LiveMeasurementPublisher:
                         reverse_entry, suit_actions, "suit" in native_transitions)
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
-            self.next_detail = now + 1
+            self.next_detail = now + LIVE_DETAIL_SECONDS
             native_region = me.get("region")
             if social_region(native_region) != region:
                 native_region = region
@@ -11935,34 +11953,60 @@ class LiveMeasurementPublisher:
             self.sent_quests = None
         if "town_shops" in body:
             self.sent_town_shops = None
+        if "players" in body:
+            self.sent_players = None
 
     def publish_inventory(self, config, confirmed, session, now):
-        if (self.inventory is None or now < self.inventory_retry
-                or (self.inventory_worker and self.inventory_worker.is_alive())):
+        negotiated = self.inventory_renewal_frame == confirmed
+        if self.inventory is None:
+            if negotiated:
+                self.acknowledged_inventory = self.last_inventory = None
+            return
+        if now < self.inventory_retry or (self.inventory_worker and self.inventory_worker.is_alive()):
+            return
+        scope, at = confirmed
+        observed = self.inventory_observed_at
+        if negotiated and (observed is None or observed < at or not 0 <= int(time.time()) - observed <= LIVE_DETAIL_SECONDS):
             return
         identity = confirmed, session, self.inventory
         if identity == self.last_inventory and now < self.next_inventory:
             return
+        baseline = self.acknowledged_inventory
+        eligible = negotiated and "carried" in self.inventory and "equipment" in self.inventory
+        unchanged = eligible and baseline is not None and baseline[0] == identity
+        if unchanged and observed <= baseline[2]:
+            return  # A timer tick without a new native observation cannot renew a lease.
         self.last_inventory = identity
         self.next_inventory = now + 3
         self.inventory_sequence += 1
-        scope, at = confirmed
-        body = dict(self.inventory, server=scope[0], name=scope[1], at=at, game_session=session,
-                    sequence=self.inventory_sequence, observed_at=self.inventory_observed_at)
-        self.inventory_worker = threading.Thread(target=self.send_inventory, args=(config, body, scope[-1]), daemon=True)
+        body = dict(server=scope[0], name=scope[1], at=at, game_session=session,
+                    sequence=self.inventory_sequence, observed_at=observed)
+        if unchanged:
+            body["renew_sequence"] = baseline[1]
+        else:
+            body.update(self.inventory)
+        self.inventory_worker = threading.Thread(target=self.send_inventory,
+                                                 args=(config, body, scope[-1], identity if eligible else None), daemon=True)
         self.inventory_worker.start()
 
-    def send_inventory(self, config, body, credential):
+    def send_inventory(self, config, body, credential, identity):
         try:
-            post(config, body, "telemetry/inventory", credential)
+            complete = post(config, body, "telemetry/inventory", credential)
         except error.HTTPError as exc:
             retry = {404: 30, 409: 0}.get(exc.code, 2)
             exc.close()
-            self.inventory_retry = time.monotonic() + retry
-            self.last_inventory = None
         except (OSError, ValueError):
-            self.inventory_retry = time.monotonic() + 2
-            self.last_inventory = None
+            retry = 2
+        else:
+            if complete is True and identity is not None and identity is self.last_inventory:
+                self.acknowledged_inventory = identity, body["sequence"], body["observed_at"]
+                return
+            self.acknowledged_inventory = None
+            if identity is None or (complete is False and "renew_sequence" not in body):
+                return  # A size-limited or legacy upload can still deliver its contents normally.
+            retry = 0
+        self.acknowledged_inventory = self.last_inventory = None
+        self.inventory_retry = time.monotonic() + (0 if "renew_sequence" in body else retry)
 
     def publish_storage(self, config, me, confirmed, session, now):
         if (self.storage_frame != confirmed or now < self.next_storage_read
@@ -11972,7 +12016,7 @@ class LiveMeasurementPublisher:
         observed_at = int(time.time())
         if observed_at < report_at or observed_at == report_at and not self.storage_same_second:
             return
-        self.next_storage_read = now + 1
+        self.next_storage_read = now + LIVE_DETAIL_SECONDS
         catalog = read_item_catalog(config, scope[0])
         state = character_inventory.roll_state
         observed = state.chests.copy() if state is not None else {}
@@ -15310,11 +15354,14 @@ def event_loop():
     handle_route()
     chat_capture.dispatch_send()
     now = time.monotonic()
-    wall_now = time.time()
-    wall_time = int(wall_now)
+    wall_time = int(time.time())
+    if (active_game_frame is not None and active_game_frame != last_confirmed_game_frame
+            and worker and not worker.is_alive()):
+        next_report = min(next_report, now + PUBLISHER_RETRY_SECONDS)
     if (now >= next_report and not (worker and worker.is_alive())
             and (last_snapshot_at is None or wall_time > last_snapshot_at)):
-        next_report = now + (wall_time + PUBLISHER_SNAPSHOT_SECONDS - wall_now)
+        # Check enrollment and incomplete logins cheaply until a full sample is possible.
+        next_report = now + PUBLISHER_RETRY_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
             log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
@@ -15475,6 +15522,7 @@ def event_loop():
                                                       "asset_discovery": asset_discovery,
                                                       "flower_choices": training_flower_choices() if protection is not None else None},
                                               daemon=True)
+                    next_report = now + PUBLISHER_SNAPSHOT_SECONDS
                     worker.start()
                 else:
                     gold_log.source = None
