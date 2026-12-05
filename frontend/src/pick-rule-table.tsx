@@ -357,7 +357,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       <label>{t("rule")}{" "}<select value={flag} onChange={(event) => { resetView(); setFlag(event.target.value); }}>
         {filterFlags.map((value) => <option key={value} value={value}>{t(value || "allRules")}</option>)}
       </select></label>
-      <Button type="button" variant="outline" disabled={category === null || request.isFetching} onClick={() => void request.refetch()}>
+      <Button type="button" variant="outline" disabled={category === null} onClick={() => void request.refetch({ cancelRefetch: false })}>
         {t("refresh")}
       </Button>
     </div>

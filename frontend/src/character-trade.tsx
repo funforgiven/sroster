@@ -94,7 +94,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
     <section className="panel">
       <div className="row">
         <h2>{t("cargo")}</h2>
-        <Button type="button" variant="outline" disabled={cargo.isFetching} onClick={() => void cargo.refetch()}>
+        <Button type="button" variant="outline" onClick={() => void cargo.refetch({ cancelRefetch: false })}>
           {t(!containers && cargo.isFetching ? "loadingCargo" : "refreshCargo")}
         </Button>
       </div>

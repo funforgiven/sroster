@@ -322,8 +322,8 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
         setSearch("");
         setOffset(0);
       }}>{t("clear")}</Button>
-      <Button type="button" variant="outline" disabled={catalog.isFetching}
-        onClick={() => void catalog.refetch()}>{t("update")}</Button>
+      <Button type="button" variant="outline"
+        onClick={() => void catalog.refetch({ cancelRefetch: false })}>{t("update")}</Button>
     </form>
     {!page && catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
       : !page ? <p role="status">{t("loading")}</p>
