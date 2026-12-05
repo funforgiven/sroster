@@ -260,7 +260,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   const [actions, setActions] = useState<Row<ConditionDraftAction | null>[]>(() => (target?.rule.actions ?? []).map(newRow));
   const [review, setReview] = useState<ConditionDraft | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
-  const published = !query.isError && canWrite && character.online && Boolean(csrf) && builder !== undefined &&
+  const published = canWrite && character.online && Boolean(csrf) && builder !== undefined &&
     profile != null && profile === character.profile && revision != null && revision === character.standalone_conditions_revision;
   const previous = target === null ? null : builder?.editable_rules[target.index];
   const atLimit = target === null && (frame?.rules.length ?? 0) >= 128;
@@ -314,7 +314,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
   }
 
   function confirm() {
-    if (!ready || !scope || !review || !validDraft(review) || save.blocked) return;
+    if (query.isError || !ready || !scope || !review || !validDraft(review) || save.blocked) return;
     const change: ConditionChange = target
       ? { operation: "replace", index: target.index, previous_script_ids: conditionLocalIds(target.rule), rule: review }
       : { operation: "add", rule: review };
@@ -327,7 +327,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
       {scope && <p className="muted">{profileLabel(scope.profile, locale)}{target &&
         <> · {t("rule", { number: (target.index + 1).toLocaleString(locale) })}</>}</p>}
     </div>
-    {query.isError ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {!settings && query.isError ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending && scope === null ? <p role="status">{t("loading")}</p>
       : scope === null ? <p>{t("buildUnavailable")}</p> : <>
         {!ready && !completed && <p role="status">{t(atLimit ? "limit" : "changed")}</p>}
@@ -379,7 +379,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
           onClick={() => setReview(draft)}>{t("review")}</Button></div>
       </>}
     <ProfileSaveFeedback save={save} label={t("rules")} />
-    <Dialog.Root open={review !== null} onOpenChange={(open) => { if (!open && !save.pending) setReview(null); }}>
+    <Dialog.Root open={review !== null && !!settings} onOpenChange={(open) => { if (!open && !save.pending) setReview(null); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
         <Dialog.Popup className="panel pin-dialog stack" finalFocus={() => reviewButton.current}>
@@ -389,7 +389,7 @@ export function ConditionBuilder({ id, character, csrf, canWrite, canRun, target
             {!ready ? <p role="status">{t("changed")}</p>
               : !validDraft(review) && <p role="status">{t("ruleChoicesChanged")}</p>}
             <div className="actions">
-              <Button type="button" disabled={!ready || !validDraft(review) || save.blocked} onClick={confirm}>{t("confirm")}</Button>
+              <Button type="button" disabled={query.isError || !ready || !validDraft(review) || save.blocked} onClick={confirm}>{t("confirm")}</Button>
               <Dialog.Close render={<Button type="button" variant="outline" disabled={save.pending} />}>{t("cancel")}</Dialog.Close>
             </div>
           </>}

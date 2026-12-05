@@ -696,7 +696,8 @@ export function World3dViewer({
   const assetStalled = assetStatus?.state === "stalled" || (!assetRequestPending && receipt === "pending"
     && assetStatus?.state === "loading" && assetStatus.pending === 0);
   const canRetryAssets = assetTrouble || assetMissing || assetBusy || assetStalled;
-  const showAssetOverlay = canRetryAssets || assetStatus?.state === "loading" || regionBundleQuery.fetchStatus === "fetching";
+  const showAssetOverlay = canRetryAssets
+    || (!regionBundle && (assetStatus?.state === "loading" || regionBundleQuery.isFetching));
 
   function retryAssets() {
     if (assetStatusQuery.isError) {

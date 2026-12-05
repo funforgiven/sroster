@@ -2,12 +2,12 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Share2, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from "react";
-import { api, ApiError } from "./lib/api";
+import { api } from "./lib/api";
 import { equipmentSlotItemLabel } from "./lib/equipment-slot-copy";
 import { equipmentRange, equipmentStatCopy, equipmentStatKeys, formattedEquipmentInstance } from "./lib/equipment-stats";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
-import { itemExpiryLines, sameCardModel, type CardDetails, type CardItem, type CardTarget } from "./lib/item-card";
+import { itemExpiryLines, sameCardModel, selectedCardDetails, type CardDetails, type CardItem, type CardTarget } from "./lib/item-card";
 import { pictureItemName } from "./lib/item-picture-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -228,15 +228,14 @@ function LiveItemCard({ target, selected, picture, footer, close, togglePicture 
     refetchOnWindowFocus: !live,
     refetchInterval: live ? false : 2500,
   });
-  const unavailable = details.error instanceof ApiError && [401, 403, 404].includes(details.error.status);
-  const replaced = details.data != null && !sameCardModel(selected, details.data.item);
-  const closeCard = unavailable || replaced || details.data === null;
+  const current = selectedCardDetails(selected, details);
+  const closeCard = current === null;
   useEffect(() => {
     if (closeCard) close();
   }, [close, closeCard]);
 
   if (closeCard) return null;
-  if (details.error || !details.data) return <>
+  if (!current) return <>
     <Popover.Title className="item-card-heading">{pictureItemName(selected, locale)}</Popover.Title>
     {details.error ? <p role="alert"><RequestErrorText error={details.error} /></p>
       : <p role="status">{t("loadingItemDetails")}</p>}
@@ -244,7 +243,7 @@ function LiveItemCard({ target, selected, picture, footer, close, togglePicture 
   </>;
 
   return (
-    <ItemCardContent item={details.data.item} character={target.character} footer={<>
+    <ItemCardContent item={current.item} character={target.character} footer={<>
       {footer}
       <button type="button" className="item-tip-action" aria-expanded={picture} onClick={togglePicture}>
         <Share2 aria-hidden="true" />
@@ -252,7 +251,7 @@ function LiveItemCard({ target, selected, picture, footer, close, togglePicture 
       </button>
     </>}>
       {picture && <Suspense fallback={<p role="status">{t("openingPicture")}</p>}>
-        <ItemPicture details={details.data} path={path} />
+        <ItemPicture details={current} path={path} />
       </Suspense>}
     </ItemCardContent>
   );
