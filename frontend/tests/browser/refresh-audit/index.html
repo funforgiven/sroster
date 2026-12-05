@@ -13,7 +13,7 @@ const results = [];
 for (const test of cases) {
   if (test.guest) await fetch('/__audit/guest', {method:'POST'});
   const frame = document.createElement('iframe');
-  frame.style.cssText = 'border:0;height:850px;width:' + (device === 'phone' ? '390px' : '1440px');
+  frame.style.cssText = 'border:0;height:850px;width:' + (device.startsWith('phone') ? '390px' : '1440px');
   const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
   frame.src = test.path;
   document.querySelector('#view').replaceChildren(frame);
@@ -23,7 +23,7 @@ for (const test of cases) {
     await Promise.race([loaded, pause(6000).then(() => {throw Error('Page load timeout');})]);
     for (let n=0; n<120 && !frame.contentWindow.auditClient; n++) await pause(50);
     if (!frame.contentWindow.auditClient) throw Error('Audit instrumentation did not mount');
-    result = await frame.contentWindow.checkRefresh({...test, collapsed:device === 'compact'});
+    result = await frame.contentWindow.checkRefresh({...test, collapsed:device.startsWith('compact')});
   } catch (error) {
     result = {errors:[String(error)]};
   }

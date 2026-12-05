@@ -22,8 +22,10 @@ parser.add_argument("--stable-inventory", action="store_true", help="Hold stack 
 parser.add_argument("--generations", type=int, default=1, help="Observe multiple complete publisher updates per route")
 parser.add_argument("--chromium", default="chromium")
 parser.add_argument("--port", type=int, default=18592)
-parser.add_argument("--devices", nargs="+", choices=("desktop", "compact", "phone"),
-                    default=["desktop","compact","phone"], help="Choose desktop rail states and phone")
+devices_by_theme = {"desktop": "light", "desktop-dark": "dark", "compact-light": "light",
+                    "compact": "dark", "phone-light": "light", "phone": "dark"}
+parser.add_argument("--devices", nargs="+", choices=devices_by_theme,
+                    default=["desktop","compact","phone"], help="Choose desktop rail states, phone and themes")
 parser.add_argument("--match", action="append", default=[], help="Run paths containing any specified match")
 parser.add_argument("--results", required=True, type=Path)
 args = parser.parse_args()
@@ -110,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
                    "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                    f"--user-data-dir={directory/device}", "--window-size=1500,1000",
                    "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
-        if device in ("compact", "phone"):
+        if devices_by_theme[device] == "dark":
             command.append("--force-dark-mode")
         command.append(f"{web}/__audit?device={device}")
         browsers.append(start(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
