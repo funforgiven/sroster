@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Personal settings acceptance</title>
+<iframe title="Dashboard"></iframe>
+<script type="module">
+const actor = location.pathname.split('/').pop();
+const writer = actor === 'writer';
+const friend = actor === 'friend';
+const frame = document.querySelector('iframe');
+frame.style.cssText = 'border:0;height:850px;width:' + (writer ? '1440px' : '390px');
+const doc = () => frame.contentDocument;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function wait(check, message) {
+  for (let i = 0; i < 120; i++) {
+    const value = check();
+    if (value) return value;
+    await pause(80);
+  }
+  throw Error(message);
+}
+function assert(value, message) { if (!value) throw Error(message); }
+function button(root, text) {
+  return [...root.querySelectorAll('button')].find(el => !el.disabled && el.textContent.trim() === text);
+}
+function choice(root, text) {
+  return [...root.querySelectorAll('label')].find(el => el.textContent.trim() === text)?.querySelector('input');
+}
+async function openPage(path) {
+  await new Promise(resolve => { frame.addEventListener('load', resolve, {once:true}); frame.src = path; });
+}
+async function settings(path) {
+  const response = await fetch(path);
+  assert(response.ok, 'Preference read rejected at ' + path);
+  return response.json();
+}
+const result = {path:'saved preferences (' + actor + ')', errors:[]};
+try {
+  await openPage('/');
+  const card = await wait(() => doc().querySelector('.roster-summary-card'), 'Shared character did not render');
+  if (!writer) assert(!!card.querySelector('[data-metric="next_level"]') === friend, 'Wrong metric visibility on fresh sign-in');
+  (await wait(() => button(doc(),'Customize summary'), 'Missing summary controls')).click();
+  const summary = await wait(() => doc().querySelector('.roster-summary-dialog'), 'Summary editor did not open');
+  const eta = choice(summary, 'Level-up estimate');
+  const select = choice(summary, 'Selected items');
+  assert(eta && select, 'Missing metric or item selection');
+  if (writer) {
+    assert(eta.checked && !select.checked, 'Writer did not start with default summary');
+    eta.click();
+    await wait(() => !eta.checked, 'Metric stayed selected');
+    select.click();
+    // Model 8 is a potion visible in the synthetic carried bag.
+    const item = await wait(() => [...summary.querySelectorAll('.summary-drop-options label')].find(el => /\b8\b/.test(el.innerText)), 'Native potion unavailable');
+    item.querySelector('input').click();
+    await wait(() => item.querySelector('input').checked, 'Potion stayed unselected');
+    (await wait(() => button(summary, 'Save summary'), 'Cannot save summary')).click();
+    await wait(() => !doc().querySelector('.roster-summary-dialog') && !card.querySelector('[data-metric="next_level"]'), 'Summary fields did not update after saving');
+  } else {
+    assert(eta.checked === friend && select.checked !== friend, 'Saved summary choices did not match this viewer');
+    if (!friend) {
+      const item = await wait(() => summary.querySelector('.summary-drop-options input:checked'), 'Saved potion no longer checked');
+      assert(/\b8\b/.test(item.closest('label').innerText), 'Wrong item checked');
+    }
+  }
+  const stored = await settings('/api/roster/summary-preferences');
+  assert(stored.visible.includes('next_level') === friend, 'API has wrong summary visibility');
+  assert(friend ? stored.drop_items === null : stored.drop_items.length === 1 && stored.drop_items[0].model === 8, 'API has wrong counted items');
+
+  await openPage('/characters/1');
+  const consolePanel = await wait(() => doc().querySelector('section[aria-label="Console"]'), 'Character console unavailable');
+  (await wait(() => button(consolePanel, 'Show'), 'Missing Show button')).click();
+  const panel = await wait(() => doc().querySelector('.console-popover-popup'), 'Console editor did not open');
+  const rare = await wait(() => choice(panel, 'Rare item pickups'), 'Missing rare item option');
+  const rest = choice(panel, 'Other activity');
+  if (writer) {
+    assert(rest.checked, 'Writer did not start with default console');
+    button(panel, 'Critical only').click();
+    await wait(() => rare.checked && !rest.checked, 'Critical preset did not select the expected types');
+    (await wait(() => button(panel, 'Save filters'), 'Cannot save console')).click();
+    await wait(() => !doc().querySelector('.console-popover-popup'), 'Console save did not complete');
+  } else {
+    assert(rare.checked && rest.checked === friend, 'Wrong saved console filters after sign-in');
+    button(consolePanel, 'Show').click();
+  }
+  const filters = await settings('/api/preferences/console');
+  assert(filters.topics.includes('other') === friend && filters.topics.includes('returns'), 'Console preference read disagrees with UI');
+  await wait(() => consolePanel.innerText.includes('Fixture rare pickup'), 'Filtered console lost rare pickup');
+  assert(consolePanel.innerText.includes('Fixture ordinary activity') === friend, 'Wrong events in shared console');
+  result.summary = {next_level: friend, selectedModel: friend ? null : 8};
+  result.console = {critical: !friend, rareVisible:true, ordinaryVisible:friend};
+} catch (error) { result.errors.push(String(error)); }
+await fetch(location.pathname, {method:'POST', body:JSON.stringify(result)});
+</script>

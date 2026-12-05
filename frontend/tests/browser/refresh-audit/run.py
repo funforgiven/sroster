@@ -15,9 +15,11 @@ import urllib.request
 here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--repo", type=Path, default=here.parents[3], help="Checkout containing frontend/ and plugin/")
+parser.add_argument("--publisher-repo", type=Path, help="Checkout containing the release plugin/ when built separately from the frontend")
 source = parser.add_mutually_exclusive_group(required=True)
 source.add_argument("--api", type=Path, help="Built sroster-api binary")
 source.add_argument("--image", help="Locally built API image in Podman")
+parser.add_argument("--preferences", action="store_true", help="Save settings on desktop and reopen them in separate owner and friend sessions on phone")
 parser.add_argument("--stable-inventory", action="store_true", help="Hold stack quantities constant for comparison")
 parser.add_argument("--generations", type=int, default=1, help="Observe multiple complete publisher updates per route")
 parser.add_argument("--chromium", default="chromium")
@@ -32,6 +34,7 @@ args = parser.parse_args()
 if args.generations < 1:
     parser.error("--generations must be positive")
 repo = args.repo.resolve()
+publisher_repo = (args.publisher_repo or repo).resolve()
 web = f"http://127.0.0.1:{args.port}"
 api = f"http://127.0.0.1:{args.port+1}"
 
@@ -73,6 +76,8 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
     database = directory / "fixture.sqlite3"
     env = {**os.environ, "AUDIT_SESSION": secrets.token_urlsafe(32), "AUDIT_GENERATIONS": str(args.generations),
            "AUDIT_STABLE_INVENTORY": str(int(args.stable_inventory))}
+    if args.preferences:
+        env.update(AUDIT_READER=secrets.token_urlsafe(32), AUDIT_FRIEND=secrets.token_urlsafe(32))
     # Exclude configured live destinations (webhooks, OIDC, game data, etc.) from the test receiver.
     service_env = {key: value for key, value in os.environ.items() if not key.startswith("SROSTER_")}
     settings = {"SROSTER_ORIGIN": web, "SROSTER_BIND": f"127.0.0.1:{args.port+1}",
@@ -98,24 +103,31 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
         stack.callback(subprocess.run, ["podman", "stop", "--time", "1", container],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     wait_url(api + "/healthz", receiver)
-    publisher = start(["python3", here/"fixture.py", repo, database, api], env=env,
+    publisher = start(["python3", here/"fixture.py", publisher_repo, database, api], env=env,
                       stdout=subprocess.PIPE, text=True)
     if publisher.stdout.readline().strip() != "Fixture ready":
         raise RuntimeError("Synthetic publisher could not initialize")
     preview = start(["node", here/"serve.mjs", repo/"frontend", directory, str(args.port),
                      str(args.port+1), *args.match], env=env)
     wait_url(web + "/__audit/cases", preview)
-    devices = tuple(dict.fromkeys(args.devices))
+    devices = ("writer", "reader", "friend") if args.preferences else tuple(dict.fromkeys(args.devices))
     browsers = []
     for device in devices:
         command = [args.chromium, "--headless", "--disable-background-networking", "--no-first-run",
                    "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                    f"--user-data-dir={directory/device}", "--window-size=1500,1000",
                    "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
-        if devices_by_theme[device] == "dark":
+        if devices_by_theme.get(device, "dark" if device == "reader" else "light") == "dark":
             command.append("--force-dark-mode")
-        command.append(f"{web}/__audit?device={device}")
-        browsers.append(start(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        command.append(f"{web}/__audit/preferences/{device}" if args.preferences else f"{web}/__audit?device={device}")
+        browser = start(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        browsers.append(browser)
+        if args.preferences:
+            deadline = time.monotonic() + 90
+            while not (directory / (device + ".json")).exists():
+                if time.monotonic() > deadline or any(p.poll() is not None for p in (browser, receiver, preview, publisher)):
+                    raise RuntimeError(f"Preference check stopped or timed out in {device}")
+                time.sleep(0.2)
     deadline = time.monotonic() + 900
     while not all((directory/(device+".json")).exists() for device in devices):
         if time.monotonic() > deadline or any(p.poll() is not None for p in [*browsers,preview,receiver,publisher]):

@@ -29,6 +29,12 @@ with db:
                (digest(os.environ["AUDIT_SESSION"]),))
     db.execute("""INSERT INTO sroster_installation(name,credential_digest,created_at,owner_id)
         VALUES ('Fixture installation',?,CURRENT_TIMESTAMP,1)""", (digest(fixture.token),))
+    if "AUDIT_READER" in os.environ:
+        db.execute("""INSERT INTO sroster_player VALUES
+            (2,'https://auth.cloud.fahrican.com','fixture-friend','Fixture friend','friend')""")
+        for player, key in [(1, "AUDIT_READER"), (2, "AUDIT_FRIEND")]:
+            db.execute("INSERT INTO web_sessions VALUES (?,?,?,unixepoch()+3600)",
+                       (digest(os.environ[key]), player, "synthetic-csrf-" + key))
     board = {"grid": {"mode": "simple", "blocks": []},
              "blocks": [{"kind": "characters", "visible": True, "width": 2}]}
     db.execute("""INSERT INTO layout_gallery
@@ -72,6 +78,11 @@ try:
         db.execute("""INSERT INTO sroster_publiclink(id,digest,label,sections,created_at,character_id)
             VALUES (1,?,'Browser fixture','["inventory","location"]',CURRENT_TIMESTAMP,1)""",
                    (digest("b" * 43),))
+        if "AUDIT_FRIEND" in os.environ:
+            db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES ('read',1,2)")
+            for kind, label in [("rare_drop","Fixture rare pickup"), ("attack","Fixture ordinary activity")]:
+                db.execute("""INSERT INTO character_events(character,account,event_key,at,kind,label)
+                    SELECT id,account_id,?,unixepoch(),?,? FROM sroster_character WHERE id=1""", (kind,kind,label))
         settings = dict(characters=[1], corner="top_left", hide_names=False, split=False, panels=True,
                         level_xp=True, hp_mp=True, session_totals=True, drops=True)
         db.execute("INSERT INTO stream_overlays VALUES (1,1,?,?,?,unixepoch(),0)",

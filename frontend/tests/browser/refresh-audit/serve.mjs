@@ -29,7 +29,23 @@ await preview({root, configFile:false, logLevel:'silent', build:{outDir}, previe
 }, plugins:[{name:'local-browser-test', configurePreviewServer(server) {
   server.middlewares.use(async (req, res, next) => {
     const path = new URL(req.url, 'http://localhost').pathname;
-    if (req.method === 'POST' && path === '/__audit/guest') {
+    const journey = path.match(/^\/__audit\/preferences\/(writer|reader|friend)$/);
+    if (journey && process.env.AUDIT_READER) {
+      const actor = journey[1];
+      if (req.method === 'GET') {
+        const tokens = {writer:process.env.AUDIT_SESSION, reader:process.env.AUDIT_READER, friend:process.env.AUDIT_FRIEND};
+        res.setHeader('Set-Cookie','sroster_session=' + tokens[actor] + '; Path=/; SameSite=Strict; HttpOnly');
+        res.setHeader('Content-Type','text/html');
+        res.end(await readFile(new URL('preferences.html', files)));
+      } else if (req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const result = JSON.parse(body);
+        if (!Array.isArray(result.errors)) {res.writeHead(400).end(); return;}
+        await writeFile(join(temporary,actor + '.json'), JSON.stringify([result]));
+        res.end();
+      } else res.writeHead(405).end();
+    } else if (req.method === 'POST' && path === '/__audit/guest') {
       res.setHeader('Set-Cookie', 'sroster_session=; Path=/; Max-Age=0; SameSite=Strict; HttpOnly');
       res.end();
     } else if (path === '/__audit' || path === '/__audit/probe.js') {
