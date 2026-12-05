@@ -4067,6 +4067,7 @@ def mastery_observation(config, me, native_masteries, native_skills):
                 if pattern.fullmatch(code):
                     row["party_buff_key"] = key
                     break
+    bot_activity.learn(me, learned if vsro else None)
     result = {"disciplines": disciplines, "skills": learned, "catalog": books}
     if kinds is not None and learned is not None:
         result["skill_groups_available"] = True
@@ -4311,8 +4312,66 @@ def nearby_snapshot(me, party, players, monsters, npcs):
     return layers
 
 
+class BotActivity:
+    """Prefer phBot's own status; qualify the most recent local action on coarse-status builds."""
+
+    def __init__(self):
+        self.actor = self.epoch = self.recent = self.locale = None
+        self.groups = {}
+
+    def learn(self, me, skills):
+        self.bind(me)
+        self.groups = {row["id"]: row["skill_groups"] for row in skills or () if row.get("skill_groups")}
+
+    def bind(self, me):
+        self.locale = me.get("locale")
+        actor = social_int(me.get("player_id"), 1, 2**32 - 1)
+        if (self.epoch, self.actor) != (game_epoch, actor):
+            self.epoch, self.actor, self.recent, self.groups = game_epoch, actor, None, {}
+
+    def cast(self, data):
+        if (self.epoch != game_epoch or self.actor is None or len(data) < 15 or data[0] != 1
+                or int.from_bytes(data[7:11], "little") != self.actor):
+            return
+        cast = read_combat_cast(COMBAT_CAST_START, data)
+        if cast is None or cast.cancelled:
+            return
+        groups = self.groups.get(int.from_bytes(data[3:7], "little"), ())
+        if "attack" in groups or any(hit.amount for hit in cast.hits or ()):
+            self.observe("attack")
+        elif "buff" in groups or "imbue" in groups:
+            self.observe("buffs")
+
+    def observe(self, action):
+        if self.epoch == game_epoch and self.actor is not None:
+            self.recent = time.monotonic(), action
+
+    def read(self, me):
+        self.bind(me)
+        status = social_label(optional_read("get_status"), 96)
+        if me.get("botting") is False:
+            self.recent = None
+        if status and status.casefold() != "botting":
+            return status
+        if ((me.get("botting") is True or (status or "").casefold() == "botting") and me.get("botting") is not False
+                and self.recent is not None
+                and time.monotonic() - self.recent[0] <= 2):
+            return "botting (" + self.recent[1] + ")"
+        return status
+
+
+bot_activity = BotActivity()
+
+
 def native_stat_measurements(me):
     values = {state: me[state] for state in ("botting", "tracing", "trading") if type(me.get(state)) is bool}
+    if (status := bot_activity.read(me)) is not None:
+        values["bot_activity"] = status
+        if "botting" not in values:
+            if re.fullmatch(r"botting(?:\s*\([^)]+\))?", status, re.I):
+                values["botting"] = True
+            elif status.casefold() == "stopped":
+                values["botting"] = False
     exp_ratio = me.get("exp_ratio")
     if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
         values["exp_ratio"] = exp_ratio
@@ -9575,6 +9634,8 @@ def handle_joymax(opcode, data):
     frame = active_game_frame
     if opcode in WORLD3D_COMBAT_OPCODES:
         world3d_combat.capture(opcode, data)
+    if frame is not None and opcode == COMBAT_CAST_START and bot_activity.locale == VSRO:
+        bot_activity.cast(data)
     if frame is not None and opcode in (COMBAT_SELECT_RESULT, NPC_CLOSE_RESULT):
         combat_damage.capture_selection((frame[0], game_epoch), gold_location_epoch, opcode, data, time.monotonic())
     if frame is not None and opcode in (COMBAT_CAST_START, COMBAT_CAST_RESOLVE, ENTITY_DESPAWN,
@@ -9624,6 +9685,7 @@ def handle_joymax(opcode, data):
             if isinstance(data, (bytes, bytearray)) and data[:2] == EXCHANGE_SELF_GOLD:
                 observe_exchange_acquisitions(opcode, data, frame)
         if context is not None and pickup is not None:
+            bot_activity.observe("pick")
             session, config = context
             if pickup["tid1"] == 1:
                 catalog = read_item_catalog(config, session[0][0])
@@ -10477,6 +10539,60 @@ def console_plugin_name(raw, configured):
     return None
 
 
+def coordinator_return(report):
+    # LegionOvernightParty writes a member heartbeat, local action receipt, and shared job.
+    # Correlate all three before attributing a plugin request to a party or a reason.
+    name, at = report.get("name"), report.get("at")
+    if (report.get("profile") != "LegionOvernight" or not isinstance(at, (float, int))
+            or not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,120}", name)):
+        return None
+    directory = CONFIG.parent.parent / "LegionControl" / "OvernightParty"
+
+    def read(filename):
+        path = directory / filename
+        if path.resolve(strict=True) != path or not path.is_file():
+            return {}
+        with path.open("rb") as stream:
+            content = stream.read(256 * 1024 + 1)
+        if len(content) > 256 * 1024:
+            return {}
+        data = json.loads(content.decode("utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+
+    def fresh(stamp, window):
+        return type(stamp) in (float, int) and -2 <= at - stamp <= window
+
+    try:
+        member = read("member-" + name + ".json")
+        if member.get("name") != name or member.get("writer") != os.getpid() or not fresh(member.get("at"), 35):
+            return None
+        local = read("native-" + name + ".json")
+        plan = read("plan.json")
+        job = plan.get("bank")
+        action = local.get("city_action")
+        if (not isinstance(job, dict) or not isinstance(action, list) or len(action) != 2
+                or action[1] != "return" or not fresh(local.get("city_at"), 90)
+                or type(action[0]) not in (float, int) or job.get("id") != action[0]):
+            return None
+        orders = (job.get("shoppers") or {}).values()
+        if any("repair" in order for order in orders if isinstance(order, dict)):
+            return "party_repair"
+        if any(any(key in order for key in ("hp", "mp", "return")) for order in orders if isinstance(order, dict)):
+            return "party_supplies"
+        if job.get("incident"):
+            return "party_regroup"
+        if job.get("visit"):
+            return "party_quest"
+        reason = plan.get("reason")
+        if reason == "shared equipment upgrade":
+            return "party_upgrade"
+        if reason == "all six bags are nearly full; shared town return":
+            return "party_inventory"
+        return "party_return"
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        return None
+
+
 class GoldLog:
     """Tail the active character's log for typed gold evidence and optional Console entries."""
     timestamp = rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] "
@@ -10492,6 +10608,7 @@ class GoldLog:
     mastery = re.compile(timestamp + bracketed_name + rb" mastery leveled up to \[([1-9]\d{0,2})\]")
     skill = re.compile(timestamp + bracketed_name + rb" has been leveled up")
     return_plugin = re.compile(timestamp + rb"Returning to town due to plugin")
+    return_native = re.compile(timestamp + rb"Returning to town due to (?!plugin\b)[^\x00-\x1f\x7f]{1,120}")
     town_loaded = re.compile(timestamp + rb"Town: Loaded")
     blacksmith_enter = re.compile(timestamp + rb"Blacksmith: Entering NPC")
     repair_item = re.compile(timestamp + rb"Blacksmith: Repairing " + bracketed_name)
@@ -10544,7 +10661,10 @@ class GoldLog:
         if match:
             return {"kind": "skill_level_up", "label": console_skill_name(report, match.group(1))}
         if self.return_plugin.fullmatch(line):
-            return {"kind": "return_to_town_plugin"}
+            reason = coordinator_return(report)
+            return {"kind": "return_to_town_plugin", **({"label": reason} if reason else {})}
+        if self.return_native.fullmatch(line):
+            return {"kind": "return_to_town_native"}
         if self.town_loaded.fullmatch(line):
             return {"kind": "town_loaded"}
         if self.blacksmith_enter.fullmatch(line):
@@ -10623,6 +10743,7 @@ class GoldLog:
                 deposit = 0
                 pickup = 0
                 entries = deque(maxlen=self.max_console_batch) if capture else None
+                last_return = None
                 for line in lines:
                     line = line.rstrip(b"\r")
                     match = self.deposit.fullmatch(line)
@@ -10642,6 +10763,11 @@ class GoldLog:
                         entry = self.gameplay_line(line, report, plugin_names, containers or {}, navigation, script_teleport)
                         if entry is not None:
                             entries.append(entry)
+                            if entry["kind"] in ("return_to_town_plugin", "return_to_town_native"):
+                                last_return = entry
+                if last_return is not None and not any(row is last_return for row in entries):
+                    entries.pop()
+                    entries.appendleft(last_return)
                 result = {}
                 if 0 < deposit <= 10**16:
                     result["storage_deposit"] = {"from_at": previous_at, "amount": deposit}
@@ -11849,7 +11975,7 @@ class LiveMeasurementPublisher:
             return
         values = native_stat_measurements(me)
         # Explicit absence replaces the last full report's optional native readings.
-        for field in ("exp_ratio", "gold_per_loop", "native_sp"):
+        for field in ("bot_activity", "exp_ratio", "gold_per_loop", "native_sp"):
             values.setdefault(field, None)
         if (level := social_int(me.get("level"), 1, 255)) is not None:
             values["level"] = level

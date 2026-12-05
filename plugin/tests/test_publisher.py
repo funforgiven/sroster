@@ -60,6 +60,53 @@ class PublisherTests(unittest.TestCase):
         self.enterContext(patch.object(self.plugin, "LIVE_DETAIL_SECONDS", 1))
         return self.plugin.LiveMeasurementPublisher()
 
+    def test_party_return_requires_same_job_recent_action_and_current_process(self):
+        plugin = self.plugin
+        cfg = self.root / "Config"
+        cfg.mkdir()
+        folder = self.root / "LegionControl" / "OvernightParty"
+        folder.mkdir(parents=True)
+        report = {"name":"Blade", "profile":"LegionOvernight", "at":120}
+        def write(name, value):
+            (folder/name).write_text(json.dumps(value), encoding="utf-8")
+        write("member-Blade.json", {"writer":os.getpid(),"name":"Blade","at":119})
+        write("native-Blade.json", {"city_action":[100,"return"],"city_at":114})
+        write("plan.json", {"bank":{"id":100,"shoppers":{"Other":{"repair":25}}},"reason":"unrelated changing plan text"})
+        line = b"[10:20:30] Returning to town due to plugin"
+        with patch.object(plugin, "CONFIG", cfg / "Sroster.json"):
+            self.assertEqual(plugin.GoldLog().gameplay_line(line,report,[],{}),
+                             {"kind":"return_to_town_plugin","label":"party_repair"})
+            write("native-Blade.json", {"city_action":[99,"return"],"city_at":114})
+            self.assertEqual(plugin.GoldLog().gameplay_line(line,report,[],{}), {"kind":"return_to_town_plugin"})
+            write("native-Blade.json", {"city_action":[100,"return"],"city_at":2})
+            self.assertIsNone(plugin.coordinator_return(report))
+            write("native-Blade.json", {"city_action":[100,"return"],"city_at":114})
+            write("member-Blade.json", {"writer":os.getpid()+1,"name":"Blade","at":119})
+            self.assertIsNone(plugin.coordinator_return(report))
+            self.assertEqual(plugin.GoldLog().gameplay_line(b"[10:20:30] Returning to town due to other native reason",
+                                                            report,[],{}), {"kind":"return_to_town_native"})
+
+    def test_bot_activity_prefers_native_status_and_expires_owned_actions(self):
+        plugin = self.plugin
+        me = dict(player_id=12, botting=True, locale=22)
+        a = plugin.BotActivity()
+        with patch.object(plugin.phBot, "get_status", create=True, return_value="botting") as native:
+            a.learn(me, [{"id":700, "skill_groups":["buff"]}])
+            cast = struct.pack("<BHIIIIB", 1, 0, 700, 13, 9, 12, 0)
+            a.cast(cast)
+            self.assertEqual(a.read(me), "botting")
+            a.cast(struct.pack("<BHIIIIB", 1, 0, 700, 12, 9, 12, 0))
+            self.assertEqual(a.read(me), "botting (buffs)")
+            a.observe("pick")
+            self.assertEqual(a.read(me), "botting (pick)")
+            native.return_value = "Botting (Attack)"
+            self.assertEqual(a.read(me), "Botting (Attack)")
+            native.return_value = "botting"
+            with patch.object(plugin.time, "monotonic", return_value=time.monotonic()+10):
+                self.assertEqual(a.read(me),"botting")
+            a.observe("pick")
+            self.assertEqual(a.read(dict(me,player_id=99)),"botting")
+
     def test_request_sends_native_fields_over_verified_https_without_redirects(self):
         report = self.plugin.collect(self.plugin.get_character_data())
         self.assertLess(abs(report["at"] - time.time()), 2)
