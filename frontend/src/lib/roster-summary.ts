@@ -71,6 +71,7 @@ export const rosterSummaryCopy = {
   pick: ["Botting (pickup)", "Bot çalışıyor (eşya toplama)", "Bot läuft (Aufheben)", "Bot en marcha (recogida)", "Bot em execução (coleta)"],
   buffs: ["Botting (buffs)", "Bot çalışıyor (güçlendirme)", "Bot läuft (Buffs)", "Bot en marcha (mejoras)", "Bot em execução (bônus)"],
   stopped: ["Stopped", "Durduruldu", "Angehalten", "Detenido", "Parado"],
+  loadingSettings: ["Loading roster settings…", "Kadro ayarları yükleniyor…", "Kadereinstellungen werden geladen…", "Cargando los ajustes de la lista…", "Carregando as configurações da lista…"],
   configure: ["Customize summary", "Özeti özelleştir", "Übersicht anpassen", "Personalizar resumen", "Personalizar resumo"],
   metrics: ["Visible metrics", "Gösterilen bilgiler", "Sichtbare Werte", "Datos visibles", "Dados visíveis"],
   counted: ["Items to count", "Sayılacak eşyalar", "Zu zählende Gegenstände", "Objetos que contar", "Itens a contar"],
