@@ -167,6 +167,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination","itinerary"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("alert_group_mutes", "SELECT group_id,kind FROM alert_group_mutes WHERE player=?1 ORDER BY group_id,kind", &[]),
+    ("roster_summary_preferences", "SELECT settings FROM roster_summary_preferences WHERE player=?1", &["settings"]),
     ("roster_columns", "SELECT revision,visible,widths FROM roster_columns WHERE player=?1", &["visible", "widths"]),
     ("appearance_preferences", "SELECT revision,character_page,icon_style,theme,locale,
         CASE alchemy_show_all_items WHEN 1 THEN 'true' ELSE 'false' END AS alchemy_show_all_items

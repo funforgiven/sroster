@@ -23,7 +23,7 @@ pub(super) const TOPICS: &[&str] = &[
     "grants_given", "grants_received",
     "training_area_map", "training_summary", "town_returns", "recent_events", "profile_settings", "saved_item_rules", "pick_rule_catalog",
     "layout_settings", "layout_publication_preview", "item_card", "route_library", "route_calculation", "picture_links", "public_links", "chat_preferences", "browser_sessions",
-    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "appearance",
+    "overlay_preview", "alert_settings", "alert_groups", "alert_quiet_hours", "roster_organization", "roster_columns", "roster_summary_preferences", "appearance",
     "map_preferences", "expiry_warning_preferences",
 ];
 
@@ -54,6 +54,7 @@ pub(super) enum View {
     AlertQuietHours {},
     RosterOrganization {},
     RosterColumns {},
+    RosterSummaryPreferences {},
     Appearance {},
     MapPreferences {},
     ExpiryWarningPreferences {},
@@ -255,6 +256,7 @@ pub(crate) enum Change {
     AlertQuietHours(i64),
     RosterOrganization(i64),
     RosterColumns(i64),
+    RosterSummaryPreferences(i64),
     Appearance(i64),
     MapPreferences(i64),
     ExpiryWarningPreferences(i64),
@@ -280,7 +282,7 @@ impl View {
             | Self::HistoryMarks {} | Self::NoteDetail { .. } | Self::NoteCharacters {} | Self::CharacterChoices {}
             | Self::LayoutSettings { .. } | Self::LayoutPublicationPreview { .. }
             | Self::GoldPreferences {} | Self::ChatPreferences {} | Self::BrowserSessions {} | Self::Appearance {}
-            | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
+            | Self::RosterSummaryPreferences {} | Self::RosterColumns {} | Self::MapPreferences {} | Self::ExpiryWarningPreferences {}
             | Self::TrainingSummary {} | Self::TownReturns {} | Self::OverlayPreview {} => true,
             Self::CommandReceipts { ref ids } => (1..=commands::batch::MAX_TARGETS).contains(&ids.len()),
             Self::NoteList { ref filter } => filter.valid(),
@@ -353,6 +355,7 @@ impl View {
                 Change::RosterOrganization(player)) => player == viewer,
             (Self::BrowserSessions {}, Change::BrowserSessions(player)) => player == viewer,
             (Self::Appearance {}, Change::Appearance(player))
+            | (Self::RosterSummaryPreferences {} | Self::TownReturns {}, Change::RosterSummaryPreferences(player))
             | (Self::RosterColumns {}, Change::RosterColumns(player))
             | (Self::ExpiryWarningPreferences {}, Change::ExpiryWarningPreferences(player))
             | (Self::MapPreferences {}, Change::MapPreferences(player)) => player == viewer,
@@ -591,6 +594,7 @@ impl View {
             Self::AlertQuietHours {} => alerts::quiet::snapshot(db, viewer, chrono::Utc::now().timestamp()),
             Self::RosterOrganization {} => organization::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::RosterColumns {} => organization::columns::snapshot(db, viewer),
+            Self::RosterSummaryPreferences {} => organization::summary::snapshot(db, viewer),
             Self::Appearance {} => appearance::snapshot(db, viewer).map(|data| serde_json::json!(data)),
             Self::MapPreferences {} => map::preferences::snapshot(db, viewer),
             Self::ExpiryWarningPreferences {} => expiry_warnings::snapshot(db, viewer).map(|data| serde_json::json!(data)),
