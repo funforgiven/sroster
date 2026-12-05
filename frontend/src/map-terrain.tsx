@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { outdoorRegion, terrainMatches } from "./lib/map-coordinates";
 
 type TerrainFocus = { id: number; server: string; region: number; x: number; y: number; z?: unknown };
@@ -109,7 +109,7 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     gcTime: 60_000,
     retry: false,
   });
-  const terrain = result.data;
+  const terrain = readableQueryData(result);
   const matches = terrainMatches(terrain, space);
   const pendingDiscovery = usable && matches && terrain?.pending === true;
   useEffect(() => {
@@ -120,7 +120,7 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     const started = Date.now();
     setDiscovery((previous) => previous?.key === discoveryKey ? previous : { key: discoveryKey, started });
   }, [discoveryKey, pendingDiscovery]);
-  if (!usable || result.isError || !terrain || !matches) {
+  if (!usable || !terrain || !matches) {
     return null;
   }
   return (

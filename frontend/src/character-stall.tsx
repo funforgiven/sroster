@@ -4,7 +4,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { ItemCard } from "./item-card";
-import { api, type Character, type Item } from "./lib/api";
+import { readableQueryData, api, type Character, type Item } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { journalRefreshDelay, minJournalRefreshMs, type JournalPage } from "./lib/history-page";
@@ -53,7 +53,7 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
     },
   });
 
-  const stall = query.data;
+  const stall = readableQueryData(query);
   const publication = stall?.publication;
   return <div className="stack">
     <div className="row">
@@ -73,7 +73,7 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
         </Button>
       )}
     </div>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !stall ? <p role="status">{t("loading")}</p> : <>
+    {!stall && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !stall ? <p role="status">{t("loading")}</p> : <>
       {!stall.latest ? <p>{t("noStock")}</p> : (
         <small className="muted">{t("lastReport", { time: new Date(stall.latest.at * 1000).toLocaleString(locale) })}</small>
       )}
@@ -135,7 +135,8 @@ function StallSales({ character }: { character: Character }) {
     });
     return () => { current = false; };
   }, [cache, id, live, range, version]);
-  const receipts = history.data?.pages.flatMap((page) => page.events) ?? [];
+  const pages = readableQueryData(history);
+  const receipts = pages?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel stack">
     <h2>{t("stallSales")}</h2>
     <label>{historyText("period")} <select value={range} onChange={(event) => setRange(event.target.value as SaleRange)}>
@@ -144,7 +145,7 @@ function StallSales({ character }: { character: Character }) {
       <option value="30d">{historyText("days30")}</option>
     </select></label>
     {character.stall_sale_observation !== true && <p>{t("noReceiptSource")}</p>}
-    {history.error ? <p role="alert"><RequestErrorText error={history.error} /></p>
+    {!pages && history.error ? <p role="alert"><RequestErrorText error={history.error} /></p>
       : history.isPending ? <p role="status">{historyText("loadingHistory")}</p>
       : receipts.length === 0 ? <p>{t("noReceipts")}</p>
       : <div className="table-scroll"><table>

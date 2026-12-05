@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, ApiError, type Character } from "./lib/api";
+import { readableQueryData, api, ApiError, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { panOffset, savedAreaGeometryKey, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { useCopy, useLocale } from "./lib/locale";
@@ -276,10 +276,10 @@ export function TrainingAreaMap({ id, character, profile, area }: {
     queryFn: ({ signal }) => api<Preview>(`${path}?${new URLSearchParams({ profile, area })}`, { signal, cacheScope: scope }),
     refetchInterval: live ? false : 5000,
   });
-  const saved = query.data;
+  const saved = readableQueryData(query);
   const geometry = saved && savedAreaGeometryKey(saved);
   const viewingSpawns = layer === "spawns";
-  const showSpawns = viewingSpawns && !!saved?.center && saved.spawn_catalog === true && !query.error;
+  const showSpawns = viewingSpawns && !!saved?.center && saved.spawn_catalog === true;
   const spawnParams = new URLSearchParams({ profile, area, include_spawns: "true" });
   if (saved?.geometry_revision) spawnParams.set("geometry_revision", saved.geometry_revision);
   const spawns = useQuery({
@@ -288,7 +288,7 @@ export function TrainingAreaMap({ id, character, profile, area }: {
     queryFn: ({ signal }) => api<Preview>(`${path}?${spawnParams}`, { signal, cacheScope: scope }),
     enabled: showSpawns,
   });
-  const spawnData = spawns.data;
+  const spawnData = readableQueryData(spawns);
   const matches = !!spawnData && spawnData.profile === profile && spawnData.area === area
     && savedAreaGeometryKey(spawnData) === geometry;
   const superseded = showSpawns && (spawns.error instanceof ApiError && spawns.error.status === 409
@@ -297,23 +297,23 @@ export function TrainingAreaMap({ id, character, profile, area }: {
   useEffect(() => {
     if (superseded) void refresh({ cancelRefetch: false });
   }, [geometry, refresh, superseded]);
-  const serverSpawns = showSpawns && matches && !spawns.error ? spawnData.spawns ?? null : null;
+  const serverSpawns = showSpawns && matches ? spawnData.spawns ?? null : null;
   const nearbySightings = character.online ? saved?.monsters ?? null : null;
   const display = saved && { ...saved, live: character.online ? saved.live : null,
     monsters: viewingSpawns ? serverSpawns : nearbySightings };
   return <section className="panel stack training-area-map-card" aria-label={t("savedMap")}>
     <h3>{t("onMap", { name: area })}</h3>
-    {saved?.center && (saved.spawn_catalog || viewingSpawns) && !query.error && <div className="actions">
+    {saved?.center && (saved.spawn_catalog || viewingSpawns) && <div className="actions">
       <div className="segmented" role="group" aria-label={t("monsterLayer")}>
         <button type="button" aria-pressed={!viewingSpawns} onClick={() => setLayer("sightings")}>{t("nearbySightings")}</button>
         <button type="button" aria-pressed={viewingSpawns} onClick={() => setLayer("spawns")}>{t("spawnLocations")}</button>
       </div>
     </div>}
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {!saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : display ? <PreviewMap key={JSON.stringify([scope, id, profile, area, geometry])} preview={display}
         source={viewingSpawns ? "spawns" : undefined}
         layerPending={showSpawns && (spawns.isPending || superseded && (query.isFetching || spawns.isFetching))}
-        layerError={showSpawns ? spawns.error : null}
+        layerError={showSpawns && !spawnData ? spawns.error : null}
         terrain={{ id: character.id, server: character.server,
           source: { kind: "training", profile, area, geometryRevision: saved?.geometry_revision } }} />
         : <p role="status">{t("loadingMap")}</p>}

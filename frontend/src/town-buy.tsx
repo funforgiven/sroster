@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useReportedRevision } from "./lib/reported-revision";
 import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -128,16 +129,19 @@ export function TownBuy({ id, character, csrf, canWrite }: {
   if (enabled) filter.set("enabled", enabled);
   const search = filter.toString();
   const updates = useSavedItemRules("town_buy", id);
+  const queryKey = ["town-buy", id, character.profile, search];
   const request = useQuery({
-    queryKey: ["town-buy", id, character.town_buy_revision, character.town_buy_edit, search],
+    queryKey,
     queryFn: ({ signal }) => api<Page>(`/api/characters/${encodeURIComponent(id)}/town-buy?${search}`, { signal }),
     meta: { characterAccess: true },
     refetchInterval: updates.live ? false : 30000,
     refetchOnWindowFocus: !updates.live,
   });
-  const page = request.data && updates.matches(request.data) ? request.data : undefined;
-  const revision = page?.status === "ready" && page.editable && !request.error && character.online && canWrite && csrf
-    && page.revision === character.town_buy_revision && updates.editable ? page.revision : null;
+  useReportedRevision(queryKey, [character.town_buy_revision, character.town_buy_edit], !updates.live, request.refetch);
+  const received = readableQueryData(request);
+  const page = received && updates.readable(received) ? received : undefined;
+  const revision = page?.status === "ready" && page.editable && character.online && canWrite && csrf
+    && page.revision === character.town_buy_revision && !request.error && updates.matches(page) && updates.editable ? page.revision : null;
   const selected = draft && draft.revision === revision ? page?.items.find((item) => item.id === draft.itemId) : undefined;
 
   useEffect(() => {
@@ -161,7 +165,7 @@ export function TownBuy({ id, character, csrf, canWrite }: {
         setEnabled(event.target.value); setOffset(0); setDraft(null);
       }}><option value="">{t("allItems")}</option><option value="true">{t("filterOn")}</option><option value="false">{t("filterOff")}</option></select></label>
     </form>
-    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
+    {!page && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
       : !page ? <p role="status">{t("loadingBuy")}</p>
       : page.status === "waiting" ? <p role="status">{t("waitingBuy")}</p>
       : page.status === "unavailable" ? <section className="panel empty"><p>{t("noBuyRules")}</p></section>

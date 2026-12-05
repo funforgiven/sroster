@@ -1,5 +1,5 @@
 import type { PickRuleSource } from "./api";
-import { useLiveCatalogMarker, type SavedItemRuleCatalog } from "./live-views";
+import { useLiveCatalogMarker, type SavedItemRuleCatalog } from "./live-views.ts";
 
 type Catalog = SavedItemRuleCatalog | "pick_rules";
 
@@ -14,6 +14,18 @@ type Status = "waiting" | "ready" | "unavailable";
 type Marker = { status: Status; revision: string | null; fresh: boolean; editable: boolean;
   ez_status?: Status; source?: PickRuleSource | null; search_locale?: "tr" | null };
 
+type RulePage = Pick<Marker, "status" | "revision" | "source" | "search_locale">;
+
+export function matchesRuleMarker(catalog: Catalog, page: RulePage, marker: Marker | undefined,
+  ez: boolean, requireRevision: boolean) {
+  if (!marker) return false;
+  const status = ez ? marker.ez_status : marker.status;
+  const revision = ez && status !== "ready" ? null : marker.revision;
+  return page.status === status && (!requireRevision || page.revision === revision)
+    && (ez || (page.search_locale ?? null) === (marker.search_locale ?? null))
+    && (catalog !== "pick_rules" || page.source === marker.source);
+}
+
 export function useSavedItemRules(catalog: Catalog, id: string, enabled = true) {
   const character = Number(id);
   const view = catalog === "pick_rules" ? { topic: "pick_rule_catalog", character } as const
@@ -22,14 +34,11 @@ export function useSavedItemRules(catalog: Catalog, id: string, enabled = true) 
 
   return {
     live,
-    matches(page: Pick<Marker, "status" | "revision" | "source" | "search_locale">, ez = false) {
-      if (!live) return true;
-      if (!marker) return false;
-      const status = ez ? marker.ez_status : marker.status;
-      const revision = ez && status !== "ready" ? null : marker.revision;
-      return page.status === status && page.revision === revision
-        && (ez || (page.search_locale ?? null) === (marker.search_locale ?? null))
-        && (catalog !== "pick_rules" || page.source === marker.source);
+    readable(page: RulePage, ez = false) {
+      return !live || matchesRuleMarker(catalog, page, marker, ez, false);
+    },
+    matches(page: RulePage, ez = false) {
+      return !live || matchesRuleMarker(catalog, page, marker, ez, true);
     },
     editable: !live || marker?.editable === true,
   };

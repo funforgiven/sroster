@@ -9,7 +9,7 @@ import {
   alchemyThresholdCopy, type AlchemyMode,
 } from "./lib/alchemy-copy";
 import { alchemyChoices, matchesAlchemyPlusReview, type AlchemyChoice } from "./lib/alchemy-choices";
-import { ApiError, api, post, type Character } from "./lib/api";
+import { readableQueryData, ApiError, api, post, type Character } from "./lib/api";
 import { useLiveView, type AlchemyRange } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import type { AlchemyAction } from "./lib/commands";
@@ -213,14 +213,15 @@ function AttemptHistory({ id }: { id: string }) {
     appliedVersion.current = { id, range, version };
     void client.invalidateQueries({ queryKey: ["alchemy-history", id, range], exact: true });
   }, [client, id, range, streaming, version, history.isFetching]);
-  const attempts = history.data?.pages.flatMap((page) => page.events) ?? [];
+  const pages = readableQueryData(history);
+  const attempts = pages?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel">
     <h2>{text("attemptHistory")}</h2>
     <label>{text("period")} <select value={range} onChange={(event) => setRange(event.target.value as AlchemyRange)}>
       <option value="24h">{text("hours24")}</option><option value="7d">{text("days7")}</option><option value="30d">{text("days30")}</option>
     </select></label>
-    {history.error || (streaming && version === undefined) ? <p role="alert">{text("historyError")}</p>
-      : history.isPending ? <p role="status">{text("loadingAttempts")}</p>
+    {!pages && history.error ? <p role="alert">{text("historyError")}</p>
+      : !pages ? <p role="status">{text("loadingAttempts")}</p>
       : attempts.length === 0 ? <p>{text("noAttempts")}</p>
       : <div className="table-scroll"><table>
         <thead><tr>
@@ -252,15 +253,16 @@ function GearSummary({ id }: { id: string }) {
     refetchInterval: streaming ? false : 15000,
     refetchOnWindowFocus: !streaming,
   });
+  const items = readableQueryData(summary)?.items;
   return <section className="panel">
     <h2>{text("last24")}</h2>
-    {summary.error ? <p role="alert">{text("summaryError")}</p>
-      : summary.isPending ? <p role="status">{text("loadingSummary")}</p>
-      : !summary.data?.items.length ? <p>{text("noElixirs")}</p>
+    {!items && summary.error ? <p role="alert">{text("summaryError")}</p>
+      : !items ? <p role="status">{text("loadingSummary")}</p>
+      : !items.length ? <p>{text("noElixirs")}</p>
       : <div className="table-scroll"><table>
         <thead><tr><th scope="col">{text("gear")}</th><th scope="col" className="num">{text("elixirs")}</th>
           <th scope="col" className="num">{text("best")}</th><th scope="col" className="num">{text("now")}</th></tr></thead>
-        <tbody>{summary.data.items.map((row) => <tr key={row.latest_event_id ?? `${row.slot}:${row.name ?? ""}`}>
+        <tbody>{items.map((row) => <tr key={row.latest_event_id ?? `${row.slot}:${row.name ?? ""}`}>
           <th scope="row">{alchemyGearName(row.name, row.model, locale)} · {text("slotNumber", { number: row.slot.toLocaleString(locale) })}</th>
           <td className="num">{row.attempts.toLocaleString(locale)}</td><td className="num">{alchemyGrade(row.best, locale)}</td>
           <td className="num">{alchemyGrade(row.current_plus, locale)}</td>

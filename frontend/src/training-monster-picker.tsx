@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel } from "./native-selection";
@@ -69,7 +69,7 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
       && request.queryKey[6] === requestedSource
       ? previous : undefined,
   });
-  const data = query.error || !current ? undefined : query.data;
+  const data = current ? readableQueryData(query) : undefined;
   const activeSource = source ?? data?.source ?? "sightings";
   const monsters = data?.monsters ?? [];
   const areas = query.isPlaceholderData ? [] : data?.areas ?? [];
@@ -136,7 +136,7 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
     </nav>}
     {!current ? <p role="status">{t("staleArea")}</p>
       : !validLevel ? <p>{t("invalidLevel")}</p>
-      : query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+      : !data && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending || query.isPlaceholderData ? <p role="status">{t("loadingLocations")}</p>
       : data?.status === "unavailable" ? <p>{t(activeSource === "spawns" ? "noSpawnCatalog" : "noLocationSource")}</p>
       : !model && monsters.length === 0 ? <p>{t(activeSource === "spawns" ? "noSpawnsLevel" : "noSightingsLevel", { level: numericLevel.toLocaleString(locale) })}</p>

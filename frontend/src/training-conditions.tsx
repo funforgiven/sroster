@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingConditionCopy } from "./lib/profile-workflow-copy";
 import { trainingConditionChange, trainingConditionLimit, type ConditionChange, type ConditionIntent } from "./lib/training-condition-edit";
@@ -30,7 +30,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
   const sectionTitle = useRef<HTMLHeadingElement>(null);
   const dialogTitle = useRef<HTMLHeadingElement>(null);
   const conditionField = useRef<HTMLSelectElement>(null);
-  const sample = query.data;
+  const sample = readableQueryData(query);
   const rules = sample?.conditions;
   const areas = sample?.areas ?? [];
   const profile = sample?.profile;
@@ -71,7 +71,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
 
   return <section className="panel stack" aria-labelledby="saved-training-conditions-heading">
     <h2 ref={sectionTitle} tabIndex={-1} id="saved-training-conditions-heading">{t("title")}</h2>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? <p role="status">{t("loading")}</p>
+    {!sample && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? <p role="status">{t("loading")}</p>
       : rules == null ? <p>{t("unavailable")}</p> : <>
         {profile != null && <p>{profileLabel(profile, locale)}</p>}
         {editable && <div className="actions">

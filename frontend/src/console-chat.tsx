@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { matchesChatSearch } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import { useLiveView } from "./lib/live-views";
@@ -33,12 +33,12 @@ function UniqueAnnouncements({ character, search, scope }: { character?: number;
     meta: { characterAccess: true },
     refetchInterval: scope !== null && !live ? 5000 : false,
   });
-  const shown = query.data?.announcements.filter((row) => matchesChatSearch(
+  const shown = readableQueryData(query)?.announcements.filter((row) => matchesChatSearch(
     search, row.name, row.server, ...row.reporters.map((reporter) => reporter.name),
   )) ?? [];
   return <section aria-label={t("uniques")}>
     <h3>{t("uniques")}</h3>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {!shown && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending ? <p role="status">{t("loadingUniques")}</p>
       : shown.length ? <ol className="console-entries" tabIndex={0} aria-label={t("uniques")}>
         {shown.map(({ id, at, server, name, reporters }) => <li key={id}>

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { combatCopy, combatModelLabel, combatTargetHealth } from "./lib/combat-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -132,9 +132,10 @@ function CompletedCombat({ character, scope, archive, selection, onPage }: {
     staleTime: Infinity,
     gcTime: 0,
   });
-  const page = result.data?.run === archive.run && result.data.kind === kind ? result.data : undefined;
+  const data = readableQueryData(result);
+  const page = data?.run === archive.run && data.kind === kind ? data : undefined;
   return <div className="stack">
-    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
+    {!page && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">{t("loading")}</p>
         : page.rows.length === 0 ? <p>{t(page.kind === "monsters" ? "noMonsterTotals" : "noCompletedEncounters")}</p>
           : page.kind === "monsters" ? <MonsterTable rows={page.rows} />
@@ -162,8 +163,8 @@ export function useCurrentCombat(character: Character) {
     refetchInterval: live ? false : 2000,
     gcTime: 0,
   });
-  const snapshot = result.data;
-  const reading = !result.error && snapshot && snapshot.reported_at === character.reported_at && character.online
+  const snapshot = readableQueryData(result);
+  const reading = snapshot && snapshot.reported_at === character.reported_at && character.online
     ? snapshot.reading : null;
   return { scope, error: result.error, snapshot, reading };
 }
@@ -196,7 +197,7 @@ export default function CombatStatistics({ character }: { character: Character }
   const t = useCopy(combatCopy);
   const [selection, setSelection] = useState<ArchiveSelection | null>(null);
   const { scope, error, snapshot, reading } = useCurrentCombat(character);
-  if (error) return <p role="alert"><RequestErrorText error={error} /></p>;
+  if (snapshot === undefined && error) return <p role="alert"><RequestErrorText error={error} /></p>;
   if (!snapshot) return snapshot === null ? null : <p role="status">{t("loading")}</p>;
   const archive = snapshot.archive;
   if (!reading && !archive) return <p role="status">{t(snapshot.enabled ? "awaiting" : "disabled")}</p>;

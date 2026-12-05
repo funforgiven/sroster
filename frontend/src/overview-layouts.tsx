@@ -6,7 +6,7 @@ import { ChevronDown, LayoutTemplate } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { DashboardGrid, GridControls, type Board, type Grids } from "./dashboard-grid";
 import { FlowCardsEditor } from "./flow-cards-editor";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { display } from "./measurements";
 import { levelDuration } from "./lib/history-events";
 import { goldAmount, useTodayGold } from "./lib/gold";
@@ -140,10 +140,10 @@ export function OverviewLayoutPreferences() {
   const screen = useLayoutDevice();
   const [selected, setSelected] = useState("");
   const [device, setDevice] = useState<Device>(screen);
-  const data = query.data;
+  const data = readableQueryData(query);
   if (!data) return <section id="overview-layouts" className="panel">
     <h2>{t("overviewLayouts")}</h2>
-    {query.error ? <ReloadLayouts error={query.error} reload={() => void query.refetch()} />
+    {!data && query.error ? <ReloadLayouts error={query.error} reload={() => void query.refetch()} />
       : <p role="status">{t("loadingOverviews")}</p>}
   </section>;
   const { settings, preset } = data;
@@ -338,7 +338,8 @@ function TodayGoldValue({ id }: { id: number }) {
   const t = useCopy(layoutEditorCopy);
   const locale = useLocale();
   const today = useTodayGold(id);
-  return today.isError ? t("valueGone") : goldAmount(today.data?.change, locale);
+  const data = readableQueryData(today);
+  return !data && today.isError ? t("valueGone") : goldAmount(data?.change, locale);
 }
 
 const defaultLeftCards = new Set<Card>(["map", "pace", "drops", "deaths", "party", "stall", "pets"]);
@@ -380,7 +381,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const editButton = useRef<HTMLButtonElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const { id } = character;
-  const data = query.data;
+  const data = readableQueryData(query);
   const active = data && activeLayout(data.settings, id, device);
   const selected = data && overrideFor(data.settings, id, device);
   const defaultId = data?.settings.defaults[device];
@@ -396,9 +397,9 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const measure = visible.some((block) => needsMetrics(block.kind)
     || block.tiles?.some((tile) => tile.visible && needsMetrics(tile.kind)));
   const measurements = useOverviewMetrics(id, measure, character.online);
-  const failure = save.error ?? query.error;
+  const failure = save.error ?? (!data && query.error);
   if (query.isPending) return <p role="status">{t("loadingOverview")}</p>;
-  const sample = measurements.error ? undefined : measurements.data;
+  const sample = readableQueryData(measurements);
   function create() {
     if (disabled || !data) return;
     const layout = newOverviewLayout(data.settings, crypto.randomUUID(), data.preset, undefined, locale);
@@ -548,7 +549,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
       onSelect={(layout) => { if (layout) setEditor({ ...editor, layout }); else closeEditor(); }} />}
     {failure && <ReloadLayouts error={failure}
       reload={() => { save.reset(); void query.refetch(); }} />}
-    {measure && measurements.error && <p role="alert"><RequestErrorText error={measurements.error} /></p>}
+    {measure && !sample && measurements.error && <p role="alert"><RequestErrorText error={measurements.error} /></p>}
     {visible.length === 0 ? <p>{t("hiddenOverview")}</p> : grid?.mode === "advanced" ? <DashboardGrid
       board={grid} labels={titles} regionLabel={sharedText("overview")} edit={false} saving={disabled} phone={false}
       panels={Object.fromEntries(visible.map((block) => [block.kind, content(block)]))} /> : useAsymmetricDefault ? (

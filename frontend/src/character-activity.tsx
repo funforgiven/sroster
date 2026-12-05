@@ -143,7 +143,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     setViewing((current) => stillActive(current) ? current : null);
     setEditing((current) => stillActive(current) ? current : null);
   }, [quests]);
-  const targets = new Map((catalog.error ? [] : catalog.data?.rows ?? []).map((quest) => [quest.id, quest]));
+  const targets = new Map((readableQueryData(catalog)?.rows ?? []).map((quest) => [quest.id, quest]));
   function details(quest: Quest) {
     const row = targets.get(quest.id);
     return row?.code === quest.code ? row : undefined;

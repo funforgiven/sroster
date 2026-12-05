@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post, type Character, type PickRuleSource } from "./lib/api";
+import { readableQueryData, api, post, type Character, type PickRuleSource } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
+import { useReportedRevision } from "./lib/reported-revision";
 import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
@@ -32,9 +33,9 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   const updates = useSavedItemRules("pick_rules", id);
   const save = useProfileSave<Command>(id, csrf, canWrite);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules/ez`;
+  const queryKey = ["pick-rules-ez", id, character.profile, character.pick_rules_source];
   const query = useQuery({
-    queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.pick_rules_source,
-      character.profile, character.pick_rules_ez, character.pick_rules_edit],
+    queryKey,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Catalog>(path, { signal }),
     refetchInterval: updates.live ? false : 15000,
@@ -44,7 +45,9 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
     mutationFn: (value: Draft) => post<Preview>(path, csrf, value),
     onSuccess: setReview,
   });
-  const data = query.data && updates.matches(query.data, true) ? query.data : undefined;
+  useReportedRevision(queryKey, [character.pick_rules_revision, character.pick_rules_ez, character.pick_rules_edit], !updates.live, query.refetch);
+  const received = readableQueryData(query);
+  const data = received && updates.readable(received, true) ? received : undefined;
   const profile = data?.edit_profile;
   const revision = data?.revision;
   const source = data?.source ?? null;
@@ -53,7 +56,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
     && revision === character.pick_rules_revision && profile === character.profile && source === (character.pick_rules_source ?? null);
   const stale = draft !== null && (draft.expected_revision !== revision || draft.profile !== profile || draft.scope !== scope);
   const busy = save.blocked || preview.isPending;
-  const ready = canWrite && Boolean(csrf) && character.pick_rules_edit === true && live && updates.editable
+  const ready = canWrite && Boolean(csrf) && character.pick_rules_edit === true && live && !query.error && !!data && updates.matches(data, true) && updates.editable
     && !stale && !busy && profile != null && revision != null;
   const editableGroups = data?.groups.filter((group) => group.matched > 0 && group.complete) ?? [];
 
@@ -82,7 +85,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
 
   return <section className="panel stack" aria-label={t("ezHeading")}>
     <h2>{t("EZ Filter")}</h2>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? <p role="status">{t("loadingGroups")}</p>
+    {!data && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? <p role="status">{t("loadingGroups")}</p>
       : data.status === "unavailable" ? <p>{t(source === "locale_shared" ? "noSharedEz" : "noEzCatalog")}</p>
       : data.status === "waiting" ? <p role="status">{t("waitingEz")}</p> : <>
         {scope && <p>{t("shared")}</p>}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "./lib/api";
+import { readableQueryData, api, ApiError } from "./lib/api";
 import { allChatCategories, latestChatDisplay, type ChatCategory, type ChatDisplayOptions, type ChatDisplaySettings, type ChatFilter } from "./lib/chat-categories";
 import { chatCategoryCopy, chatCopy } from "./lib/chat-copy";
 import { useCopy } from "./lib/locale";
@@ -14,11 +14,12 @@ const chatPreferencesKey = (scope: string | null) => ["chat-preferences", scope]
 
 export function useChatDisplay() {
   const session = useSession();
-  const csrf = session.data?.csrf_token ?? "";
-  const scope = session.data?.cache_scope ?? null;
+  const access = readableQueryData(session);
+  const csrf = session.error ? "" : access?.csrf_token ?? "";
+  const scope = access?.cache_scope ?? null;
   const cache = useQueryClient();
   const key = chatPreferencesKey(scope);
-  const signedIn = !!session.data?.user && scope !== null;
+  const signedIn = !!access?.user && scope !== null;
   const [search, setSearch] = useState("");
   const live = useLiveView({ topic: "chat_preferences" }, key, signedIn);
   const prefs = useQuery({
@@ -44,13 +45,14 @@ export function useChatDisplay() {
       }
     },
   });
-  const settings = prefs.data?.settings;
+  const preferences = readableQueryData(prefs);
+  const settings = preferences?.settings;
   const filter: ChatFilter = { categories: settings?.categories ?? allChatCategories, search };
   return {
     filter, setSearch,
-    options: (prefs.data?.available ?? allChatCategories).filter((category) => allChatCategories.includes(category)),
-    disabled: !settings || !csrf || session.data?.user?.locked === true || write.isPending,
-    error: write.error ?? prefs.error,
+    options: (preferences?.available ?? allChatCategories).filter((category) => allChatCategories.includes(category)),
+    disabled: !settings || !csrf || !!prefs.error || access?.user?.locked === true || write.isPending,
+    error: write.error ?? (!preferences ? prefs.error : null),
     toggle(category: ChatCategory) {
       if (!settings || !scope) return;
       const categories = settings.categories.includes(category)

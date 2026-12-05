@@ -62,9 +62,9 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
-  const page = request.error ? undefined : currentPageResult(request, live);
+  const page = currentPageResult(request, live);
   const rows = page?.rows ?? [];
-  const revision = canWrite && csrf && character.online && character.stall_rules_edit && page?.fresh && page.rules_editable
+  const revision = !request.error && canWrite && csrf && character.online && character.stall_rules_edit && page?.fresh && page.rules_editable
     && page.rules_status === "ready" && page.rules_revision === character.stall_rules_revision ? page.rules_revision : null;
   const scope = revision ? JSON.stringify([id, revision]) : null;
   const current = draft !== null && draft.edit.scope === scope && rows.some((row) =>
@@ -127,7 +127,7 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
             })}</tbody>
         </table>
       </div>
-      {request.error ? (
+      {!page && request.error ? (
         <p className="data-card-empty" role="alert"><RequestErrorText error={request.error} /></p>
       ) : !page ? (
         <p className="data-card-empty" role="status">{t("loadingInventory")}</p>

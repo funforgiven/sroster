@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { FlowerMap } from "./flower-map";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { useCharacterPosition } from "./lib/live-measurements";
 import { outdoorRegion } from "./lib/map-coordinates";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
@@ -199,10 +199,11 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
   const client = useQueryClient();
   const save = useProfileSave<Request>(id, csrf, canWrite);
   const [editing, setEditing] = useState<{ profile: string; revision: string } | null>(null);
-  const profile = query.data?.profile;
-  const revision = query.data?.flower_revision;
-  const sample = query.data?.flowers;
-  const choices = query.data?.flower_choices ?? [];
+  const settings = readableQueryData(query);
+  const profile = settings?.profile;
+  const revision = settings?.flower_revision;
+  const sample = settings?.flowers;
+  const choices = settings?.flower_choices ?? [];
   const editable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.training_flowers_edit_revision;
   const active = editing?.profile === profile && editing?.revision === revision && editable;
@@ -217,11 +218,11 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
   return <section className="panel stack" aria-label={t("title")}>
     <h2>{t("title")}</h2>
     {profile != null && <p>{profileLabel(profile, locale)}</p>}
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-      : !query.data ? <p role="status">{t("loading")}</p>
+    {!settings && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+      : !settings ? <p role="status">{t("loading")}</p>
       : !sample ? <p>{t("noSettings")}</p>
       : active && editing ? <FlowerEditor key={editing.revision} sample={sample} choices={choices} character={character}
-        choicesUnavailable={query.data?.flower_choice_source === "unavailable"} profile={editing.profile} live={live}
+        choicesUnavailable={settings?.flower_choice_source === "unavailable"} profile={editing.profile} live={live}
         blocked={save.blocked} cancel={() => setEditing(null)} save={(changes) => {
           save.submit({ action: "edit_training_flowers", request_id: crypto.randomUUID(), parameters: {
             profile: editing.profile, expected_revision: editing.revision, changes,

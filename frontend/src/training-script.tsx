@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingScriptCopy } from "./lib/profile-workflow-copy";
 import { useSession } from "./lib/session";
@@ -40,7 +40,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
   const advertised = typeof character.saved_training_script_revision === "string" ? character.saved_training_script_revision : null;
   const saved = !!target || advertised !== null;
   const query = useSavedProfileSettings(id, character, "training", saved && canWrite);
-  const sample = query.data;
+  const sample = readableQueryData(query);
   const areas = sample?.areas?.filter((area) => area.has_script != null) ?? [];
   const area = areas.find((row) => row.name === (target?.camp ?? areaName ?? character.camp))
     ?? (target || areaName !== undefined ? undefined : areas[0]);
@@ -51,7 +51,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
     : typeof character.training_script_revision === "string" ? character.training_script_revision : null;
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
-  const libraryScripts = library.error ? [] : library.data?.scripts ?? [];
+  const libraryData = readableQueryData(library);
+  const libraryScripts = libraryData?.scripts ?? [];
   const entry = libraryScripts.find((script) => String(script.id) === selected);
   const localChoices = saved ? sample?.local_scripts ?? [] : [];
   const savedScripts = saved ? sample?.saved_area_scripts ?? [] : [];
@@ -136,9 +137,9 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
           </optgroup>}
         </select>
       </label>
-      {library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
-        : !library.data ? <p role="status">{t("loadingScripts")}</p>
-          : library.data.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
+      {!libraryData && library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
+        : !libraryData ? <p role="status">{t("loadingScripts")}</p>
+          : libraryData.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
             {beforeMap}<Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>{t("characterMap")}</Link>{afterMap}
           </p>}
       {route.error && <p role="alert"><RequestErrorText error={route.error} /></p>}

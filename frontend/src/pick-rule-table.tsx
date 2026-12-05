@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character, type PickRuleSource } from "./lib/api";
+import { readableQueryData, api, type Character, type PickRuleSource } from "./lib/api";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
 import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
+import { useReportedRevision } from "./lib/reported-revision";
 import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
@@ -132,22 +133,25 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   if (gender) filter.set("gender", gender);
   if (flag) filter.set("flag", flag);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules?${filter}`;
+  const queryKey = ["pick-rules", id, character.profile, character.pick_rules_source, path, offset, category === null];
   const request = useQuery({
-    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_source, character.pick_rules_ez, character.pick_rules_edit,
-      character.profile, path, offset, category === null],
+    queryKey,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Page>(`${path}&offset=${offset}&limit=${category === null ? 1 : pageSize}`, { signal }),
-    placeholderData: (previous, query) => query?.queryKey[1] === id ? previous : undefined,
+    placeholderData: (previous, query) => query?.queryKey[1] === id && query.queryKey[2] === character.profile
+      && query.queryKey[3] === character.pick_rules_source ? previous : undefined,
     refetchInterval: updates.live ? false : 30000,
     refetchOnWindowFocus: !updates.live,
   });
-  const currentPage = request.data && updates.matches(request.data) ? request.data : undefined;
+  useReportedRevision(queryKey, [character.pick_rules_revision, character.pick_rules_ez, character.pick_rules_edit], !updates.live, request.refetch);
+  const received = readableQueryData(request);
+  const currentPage = received && updates.readable(received) ? received : undefined;
   const page = request.isPlaceholderData ? undefined : currentPage;
   const source = page?.source ?? null;
   const facets = currentPage?.facets;
   const categoryChoice = facets?.categories.find((choice) => choice.key === category);
   const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error
-    && character.online && character.pick_rules_edit === true && canWrite && csrf && updates.editable
+    && character.online && character.pick_rules_edit === true && canWrite && csrf && updates.matches(page) && updates.editable
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
     && page.revision === character.pick_rules_revision && source === (character.pick_rules_source ?? null)
     ? page.edit_profile : null;
@@ -363,7 +367,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       {t("shared")}
     </p>}
     {page?.status === "ready" && source === "unconfirmed" && <p>{t("unconfirmed")}</p>}
-    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? (
+    {!currentPage && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? (
       <p role="status">{t("loading")}</p>
     ) : page.status === "waiting" ? <p role="status">{t("waiting")}</p>
       : page.status === "unavailable" ? <p>{t(source === "locale_shared" ? "sharedUnavailable" : "rulesUnavailable")}</p>
