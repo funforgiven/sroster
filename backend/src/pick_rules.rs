@@ -158,6 +158,7 @@ struct Catalog {
     grouped: bool,
     bulk: bool,
     source: Option<String>,
+    game_locale: Option<i64>,
 }
 
 impl Catalog {
@@ -188,7 +189,7 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
             CASE WHEN {edit_scope} AND c.latest->>'pick_rules_edit'=1 THEN c.latest->>'profile' END,
             coalesce(c.latest->>'pick_rules_ez'=1 AND i.id IS NOT NULL AND {allowed_source},0),
             coalesce(c.latest->>'pick_rules_bulk_edit'=1,0),
-            CASE WHEN i.id IS NOT NULL THEN c.latest->>'pick_rules_source' END
+            CASE WHEN i.id IS NOT NULL THEN c.latest->>'pick_rules_source' END,c.latest->>'game_locale'
          FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
          LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
              AND f.revision=c.latest->>'pick_rules_revision' AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
@@ -196,7 +197,7 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
         let fresh: bool = row.get(3)?;
         let edit_profile: Option<String> = row.get(4)?;
         Ok(Catalog { revision: row.get(0)?, at: row.get(1)?, raw: row.get(2)?, fresh,
-            edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)? })
+            edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)?, game_locale: row.get(8)? })
     })?)
 }
 
