@@ -109,7 +109,7 @@ export function TradeItems({ id, character, canWrite, csrf }: {
       <Button type="button" variant="outline" disabled={!input && !search} onClick={() => {
         setInput(""); setSearch(""); setSelection(null); setActionMenu(null);
       }}>{t("clearSearch")}</Button>
-      <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>{t("refresh")}</Button>
+      <Button type="button" variant="outline" onClick={() => void result.refetch({ cancelRefetch: false })}>{t("refresh")}</Button>
     </form>
     {!page && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">{t("loadingTrade")}</p>

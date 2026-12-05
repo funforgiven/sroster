@@ -151,7 +151,7 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
       <Button variant="outline" onClick={() => { setDescending(!descending); setOffset(0); }}>
         {t(descending ? "descending" : "ascending")}
       </Button>
-      <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>{t("refresh")}</Button>
+      <Button variant="outline" onClick={() => void request.refetch({ cancelRefetch: false })}>{t("refresh")}</Button>
     </div>
     {!page && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page || page.status === "waiting" ? (
       <p role="status">{t("waitingStall")}</p>

@@ -208,9 +208,9 @@ export function PlayersRoster({ id }: { id: string }) {
     <div className="row">
       <h2>{t(players?.source === "party" ? "nearbyParty" : "nearbyPlayers")}</h2>
       <div className="actions">
-        <Button variant="outline" disabled={result.isFetching} onClick={() => {
+        <Button variant="outline" onClick={() => {
           setClearedObservation(null);
-          void result.refetch();
+          void result.refetch({ cancelRefetch: false });
         }}>{t("refresh")}</Button>
         <Button variant="outline" disabled={!rows?.length} onClick={() => {
           setClearedObservation(observation);

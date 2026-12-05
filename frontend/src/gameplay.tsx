@@ -7,7 +7,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
-import { api, post, type Character } from "./lib/api";
+import { api, post, readableQueryData, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { gameplayCopy, reverseCopy, reverseDestination } from "./lib/gameplay-copy";
 import { commandActionLabel, commandReceiptStatus } from "./lib/console-events";
@@ -250,7 +250,8 @@ export function Gameplay({
       (action === "stop_bot" && character.botting === true)
     );
   });
-  const receipts = history.data?.commands.filter(
+  const commandHistory = observeReceipts ? readableQueryData(history) : undefined;
+  const receipts = commandHistory?.commands.filter(
     (cmd) => !recentOnly || cmd.id === lastSent,
   );
   function select(action: NativeSelection, parameters: NativeChoiceParameters) {
@@ -401,7 +402,7 @@ export function Gameplay({
         <p>{t("noNearby")}</p>
       )}
       {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
-      {history.error && <p role="alert"><RequestErrorText error={history.error} /></p>}
+      {observeReceipts && !commandHistory && history.error && <p role="alert"><RequestErrorText error={history.error} /></p>}
       {receipts?.length ? (
         <ul aria-label={t("recent")}>
           {receipts.map((cmd) => (
@@ -413,7 +414,7 @@ export function Gameplay({
           ))}
         </ul>
       ) : (
-        !recentOnly && history.isSuccess && <p>{t("noRecent")}</p>
+        !recentOnly && commandHistory && <p>{t("noRecent")}</p>
       )}
     </section>
   );
