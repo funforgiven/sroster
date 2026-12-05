@@ -25,6 +25,7 @@ async fn town_returns_use_current_bindings_and_confirmed_arrivals() {
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed,arrival_observed) VALUES
               ('old','old',1,1,1,'return_to_town','done',unixepoch()-121,unixepoch()+10,unixepoch()-120,1),
               ('unconfirmed','unconfirmed',1,1,1,'return_to_town','done',unixepoch()-3,unixepoch()+10,unixepoch()-2,0);")?;
+        super::returns::backfill(db)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -39,9 +40,46 @@ async fn town_returns_use_current_bindings_and_confirmed_arrivals() {
     assert_eq!(current["returns"]["1"]["reason"], "dashboard");
     assert!((now - 122..=now - 117).contains(&current["returns"]["1"]["at"].as_i64().unwrap()));
     app.db(|db| { db.execute("DELETE FROM gameplay_commands", [])?; Ok(()) }).await.unwrap();
-    assert_eq!(read().await["returns"]["1"]["reason"], "plugin");
+    assert_eq!(read().await["returns"]["1"]["reason"], "dashboard");
+    app.db(move |db| {
+        crate::console::native_log::record(db, 1, 1, 1, None, now,
+            Some(&json!([{"kind":"return_to_town_plugin","label":"party_repair"}])))?;
+        db.execute("DELETE FROM native_console_log", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["returns"]["1"], json!({"at":now,"reason":"party_repair"}));
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
-    assert_eq!(read().await, json!({"returns":{}}));
+    assert_eq!(read().await, json!({"returns":{},"drops":{},"drop_counts":{},"expires_at":null}));
+}
+
+#[tokio::test]
+async fn summary_retains_old_returns_clamps_the_running_clock_and_scopes_drop_counts() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = chrono::Utc::now().timestamp();
+        db.execute_batch(r#"UPDATE sroster_character SET latest=json_object('level',114,'botting',json('true'),
+            'botting_since',unixepoch()-1000,'botting_seconds',1000);
+            INSERT INTO character_events(character,event_key,at,kind,amount,label,game_locale) VALUES
+                (1,'new',unixepoch()-2,'drop',11,'Potion',22),(1,'same',unixepoch()-1,'rare_drop',11,'Potion',22),
+                (1,'other',unixepoch()-3,'item_pickup',12,'Silk',22),(1,'witness',unixepoch()-1,'party_loot',12,'Silk',22),
+                (1,'expired',unixepoch()-86500,'drop',11,'Potion',22);
+            INSERT INTO roster_summary_preferences(player,settings) VALUES(2,
+                '{"revision":1,"view":"summary","visible":[],"drop_items":[{"server":"Legion","locale":22,"model":11,"label":"Potion"}]}');"#)?;
+        super::returns::save(db,1,1,1,None,now-3*86400,"plugin",None)?;
+        assert_eq!(super::returns::snapshot(db,2)?["returns"]["1"]["at"], now-3*86400);
+        super::returns::save(db,1,1,1,None,now-15,"party_supplies",None)?;
+        super::returns::save(db,1,1,1,None,now-100,"plugin",None)?;
+        let state = super::returns::snapshot(db,2)?;
+        assert_eq!(state["returns"]["1"]["reason"],"party_supplies");
+        assert_eq!(state["drop_counts"]["1"],2);
+        assert_eq!(state["drops"]["1"].as_array().unwrap().len(),2);
+        assert_eq!(super::returns::snapshot(db,1)?["drop_counts"]["1"],3);
+        assert!((0..=16).contains(&snapshot(db,&Default::default(),2,now)?["members"][0]["botting_seconds"].as_i64().unwrap()));
+        db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'new','new',CURRENT_TIMESTAMP,1); UPDATE sroster_character SET installation_id=2;")?;
+        assert!(super::returns::snapshot(db,2)?["returns"]["1"].is_null());
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]

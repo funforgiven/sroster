@@ -353,6 +353,17 @@ CREATE TABLE IF NOT EXISTS native_console_log (
 );
 CREATE INDEX IF NOT EXISTS console_log_by_character ON native_console_log(character, id DESC);
 CREATE INDEX IF NOT EXISTS console_log_by_time ON native_console_log(at);
+CREATE INDEX IF NOT EXISTS summary_drop_events ON character_events(character,at)
+    WHERE kind IN ('drop','rare_drop','item_pickup');
+CREATE TABLE IF NOT EXISTS character_last_return (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    detail TEXT
+);
 CREATE TABLE IF NOT EXISTS native_console_batches (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     batch_id TEXT NOT NULL,

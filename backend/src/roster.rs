@@ -16,6 +16,7 @@ use rusqlite::{Connection, Row, params, types::Type};
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, collections::{HashMap, HashSet}};
 
+pub(crate) mod returns;
 #[cfg(test)]
 mod tests;
 
@@ -71,6 +72,15 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     if record["online"] == false && let Some(fields) = record.as_object_mut() {
         fields.remove("ping");
         fields.remove("botting_seconds");
+        fields.remove("bot_activity");
+    }
+    if record["online"] == true && record["botting"] == true
+        && let Some(at) = row.get::<_, Option<i64>>("last_return_at")?
+        && let Some(since) = record["botting_since"].as_i64().filter(|since| *since < at)
+    {
+        let reported = record["reported_at"].as_i64().unwrap_or(since);
+        record["botting_since"] = json!(at.min(reported));
+        record["botting_seconds"] = json!(reported.saturating_sub(at).max(0));
     }
     const PERMISSIONS_INDEX: usize = 7;
     record["permissions"] = serde_json::from_str(&row.get::<_, String>(PERMISSIONS_INDEX)?)
@@ -172,8 +182,8 @@ pub(crate) fn training_snapshot(db: &Connection, measurements: &Measurements, vi
 pub fn snapshot(db: &Connection, measurements: &Measurements, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
         "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
-                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active
-         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active,{last_return_at} AS last_return_at
+         FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id", last_return_at=returns::LAST_AT
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
@@ -240,35 +250,7 @@ pub async fn town_returns(State(app): State<App>, headers: HeaderMap) -> Result<
 }
 
 pub(crate) fn town_returns_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
-    let mut statement = db.prepare(&format!(
-        "SELECT c.id,
-            (SELECT n.at FROM native_console_log n
-             WHERE n.character=c.id AND n.owner=c.owner_id AND n.installation=c.installation_id
-               AND n.account IS c.account_id AND n.kind='return_to_town_plugin' AND n.at>=unixepoch()-86400
-             ORDER BY n.at DESC,n.id DESC LIMIT 1),
-            (SELECT json_object('at',g.completed,'reason',CASE WHEN s.command IS NULL THEN 'dashboard' ELSE 'schedule' END)
-             FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
-             LEFT JOIN schedule_commands s ON s.command=g.id
-             WHERE g.target=c.id AND g.installation=c.installation_id AND g.action='return_to_town'
-               AND g.status='done' AND g.arrival_observed=1 AND g.created>=unixepoch()-86460
-               AND g.completed>=unixepoch()-86400 ORDER BY g.completed DESC,g.rowid DESC LIMIT 1)
-         FROM sroster_character c WHERE {VISIBLE} AND {INSTALLATION_ACTIVE} AND unixepoch(c.received_at)>=unixepoch()-86400"
-    ))?;
-    let mut returns = Map::new();
-    let rows = statement.query_map([viewer], |row| Ok((
-        row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Option<String>>(2)?,
-    )))?;
-    for row in rows {
-        let (character, native, command) = row?;
-        let command = command.and_then(|value| serde_json::from_str::<Value>(&value).ok());
-        let command_time = command.as_ref().and_then(|value| value["at"].as_i64());
-        let newest = match native {
-            Some(at) if command_time.is_none_or(|time| at > time) => json!({"at":at,"reason":"plugin"}),
-            _ => command.unwrap_or(Value::Null),
-        };
-        returns.insert(character.to_string(), newest);
-    }
-    Ok(json!({"returns":returns}))
+    returns::snapshot(db, viewer)
 }
 
 pub async fn detail(
@@ -286,8 +268,8 @@ pub async fn detail(
 pub(crate) fn detail_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
     let sql = format!(
         "SELECT {COLUMNS},{ACCESS} AS access,{EFFECTIVE},{LIVE_JOB_GOODS},{PERSONAL_STORAGE_GOLD},
-                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active,c.account_id
-         FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"
+                {GAME_DISCONNECTED_AT} AS game_disconnected_at,{INSTALLATION_ACTIVE} AS installation_active,{last_return_at} AS last_return_at,c.account_id
+         FROM sroster_character c WHERE {VISIBLE} AND c.id=?2", last_return_at=returns::LAST_AT
     );
     let (mut character, access, account) = db.query_row(&sql, params![viewer, id], |row| {
         Ok((member(row, Utc::now().timestamp())?, row.get::<_, String>("access")?,

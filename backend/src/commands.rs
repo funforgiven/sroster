@@ -582,6 +582,9 @@ pub async fn ack(
         }
         let mut reminders_changed = false;
         match action.as_deref(){
+            Some("return_to_town") if result.arrival_observed => {
+                crate::roster::returns::save_command(&tx, &cmd)?;
+            },
             Some("stop_bot") if result.success => {
                 let same_account:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?1 AND c.account_id IS a.account WHERE a.command=?2)",params![id,cmd],|r|r.get(0))?;
