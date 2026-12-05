@@ -43,7 +43,7 @@ export function useSummaryPreferences(scope: string | null, csrf: string) {
   return { data: readableQueryData(query), save, editable: !!csrf && !!scope, scope, error: query.error };
 }
 
-type Catalog = { rows: { id: number; name: string | null; code: string | null }[]; next_offset: number | null };
+type Catalog = { status: "ready" | "waiting" | "unavailable"; rows: { id: number; name: string | null; code: string | null }[]; next_offset: number | null };
 
 function DropPicker({ members, drops, selected, setSelected, scope }: {
   members: Character[]; drops: TownReturns["drops"]; selected: DropChoice[];
@@ -100,8 +100,11 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
         </label>;
       })}
     </div>
-    {!options.length && !catalog.isFetching && <p className="muted">{t("noItems")}</p>}
+    {page && page.status !== "ready" && <p role="status">{t(page.status === "waiting" ? "catalogWaiting" : "catalogUnavailable")}</p>}
+    {!options.length && !catalog.isFetching && (!page || page.status === "ready") && <p className="muted">{t("noItems")}</p>}
+    {selected.length >= 256 && <p role="status">{t("maxItems", { count: (256).toLocaleString(locale) })}</p>}
     {catalog.error && canSearch && <p role="alert"><RequestErrorText error={catalog.error} /></p>}
+    {offset > 0 && <Button variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - 40))}>{t("previous")}</Button>}
     {page?.next_offset != null && <Button variant="outline" size="sm" onClick={() => setOffset(page.next_offset!)}>{t("more")}</Button>}
   </>;
 }

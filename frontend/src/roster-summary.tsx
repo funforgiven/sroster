@@ -6,7 +6,7 @@ import { characterPresence } from "./lib/character-presence";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapPointFormatter } from "./lib/map-copy";
-import { levelEtaMinutes, rosterCampPoint, rosterSummaryCopy, returnReason, type SummaryMetric, type TownReturns } from "./lib/roster-summary";
+import { activityLabel, levelEtaMinutes, rosterCampPoint, rosterSummaryCopy, returnReason, type SummaryMetric, type TownReturns } from "./lib/roster-summary";
 import { levelDuration } from "./lib/history-events";
 import { shellCopy } from "./lib/shell-copy";
 
@@ -54,7 +54,10 @@ export function RosterSummary({ members, observations, metrics, select }: {
           </> : t(observations ? "noReturn" : "unavailable");
           case "bot_activity":
             if (!member.online) return shell("offline");
-            if (typeof member.bot_activity === "string" && member.bot_activity) return member.bot_activity;
+            if (typeof member.bot_activity === "string" && member.bot_activity) {
+              const localized = activityLabel(member.bot_activity);
+              return localized ? t(localized) : member.bot_activity;
+            }
             return t(typeof member.botting === "boolean" ? member.botting ? "running" : "stopped" : "unavailable");
           case "uninterrupted":
             if (!member.online) return shell("offline");

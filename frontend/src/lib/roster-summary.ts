@@ -7,6 +7,13 @@ export type TownReturn = { at: number; reason: string; detail?: string };
 export function returnReason(reason: string) {
   return returnReasons.find((key) => key === reason) ?? "unknownReason";
 }
+const activityLabels: Readonly<Record<string, "running" | "stopped" | "attack" | "pick" | "buffs">> = {
+  botting: "running", stopped: "stopped", "botting (attack)": "attack", "botting (pick)": "pick", "botting (buffs)": "buffs",
+};
+export function activityLabel(status: string) {
+  const key = status.trim().toLowerCase().replace(/\s*\(\s*/g, " (").replace(/\s*\)/g, ")");
+  return Object.hasOwn(activityLabels, key) ? activityLabels[key] : undefined;
+}
 export type DropChoice = { server: string; locale: number | null; model: number; label: string | null };
 export type DropObservation = Omit<DropChoice, "server"> & { count: number };
 export type TownReturns = {
@@ -60,6 +67,9 @@ export const rosterSummaryCopy = {
   gold: ["Gold", "Altın", "Gold", "Oro", "Ouro"],
   free_slots: ["Free bag slots", "Çantadaki boş yuvalar", "Freie Taschenplätze", "Espacios libres en la bolsa", "Espaços livres na bolsa"],
   running: ["Botting", "Bot çalışıyor", "Bot läuft", "Bot en marcha", "Bot em execução"],
+  attack: ["Botting (attack)", "Bot çalışıyor (saldırı)", "Bot läuft (Angriff)", "Bot en marcha (ataque)", "Bot em execução (ataque)"],
+  pick: ["Botting (pickup)", "Bot çalışıyor (eşya toplama)", "Bot läuft (Aufheben)", "Bot en marcha (recogida)", "Bot em execução (coleta)"],
+  buffs: ["Botting (buffs)", "Bot çalışıyor (güçlendirme)", "Bot läuft (Buffs)", "Bot en marcha (mejoras)", "Bot em execução (bônus)"],
   stopped: ["Stopped", "Durduruldu", "Angehalten", "Detenido", "Parado"],
   configure: ["Customize summary", "Özeti özelleştir", "Übersicht anpassen", "Personalizar resumen", "Personalizar resumo"],
   metrics: ["Visible metrics", "Gösterilen bilgiler", "Sichtbare Werte", "Datos visibles", "Dados visíveis"],
@@ -68,6 +78,10 @@ export const rosterSummaryCopy = {
   selectedItems: ["Selected items", "Seçilen eşyalar", "Ausgewählte Gegenstände", "Objetos seleccionados", "Itens selecionados"],
   catalog: ["Search this character’s item catalog", "Bu karakterin eşya kataloğunda ara", "Gegenstandskatalog dieses Charakters durchsuchen", "Buscar en el catálogo de este personaje", "Buscar no catálogo deste personagem"],
   search: ["Search by item name or model ID", "Eşya adı veya model kimliğiyle ara", "Nach Gegenstandsname oder Modell-ID suchen", "Buscar por nombre o ID de modelo", "Buscar por nome ou ID do modelo"],
+  catalogWaiting: ["Waiting for the phBot item catalog.", "phBot eşya kataloğu bekleniyor.", "Warte auf den phBot-Gegenstandskatalog.", "Esperando el catálogo de objetos de phBot.", "Aguardando o catálogo de itens do phBot."],
+  catalogUnavailable: ["This character’s phBot item catalog is unavailable.", "Bu karakterin phBot eşya kataloğu kullanılamıyor.", "Der phBot-Gegenstandskatalog dieses Charakters ist nicht verfügbar.", "El catálogo de objetos de phBot de este personaje no está disponible.", "O catálogo de itens do phBot deste personagem está indisponível."],
+  previous: ["Previous matches", "Önceki sonuçlar", "Vorherige Treffer", "Resultados anteriores", "Resultados anteriores"],
+  maxItems: ["You can select up to {count} items.", "En fazla {count} eşya seçebilirsin.", "Du kannst bis zu {count} Gegenstände auswählen.", "Puedes seleccionar hasta {count} objetos.", "Você pode selecionar até {count} itens."],
   noItems: ["No matching items", "Eşleşen eşya yok", "Keine passenden Gegenstände", "Ningún objeto coincide", "Nenhum item correspondente"],
   item: ["Model {id}", "Model {id}", "Modell {id}", "Modelo {id}", "Modelo {id}"],
   locale: ["Game locale {id}", "Oyun sürümü {id}", "Spielregion {id}", "Región de juego {id}", "Região do jogo {id}"],
