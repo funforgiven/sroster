@@ -218,6 +218,7 @@ pub(crate) enum Change {
     StallStock(i64),
     SavedItemRules(i64, Catalog),
     PickRuleCatalog(i64),
+    BottingRun(i64),
     Overview(i64),
     Combat(i64),
     ProfileSettings(i64, profile_settings::Panel),
@@ -339,6 +340,10 @@ impl View {
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
+            (Self::TownReturns {}, Change::PickRuleCatalog(id)) => previous.is_none_or(|data|
+                matches!(data["drop_mode"].as_str(), Some("pick_filter" | "pick_filter_rare")) && data["returns"].get(id.to_string()).is_some()),
+            (Self::TownReturns {}, Change::BottingRun(id) | Change::Social(id)) => previous.is_none_or(|data|
+                data["drop_period"] == "run" && data["returns"].get(id.to_string()).is_some()),
             (Self::TownReturns {}, Change::ConsoleLog(id) | Change::Commands(id) | Change::HistoryEvents(id)) => previous
                 .is_none_or(|data| data["returns"].get(id.to_string()).is_some()),
             (Self::OverlayPreview {}, Change::OverlaySettings(owner) | Change::OverlayPreviewSamples(owner)) => owner == viewer,
@@ -609,7 +614,7 @@ impl View {
             Self::ScheduleRun { schedule } => schedules::receipt_snapshot(db, viewer, schedule),
             Self::Character { character } => roster::detail_snapshot(db, viewer, character),
             Self::TrainingSummary {} => roster::training_snapshot(db, live_data, viewer, chrono::Utc::now().timestamp()),
-            Self::TownReturns {} => roster::town_returns_snapshot(db, viewer),
+            Self::TownReturns {} => roster::returns::snapshot(db, viewer, &app.live_measurements),
             Self::Pets { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Pets),
             Self::ActiveQuests { character } => activity::snapshot(db, live_data, viewer, character, activity::Focus::Quests),
             Self::QuestCatalog { character } => crate::quest_catalog::marker(db, viewer, character),

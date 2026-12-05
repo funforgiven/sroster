@@ -120,6 +120,9 @@ async fn ingest_source(app: App, headers: HeaderMap, frame: Frame, source: Sourc
         if expected.as_deref() != Some(frame.revision.as_str()) || shared != (frame.source == Source::LocaleShared) {
             return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision or rule source changed."));
         }
+        let indexed = tx.prepare("SELECT 1 FROM pick_rule_frames WHERE character=?1 AND installation=?2
+            AND account IS ?3 AND revision=?4 AND source=?5")?.exists(
+            params![character,installation,account,frame.revision,frame.source.name()])?;
         let written = tx.execute(
             "INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules,source)
              VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character) DO UPDATE SET
@@ -133,6 +136,10 @@ async fn ingest_source(app: App, headers: HeaderMap, frame: Frame, source: Sourc
         )?;
         if written == 0 {
             return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision already describes different rules."));
+        }
+        if !indexed {
+            tx.execute("DELETE FROM pick_rule_pickups WHERE character=?1", [character])?;
+            index_pickups(&tx, Some(character))?;
         }
         sounds::store(&tx, character, frame.sound_catalog)?;
         tx.commit()?;
@@ -191,6 +198,27 @@ fn current_catalog(db: &Connection, viewer: i64, character: i64, include_rows: b
         Ok(Catalog { revision: row.get(0)?, at: row.get(1)?, raw: row.get(2)?, fresh,
             edit_profile: edit_profile.filter(|_| fresh), grouped: row.get(5)?, bulk: row.get(6)?, source: row.get(7)? })
     })?)
+}
+
+// Only affirmative or ambiguous flags need an index entry. An absent model has
+// no enabled pickup rule. The index is rebuilt with its frame in one transaction.
+pub(crate) fn index_pickups(db: &Connection, character: Option<i64>) -> Result<()> {
+    let scope = if character.is_some() { "WHERE f.character=?1" } else { "" };
+    let sql = format!("INSERT INTO pick_rule_pickups(character,model,enabled)
+        SELECT character,model,enabled FROM (
+            SELECT f.character,r.value->>'id' AS model,
+                ((r.value->>'pick') OR (r.value->>'pet_pick')) AS enabled
+            FROM pick_rule_frames f JOIN json_each(f.rules) r {scope}
+        ) WHERE enabled IS NOT 0");
+    if let Some(id) = character { db.execute(&sql, [id])?; } else { db.execute(&sql, [])?; }
+    Ok(())
+}
+
+pub(crate) fn pickup_locale(db: &Connection, viewer: i64, character: i64) -> Result<Option<i64>> {
+    let catalog = current_catalog(db, viewer, character, false)?;
+    Ok(if catalog.at.is_some() && matches!(catalog.source.as_deref(), Some("personal" | "locale_shared")) {
+        catalog.game_locale
+    } else { None })
 }
 
 pub(crate) fn marker(db: &Connection, viewer: i64, character: i64) -> Result<Value> {

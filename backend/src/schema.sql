@@ -758,6 +758,13 @@ CREATE TABLE IF NOT EXISTS pick_rule_frames (
     source TEXT NOT NULL DEFAULT 'personal' CHECK(source IN ('personal','locale_shared'))
 );
 
+CREATE TABLE IF NOT EXISTS pick_rule_pickups (
+    character INTEGER NOT NULL REFERENCES pick_rule_frames(character) ON DELETE CASCADE,
+    model INTEGER NOT NULL,
+    enabled INTEGER CHECK(enabled IS NULL OR enabled=1),
+    PRIMARY KEY(character,model)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS pick_rule_sound_catalogs (
     character INTEGER PRIMARY KEY REFERENCES pick_rule_frames(character) ON DELETE CASCADE,
     profile TEXT NOT NULL,

@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 151;
+const SCHEMA_VERSION: i64 = 152;
 
 #[derive(Clone)]
 pub struct App {
@@ -510,6 +510,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if version < 151 {
         crate::roster::returns::backfill(&tx)?;
     }
+    if version < 152 {
+        tx.execute("DELETE FROM pick_rule_pickups", [])?;
+        crate::pick_rules::index_pickups(&tx, None)?;
+    }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
@@ -605,6 +609,31 @@ mod tests {
         ).unwrap();
         assert_eq!(saved, ("IŞIK".into(), 340, None));
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+    #[test]
+    fn existing_pick_filters_are_indexed_without_changing_native_or_user_choices() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"DROP TABLE pick_rule_pickups;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO pick_rule_frames(character,installation,at,revision,rules) VALUES(1,1,30,'revision',
+                '[{"id":7,"pick":false,"pet_pick":true},{"id":8,"pick":false,"pet_pick":false},{"id":9,"pick":null,"pet_pick":false}]');
+            INSERT INTO roster_summary_preferences(player,settings)
+                VALUES(1,'{"revision":3,"view":"table","visible":[],"drop_items":[]}');"#).unwrap();
+        db.pragma_update(None,"user_version",SCHEMA_VERSION-1).unwrap();
+        initialize(&mut db).unwrap();
+        initialize(&mut db).unwrap();
+        let flags = db.prepare("SELECT model,enabled FROM pick_rule_pickups ORDER BY model").unwrap()
+            .query_map([], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,Option<bool>>(1)?))).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(flags, vec![(7, Some(true)), (9, None)]);
+        let prefs = crate::organization::summary::snapshot(&db,1).unwrap();
+        assert_eq!(prefs["revision"],3);
+        assert_eq!(prefs["drop_mode"],"selected");
+        assert_eq!(prefs["drop_period"],"24h");
     }
 
     #[test]

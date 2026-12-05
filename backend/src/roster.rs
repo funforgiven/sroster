@@ -249,11 +249,11 @@ pub async fn training(State(app): State<App>, headers: HeaderMap) -> Result<Json
 
 pub async fn town_returns(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| town_returns_snapshot(db, viewer)).await?))
-}
-
-pub(crate) fn town_returns_snapshot(db: &Connection, viewer: i64) -> Result<Value> {
-    returns::snapshot(db, viewer)
+    let live = app.live_measurements.clone();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        returns::snapshot(&tx, viewer, &live).map(Json)
+    }).await
 }
 
 pub async fn detail(

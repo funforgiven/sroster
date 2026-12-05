@@ -1,8 +1,9 @@
-use crate::{db::Result, history::EVENT_PRIVACY, organization::summary::Preferences};
+use crate::{db::Result, history::EVENT_PRIVACY, items::DROP_EVENT_KIND, live_measurements::Measurements,
+    organization::summary::{DropMode, DropPeriod, Preferences}, pick_rules};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
-use super::{INSTALLATION_ACTIVE, VISIBLE};
+use super::{GAME_DISCONNECTED_AT, INSTALLATION_ACTIVE, ONLINE_SECONDS, VISIBLE};
 
 pub(crate) const LAST_AT: &str = "(SELECT r.at FROM character_last_return r WHERE r.character=c.id
     AND r.owner=c.owner_id AND r.installation=c.installation_id AND r.account IS c.account_id)";
@@ -49,45 +50,82 @@ pub(crate) fn backfill(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn snapshot(db: &Connection, viewer: i64) -> Result<Value> {
+pub(crate) fn snapshot(db: &Connection, viewer: i64, live: &Measurements) -> Result<Value> {
     let now = chrono::Utc::now().timestamp();
+    let day = now - 86400;
+    let prefs = Preferences::read(db, viewer)?;
+    let mode = prefs.mode();
     let mut chars = db.prepare(&format!(
-        "SELECT c.id,c.server,r.at,r.reason,r.detail FROM sroster_character c LEFT JOIN character_last_return r
+        "SELECT c.id,c.server,r.at,r.reason,r.detail,unixepoch(c.received_at),c.reported_at,
+                CASE WHEN json_type(c.latest,'$.botting')='true' THEN c.latest->>'botting_since' END,
+                {GAME_DISCONNECTED_AT} IS NULL
+         FROM sroster_character c LEFT JOIN character_last_return r
          ON r.character=c.id AND r.owner=c.owner_id AND r.account IS c.account_id AND r.installation=c.installation_id
          WHERE {VISIBLE} AND {INSTALLATION_ACTIVE} AND unixepoch(c.received_at)>=?2"))?;
-    let prefs = Preferences::read(db, viewer)?;
     let mut returns = Map::new();
     let mut drops = Map::new();
     let mut counts = Map::new();
     let mut expires: Option<i64> = None;
-    let mut items = db.prepare_cached(&format!("SELECT e.game_locale,e.amount,max(e.label),count(*),min(e.at) FROM character_events e
-        JOIN sroster_character c ON c.id=e.character WHERE e.character=?2 AND e.account IS c.account_id AND {EVENT_PRIVACY}
+    let mut items = db.prepare_cached(&format!("SELECT e.game_locale,e.amount,max(e.label) FILTER (WHERE e.at>=?5),
+            count(*) FILTER (WHERE e.at>=?5),min(e.at) FILTER (WHERE e.at>=?5),
+            count(*) FILTER (WHERE e.at>=?6),count(*) FILTER (WHERE e.at>=?6 AND {DROP_EVENT_KIND}='rare_drop'),
+            CASE WHEN e.game_locale IS NULL THEN NULL WHEN p.model IS NULL THEN 0 ELSE p.enabled END
+        FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN drop_items d ON d.event=e.id
+        LEFT JOIN pick_rule_pickups p ON p.character=c.id AND p.model=e.amount AND e.game_locale=?7
+        WHERE e.character=?2 AND e.account IS c.account_id AND {EVENT_PRIVACY}
         AND e.at BETWEEN ?3 AND ?4 AND e.kind IN ('drop','rare_drop','item_pickup') AND e.amount BETWEEN 1 AND 4294967295
-        GROUP BY e.game_locale,e.amount ORDER BY count(*) DESC,e.amount,e.game_locale"))?;
-    let mut rows = chars.query(params![viewer, now - 86400])?;
+        GROUP BY e.game_locale,e.amount ORDER BY 4 DESC,e.amount,e.game_locale"))?;
+    let mut rows = chars.query(params![viewer, day])?;
     while let Some(row) = rows.next()? {
         let id: i64 = row.get(0)?;
         let server: String = row.get(1)?;
-        let last = if let Some(at) = row.get::<_,Option<i64>>(2)? {
+        let last_at: Option<i64> = row.get(2)?;
+        let last = if let Some(at) = last_at {
             let mut value = json!({"at":at,"reason":row.get::<_,String>(3)?});
             if let Some(detail) = row.get::<_,Option<String>>(4)? { value["detail"] = json!(detail); }
             value
         } else { Value::Null };
+        let seen: i64 = row.get(5)?;
+        let start = match prefs.drop_period {
+            DropPeriod::Day => Some(day),
+            DropPeriod::Run if row.get::<_,bool>(8)? && now <= seen + ONLINE_SECONDS => {
+                let reported = row.get::<_,i64>(6)?;
+                let (observed, since) = match live.botting_run_at_or_before(db, id, now)? {
+                    Some(current) => (current.observed_at, current.since),
+                    None => (reported, row.get::<_,Option<i64>>(7)?),
+                };
+                // A return after the last botting observation ends that run. A new positive
+                // observation establishes the next interval, even when phBot stayed enabled.
+                since.filter(|since| *since > 0 && *since <= observed && last_at.is_none_or(|at| at <= observed))
+                    .map(|since| since.max(last_at.unwrap_or(since)))
+            }
+            DropPeriod::Run => None,
+        };
+        let filter_locale = if mode.uses_pick_filter() { pick_rules::pickup_locale(db, viewer, id)? } else { None };
+        let mut total = start.filter(|_| !mode.uses_pick_filter() || filter_locale.is_some()).map(|_| 0_i64);
         let mut choices = Vec::new();
-        let mut total = 0_i64;
-        let mut groups = items.query(params![viewer, id, now - 86400, now])?;
+        let mut groups = items.query(params![viewer, id, day.min(start.unwrap_or(day)), now, day, start, filter_locale])?;
         while let Some(group) = groups.next()? {
             let locale: Option<i64> = group.get(0)?;
             let model: i64 = group.get(1)?;
-            let count: i64 = group.get(3)?;
-            if prefs.counts_drop(&server, locale, model) { total += count; }
-            let end = group.get::<_,i64>(4)? + 86401;
-            expires = Some(expires.map_or(end, |old| old.min(end)));
-            choices.push(json!({"locale":locale,"model":model,"label":group.get::<_,Option<String>>(2)?,"count":count}));
+            let count = if matches!(mode, DropMode::Rare | DropMode::PickFilterRare) { group.get::<_,i64>(6)? } else { group.get(5)? };
+            if count > 0 && total.is_some() {
+                let include = match mode {
+                    DropMode::Selected => Some(prefs.selects_model(&server, locale, model)),
+                    DropMode::PickFilter | DropMode::PickFilterRare => group.get::<_,Option<bool>>(7)?,
+                    DropMode::All | DropMode::Rare => Some(true),
+                };
+                total = total.zip(include).map(|(sum, include)| if include { sum + count } else { sum });
+            }
+            if let Some(first) = group.get::<_,Option<i64>>(4)? {
+                let end = first + 86401;
+                expires = Some(expires.map_or(end, |old| old.min(end)));
+                choices.push(json!({"locale":locale,"model":model,"label":group.get::<_,Option<String>>(2)?,"count":group.get::<_,i64>(3)?}));
+            }
         }
         returns.insert(id.to_string(), last);
         drops.insert(id.to_string(), json!(choices));
         counts.insert(id.to_string(), json!(total));
     }
-    Ok(json!({"returns":returns,"drops":drops,"drop_counts":counts,"expires_at":expires}))
+    Ok(json!({"returns":returns,"drops":drops,"drop_counts":counts,"drop_mode":mode,"drop_period":prefs.drop_period,"expires_at":expires}))
 }

@@ -23,6 +23,25 @@ struct ItemChoice {
     label: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DropMode { Rare, PickFilterRare, PickFilter, All, Selected }
+
+impl DropMode {
+    pub(crate) fn uses_pick_filter(self) -> bool {
+        matches!(self, Self::PickFilter | Self::PickFilterRare)
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) enum DropPeriod {
+    #[serde(rename = "run")]
+    Run,
+    #[default]
+    #[serde(rename = "24h")]
+    Day,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
@@ -30,6 +49,10 @@ pub struct Preferences {
     view: View,
     visible: Vec<String>,
     drop_items: Option<Vec<ItemChoice>>,
+    #[serde(default)]
+    drop_mode: Option<DropMode>,
+    #[serde(default)]
+    pub(crate) drop_period: DropPeriod,
 }
 
 impl Preferences {
@@ -37,13 +60,23 @@ impl Preferences {
         let saved: Option<String> = db.query_row("SELECT settings FROM roster_summary_preferences WHERE player=?1",
             [viewer], |row| row.get(0)).optional()?;
         match saved {
-            Some(raw) => serde_json::from_str(&raw).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Summary settings unavailable.")),
-            None => Ok(Self { revision: 0, view: View::Summary, visible: DEFAULT_METRICS.iter().map(|s| (*s).to_owned()).collect(), drop_items: None }),
+            Some(raw) => {
+                let mut saved: Self = serde_json::from_str(&raw)
+                    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Summary settings unavailable."))?;
+                saved.drop_mode = Some(saved.mode());
+                Ok(saved)
+            }
+            None => Ok(Self { revision: 0, view: View::Summary, visible: DEFAULT_METRICS.iter().map(|s| (*s).to_owned()).collect(), drop_items: None,
+                drop_mode: Some(DropMode::Rare), drop_period: DropPeriod::Run }),
         }
     }
 
-    pub(crate) fn counts_drop(&self, server: &str, locale: Option<i64>, model: i64) -> bool {
-        self.drop_items.as_ref().is_none_or(|items| items.iter().any(|item|
+    pub(crate) fn mode(&self) -> DropMode {
+        self.drop_mode.unwrap_or(if self.drop_items.is_some() { DropMode::Selected } else { DropMode::All })
+    }
+
+    pub(crate) fn selects_model(&self, server: &str, locale: Option<i64>, model: i64) -> bool {
+        self.drop_items.as_ref().is_some_and(|items| items.iter().any(|item|
             item.server == server && item.locale == locale && item.model == model))
     }
 
@@ -78,6 +111,7 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
         if Preferences::read(&tx, viewer)?.revision != settings.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Summary settings changed in another session."));
         }
+        settings.drop_mode = Some(settings.mode());
         settings.revision += 1;
         let data = json!(settings);
         tx.execute("INSERT INTO roster_summary_preferences(player,settings) VALUES(?1,?2)
@@ -113,6 +147,9 @@ mod tests {
         let mut choice = request("GET",true,false,Value::Null).await.1;
         assert_eq!(choice["visible"],json!(DEFAULT_METRICS));
         assert!(choice["drop_items"].is_null());
+        assert_eq!(choice["drop_mode"], "rare");
+        assert_eq!(choice["drop_period"], "run");
+        choice["drop_mode"] = json!("selected");
         choice["view"] = json!("table");
         choice["visible"] = json!(["drops_24h", "free_slots"]);
         let item = json!({"server":"Silkroad","locale":22,"model":45,"label":"Native name"});
@@ -126,16 +163,16 @@ mod tests {
         assert_eq!(request("GET",true,false,Value::Null).await.1,choice);
         app.db(|db| {
             let prefs = Preferences::read(db,2)?;
-            assert!(prefs.counts_drop("Silkroad",Some(22),45));
-            assert!(!prefs.counts_drop("Silkroad",None,45));
-            assert!(!prefs.counts_drop("Other",Some(22),45));
-            assert!(!prefs.counts_drop("Silkroad",Some(22),46));
-            assert!(Preferences::read(db,1)?.counts_drop("Other",None,12));
+            assert!(prefs.selects_model("Silkroad",Some(22),45));
+            assert!(!prefs.selects_model("Silkroad",None,45));
+            assert!(!prefs.selects_model("Other",Some(22),45));
+            assert!(!prefs.selects_model("Silkroad",Some(22),46));
+            assert_eq!(Preferences::read(db,1)?.mode(), DropMode::Rare);
             Ok(())
         }).await.unwrap();
         choice["visible"] = json!([]);
         choice["drop_items"] = json!([]);
         assert_eq!(request("PUT",true,true,choice).await.0,200);
-        app.db(|db| { assert!(!Preferences::read(db,2)?.counts_drop("Silkroad",Some(22),45)); Ok(()) }).await.unwrap();
+        app.db(|db| { assert!(!Preferences::read(db,2)?.selects_model("Silkroad",Some(22),45)); Ok(()) }).await.unwrap();
     }
 }
