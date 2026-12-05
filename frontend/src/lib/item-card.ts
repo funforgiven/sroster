@@ -1,4 +1,4 @@
-import type { BlueAttribute, ItemFacts } from "./api";
+import { rejectsCachedData, type BlueAttribute, type ItemFacts } from "./api.ts";
 import type { EquipmentRanges, EquipmentRolls } from "./equipment-stats";
 import type { ItemCategory } from "./item-categories";
 import { inventoryCopy } from "./inventory-copy.ts";
@@ -56,4 +56,10 @@ export function sameCardModel(visible: CardItem, current: CardItem) {
     return visible.name_known === false && current.name_known === false;
   }
   return visible.name === current.name;
+}
+
+export function selectedCardDetails(selected: CardItem, query: { data?: CardDetails | null; error: unknown }) {
+  if (rejectsCachedData(query.error)) return null;
+  const details = query.data;
+  return details && !sameCardModel(selected, details.item) ? null : details;
 }

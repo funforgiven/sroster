@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError } from "./lib/api";
+import { apiResponse, ApiError, readableQueryData } from "./lib/api";
 import type { CardDetails } from "./lib/item-card";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, useLocale } from "./lib/locale";
@@ -32,15 +32,7 @@ export default function ItemPicture({
     meta: { characterAccess: true },
     retry: (attempt, error) => attempt < 3 && !(error instanceof ApiError && error.status < 500),
     queryFn: async ({ signal }) => {
-      const response = await fetch(path + "/picture?" + query, {
-        credentials: "same-origin",
-        cache: "no-store",
-        signal,
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw typeof body?.error === "string" ? new ApiError(response.status, body.error) : new Error();
-      }
+      const response = await apiResponse(path + "/picture?" + query, { signal });
       return response.blob();
     },
     gcTime: 0,
@@ -48,17 +40,17 @@ export default function ItemPicture({
   const [preview, setPreview] = useState<{ blob: Blob; url: string } | null>(
     null,
   );
+  const blob = readableQueryData(image);
   useEffect(() => {
-    const blob = image.data;
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     setPreview({ blob, url });
     return () => URL.revokeObjectURL(url);
-  }, [image.data]);
+  }, [blob]);
   const error = image.error;
   const changed = error instanceof ApiError && error.status === 409;
   const available =
-    !error && preview && preview.blob === image.data
+    preview && preview.blob === blob
       ? preview
       : null;
   return (
@@ -89,7 +81,7 @@ export default function ItemPicture({
       </label>
       {changed ? (
         <p role="status">{t("changed")}</p>
-      ) : error ? (
+      ) : error && !available ? (
         <p role="alert">
           {error instanceof ApiError ? <RequestErrorText error={error} /> : t("unavailable")}
         </p>
@@ -139,7 +131,7 @@ export default function ItemPicture({
           theme={theme}
           showName={showName}
           locale={locale}
-          ready={!!available}
+          ready={!!available && !error}
         />
       )}
     </section>
