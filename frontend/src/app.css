@@ -1055,7 +1055,14 @@ body:has(.stream-page) {
   padding: .45rem .85rem;
   overflow-wrap: anywhere;
 }
-.roster-summary-metrics > div:is([data-metric="training_area"], [data-metric="last_return"]) dd { min-block-size: 2.1rem; }
+.roster-summary-metrics > div:is([data-metric="training_area"], [data-metric="last_return"]) dd {
+  block-size: 2.35rem;
+  overflow-y: auto;
+}
+.roster-summary-metrics > div[data-metric="bot_activity"] dd {
+  block-size: 2.3em;
+  overflow-y: auto;
+}
 .roster-summary-card:not(:has(dl)) .roster-summary-header { padding-block-end: .8rem; }
 .roster-summary-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); overflow: auto; }
 .roster-summary-dialog fieldset { margin: 0; min-width: 0; }

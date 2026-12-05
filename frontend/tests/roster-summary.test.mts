@@ -16,7 +16,7 @@ test("a summary keeps the real signed training coordinates and optional cave hei
   assert.equal(rosterCampPoint(-24321.2, undefined, 0), undefined);
 });
 
-import { defaultMetrics, dropChoices, dropKey, returnReason, returnReasons, rosterSummaryCopy, summaryMetrics } from "../src/lib/roster-summary.ts";
+import { activityLabel, defaultMetrics, dropChoices, dropKey, returnReason, returnReasons, rosterSummaryCopy, summaryMetrics } from "../src/lib/roster-summary.ts";
 import type { Character } from "../src/lib/api.ts";
 
 test("drop choices retain saved items outside the window and match native server, locale and model", () => {
@@ -43,4 +43,16 @@ test("all summary metrics, return reasons and preferences have five complete tra
   assert.equal(returnReason("configure"), "unknownReason");
   assert.equal(returnReason("unrecognized native value"), "unknownReason");
   assert.ok(defaultMetrics.every((metric) => summaryMetrics.includes(metric)));
+});
+
+test("recognized native manager activities translate while unfamiliar statuses stay verbatim", () => {
+  for (const [status, key] of [
+    ["Botting (Attack)", "attack"], ["botting(pick)", "pick"], ["Botting ( buffs )", "buffs"],
+    ["Botting", "running"], ["STOPPED", "stopped"],
+  ] as const) {
+    assert.equal(activityLabel(status), key);
+    assert.ok(rosterSummaryCopy[key].every((value) => value.length > 0));
+  }
+  assert.equal(activityLabel("Native status from a later build"), undefined);
+  assert.equal(activityLabel("constructor"), undefined);
 });
