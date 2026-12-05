@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -17,6 +18,7 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+tempfile.tempdir = str(Path(database).resolve().parent)
 fixture = PublisherTests()
 fixture.setUp()
 db = sqlite3.connect(database)
