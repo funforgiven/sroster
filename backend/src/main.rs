@@ -393,6 +393,7 @@ fn router(state: db::App) -> Router {
         .route("/api/history/guild-storage", get(guild_storage::list))
         .route("/api/history/summary", get(progress::daily))
         .route("/api/history/summary/live", get(progress::live::upgrade))
+        .route("/api/preferences/console", get(console::preferences::get).put(console::preferences::save))
         .route("/api/console", get(console::list))
         .route("/api/console/live", get(console::upgrade))
         .route("/api/console/chat", get(chat::console::inbox))

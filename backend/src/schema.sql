@@ -359,6 +359,11 @@ CREATE TABLE IF NOT EXISTS native_console_batches (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS console_batches_by_time ON native_console_batches(at);
 
+CREATE TABLE IF NOT EXISTS console_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    settings TEXT NOT NULL CHECK(json_type(settings)='object')
+);
+
 CREATE TABLE IF NOT EXISTS chat_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

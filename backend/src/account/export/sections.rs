@@ -8,6 +8,7 @@ events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
              AND (e.private_owner IS NULL OR (e.private_owner=?1 AND e.account IS c.account_id)))";
 
 pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("console_preferences", "SELECT settings FROM console_preferences WHERE player=?1", &["settings"]),
     ("chat_preferences", "SELECT revision,categories FROM chat_preferences WHERE player=?1", &["categories"]),
     ("profile", "SELECT p.issuer,p.subject,p.display_name,n.nickname,EXISTS(SELECT 1 FROM dashboard_pins d WHERE d.player=p.id) AS dashboard_pin_enabled
         FROM sroster_player p LEFT JOIN player_nicknames n ON n.player=p.id WHERE p.id=?1", &[]),

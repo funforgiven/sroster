@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const CATEGORIES: [&str; 8] = ["experience", "gold", "walking", "skills", "town", "notifications", "plugins", "other"];
+pub(super) const CATEGORIES: [&str; 8] = ["experience", "gold", "walking", "skills", "town", "notifications", "plugins", "other"];
 const MAX_BATCH: usize = 64;
 const MAX_ROWS: i64 = 1000;
 const MAX_AMOUNT: i64 = 9_007_199_254_740_991;

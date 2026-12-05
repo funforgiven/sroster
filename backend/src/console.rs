@@ -20,13 +20,16 @@ use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
 pub(crate) mod native_log;
+pub(crate) mod preferences;
 
 #[derive(Deserialize)]
 pub struct Filter {
+    cache_scope: Option<String>,
     source: Option<String>,
     character: Option<i64>,
     after: Option<String>,
     log_categories: Option<String>,
+    topics: Option<String>,
 }
 
 fn invalid() -> ApiError {
@@ -111,6 +114,7 @@ struct FilterQuery {
     events: bool,
     commands: bool,
     log_categories: String,
+    topics: Option<String>,
     cursor: (i64, i64),
 }
 
@@ -134,6 +138,7 @@ impl TryFrom<Filter> for FilterQuery {
             events: matches!(source, "all" | "events"),
             commands: matches!(source, "all" | "commands"),
             log_categories: native_log::category_filter(filter.log_categories.as_deref(), source == "log")?,
+            topics: preferences::topic_filter(filter.topics.as_deref())?,
             cursor,
         })
     }
@@ -152,7 +157,7 @@ impl FilterQuery {
 }
 
 async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
-    let FilterQuery { character, events, commands, log_categories, cursor: (at, sequence) } = filter;
+    let FilterQuery { character, events, commands, log_categories, topics, cursor: (at, sequence) } = filter;
     let receipt_status = receipt_status_sql();
     // Keep existing event and command cursor IDs. Native log IDs occupy the negative range.
     let sql=format!("WITH visible AS (
@@ -181,10 +186,21 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
         WHERE n.at>=unixepoch()-86400 AND n.category IN (SELECT value FROM json_each(?7))
     )
-    SELECT * FROM activity WHERE (at,sequence)>(?5,?6) ORDER BY at DESC,sequence DESC LIMIT 50");
+    SELECT * FROM activity WHERE (at,sequence)>(?5,?6) AND (?8 IS NULL OR
+        CASE
+          WHEN source='event' AND kind='rare_drop' THEN 'rare_items'
+          WHEN source='event' AND kind IN ('drop','item_pickup') THEN 'items'
+          WHEN (source='event' AND kind IN ('level_up','level_down','job_level_up','job_level_down','job_reset'))
+            OR (source='log' AND kind='character_level_up') THEN 'levels'
+          WHEN source='event' AND kind IN ('death','transport_death') THEN 'deaths'
+          WHEN (source='command' AND kind='return_to_town') OR
+               (source='log' AND kind IN ('return_to_town_plugin','return_to_town_native')) THEN 'returns'
+          WHEN source='event' AND kind IN ('first_report','reconnected','offline','game_disconnect','back_in_game','login_queue') THEN 'connections'
+          ELSE 'other'
+        END IN (SELECT value FROM json_each(?8))) ORDER BY at DESC,sequence DESC LIMIT 50");
     let rows=app.db(move|db|{
         let mut statement=db.prepare(&sql)?;
-        let rows=statement.query_map(params![viewer,character,events,commands,at,sequence,log_categories], |r| {
+        let rows=statement.query_map(params![viewer,character,events,commands,at,sequence,log_categories,topics], |r| {
             let mut row = json!({
                 "id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"character_id":r.get::<_,i64>(2)?,
                 "character":r.get::<_,String>(3)?,"server":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,
@@ -208,12 +224,12 @@ async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
 }
 
 pub async fn upgrade(
-    State(app): State<App>, headers: HeaderMap, Query(filter): Query<Filter>, ws: WebSocketUpgrade,
+    State(app): State<App>, headers: HeaderMap, Query(mut filter): Query<Filter>, ws: WebSocketUpgrade,
 ) -> Result<Response> {
     if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
         return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
     }
-    auth::user(&app, &headers).await?;
+    auth::user_with_scope(&app, &headers, filter.cache_scope.take()).await?;
     let filter = FilterQuery::try_from(filter)?;
     Ok(ws.max_message_size(1024).max_frame_size(1024)
         .on_upgrade(move |socket| stream(socket, app, headers, filter)).into_response())
