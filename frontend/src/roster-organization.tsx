@@ -23,7 +23,7 @@ import { GroupedCharacterChoices } from "./roster-character-choices";
 import { RosterGroupActions } from "./roster-group-actions";
 import { RosterSummary, useRosterTownReturns } from "./roster-summary";
 import { SummarySettings, useSummaryPreferences } from "./roster-summary-settings";
-import { defaultMetrics, rosterSummaryCopy, type SummaryPreferences } from "./lib/roster-summary";
+import { rosterSummaryCopy, type SummaryPreferences } from "./lib/roster-summary";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -341,8 +341,12 @@ export function OrganizedRoster({
     {!showTable && <SummarySettings key={scope} controls={settings} members={members} observations={readableQueryData(returns)} />}
     {showTable && settings.save.error && <span role="alert"><RequestErrorText error={settings.save.error} /></span>}
   </>;
+  const saved = settings.data;
+  if (!saved) return <div className="roster-tables" role={settings.error ? "alert" : "status"}>
+    {settings.error ? <RequestErrorText error={settings.error} /> : summaryText("loadingSettings")}
+  </div>;
   const summary = (rows: Character[], selectable = true) => <RosterSummary members={rows}
-    metrics={settings.data?.visible ?? defaultMetrics} observations={readableQueryData(returns)}
+    metrics={saved.visible} observations={readableQueryData(returns)}
     select={selectable ? (row) => <PickRows rows={[row]}
       label={t("pickCharacter", { name: row.name, server: row.server })} selection={selection} /> : undefined} />;
   if (!org)
