@@ -80,9 +80,14 @@ try:
                    (digest("b" * 43),))
         if "AUDIT_FRIEND" in os.environ:
             db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES ('read',1,2)")
-            for kind, label in [("rare_drop","Fixture rare pickup"), ("attack","Fixture ordinary activity")]:
-                db.execute("""INSERT INTO character_events(character,account,event_key,at,kind,label)
-                    SELECT id,account_id,?,unixepoch(),?,? FROM sroster_character WHERE id=1""", (kind,kind,label))
+            for kind, label, model in [("rare_drop", "Fixture rare pickup", 42), ("item_pickup", "Fixture potion", 8),
+                                      ("attack", "Fixture ordinary activity", None)]:
+                db.execute("""INSERT INTO character_events(character,account,event_key,at,kind,label,amount,game_locale)
+                    SELECT id,account_id,?,unixepoch(),?,?,?,latest->>'game_locale'
+                    FROM sroster_character WHERE id=1""", (kind,kind,label,model))
+            db.execute("""INSERT INTO character_last_return(character,owner,installation,account,at,reason)
+                SELECT id,owner_id,installation_id,account_id,unixepoch()-4*86400,'party_repair'
+                FROM sroster_character WHERE id=1""")
         settings = dict(characters=[1], corner="top_left", hide_names=False, split=False, panels=True,
                         level_xp=True, hp_mp=True, session_totals=True, drops=True)
         db.execute("INSERT INTO stream_overlays VALUES (1,1,?,?,?,unixepoch(),0)",

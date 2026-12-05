@@ -37,6 +37,15 @@ const result = {path:'saved preferences (' + actor + ')', errors:[]};
 try {
   await openPage('/');
   const card = await wait(() => doc().querySelector('.roster-summary-card'), 'Shared character did not render');
+  const readout = await settings('/api/party/town-returns');
+  const wantedCount = writer || friend ? 2 : 1;
+  assert(readout.drop_counts?.[1] === wantedCount, 'Incorrect filtered pickup total on first load');
+  assert(readout.returns?.[1]?.reason === 'party_repair' && readout.returns[1].at < Date.now()/1000 - 3*86400,
+    'Four-day-old repair return missing from API');
+  await wait(() => card.querySelector('[data-metric="last_return"] time') && card.innerText.includes('Party return for repairs'),
+    'Four-day-old repair return missing from rendered card');
+  await wait(() => card.querySelector('[data-metric="drops_24h"] dd')?.textContent.trim() === String(wantedCount),
+    'Rendered pickup total disagrees with selected models');
   if (!writer) assert(!!card.querySelector('[data-metric="next_level"]') === friend, 'Wrong metric visibility on fresh sign-in');
   (await wait(() => button(doc(),'Customize summary'), 'Missing summary controls')).click();
   const summary = await wait(() => doc().querySelector('.roster-summary-dialog'), 'Summary editor did not open');
@@ -63,6 +72,8 @@ try {
   }
   const stored = await settings('/api/roster/summary-preferences');
   assert(stored.visible.includes('next_level') === friend, 'API has wrong summary visibility');
+  const counted = await settings('/api/party/town-returns');
+  assert(counted.drop_counts?.[1] === (friend ? 2 : 1), 'Counting preferences did not apply to future reads');
   assert(friend ? stored.drop_items === null : stored.drop_items.length === 1 && stored.drop_items[0].model === 8, 'API has wrong counted items');
 
   await openPage('/characters/1');
@@ -85,7 +96,7 @@ try {
   assert(filters.topics.includes('other') === friend && filters.topics.includes('returns'), 'Console preference read disagrees with UI');
   await wait(() => consolePanel.innerText.includes('Fixture rare pickup'), 'Filtered console lost rare pickup');
   assert(consolePanel.innerText.includes('Fixture ordinary activity') === friend, 'Wrong events in shared console');
-  result.summary = {next_level: friend, selectedModel: friend ? null : 8};
+  result.summary = {next_level: friend, selectedModel: friend ? null : 8, count:counted.drop_counts[1], lastReturn:'party_repair'};
   result.console = {critical: !friend, rareVisible:true, ordinaryVisible:friend};
 } catch (error) { result.errors.push(String(error)); }
 await fetch(location.pathname, {method:'POST', body:JSON.stringify(result)});
