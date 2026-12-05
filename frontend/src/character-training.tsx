@@ -47,9 +47,9 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const areas = sample?.areas;
   const profile = sample?.profile;
   const revision = sample?.area_revision;
-  const editable = !query.error && canWrite && character.online && profile != null
+  const editable = canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
-  const scriptWritable = !query.error && canWrite && character.online && profile != null
+  const scriptWritable = canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
   const capturePosition = useMutation({
     mutationFn: (target: TrainingAreaTarget) => previewTrainingCoordinates(id, csrf, target, { current: true }),
@@ -57,7 +57,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   });
   const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked
     || capturePosition.isPending;
-  const activation = canWrite && !query.error && character.online && profile != null && profile === character.profile
+  const activation = canWrite && character.online && profile != null && profile === character.profile
     ? trainingAreaChoices(character) : undefined;
   const liveChoice = enableArea && activation?.get(enableArea.area);
   const enableReady = !!liveChoice && !!enableArea && liveChoice.expected_profile === enableArea.expected_profile
@@ -178,7 +178,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                       </div>
                     </div>
                   )}
-                  {managingHere && canWrite && !query.error && manage && (
+                  {managingHere && canWrite && manage && (
                     <ReviewAreaManagement target={manage} areas={areas ?? []} character={character}
                       current={editable && manage.profile === profile && manage.revision === revision && !save.blocked
                         && !!managedArea?.management && !managedArea.management.unresolved_reference

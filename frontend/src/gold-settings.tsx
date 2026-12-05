@@ -65,7 +65,7 @@ export function GoldSettings() {
   });
   const totals = readableQueryData(today);
   const staleDraft = !!draft && !!data && draft.revision !== data.revision;
-  const readOnly = !data || query.isError || !session?.csrf_token || !!session?.user?.locked || save.isPending || staleDraft;
+  const readOnly = !data || !session?.csrf_token || !!session?.user?.locked || save.isPending || staleDraft;
   function update(patch: Partial<Omit<Selection, "revision">>) {
     if (selection && !readOnly) setDraft({ ...selection, ...patch });
   }
@@ -77,7 +77,7 @@ export function GoldSettings() {
     {query.isPending && <p role="status">{t("loading")}</p>}
     <form className="stack" onSubmit={(event) => {
       event.preventDefault();
-      if (!draft || !data || readOnly) return;
+      if (!draft || !data || readOnly || query.isError) return;
       save.mutate({ ...draft, excluded: data.characters.filter((c) => draft.excluded.includes(c.id)).map((c) => c.id) });
     }}>
       <fieldset disabled={readOnly}>
@@ -120,7 +120,7 @@ export function GoldSettings() {
         loading={query.isPending} onChange={(excluded) => update({ excluded })} />
       {staleDraft && <p role="alert">{t("staleDraft")}</p>}
       <div className="actions">
-        <Button type="submit" disabled={!draft || readOnly}>{t("save")}</Button>
+        <Button type="submit" disabled={!draft || readOnly || query.isError}>{t("save")}</Button>
         {draft && <Button type="button" variant="outline" disabled={save.isPending} onClick={() => {
           setDraft(undefined);
           save.reset();

@@ -74,9 +74,9 @@ function mapOrigin(live: FlowerPosition | undefined, slots: (FlowerSlot | null)[
   }
 }
 
-function FlowerEditor({ sample, choices, choicesUnavailable, character, profile, live, blocked, save, cancel }: {
+function FlowerEditor({ sample, choices, choicesUnavailable, character, profile, live, blocked, verified, save, cancel }: {
   sample: SavedTrainingFlowers; choices: Choice[]; choicesUnavailable: boolean; character: Character; profile: string;
-  live?: FlowerPosition; blocked: boolean;
+  live?: FlowerPosition; blocked: boolean; verified: boolean;
   save: (changes: Changes) => void; cancel: () => void;
 }) {
   const t = useCopy(trainingFlowerCopy);
@@ -180,7 +180,7 @@ function FlowerEditor({ sample, choices, choicesUnavailable, character, profile,
         </li>)}
       </ul>
       <div className="actions">
-        <Button type="button" disabled={!ready} onClick={() => { if (ready) save(changes); }}>{t("confirm")}</Button>
+        <Button type="button" disabled={!verified || !ready} onClick={() => { if (verified && ready) save(changes); }}>{t("confirm")}</Button>
         <Button type="button" variant="outline" onClick={() => setReview(false)}>{t("cancelReview")}</Button>
       </div>
     </section> : <div className="actions">
@@ -204,7 +204,7 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
   const revision = settings?.flower_revision;
   const sample = settings?.flowers;
   const choices = settings?.flower_choices ?? [];
-  const editable = !query.error && canWrite && character.online && profile != null
+  const editable = canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.training_flowers_edit_revision;
   const active = editing?.profile === profile && editing?.revision === revision && editable;
   const live = useCharacterPosition(character);
@@ -223,7 +223,7 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
       : !sample ? <p>{t("noSettings")}</p>
       : active && editing ? <FlowerEditor key={editing.revision} sample={sample} choices={choices} character={character}
         choicesUnavailable={settings?.flower_choice_source === "unavailable"} profile={editing.profile} live={live}
-        blocked={save.blocked} cancel={() => setEditing(null)} save={(changes) => {
+        blocked={save.blocked} verified={!query.isError} cancel={() => setEditing(null)} save={(changes) => {
           save.submit({ action: "edit_training_flowers", request_id: crypto.randomUUID(), parameters: {
             profile: editing.profile, expected_revision: editing.revision, changes,
           } });

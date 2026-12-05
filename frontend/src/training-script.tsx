@@ -45,7 +45,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
   const camp = saved ? area?.name : character.camp;
   const revision = saved
     ? advertised !== null && sample?.area_revision === advertised && sample?.profile === profile
-      && (!target || target.profile === profile) && !query.error ? advertised : null
+      && (!target || target.profile === profile) ? advertised : null
     : typeof character.training_script_revision === "string" ? character.training_script_revision : null;
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
@@ -95,7 +95,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, picker }
     && proposed.profile === prior.profile && proposed.camp === prior.camp
     && proposed.expected_revision === prior.expected_revision && proposed.script_id === prior.script_id
     && proposed.scope === prior.scope && proposed.local_script_id === prior.local_script_id;
-  const confirmed = current ? prior : undefined;
+  const confirmed = current && !query.isError ? prior : undefined;
   const [beforeMap, afterMap] = t("noScripts").split("{map}");
 
   return <section className={target ? "stack" : "panel stack"} aria-labelledby={target ? undefined : heading}>

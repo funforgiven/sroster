@@ -30,7 +30,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
   const profile = settings?.profile;
   const frame = settings?.standalone;
   const revision = frame?.revision;
-  const editable = !query.isError && canWrite && Boolean(csrf) && character.online &&
+  const editable = canWrite && Boolean(csrf) && character.online &&
     profile != null && profile === character.profile && revision != null && revision === character.standalone_conditions_revision;
   function editableRule(index: number) {
     const draft = frame?.builder?.editable_rules[index];
@@ -56,7 +56,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
   }
 
   function confirm() {
-    if (!current || review === null || save.blocked) return;
+    if (query.isError || !current || review === null || save.blocked) return;
     save.submit(conditionRequest(review, review.change));
   }
 
@@ -104,7 +104,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
             {current ? <ConditionSteps {...(review.draft ?? review.rule)} catalog={frame?.builder} />
               : <p role="status">{t("changed")}</p>}
             <div className="actions">
-              <Button type="button" disabled={!current || save.blocked} onClick={confirm}>{t("confirm")}</Button>
+              <Button type="button" disabled={query.isError || !current || save.blocked} onClick={confirm}>{t("confirm")}</Button>
               <Dialog.Close render={<Button type="button" variant="outline" disabled={save.pending} />}>{t("cancel")}</Dialog.Close>
             </div>
           </>}
