@@ -20,6 +20,8 @@ source = parser.add_mutually_exclusive_group(required=True)
 source.add_argument("--api", type=Path, help="Built sroster-api binary")
 source.add_argument("--image", help="Locally built API image in Podman")
 parser.add_argument("--preferences", action="store_true", help="Save settings on desktop and reopen them in separate owner and friend sessions on phone")
+parser.add_argument("--editor-locale", choices=["en", "tr", "de", "es", "pt-BR"],
+                    help="Measure both customization panels using the fixture owner's saved language")
 parser.add_argument("--stable-inventory", action="store_true", help="Hold stack quantities constant for comparison")
 parser.add_argument("--generations", type=int, default=1, help="Observe multiple complete publisher updates per route")
 parser.add_argument("--chromium", default="chromium")
@@ -33,6 +35,10 @@ parser.add_argument("--results", required=True, type=Path)
 args = parser.parse_args()
 if args.generations < 1:
     parser.error("--generations must be positive")
+if args.editor_locale:
+    if args.preferences or args.match:
+        parser.error("--editor-locale selects the two editor cases itself")
+    args.match = ["editor=summary", "editor=console"]
 repo = args.repo.resolve()
 publisher_repo = (args.publisher_repo or repo).resolve()
 web = f"http://127.0.0.1:{args.port}"
@@ -78,6 +84,8 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
            "AUDIT_STABLE_INVENTORY": str(int(args.stable_inventory))}
     if args.preferences:
         env.update(AUDIT_READER=secrets.token_urlsafe(32), AUDIT_FRIEND=secrets.token_urlsafe(32))
+    if args.editor_locale:
+        env["AUDIT_EDITOR_LOCALE"] = args.editor_locale
     # Exclude configured live destinations (webhooks, OIDC, game data, etc.) from the test receiver.
     service_env = {key: value for key, value in os.environ.items() if not key.startswith("SROSTER_")}
     settings = {"SROSTER_ORIGIN": web, "SROSTER_BIND": f"127.0.0.1:{args.port+1}",
