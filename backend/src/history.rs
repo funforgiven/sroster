@@ -457,6 +457,8 @@ pub async fn ingest(
         };
         // A phBot may retry events buffered while its character was awaiting review.
         let admitted_at = admitted_at(&tx, target)?;
+        let game_locale: Option<i64> = tx.query_row(
+            "SELECT latest->>'game_locale' FROM sroster_character WHERE id=?1", [target], |row| row.get(0))?;
         let mut alchemy_changed = false;
         let mut uniques_changed = false;
         let mut overlay_changed = false;
@@ -549,8 +551,8 @@ pub async fn ingest(
                 continue;
             }
             let inserted = tx.execute(
-                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING",
+                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner,game_locale)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
                     target,
                     account,
@@ -559,7 +561,8 @@ pub async fn ingest(
                     e.kind,
                     e.label,
                     e.amount,
-                    private_owner
+                    private_owner,
+                    game_locale
                 ],
             )?;
             if inserted == 1 {

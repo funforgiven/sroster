@@ -504,6 +504,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
             }
         }
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='game_locale'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_events ADD COLUMN game_locale INTEGER CHECK(game_locale BETWEEN 1 AND 255)")?;
+    }
     if version < 151 {
         crate::roster::returns::backfill(&tx)?;
     }
@@ -582,6 +585,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_150_history_migration_preserves_rows_without_guessing_their_locale() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(r#"ALTER TABLE character_events DROP COLUMN game_locale;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{"game_locale":56}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind,label,amount)
+            VALUES(51,1,'prior-drop',20,'drop','IŞIK',340);
+            PRAGMA user_version=150;"#).unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (String, i64, Option<i64>) = db.query_row(
+            "SELECT label,amount,game_locale FROM character_events WHERE id=51 AND event_key='prior-drop'",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(saved, ("IŞIK".into(), 340, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_147_creates_pending_receipts_alongside_existing_storage_windows() {
