@@ -91,7 +91,7 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
           <input id={searchId} type="search" placeholder={t("query")} value={query} maxLength={120}
             onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>{t("refresh")}</Button>
+        <Button variant="outline" onClick={() => void request.refetch({ cancelRefetch: false })}>{t("refresh")}</Button>
       </div>
       <div className="table-scroll" tabIndex={0} role="region" aria-label={t("inventoryRegion")}>
         <table aria-busy={request.isFetching || term !== query.trim()}>

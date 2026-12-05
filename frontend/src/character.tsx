@@ -274,8 +274,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
     </>
   );
   if (!details) return <p role="status">{t("loading")}</p>;
-  const { access } = details;
-  const character = withLiveMeasurements(details.character, measurements.get(Number(id)));
+  const { access, character: report } = details;
+  const character = withLiveMeasurements(report, measurements.get(Number(id)));
   const presence = characterPresence(character);
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
@@ -333,6 +333,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
       case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={updateMapDraft} />;
       case "inventory": return <CharacterInventory key={id} {...gameplay("use_items")}
+        character={report}
         canEditExchange={canWrite("other_settings")} canEditPickRules={canEditPickRules} />;
       case "chat": return <GameChat character={id} />;
       case "training": return <CharacterTraining key={`${id}:${canWrite("training_area")}`} {...gameplay("training_area")}>

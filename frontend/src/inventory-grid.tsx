@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ItemCard, type CardItem, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import type { InventoryCount, Item } from "./lib/api";
+import { FIRST_CARRIED_SLOT } from "./lib/carried-bag";
 import {
   equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots,
 } from "./lib/equipment-slot-copy";
@@ -12,8 +13,6 @@ import { itemSearchCopy } from "./lib/item-search-copy";
 import { useCopy, useLocale } from "./lib/locale";
 
 export type GridContainerKind = keyof typeof containerCopy;
-
-export const FIRST_CARRIED_SLOT = 13;
 
 type SlotItemRenderer = (item: Item, slotLabel: string) => ReactNode;
 type SlotSource = { characterId: number; renderSlotItem?: never }
