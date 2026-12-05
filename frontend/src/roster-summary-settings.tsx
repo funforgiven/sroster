@@ -96,7 +96,7 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
           <input type="checkbox" checked={checked} disabled={!checked && selected.length >= 256}
             onChange={() => setSelected(checked ? selected.filter((value) => dropKey(value) !== key) : [...selected, item])} />
           <span>{item.label ?? model}<small>{[item.server, item.label ? model : null,
-            item.locale == null ? null : t("locale", { id: String(item.locale) })].filter(Boolean).join(" · ")}</small></span>
+            item.locale == null ? t("unknownLocale") : t("locale", { id: String(item.locale) })].filter(Boolean).join(" · ")}</small></span>
         </label>;
       })}
     </div>
