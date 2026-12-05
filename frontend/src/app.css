@@ -1088,6 +1088,13 @@ body:has(.stream-page) {
   /* Center the native control on the first line, including when the label wraps. */
   margin-block-start: .125rem;
 }
+.pickup-filter-details { margin-inline-start: 1.625rem; }
+.pickup-filter-details p {
+  padding-inline-start: 1.625rem;
+  margin-block-end: .5rem;
+  font-size: .8125rem;
+  line-height: 1.4;
+}
 .summary-drop-options { max-block-size: 12rem; overflow-y: auto; }
 .summary-drop-options small { display: block; color: var(--soft); }
 .roster-summary-metrics > div:last-child { padding-block-end: .65rem; }

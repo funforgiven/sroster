@@ -62,7 +62,16 @@
       if (leftEdges.size) {
         const expected = group === metrics && innerWidth >= 600 ? 2 : 1;
         if (leftEdges.size !== expected) throw Error('Uneven option columns in ' + group.className + ': ' + [...leftEdges].join(', '));
-        columnsByGroup.push(Math.min(...leftEdges));
+        if (group.matches('.pickup-filter-details')) {
+          const parent = group.previousElementSibling;
+          const range = document.createRange();
+          range.selectNodeContents(parent.lastChild);
+          if (Math.abs(range.getClientRects()[0].left - Math.min(...leftEdges)) > 1) {
+            throw Error('Rare-only option does not line up with its parent caption');
+          }
+        } else {
+          columnsByGroup.push(Math.min(...leftEdges));
+        }
       }
     }
     if (Math.max(...columnsByGroup) - Math.min(...columnsByGroup) > 1 || editor.scrollWidth > editor.clientWidth + 1) {
@@ -137,6 +146,12 @@
       if (!edited || edited.disabled) throw Error('Editor has no available settings: ' + test.editor);
       edited.click();
       if (summary) {
+        const filter = editor.querySelector('input[type=radio][value="pick_filter"]');
+        if (!filter) throw Error('Native pickup filter unavailable');
+        filter.click();
+        await settled(client);
+        if (!editor.querySelector('.pickup-filter-details input')) throw Error('Rare-only option is missing');
+        checkOptionAlignment(editor);
         const selected = editor.querySelector('input[type=radio][value="selected"]');
         if (!selected) throw Error('Selected-item mode unavailable');
         selected.click();

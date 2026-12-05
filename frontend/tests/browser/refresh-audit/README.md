@@ -16,6 +16,8 @@ The expanded desktop rail, collapsed desktop rail and phone each run in a separa
 
 For a release, run the complementary themes with `--devices desktop-dark compact-light phone-light` as well. Together the two batches cover light and dark themes at 1,440 px with either rail state and at 390 px on the phone.
 
+Use `--match editor=summary --match editor=console` to check the customization controls. The probe measures checkbox and radio alignment against the first line of each caption, the column edges within and between groups, and the indentation of the pickup filter's rare-only control.
+
 The normal production bundle contains no test instrumentation. The synthetic data covers the available and empty states it can generate. Native 3D art fidelity, conditional gameplay states for particular servers and device thermal behavior require separate fixtures.
 
 For saved summary and Console preferences, use `--preferences` with the same receiver, release checkout, results and port arguments. This runs three fresh Chromium profiles in sequence. The owner saves a hidden summary row, one counted native item and the critical Console preset on desktop. An independent owner session reopens them on a phone. A read-only friend sharing the same character then checks their independent defaults on a phone. The test checks the rendered rows against both private preferences APIs.

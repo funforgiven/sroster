@@ -28,7 +28,7 @@ devices_by_theme = {"desktop": "light", "desktop-dark": "dark", "compact-light":
                     "compact": "dark", "phone-light": "light", "phone": "dark"}
 parser.add_argument("--devices", nargs="+", choices=devices_by_theme,
                     default=["desktop","compact","phone"], help="Choose desktop rail states, phone and themes")
-parser.add_argument("--match", action="append", default=[], help="Run paths containing any specified match")
+parser.add_argument("--match", action="append", default=[], help="Match a path substring or use editor=summary or editor=console")
 parser.add_argument("--results", required=True, type=Path)
 args = parser.parse_args()
 if args.generations < 1:

@@ -9,7 +9,8 @@ const require = createRequire(pathToFileURL(join(root, 'package.json')));
 const {build, preview} = await import(pathToFileURL(require.resolve('vite')).href);
 const outDir = join(temporary, 'dist');
 const files = new URL('.', import.meta.url);
-const cases = (await casesFor(root)).filter(test => !matches.length || matches.some(part => test.path.includes(part)));
+const cases = (await casesFor(root)).filter(test => !matches.length ||
+  matches.some(part => test.path.includes(part) || (test.editor && part === 'editor=' + test.editor)));
 if (!cases.length) throw Error('The filter matched no routes');
 await build({root, configFile:join(root, 'vite.config.ts'), logLevel:'error', build:{outDir}, plugins:[{
   name:'audit-active-queries', enforce:'pre',
