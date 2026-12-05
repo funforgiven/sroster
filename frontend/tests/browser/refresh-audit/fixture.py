@@ -78,6 +78,8 @@ try:
     while True:
         time.sleep(0.9)
         character["hp"] = 85 if character["hp"] == 100 else 100
+        if os.environ.get("AUDIT_STABLE_INVENTORY") != "1":
+            bag["items"][45]["quantity"] = 4 if bag["items"][45]["quantity"] == 3 else 3
         publish()
 finally:
     db.close()

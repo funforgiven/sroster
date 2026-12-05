@@ -18,6 +18,7 @@ parser.add_argument("--repo", type=Path, default=here.parents[3], help="Checkout
 source = parser.add_mutually_exclusive_group(required=True)
 source.add_argument("--api", type=Path, help="Built sroster-api binary")
 source.add_argument("--image", help="Locally built API image in Podman")
+parser.add_argument("--stable-inventory", action="store_true", help="Hold stack quantities constant for comparison")
 parser.add_argument("--generations", type=int, default=1, help="Observe multiple complete publisher updates per route")
 parser.add_argument("--chromium", default="chromium")
 parser.add_argument("--port", type=int, default=18592)
@@ -68,7 +69,8 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
             available.bind(("127.0.0.1", port))
     directory = Path(name)
     database = directory / "fixture.sqlite3"
-    env = {**os.environ, "AUDIT_SESSION": secrets.token_urlsafe(32), "AUDIT_GENERATIONS": str(args.generations)}
+    env = {**os.environ, "AUDIT_SESSION": secrets.token_urlsafe(32), "AUDIT_GENERATIONS": str(args.generations),
+           "AUDIT_STABLE_INVENTORY": str(int(args.stable_inventory))}
     # Exclude configured live destinations (webhooks, OIDC, game data, etc.) from the test receiver.
     service_env = {key: value for key, value in os.environ.items() if not key.startswith("SROSTER_")}
     settings = {"SROSTER_ORIGIN": web, "SROSTER_BIND": f"127.0.0.1:{args.port+1}",

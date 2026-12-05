@@ -30,8 +30,9 @@ export async function casesFor(frontend) {
     }
   }
   cases.push({path:'/shared#' + 'b'.repeat(43)}, {path:'/stream#' + 'c'.repeat(43)}, {path:'/no-such-fixture-route'});
-  for (const [path, count] of [['/items',5],['/market',6],['/notes',3]]) {
-    for (let choice = 1; choice < count; choice++) cases.push({path, choice});
+  // The base route covers each default. Notes opens with Open, the middle of All / Open / Done.
+  for (const [path, choices] of [['/items',[1,2,3,4]], ['/market',[1,2,3,4,5]], ['/notes',[0,2]]]) {
+    for (const choice of choices) cases.push({path, choice});
   }
   for (const path of ['/layouts?surface=roster&device=phone&sort=newest',
     '/layouts?surface=roster&device=computer&sort=used']) cases.push({path});
