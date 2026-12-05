@@ -12,7 +12,7 @@ const doc = () => frame.contentDocument;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(check, message) {
   for (let i = 0; i < 120; i++) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     await pause(80);
   }
@@ -33,13 +33,29 @@ async function settings(path) {
   assert(response.ok, 'Preference read rejected at ' + path);
   return response.json();
 }
+async function openSummary() {
+  (await wait(() => button(doc(),'Customize summary'), 'Missing summary controls')).click();
+  return wait(() => doc().querySelector('.roster-summary-dialog'), 'Summary editor did not open');
+}
+async function saveSummary(panel, mode, period, count, metricLabel) {
+  button(panel, 'Save summary').click();
+  await wait(() => !doc().querySelector('.roster-summary-dialog'), 'Summary did not save');
+  await wait(() => {
+    const row = doc().querySelector('[data-metric="drops_24h"]');
+    return row?.querySelector('dt').textContent.trim() === metricLabel &&
+      row.querySelector('dd').textContent.trim() === String(count);
+  }, 'Pickup total or label did not update for ' + mode + '/' + period);
+  const data = await settings('/api/party/town-returns');
+  assert(data.drop_mode === mode && data.drop_period === period && data.drop_counts[1] === count,
+    'Wrong server count for ' + mode + '/' + period);
+}
 const result = {path:'saved preferences (' + actor + ')', errors:[]};
 try {
   await openPage('/');
   const card = await wait(() => doc().querySelector('.roster-summary-card'), 'Shared character did not render');
   if (!writer) assert(!!card.querySelector('[data-metric="next_level"]') === friend, 'Wrong metric visibility on fresh sign-in');
   const readout = await settings('/api/party/town-returns');
-  const wantedCount = writer || friend ? 2 : 1;
+  const wantedCount = 1;
   assert(readout.drop_counts?.[1] === wantedCount, 'Incorrect filtered pickup total on first load');
   assert(readout.returns?.[1]?.reason === 'party_repair' && readout.returns[1].at < Date.now()/1000 - 3*86400,
     'Four-day-old repair return missing from API');
@@ -47,33 +63,62 @@ try {
     'Four-day-old repair return missing from rendered card');
   await wait(() => card.querySelector('[data-metric="drops_24h"] dd')?.textContent.trim() === String(wantedCount),
     'Rendered pickup total disagrees with selected models');
-  (await wait(() => button(doc(),'Customize summary'), 'Missing summary controls')).click();
-  const summary = await wait(() => doc().querySelector('.roster-summary-dialog'), 'Summary editor did not open');
-  const eta = choice(summary, 'Level-up estimate');
-  const select = choice(summary, 'Selected items');
+  let summary = await openSummary();
+  let eta = choice(summary, 'Level-up estimate');
+  let select = choice(summary, 'Selected items');
   assert(eta && select, 'Missing metric or item selection');
   if (writer) {
-    assert(eta.checked && !select.checked, 'Writer did not start with default summary');
+    assert(eta.checked && choice(summary, 'Rare pickups only').checked &&
+      choice(summary, 'Current uninterrupted run').checked && !summary.querySelector('input[type="search"]'),
+      'Writer did not start with automatic rare pickups in the current run');
+    choice(summary, 'Use each character’s phBot pickup filter').click();
+    await wait(() => choice(summary, 'Count only rare matches')?.checked, 'phBot filter should initially count rare matches');
+    choice(summary, 'Last 24 hours').click();
+    await saveSummary(summary, 'pick_filter_rare', '24h', 2, 'Rare pickups (phBot filter) · 24h');
+    summary = await openSummary();
+    assert(choice(summary, 'Count only rare matches').checked, 'Rarity filter was lost on reopening');
+    choice(summary, 'Count only rare matches').click();
+    await saveSummary(summary, 'pick_filter', '24h', 3, 'Pickups (phBot filter) · 24h');
+    summary = await openSummary();
+    choice(summary, 'All pickups').click();
+    await saveSummary(summary, 'all', '24h', 4, 'All pickups · 24h');
+    summary = await openSummary();
+    eta = choice(summary, 'Level-up estimate');
+    select = choice(summary, 'Selected items');
     eta.click();
     await wait(() => !eta.checked, 'Metric stayed selected');
     select.click();
-    // Model 8 is a potion visible in the synthetic carried bag.
+    const search = await wait(() => summary.querySelector('input[type="search"]'), 'Manual item search missing');
+    assert(!summary.querySelector('.summary-drop-options input'), 'Manual mode dumped the catalog before searching');
+    Object.getOwnPropertyDescriptor(frame.contentWindow.HTMLInputElement.prototype, 'value').set.call(search, '8');
+    search.dispatchEvent(new frame.contentWindow.Event('input', { bubbles:true }));
     const item = await wait(() => [...summary.querySelectorAll('.summary-drop-options label')].find(el => /\b8\b/.test(el.innerText)), 'Native potion unavailable');
     item.querySelector('input').click();
     await wait(() => item.querySelector('input').checked, 'Potion stayed unselected');
-    (await wait(() => button(summary, 'Save summary'), 'Cannot save summary')).click();
-    await wait(() => !doc().querySelector('.roster-summary-dialog') && !card.querySelector('[data-metric="next_level"]'), 'Summary fields did not update after saving');
+    choice(summary, 'Rare pickups only').click();
+    await wait(() => !summary.querySelector('input[type="search"]'), 'Automatic mode kept the manual picker open');
+    select.click();
+    await wait(() => summary.querySelector('.summary-drop-options input:checked'), 'Changing modes discarded the draft list');
+    await saveSummary(summary, 'selected', '24h', 1, 'Selected pickups · 24h');
+    await wait(() => !card.querySelector('[data-metric="next_level"]'), 'Summary fields did not update after saving');
   } else {
     assert(eta.checked === friend && select.checked !== friend, 'Saved summary choices did not match this viewer');
     if (!friend) {
       const item = await wait(() => summary.querySelector('.summary-drop-options input:checked'), 'Saved potion no longer checked');
       assert(/\b8\b/.test(item.closest('label').innerText), 'Wrong item checked');
+      button(summary, 'Restore defaults').click();
+      await wait(() => choice(summary, 'Rare pickups only').checked && choice(summary, 'Current uninterrupted run').checked,
+        'Restore defaults did not select rare pickups in the current run');
+    } else {
+      assert(choice(summary, 'Rare pickups only').checked && choice(summary, 'Current uninterrupted run').checked,
+        'Shared viewer received the owner’s pickup preferences');
     }
   }
   const stored = await settings('/api/roster/summary-preferences');
   assert(stored.visible.includes('next_level') === friend, 'API has wrong summary visibility');
   const counted = await settings('/api/party/town-returns');
-  assert(counted.drop_counts?.[1] === (friend ? 2 : 1), 'Counting preferences did not apply to future reads');
+  assert(counted.drop_counts?.[1] === 1 && stored.drop_mode === (friend ? 'rare' : 'selected') &&
+    stored.drop_period === (friend ? 'run' : '24h'), 'Counting preferences did not apply to future reads');
   assert(friend ? stored.drop_items === null : stored.drop_items.length === 1 && stored.drop_items[0].model === 8, 'API has wrong counted items');
 
   await openPage('/characters/1');

@@ -16,7 +16,8 @@ test("a summary keeps the real signed training coordinates and optional cave hei
   assert.equal(rosterCampPoint(-24321.2, undefined, 0), undefined);
 });
 
-import { activityLabel, defaultMetrics, dropChoices, dropKey, returnReason, returnReasons, rosterSummaryCopy, summaryMetrics } from "../src/lib/roster-summary.ts";
+import { activityLabel, defaultMetrics, dropChoices, dropKey, pickupMetricLabel, returnReason, returnReasons, rosterSummaryCopy, summaryMetrics } from "../src/lib/roster-summary.ts";
+import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import type { Character } from "../src/lib/api.ts";
 
 test("drop choices retain saved items outside the window and match native server, locale and model", () => {
@@ -35,14 +36,29 @@ test("drop choices retain saved items outside the window and match native server
 });
 
 test("all summary metrics, return reasons and preferences have five complete translations", () => {
-  for (const key of [...summaryMetrics, ...returnReasons]) {
-    assert.equal(rosterSummaryCopy[key].length, 5);
-    assert.ok(rosterSummaryCopy[key].every((value) => value.trim().length > 0));
+  for (const message of Object.values(rosterSummaryCopy)) {
+    assert.equal(message.length, 5);
+    assert.ok(message.every((value) => value.trim().length > 0));
   }
-  assert.equal(returnReason("party_repair"), "party_repair");
+  for (const key of returnReasons) assert.equal(returnReason(key), key);
   assert.equal(returnReason("configure"), "unknownReason");
   assert.equal(returnReason("unrecognized native value"), "unknownReason");
   assert.ok(defaultMetrics.every((metric) => summaryMetrics.includes(metric)));
+});
+
+test("each pickup source and time window is identifiable on the summary card in every language", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const t = copyFor(rosterSummaryCopy, locale);
+    const labels = new Set<string>();
+    for (const drop_period of ["run", "24h"] as const) {
+      for (const drop_mode of ["rare", "pick_filter_rare", "pick_filter", "all", "selected"] as const) {
+        const label = pickupMetricLabel(t, { drop_mode, drop_period });
+        assert.ok(label.trim() && !label.includes("{items}"));
+        labels.add(label);
+      }
+    }
+    assert.equal(labels.size, 10);
+  }
 });
 
 test("recognized native manager activities translate while unfamiliar statuses stay verbatim", () => {

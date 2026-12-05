@@ -16,17 +16,34 @@ export function activityLabel(status: string) {
 }
 export type DropChoice = { server: string; locale: number | null; model: number; label: string | null };
 export type DropObservation = Omit<DropChoice, "server"> & { count: number };
+export type DropMode = "rare" | "pick_filter" | "pick_filter_rare" | "all" | "selected";
+export type DropPeriod = "run" | "24h";
 export type TownReturns = {
   returns: Record<string, TownReturn | null>;
   drops?: Record<string, DropObservation[]>;
-  drop_counts?: Record<string, number>;
+  drop_counts?: Record<string, number | null>;
+  drop_mode?: DropMode;
+  drop_period?: DropPeriod;
 };
 export const defaultMetrics = ["next_level", "training_area", "last_return", "bot_activity", "uninterrupted", "drops_24h"] as const;
 export const summaryMetrics = [...defaultMetrics, "free_slots", "gold"] as const;
 export type SummaryMetric = typeof summaryMetrics[number];
 export type SummaryPreferences = {
   revision: number; view: "summary" | "table"; visible: SummaryMetric[]; drop_items: DropChoice[] | null;
+  drop_mode: DropMode; drop_period: DropPeriod;
 };
+export const dropSources = [
+  ["rare", "rareItems"], ["pick_filter", "filterItems"], ["all", "allItems"], ["selected", "selectedItems"],
+] as const;
+const pickupLabels = {
+  rare: "rareCount", pick_filter: "filterCount", pick_filter_rare: "rareFilterCount", all: "allCount", selected: "selectedCount",
+} as const satisfies Record<DropMode, string>;
+
+export function pickupMetricLabel(t: (key: keyof typeof rosterSummaryCopy, params?: Record<string, string>) => string,
+  count: Pick<TownReturns, "drop_mode" | "drop_period">) {
+  const items = t(pickupLabels[count.drop_mode ?? "all"]);
+  return t(count.drop_period === "run" ? "countThisRun" : "countLast24h", { items });
+}
 export const dropKey = (item: DropChoice) => JSON.stringify([item.server, item.locale, item.model]);
 
 export function dropChoices(members: readonly Character[], drops: TownReturns["drops"],
@@ -63,7 +80,14 @@ export const rosterSummaryCopy = {
   training_area: ["Training area", "Antrenman alanı", "Trainingsgebiet", "Zona de entrenamiento", "Área de treino"],
   bot_activity: ["Bot activity", "Bot etkinliği", "Bot-Aktivität", "Actividad del bot", "Atividade do bot"],
   uninterrupted: ["Uninterrupted botting", "Kesintisiz bot süresi", "Ununterbrochene Laufzeit", "Tiempo de bot sin interrupción", "Tempo de bot sem interrupção"],
-  drops_24h: ["Items picked up · 24h", "Toplanan eşyalar · 24 sa.", "Aufgehobene Gegenstände · 24 Std.", "Objetos recogidos · 24 h", "Itens coletados · 24 h"],
+  drops_24h: ["Pickup count", "Toplanan eşya sayısı", "Anzahl aufgehobener Gegenstände", "Cantidad de objetos recogidos", "Quantidade de itens coletados"],
+  rareCount: ["Rare pickups", "Toplanan nadir eşyalar", "Seltene Funde", "Objetos raros recogidos", "Itens raros coletados"],
+  filterCount: ["Pickups (phBot filter)", "phBot filtresine uyan eşyalar", "Funde laut phBot-Filter", "Recogidas según el filtro de phBot", "Coletas pelo filtro do phBot"],
+  rareFilterCount: ["Rare pickups (phBot filter)", "phBot filtresine uyan nadir eşyalar", "Seltene Funde laut phBot-Filter", "Objetos raros según el filtro de phBot", "Itens raros pelo filtro do phBot"],
+  allCount: ["All pickups", "Tüm toplanan eşyalar", "Alle Funde", "Todos los objetos recogidos", "Todos os itens coletados"],
+  selectedCount: ["Selected pickups", "Seçilen eşyalardan toplananlar", "Ausgewählte Funde", "Objetos seleccionados recogidos", "Itens selecionados coletados"],
+  countThisRun: ["{items} · this run", "{items} · bu oturum", "{items} · aktueller Lauf", "{items} · sesión actual", "{items} · sessão atual"],
+  countLast24h: ["{items} · 24h", "{items} · 24 sa.", "{items} · 24 Std.", "{items} · 24 h", "{items} · 24 h"],
   gold: ["Gold", "Altın", "Gold", "Oro", "Ouro"],
   free_slots: ["Free bag slots", "Çantadaki boş yuvalar", "Freie Taschenplätze", "Espacios libres en la bolsa", "Espaços livres na bolsa"],
   running: ["Botting", "Bot çalışıyor", "Bot läuft", "Bot en marcha", "Bot em execução"],
@@ -75,10 +99,19 @@ export const rosterSummaryCopy = {
   configure: ["Customize summary", "Özeti özelleştir", "Übersicht anpassen", "Personalizar resumen", "Personalizar resumo"],
   metrics: ["Visible metrics", "Gösterilen bilgiler", "Sichtbare Werte", "Datos visibles", "Dados visíveis"],
   counted: ["Items to count", "Sayılacak eşyalar", "Zu zählende Gegenstände", "Objetos que contar", "Itens a contar"],
+  rareItems: ["Rare pickups only", "Yalnızca nadir eşyalar", "Nur seltene Funde", "Solo objetos raros", "Somente itens raros"],
+  filterItems: ["Use each character’s phBot pickup filter", "Her karakterin phBot toplama filtresini kullan", "Den phBot-Aufhebefilter jedes Charakters verwenden", "Usar el filtro de recogida de phBot de cada personaje", "Usar o filtro de coleta do phBot de cada personagem"],
+  filterRareOnly: ["Count only rare matches", "Filtreye uyan eşyalardan yalnızca nadir olanları say", "Nur seltene Treffer zählen", "Contar solo las coincidencias raras", "Contar somente itens raros que passam pelo filtro"],
+  filterHelp: ["Uses the current character and pet pickup rules. The count is unavailable until phBot reports the filter.", "Karakterin ve evcil hayvanının güncel toplama kuralları kullanılır. phBot filtreyi bildirene kadar sayı gösterilemez.", "Verwendet die aktuellen Aufheberegeln für Charakter und Begleiter. Die Anzahl ist verfügbar, sobald phBot den Filter meldet.", "Usa las reglas de recogida actuales del personaje y su mascota. El recuento estará disponible cuando phBot envíe el filtro.", "Usa as regras de coleta atuais do personagem e do mascote. A contagem fica disponível quando o phBot envia o filtro."],
+  period: ["Count pickups from", "Sayım dönemi", "Zeitraum der Zählung", "Período de recuento", "Período da contagem"],
+  run: ["Current uninterrupted run", "Mevcut kesintisiz bot oturumu", "Aktueller ununterbrochener Botlauf", "Sesión actual sin interrupciones", "Sessão atual sem interrupções"],
+  last24h: ["Last 24 hours", "Son 24 saat", "Letzte 24 Stunden", "Últimas 24 horas", "Últimas 24 horas"],
+  runHelp: ["A town return starts a new count.", "Şehre dönüşte sayım yeniden başlar.", "Nach jeder Stadtrückkehr beginnt die Zählung erneut.", "El recuento vuelve a empezar al regresar a la ciudad.", "A contagem recomeça ao voltar à cidade."],
   allItems: ["All pickups", "Tüm toplanan eşyalar", "Alle aufgehobenen Gegenstände", "Todos los objetos recogidos", "Todos os itens coletados"],
   selectedItems: ["Selected items", "Seçilen eşyalar", "Ausgewählte Gegenstände", "Objetos seleccionados", "Itens selecionados"],
   catalog: ["Search this character’s item catalog", "Bu karakterin eşya kataloğunda ara", "Gegenstandskatalog dieses Charakters durchsuchen", "Buscar en el catálogo de este personaje", "Buscar no catálogo deste personagem"],
   search: ["Search by item name or model ID", "Eşya adı veya model kimliğiyle ara", "Nach Gegenstandsname oder Modell-ID suchen", "Buscar por nombre o ID de modelo", "Buscar por nome ou ID do modelo"],
+  searchToAdd: ["Search to add items to your list.", "Listene eşya eklemek için arama yap.", "Suche nach Gegenständen, um sie deiner Liste hinzuzufügen.", "Busca objetos para añadirlos a tu lista.", "Pesquise itens para adicionar à sua lista."],
   catalogWaiting: ["Waiting for the phBot item catalog.", "phBot eşya kataloğu bekleniyor.", "Warte auf den phBot-Gegenstandskatalog.", "Esperando el catálogo de objetos de phBot.", "Aguardando o catálogo de itens do phBot."],
   catalogUnavailable: ["This character’s phBot item catalog is unavailable.", "Bu karakterin phBot eşya kataloğu kullanılamıyor.", "Der phBot-Gegenstandskatalog dieses Charakters ist nicht verfügbar.", "El catálogo de objetos de phBot de este personaje no está disponible.", "O catálogo de itens do phBot deste personagem está indisponível."],
   previous: ["Previous matches", "Önceki sonuçlar", "Vorherige Treffer", "Resultados anteriores", "Resultados anteriores"],

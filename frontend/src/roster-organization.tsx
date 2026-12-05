@@ -359,7 +359,7 @@ export function OrganizedRoster({
     {settings.error ? <RequestErrorText error={settings.error} /> : summaryText("loadingSettings")}
   </div>;
   const summary = (rows: Character[], selectable = true) => <RosterSummary members={rows}
-    metrics={saved.visible} observations={readableQueryData(returns)}
+    preferences={saved} observations={readableQueryData(returns)}
     select={selectable ? (row) => <PickRows rows={[row]}
       label={t("pickCharacter", { name: row.name, server: row.server })} selection={selection} /> : undefined} />;
   if (!org)

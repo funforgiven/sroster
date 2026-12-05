@@ -6,7 +6,7 @@ import { characterPresence } from "./lib/character-presence";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapPointFormatter } from "./lib/map-copy";
-import { activityLabel, levelEtaMinutes, rosterCampPoint, rosterSummaryCopy, returnReason, type SummaryMetric, type TownReturns } from "./lib/roster-summary";
+import { activityLabel, levelEtaMinutes, pickupMetricLabel, rosterCampPoint, rosterSummaryCopy, returnReason, type SummaryMetric, type SummaryPreferences, type TownReturns } from "./lib/roster-summary";
 import { levelDuration } from "./lib/history-events";
 import { shellCopy } from "./lib/shell-copy";
 
@@ -22,13 +22,18 @@ export function useRosterTownReturns(scope: string | null, enabled: boolean) {
   });
 }
 
-export function RosterSummary({ members, observations, metrics, select }: {
+export function RosterSummary({ members, observations, preferences, select }: {
   members: Character[];
   observations: TownReturns | undefined;
-  metrics: readonly SummaryMetric[];
+  preferences: SummaryPreferences;
   select?: (member: Character) => ReactNode;
 }) {
   const t = useCopy(rosterSummaryCopy);
+  const metrics = preferences.visible;
+  const pickupLabel = pickupMetricLabel(t, {
+    drop_mode: observations?.drop_mode ?? preferences.drop_mode ?? (preferences.drop_items ? "selected" : "all"),
+    drop_period: observations?.drop_period ?? preferences.drop_period,
+  });
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
@@ -79,7 +84,7 @@ export function RosterSummary({ members, observations, metrics, select }: {
         </header>
         {metrics.length > 0 && <dl className="roster-summary-metrics">{metrics.map((metric) => (
           <div key={metric} data-metric={metric}>
-            <dt>{t(metric)}</dt><dd>{value(metric)}</dd>
+            <dt>{metric === "drops_24h" ? pickupLabel : t(metric)}</dt><dd>{value(metric)}</dd>
           </div>
         ))}</dl>}
       </article>;

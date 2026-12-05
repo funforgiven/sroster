@@ -57,12 +57,23 @@ for slot in (45, 77):
 character = fixture.plugin.get_character_data()
 
 
-def publish():
+def publish(*, first=False):
     containers = {}
     report = fixture.plugin.collect(character, containers, {})
+    if "AUDIT_FRIEND" in os.environ:
+        report.update(botting=True, game_locale=22, pick_rules_source="personal", pick_rules_revision="a" * 64)
     contents = {key: report[key] for key in ("server", "name", "at")}
     contents["containers"] = containers
-    for path, body in (("report", report), ("containers", contents)):
+    publications = [("report", report), ("containers", contents)]
+    if first and "AUDIT_FRIEND" in os.environ:
+        rules = [
+            dict(id=8, name="Fixture potion", pick=False, pet_pick=False, rare=False),
+            dict(id=9, name="Fixture scroll", pick=True, pet_pick=False, rare=False),
+            dict(id=42, name="Fixture rare pickup", pick=False, pet_pick=True, rare=True),
+        ]
+        publications.append(("pick-rules", dict(server=report["server"], name=report["name"], at=report["at"],
+                                                source="personal", revision=report["pick_rules_revision"], rows=rules)))
+    for path, body in publications:
         request = urllib.request.Request(f"{origin}/v1/{path}", json.dumps(body).encode(),
                                         {"Content-Type": "application/json",
                                          "Authorization": "Bearer " + fixture.token})
@@ -77,18 +88,21 @@ def publish():
 
 
 try:
-    publish()
+    publish(first=True)
     with db:
         db.execute("""INSERT INTO sroster_publiclink(id,digest,label,sections,created_at,character_id)
             VALUES (1,?,'Browser fixture','["inventory","location"]',CURRENT_TIMESTAMP,1)""",
                    (digest("b" * 43),))
         if "AUDIT_FRIEND" in os.environ:
             db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES ('read',1,2)")
-            for kind, label, model in [("rare_drop", "Fixture rare pickup", 42), ("item_pickup", "Fixture potion", 8),
-                                      ("attack", "Fixture ordinary activity", None)]:
+            for kind, label, model, age in [("rare_drop", "Fixture rare pickup", 42, 0),
+                                           ("rare_drop", "Before the run", 42, 3600),
+                                           ("item_pickup", "Fixture potion", 8, 0),
+                                           ("item_pickup", "Fixture scroll", 9, 0),
+                                           ("attack", "Fixture ordinary activity", None, 0)]:
                 db.execute("""INSERT INTO character_events(character,account,event_key,at,kind,label,amount,game_locale)
-                    SELECT id,account_id,?,unixepoch(),?,?,?,latest->>'game_locale'
-                    FROM sroster_character WHERE id=1""", (kind,kind,label,model))
+                    SELECT id,account_id,?,unixepoch()-?,?,?,?,latest->>'game_locale'
+                    FROM sroster_character WHERE id=1""", (label,age,kind,label,model))
             db.execute("""INSERT INTO character_last_return(character,owner,installation,account,at,reason)
                 SELECT id,owner_id,installation_id,account_id,unixepoch()-4*86400,'party_repair'
                 FROM sroster_character WHERE id=1""")
