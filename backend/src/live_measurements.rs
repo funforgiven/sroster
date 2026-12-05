@@ -443,7 +443,7 @@ impl Measurements {
     }
 
     pub(crate) fn training_sightings(&self, db: &Connection, viewer: i64) -> Result<HashMap<i64, TrainingSighting>> {
-        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _, _| Some((id, TrainingSighting {
+        Ok(self.scoped(db, viewer, None, None, false, |id, sample, _, _, _| Some((id, TrainingSighting {
             region: sample.point.map(|point| point.region),
             zone: sample.values.get("zone").and_then(Value::as_str).map(str::to_owned),
             monsters: sample.values.get("mobs").cloned(),
@@ -611,35 +611,35 @@ impl Measurements {
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
-        bridge_refresh: bool, mut select: impl FnMut(i64, &Sample, i64, i64) -> Option<T>) -> Result<Vec<T>> {
+        bridge_refresh: bool, mut select: impl FnMut(i64, &Sample, i64, i64, Option<i64>) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at,
-                c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch',unixepoch(c.received_at)+{ONLINE_SECONDS}+1
+                c.latest->>'region',c.latest->>'previous_snapshot_at',c.latest->>'location_epoch',unixepoch(c.received_at)+{ONLINE_SECONDS}+1,{last_return_at}
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
                AND f.game_disconnected_at IS NULL
              WHERE {VISIBLE} AND (?2 IS NULL OR c.server=?2) AND (?3 IS NULL OR c.id=?3)
                 AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-             ORDER BY c.id"
+             ORDER BY c.id", last_return_at=crate::roster::returns::LAST_AT
         ))?;
         let rows = query.query_map(params![viewer, server, focus], |row| Ok((
             row.get::<_, i64>(0)?,
             Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
             row.get::<_, i64>(5)?,
             row.get::<_, Option<u16>>(6)?,
-            row.get::<_, Option<i64>>(7)?, row.get::<_, Option<u32>>(8)?, row.get::<_, i64>(9)?,
+            row.get::<_, Option<i64>>(7)?, row.get::<_, Option<u32>>(8)?, row.get::<_, i64>(9)?, row.get::<_, Option<i64>>(10)?,
         )))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, sample| sample.retain_sequence());
-        Ok(rows.into_iter().filter_map(|(id, reporter, at, region, previous, epoch, online_until)| {
+        Ok(rows.into_iter().filter_map(|(id, reporter, at, region, previous, epoch, online_until, last_return)| {
             let sample = latest.get(&id)?;
             let bridging = bridge_refresh && previous == Some(sample.at)
                 && (region.is_some() && sample.point.is_some_and(|point| Some(point.region) == region))
                 && epoch.is_none_or(|epoch| u64::from(epoch) == sample.teleport)
                 && sample.current(&reporter, sample.at);
             if !sample.current(&reporter, at) && !bridging { return None; }
-            select(id, sample, at, online_until)
+            select(id, sample, at, online_until, last_return)
         }).collect())
     }
 
@@ -648,7 +648,7 @@ impl Measurements {
         let now = Instant::now();
         let wall_now = chrono::Utc::now().timestamp_millis();
         let actors = scope.actors != Some(false);
-        let frames = self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at, online_until| {
+        let frames = self.scoped(db, viewer, scope.server.as_deref(), scope.focus, true, |id, sample, reported_at, online_until, last_return| {
             let until_offline = (online_until.saturating_mul(1000) - wall_now).max(0) as u64;
             let mut deadline = (sample.received + MAX_AGE).min(now + Duration::from_millis(until_offline));
             // Hold the map layer across one new snapshot. Only the exact anchor
@@ -660,7 +660,7 @@ impl Measurements {
                 if let Some(run) = sample.bot_run.filter(|run| run.received.elapsed() < MAX_AGE) {
                     deadline = deadline.min(run.received + MAX_AGE);
                     values.insert("botting".into(), json!(run.since.is_some()));
-                    values.insert("botting_seconds".into(), json!(run.elapsed()));
+                    values.insert("botting_seconds".into(), json!(run.since.map(|since| (run.observed_at - since.max(last_return.unwrap_or(since))).max(0))));
                 } else if values.get("botting").and_then(Value::as_bool) == Some(false) {
                     values.insert("botting_seconds".into(), Value::Null);
                 }
@@ -682,13 +682,13 @@ impl Measurements {
     }
 
     pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
-        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _, _| sample.point.map(|point| (id, point)))?
+        Ok(self.scoped(db, viewer, Some(server), None, false, |id, sample, _, _, _| sample.point.map(|point| (id, point)))?
             .into_iter().collect())
     }
 }
 
 fn values(mut values: Map<String, Value>) -> Map<String, Value> {
-    let details = ["botting", "tracing", "trading", "exp_ratio", "gold_per_loop", "native_sp",
+    let details = ["bot_activity", "botting", "tracing", "trading", "exp_ratio", "gold_per_loop", "native_sp",
         "party_size", "buffs", "weapon", "shield", "free_slots", "durability", "potions", "scrolls", "session_events"];
     let input = details.into_iter().filter_map(|key| values.remove(key).map(|value| (key.to_owned(), value)))
         .collect::<Map<_, _>>();
@@ -713,7 +713,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
             .filter(|(key, _)| details.contains(&key.as_str())));
     }
     // Older publishers omit fields. A current native read can explicitly clear these.
-    for field in ["exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls", "free_slots",
+    for field in ["bot_activity", "exp_ratio", "gold_per_loop", "native_sp", "potions", "scrolls", "free_slots",
         "durability", "weapon", "shield"] {
         if input.get(field).is_some_and(Value::is_null) {
             values.insert(field.into(), Value::Null);

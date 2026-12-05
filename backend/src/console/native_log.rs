@@ -52,7 +52,8 @@ enum Line {
     CharacterLevelUp {},
     MasteryLevelUp { amount: u8, label: Option<String> },
     SkillLevelUp { label: Option<String> },
-    ReturnToTownPlugin {},
+    ReturnToTownPlugin { label: Option<String> },
+    ReturnToTownNative {},
     TownLoaded {},
     BlacksmithEnter {},
     RepairItem { label: Option<String> },
@@ -119,7 +120,10 @@ impl Line {
                 Fields { amount: Some(i64::from(amount)), label, ..Fields::new("skills", "mastery_level_up") },
             Self::SkillLevelUp { label } if native_name(label.as_deref()) =>
                 Fields { label, ..Fields::new("skills", "skill_level_up") },
-            Self::ReturnToTownPlugin {} => Fields::new("town", "return_to_town_plugin"),
+            Self::ReturnToTownPlugin { label } if label.as_deref().is_none_or(|reason| matches!(reason,
+                "party_return" | "party_repair" | "party_supplies" | "party_inventory" | "party_regroup" |
+                "party_upgrade" | "party_quest")) => Fields { label, ..Fields::new("town", "return_to_town_plugin") },
+            Self::ReturnToTownNative {} => Fields::new("town", "return_to_town_native"),
             Self::TownLoaded {} => Fields::new("other", "town_loaded"),
             Self::BlacksmithEnter {} => Fields::new("other", "blacksmith_enter"),
             Self::RepairItem { label } if native_name(label.as_deref()) =>
@@ -156,6 +160,14 @@ fn store(db: &Connection, character: i64, owner: i64, installation: i64, account
         character,owner,installation,account,at,category,kind,amount,x,y,label,sp,version,python_version)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)")?;
     for line in lines {
+        let reason = match line.kind {
+            "return_to_town_plugin" => Some(line.label.as_deref().unwrap_or("plugin")),
+            "return_to_town_native" => Some("native"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            crate::roster::returns::save(db, character, owner, installation, account, at, reason, None)?;
+        }
         insert.execute(params![character, owner, installation, account, at, line.category, line.kind,
             line.amount, line.x, line.y, line.label, line.sp, line.version, line.python_version])?;
     }

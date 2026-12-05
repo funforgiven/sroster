@@ -92,6 +92,9 @@ fn clean_with_instances(
 ) -> Map<String, Value> {
     let mut out = Map::new();
     out.insert("level".into(), json!(level));
+    if let Some(activity) = input.get("bot_activity").and_then(Value::as_str).filter(|s| label(s, 96)) {
+        out.insert("bot_activity".into(), json!(activity));
+    }
     if let Some(build) = input.get("native_asset_build").and_then(Value::as_str).filter(|build| hex_revision(build)) {
         out.insert("native_asset_build".into(), json!(build));
     }

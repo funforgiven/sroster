@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 150;
+const SCHEMA_VERSION: i64 = 151;
 
 #[derive(Clone)]
 pub struct App {
@@ -503,6 +503,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
                     NOT NULL DEFAULT 0 CHECK(retry_cancelled IN (0,1))"))?;
             }
         }
+    }
+    if version < 151 {
+        crate::roster::returns::backfill(&tx)?;
     }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

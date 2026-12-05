@@ -339,7 +339,7 @@ impl View {
     pub(super) fn affected(&self, change: Change, viewer: i64, previous: Option<&Value>) -> bool {
         match (self, change) {
             (Self::TrainingSummary {}, Change::TrainingSighting(_)) => true,
-            (Self::TownReturns {}, Change::ConsoleLog(id) | Change::Commands(id)) => previous
+            (Self::TownReturns {}, Change::ConsoleLog(id) | Change::Commands(id) | Change::HistoryEvents(id)) => previous
                 .is_none_or(|data| data["returns"].get(id.to_string()).is_some()),
             (Self::OverlayPreview {}, Change::OverlaySettings(owner) | Change::OverlayPreviewSamples(owner)) => owner == viewer,
             (Self::OverlayPreview {}, Change::OverlayEvent(id) | Change::OverlayMeasurements(id)) => {
@@ -500,10 +500,8 @@ impl View {
             });
         }
         if matches!(self, Self::TownReturns {}) {
-            let cutoff = chrono::Utc::now().timestamp() - 86400;
-            return previous.and_then(|data| data["returns"].as_object()).is_some_and(|returns| {
-                returns.values().any(|entry| entry["at"].as_i64().is_some_and(|at| at < cutoff))
-            });
+            return previous.and_then(|data| data["expires_at"].as_i64())
+                .is_some_and(|at| at <= chrono::Utc::now().timestamp());
         }
         if matches!(self, Self::TrainingAreaMap { .. }) {
             return previous.is_some_and(|data| data["live_fast"] == true);
