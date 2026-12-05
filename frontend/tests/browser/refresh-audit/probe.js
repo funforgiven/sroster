@@ -81,6 +81,10 @@
     if ((!test.guest && message.includes('Sign in to see your characters')) || message.includes('This page could not load'))
       throw Error('Unexpected initial page: ' + message.slice(0,100));
     const watched = [...content.querySelectorAll('h1,h2,h3,.panel,.data-card,.sro-bag-grid,canvas,[role=tabpanel],' + controls)].filter(shown);
+    const labels = new Map(watched.map(node => {
+      const group = node.closest('.sro-count-row,.sro-slot,.panel,[role=tabpanel]');
+      return [node, description(node) + (group && group !== node ? ' in ' + group.className : '')];
+    }));
     const focus = chosen ?? [...content.querySelectorAll(controls)].find(shown);
     focus?.focus({preventScroll:true});
     const heading = content.querySelector('h1') ?? content.querySelector('h2');
@@ -100,7 +104,7 @@
         if (Math.abs(dx)>1 || Math.abs(dy)>1) errors.add('Focused control moved ' + dx + ',' + dy + 'px: ' + description(focus));
       }
       if (chosen && chosen.getAttribute('aria-pressed') !== 'true') errors.add('Selected filter changed');
-      for (const node of watched) if (!shown(node)) errors.add('Disappeared: ' + description(node));
+      for (const node of watched) if (!shown(node)) errors.add('Disappeared during ' + phase + ': ' + labels.get(node));
       if (Math.abs(page() - initial) > 1) errors.add('Heading shifted ' + Math.round(page() - initial) + 'px');
       if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) errors.add('Horizontal overflow');
     }
@@ -109,10 +113,16 @@
     const timer = setInterval(check, 20);
     async function generation() { return (await (await nativeFetch('/__audit/generation', {cache:'no-store'})).text()).trim(); }
     try {
-      const previous = await generation();
-      let current = previous;
-      for (let i=0; i<35 && current===previous; i++) { await pause(80); current=await generation(); }
-      if (!current || current===previous) errors.add('No new publisher generation during observation');
+      let previous = await generation();
+      for (let turn = 0; turn < (test.generations ?? 1); turn++) {
+        let current = previous;
+        for (let i=0; i<35 && current===previous; i++) { await pause(80); current=await generation(); }
+        if (!current || current===previous) {
+          errors.add('No new publisher generation during observation');
+          break;
+        }
+        previous = current;
+      }
       await pause(100);
       check();
       phase = 'fail';

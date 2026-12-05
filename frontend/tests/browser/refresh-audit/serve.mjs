@@ -42,7 +42,7 @@ await preview({root, configFile:false, logLevel:'silent', build:{outDir}, previe
       res.end(await readFile(join(temporary, 'fixture.generation')));
     } else if (path === '/__audit/cases') {
       res.setHeader('Content-Type','application/json');
-      res.end(JSON.stringify(cases));
+      res.end(JSON.stringify(cases.map(test => ({...test,generations:Number(process.env.AUDIT_GENERATIONS ?? 1)}))));
     } else if (req.method === 'POST' && /^\/__audit\/progress\/(desktop|compact|phone)$/.test(path)) {
       let body = '';
       for await (const chunk of req) body += chunk;
