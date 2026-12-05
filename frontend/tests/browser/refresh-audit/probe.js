@@ -35,6 +35,41 @@
   function shown(node) { return node.isConnected && node.getBoundingClientRect().height > 0; }
   function description(node) { return node.tagName + ' ' + (node.getAttribute('aria-label') || node.textContent?.trim() || node.id || node.name || node.type || node.className || '').slice(0, 50); }
 
+  function checkOptionAlignment(editor) {
+    const groups = [...editor.querySelectorAll('.preference-options')];
+    const metrics = editor.querySelector('.summary-metric-options');
+    if (groups.length < 3 || (editor.matches('.roster-summary-dialog') && !metrics)) {
+      throw Error('Missing preference groups in ' + editor.className);
+    }
+    const columnsByGroup = [];
+    for (const group of groups) {
+      const leftEdges = new Set();
+      for (const label of group.querySelectorAll(':scope > label')) {
+        const control = label.querySelector('input').getBoundingClientRect();
+        const text = document.createTreeWalker(label, NodeFilter.SHOW_TEXT, {
+          acceptNode: node => node.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+        }).nextNode();
+        if (!text) throw Error('Preference label is empty');
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const firstLine = range.getClientRects()[0];
+        if (!firstLine || Math.abs(firstLine.top + firstLine.height / 2 - control.top - control.height / 2) > 2 ||
+            firstLine.left - control.right < 4 || firstLine.left - control.right > 16) {
+          throw Error('Control and first label line are misaligned: ' + label.textContent.trim());
+        }
+        leftEdges.add(Math.round(control.left));
+      }
+      if (leftEdges.size) {
+        const expected = group === metrics && innerWidth >= 600 ? 2 : 1;
+        if (leftEdges.size !== expected) throw Error('Uneven option columns in ' + group.className + ': ' + [...leftEdges].join(', '));
+        columnsByGroup.push(Math.min(...leftEdges));
+      }
+    }
+    if (Math.max(...columnsByGroup) - Math.min(...columnsByGroup) > 1 || editor.scrollWidth > editor.clientWidth + 1) {
+      throw Error('Preference groups have different insets or overflow their editor');
+    }
+  }
+
   async function settled(client) {
     let quiet = 0;
     for (let n = 0; n < 100; n++) {
@@ -102,7 +137,8 @@
       if (!edited || edited.disabled) throw Error('Editor has no available settings: ' + test.editor);
       edited.click();
       if (summary) {
-        const selected = editor.querySelectorAll('input[type=radio]')[1];
+        const selected = editor.querySelector('input[type=radio][value="selected"]');
+        if (!selected) throw Error('Selected-item mode unavailable');
         selected.click();
         await settled(client);
         if (!editor.querySelector('input[type=search]')) throw Error('Selected-item picker did not open');
@@ -128,6 +164,7 @@
     const position = start && start.bottom>0 && start.top<innerHeight
       ? [start.left + scrollX, start.top + scrollY] : null;
     const errors = new Set();
+    if (editor) checkOptionAlignment(editor);
     function check() {
       if (content !== region()) errors.add('Page root replaced');
       if (focus && document.activeElement !== focus) errors.add('Focus lost: ' + description(focus));

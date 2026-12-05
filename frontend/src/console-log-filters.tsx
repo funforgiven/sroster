@@ -54,7 +54,7 @@ export function ConsoleLogFilters({ saved, session, onSaved }: {
       <Button size="xs" variant="outline" disabled={locked} onClick={() => setDraft(criticalConsole(saved))}>{t("critical")}</Button>
       <Button size="xs" variant="ghost" disabled={locked} onClick={() => setDraft({ ...consoleDefaults, revision: saved.revision })}>{t("defaults")}</Button>
     </div>
-    <fieldset disabled={locked}>
+    <fieldset className="preference-options" disabled={locked}>
       <legend>{t("topics")}</legend>
       {consoleTopics.map((id) => <label className="checkbox-option" key={id}>
         <input type="checkbox" checked={settings.topics.includes(id)} onChange={(e) =>
@@ -62,7 +62,7 @@ export function ConsoleLogFilters({ saved, session, onSaved }: {
         {topicName(id)}
       </label>)}
     </fieldset>
-    <fieldset disabled={locked}>
+    <fieldset className="preference-options" disabled={locked}>
       <legend>{t("sources")}</legend>
       {sources.map(([id, label]) => <label className="checkbox-option" key={id}>
         <input type="checkbox" checked={settings.sources.includes(id)} onChange={(e) =>
@@ -70,7 +70,7 @@ export function ConsoleLogFilters({ saved, session, onSaved }: {
         {t(label)}
       </label>)}
     </fieldset>
-    <fieldset disabled={locked || !settings.sources.includes("log")}>
+    <fieldset className="preference-options" disabled={locked || !settings.sources.includes("log")}>
       <legend>{t("botLogLines")}</legend>
       {nativeCategories.map((id) => <label className="checkbox-option" key={id}>
         <input type="checkbox" checked={settings.log_categories.includes(id)} onChange={(e) =>
