@@ -146,7 +146,11 @@
       let previous = await generation();
       for (let turn = 0; turn < (test.generations ?? 1); turn++) {
         let current = previous;
-        for (let i=0; i<35 && current===previous; i++) { await pause(80); current=await generation(); }
+        const deadline = performance.now() + 10000;
+        while ((!current || current === previous) && performance.now() < deadline) {
+          await pause(80);
+          current = await generation();
+        }
         if (!current || current===previous) {
           errors.add('No new publisher generation during observation');
           break;

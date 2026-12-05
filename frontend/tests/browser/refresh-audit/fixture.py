@@ -69,7 +69,11 @@ def publish():
         with urllib.request.urlopen(request, timeout=5) as response:
             assert response.status == 204
         time.sleep(0.15)
-    Path(database).with_suffix(".generation").write_text(str(report["at"]))
+    # All browser processes read this marker concurrently. Publish a complete value atomically.
+    marker = Path(database).with_suffix(".generation")
+    pending = marker.with_suffix(".pending")
+    pending.write_text(str(report["at"]))
+    pending.replace(marker)
 
 
 try:
