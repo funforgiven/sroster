@@ -27,32 +27,35 @@ export default function ItemPicture({
     show_name: String(showName),
     expected: fingerprint,
   });
+  const source = path + "/picture?" + query;
   const image = useQuery({
     queryKey: ["item-picture", path, query.toString()],
     meta: { characterAccess: true },
     retry: (attempt, error) => attempt < 3 && !(error instanceof ApiError && error.status < 500),
     queryFn: async ({ signal }) => {
-      const response = await apiResponse(path + "/picture?" + query, { signal });
+      const response = await apiResponse(source, { signal });
       return response.blob();
     },
     gcTime: 0,
   });
-  const [preview, setPreview] = useState<{ blob: Blob; url: string } | null>(
+  const [preview, setPreview] = useState<{ source: string; blob: Blob; url: string } | null>(
     null,
   );
   const blob = readableQueryData(image);
   useEffect(() => {
-    if (!blob) return;
+    if (!blob) {
+      setPreview(null);
+      return;
+    }
     const url = URL.createObjectURL(blob);
-    setPreview({ blob, url });
+    setPreview({ source, blob, url });
     return () => URL.revokeObjectURL(url);
-  }, [blob]);
+  }, [blob, source]);
   const error = image.error;
   const changed = error instanceof ApiError && error.status === 409;
-  const available =
-    preview && preview.blob === blob
-      ? preview
-      : null;
+  // A successful refetch creates a new Blob even for the same PNG. Keep the
+  // existing image mounted while its replacement object URL is prepared.
+  const available = blob && preview?.source === source ? preview : null;
   return (
     <section className="item-picture" lang={locale} aria-label={t("title")}>
       <label>
