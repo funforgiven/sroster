@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, readableQueryData, rejectsCachedData, type Character, type InventoryCount, type Item } from "./lib/api";
-import { carriedBag, type ContainerSnapshot } from "./lib/carried-bag";
+import { carriedBag, carriedCountsDuringHandoff, type ConfirmedCarriedCounts, type ContainerSnapshot } from "./lib/carried-bag";
 import { characterCopy } from "./lib/character-copy";
 import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
@@ -131,6 +131,23 @@ function useRefreshContainer(id: string) {
   });
 }
 
+function CarriedCountSummary({ character, items, groups, frame, loading }: {
+  character: Character; items: Item[]; groups: InventoryCount[] | null | undefined;
+  frame?: { report_at: number | null; groups: InventoryCount[] | null }; loading: boolean;
+}) {
+  const confirmed = useRef<ConfirmedCarriedCounts>(undefined);
+  useLayoutEffect(() => {
+    if (!character.online || frame?.report_at == null || !frame.groups || groups === null) {
+      confirmed.current = undefined;
+    } else if (groups !== undefined && groups === frame.groups) {
+      confirmed.current = { at: frame.report_at, since: character.overview_since, items, groups };
+    }
+  }, [character.online, character.overview_since, frame, groups, items]);
+  const handoff = groups === undefined ? carriedCountsDuringHandoff(character, items, frame, confirmed.current) : undefined;
+  return <ItemCountSummary items={handoff?.items ?? items} groups={handoff?.groups ?? groups}
+    slotTargets={handoff?.slotTargets} loading={loading} characterId={character.id} source="carried" />;
+}
+
 export function CharacterInventory({
   id, character, csrf, canWrite, canEditExchange, canEditPickRules,
 }: {
@@ -229,8 +246,8 @@ export function CharacterInventory({
             avatar={avatarItems}
           />
         </div>
-        <ItemCountSummary items={bag} groups={counts} loading={query.isPending || query.isFetching}
-          characterId={characterId} source="carried" />
+        <CarriedCountSummary character={character} items={bag} groups={counts} frame={countFrame}
+          loading={query.isPending || query.isFetching} />
       </div>
     );
   } else if (items && viewMode === "grid" && kind !== "exchange") {

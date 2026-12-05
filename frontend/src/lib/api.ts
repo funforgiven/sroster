@@ -89,6 +89,7 @@ export interface Character {
   level: number;
   received_at: number;
   reported_at?: number;
+  overview_since?: number;
   previous_snapshot_at?: number;
   position_motion?: string;
   region?: number;
