@@ -42,6 +42,7 @@
       throw Error('Missing preference groups in ' + editor.className);
     }
     const columnsByGroup = [];
+    const geometry = {width:Math.round(editor.getBoundingClientRect().width), rows:0, maxCenterOffset:0};
     for (const group of groups) {
       const leftEdges = new Set();
       for (const label of group.querySelectorAll(':scope > label')) {
@@ -52,10 +53,18 @@
         if (!text) throw Error('Preference label is empty');
         const range = document.createRange();
         range.selectNodeContents(text);
-        const firstLine = range.getClientRects()[0];
-        if (!firstLine || Math.abs(firstLine.top + firstLine.height / 2 - control.top - control.height / 2) > 2 ||
-            firstLine.left - control.right < 4 || firstLine.left - control.right > 16) {
+        const lines = range.getClientRects();
+        const firstLine = lines[0];
+        if (!firstLine) throw Error('Preference caption is not visible: ' + label.textContent.trim());
+        const offset = Math.abs(firstLine.top + firstLine.height / 2 - control.top - control.height / 2);
+        const gap = firstLine.left - control.right;
+        if (offset > 2 || gap < 4 || gap > 16) {
           throw Error('Control and first label line are misaligned: ' + label.textContent.trim());
+        }
+        geometry.rows++;
+        geometry.maxCenterOffset = Math.max(geometry.maxCenterOffset, offset);
+        if (group.matches('.pickup-filter-details')) {
+          geometry.rareOnly = {caption:text.textContent.trim(), lines:lines.length, gap, centerOffset:offset};
         }
         leftEdges.add(Math.round(control.left));
       }
@@ -77,6 +86,7 @@
     if (Math.max(...columnsByGroup) - Math.min(...columnsByGroup) > 1 || editor.scrollWidth > editor.clientWidth + 1) {
       throw Error('Preference groups have different insets or overflow their editor');
     }
+    return geometry;
   }
 
   async function settled(client) {
@@ -126,14 +136,16 @@
       if (!region().querySelector('canvas')) throw Error('Consented viewer did not mount');
     }
     let editor, edited;
+    const layout = {};
     if (test.editor) {
       const summary = test.editor === 'summary';
+      if (test.locale && document.documentElement.lang !== test.locale) throw Error('Wrong dashboard language: ' + document.documentElement.lang);
       // The console is a lazy route panel. Its module may still be mounting after queries settle.
       let trigger;
       for (let count = 0; count < 100; count++) {
-        const parent = summary ? region() : region().querySelector('section[aria-label="Console"]');
-        trigger = [...(parent?.querySelectorAll('button') ?? [])].find(button =>
-          button.textContent.trim() === (summary ? 'Customize summary' : 'Show'));
+        trigger = region().querySelector(summary
+          ? ':is(.roster-actions,.roster-tables) .segmented + button[aria-haspopup="dialog"]'
+          : '.console-card-head button[aria-haspopup="dialog"]');
         if (trigger && !trigger.disabled && shown(trigger)) break;
         await pause(50);
       }
@@ -151,7 +163,7 @@
         filter.click();
         await settled(client);
         if (!editor.querySelector('.pickup-filter-details input')) throw Error('Rare-only option is missing');
-        checkOptionAlignment(editor);
+        layout.pickFilter = checkOptionAlignment(editor);
         const selected = editor.querySelector('input[type=radio][value="selected"]');
         if (!selected) throw Error('Selected-item mode unavailable');
         selected.click();
@@ -179,7 +191,7 @@
     const position = start && start.bottom>0 && start.top<innerHeight
       ? [start.left + scrollX, start.top + scrollY] : null;
     const errors = new Set();
-    if (editor) checkOptionAlignment(editor);
+    if (editor) layout.options = checkOptionAlignment(editor);
     function check() {
       if (content !== region()) errors.add('Page root replaced');
       if (focus && document.activeElement !== focus) errors.add('Focus lost: ' + description(focus));
@@ -232,6 +244,7 @@
       clearInterval(timer);
     }
     return {errors:[...errors, ...serverErrors], heading:heading?.textContent ?? message.slice(0, 55),
+      ...(test.locale ? {viewport:[innerWidth,innerHeight], layout} : {}),
       controls:watched.length, failedReads:failures, dark:matchMedia('(prefers-color-scheme: dark)').matches, rail:toggle?.getAttribute('aria-expanded')};
   };
 })();

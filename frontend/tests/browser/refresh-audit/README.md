@@ -18,6 +18,8 @@ For a release, run the complementary themes with `--devices desktop-dark compact
 
 Use `--match editor=summary --match editor=console` to check the customization controls. The probe measures checkbox and radio alignment against the first line of each caption, the column edges within and between groups, and the indentation of the pickup filter's rare-only control.
 
+Use `--editor-locale tr --devices phone` to measure both panels with Turkish saved on the fixture account. The same check supports `en`, `de`, `es`, and `pt-BR`. Results include viewport and panel widths, maximum control-to-text center offsets, and the number of rendered lines in the rare-only caption.
+
 The normal production bundle contains no test instrumentation. The synthetic data covers the available and empty states it can generate. Native 3D art fidelity, conditional gameplay states for particular servers and device thermal behavior require separate fixtures.
 
 For saved summary and Console preferences, use `--preferences` with the same receiver, release checkout, results and port arguments. Three fresh Chromium profiles exercise the desktop owner, the same owner on a phone, and a read-only friend on a phone. The publisher reports a personal phBot filter with separate character and pet pickup rules. Events include common and rare pickups, including a rare item from before the current botting run. The desktop owner exercises both native filter modes, all pickups, the 24-hour window, and manual search. They save a hidden summary row, one counted native item and the critical Console preset. The phone views verify the owner's saved choices and the friend's independent rare-pickup and current-run defaults against the API.

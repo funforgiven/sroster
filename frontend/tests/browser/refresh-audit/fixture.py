@@ -25,6 +25,9 @@ db = sqlite3.connect(database)
 with db:
     db.execute("""INSERT INTO sroster_player VALUES
         (1,'https://auth.cloud.fahrican.com','fixture-owner','Fixture owner','owner')""")
+    if "AUDIT_EDITOR_LOCALE" in os.environ:
+        db.execute("""INSERT INTO appearance_preferences(player,revision,character_page,locale)
+            VALUES (1,1,'full',?)""", (os.environ["AUDIT_EDITOR_LOCALE"],))
     db.execute("INSERT INTO web_sessions VALUES (?,1,'synthetic-csrf',unixepoch()+3600)",
                (digest(os.environ["AUDIT_SESSION"]),))
     db.execute("""INSERT INTO sroster_installation(name,credential_digest,created_at,owner_id)
