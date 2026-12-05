@@ -6,6 +6,7 @@
   const sockets = new Set();
   let phase = 'normal';
   let failures = 0;
+  const serverErrors = new Set();
   window.fetch = async (input, options) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     if (url.pathname.startsWith('/api/') && phase !== 'normal') {
@@ -16,7 +17,11 @@
         return new Response('{"error":"Temporary fixture interruption"}', {status: 503});
       }
     }
-    return nativeFetch.call(window, input, options);
+    const response = await nativeFetch.call(window, input, options);
+    if (url.origin === location.origin && url.pathname.startsWith('/api/') && response.status >= 500) {
+      serverErrors.add('API returned ' + response.status + ': ' + url.pathname);
+    }
+    return response;
   };
   window.WebSocket = class extends NativeSocket {
     constructor(...args) {
@@ -164,7 +169,7 @@
       observer.disconnect();
       clearInterval(timer);
     }
-    return {errors:[...errors], heading:heading?.textContent ?? message.slice(0, 55),
+    return {errors:[...errors, ...serverErrors], heading:heading?.textContent ?? message.slice(0, 55),
       controls:watched.length, failedReads:failures, dark:matchMedia('(prefers-color-scheme: dark)').matches, rail:toggle?.getAttribute('aria-expanded')};
   };
 })();
