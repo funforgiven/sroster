@@ -85,6 +85,7 @@ export const rosterSummaryCopy = {
   maxItems: ["You can select up to {count} items.", "En fazla {count} eşya seçebilirsin.", "Du kannst bis zu {count} Gegenstände auswählen.", "Puedes seleccionar hasta {count} objetos.", "Você pode selecionar até {count} itens."],
   noItems: ["No matching items", "Eşleşen eşya yok", "Keine passenden Gegenstände", "Ningún objeto coincide", "Nenhum item correspondente"],
   item: ["Model {id}", "Model {id}", "Modell {id}", "Modelo {id}", "Modelo {id}"],
+  unknownLocale: ["Game locale unrecorded", "Oyun sürümü kaydedilmemiş", "Spielregion nicht erfasst", "Región de juego sin registrar", "Região do jogo não registrada"],
   locale: ["Game locale {id}", "Oyun sürümü {id}", "Spielregion {id}", "Región de juego {id}", "Região do jogo {id}"],
   more: ["More matches", "Daha fazla sonuç", "Weitere Treffer", "Más resultados", "Mais resultados"],
   cancel: ["Cancel", "İptal", "Abbrechen", "Cancelar", "Cancelar"],
