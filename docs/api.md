@@ -2328,6 +2328,24 @@ Log and Chat have independent reporter selections. The All tab omits `character`
 
 The `console_uniques` subscription uses the same projection. An accepted named sighting refreshes matching reporter and All subscriptions after the insert commits. Since the feed contains only currently visible reporters, lost access removes their sightings and updates the count. The selected reporter’s feed becomes `{"announcements":[]}` after access is withdrawn. Duplicate uploads and other changes that leave the visible result identical produce no new frame. The browser polls the same HTTP read while the socket is unavailable or the server does not advertise the topic. [Private view subscriptions](#private-view-subscriptions)
 
+### Personal Console Log filters
+
+`GET /api/preferences/console` returns the signed-in player's `{revision,sources,topics,log_categories}`. `PUT` accepts that same shape with the last read revision, a current session and CSRF token. The response includes the incremented revision. Concurrent edits return 409. An empty list is a valid saved choice. These filters apply to the player's fleet and character consoles across devices, including shared characters. Only the player's own account export includes their choices. New profiles start with events and commands, all activity types and all native categories available when phBot log is enabled.
+
+Both `GET /api/console` and `/api/console/live` accept an optional comma-separated `topics` filter. Omission includes every topic, an explicitly empty filter includes no entries, and an unknown or repeated ID returns 400. Source, native category, and topic filters intersect **before** the ordered 50-entry limit. Each combination of reporter and active filters has its own browser clear cursor.
+
+| Topic | Observations |
+| --- | --- |
+| `rare_items` | phBot's typed rare equipment pickup callback, and equipment pickups qualified as rare by the matching native model in `drop_items.facts.rare`. |
+| `levels` | Character and job level changes or job reset, and the native character-level log entry. |
+| `deaths` | Character and transport deaths. |
+| `returns` | Dashboard town-return receipts and qualified native return request logs. Each retains its observed source and outcome. A town profile loading by itself stays under other activity. |
+| `items` | Other equipment drops and typed ground item pickups. |
+| `connections` | First report, reconnect, offline, game disconnect, game login and login queue entries. |
+| `other` | Remaining permitted event, command and native log types. |
+
+**Critical only** selects rare items, level changes, deaths and town returns across the three sources, with experience and town native categories. The player can edit the selection before saving. Games that supply only a native model callback cannot identify an individual item's rolled stats from that callback.
+
 ### phBot Console log
 
 The `log_categories` query parameter is a comma-separated list of `experience`, `gold`, `walking`, `skills`, `town`, `notifications`, `plugins`, and `other`. Pass it alongside `source=all`, `events`, or `commands` to combine the chosen native categories with those sources. Without `log_categories`, the original three source choices omit native log entries. `source=log` selects native entries only and defaults to all native categories. An explicit empty `log_categories` yields zero native entries with any source. Duplicate or unknown IDs return 400. Log rows carry `source: "log"`, `category`, `kind`, and kind-specific data. Their signed cursor IDs and report times have the same sort and clear rules as the rest of the Console.
