@@ -22,7 +22,7 @@ parser.add_argument("--chromium", default="chromium")
 parser.add_argument("--port", type=int, default=18592)
 parser.add_argument("--devices", nargs="+", choices=("desktop", "compact", "phone"),
                     default=["desktop","compact","phone"], help="Choose desktop rail states and phone")
-parser.add_argument("--match", default="", help="Only run paths containing this text")
+parser.add_argument("--match", action="append", default=[], help="Run paths containing any specified match")
 parser.add_argument("--results", required=True, type=Path)
 args = parser.parse_args()
 repo = args.repo.resolve()
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
     if publisher.stdout.readline().strip() != "Fixture ready":
         raise RuntimeError("Synthetic publisher could not initialize")
     preview = start(["node", here/"serve.mjs", repo/"frontend", directory, str(args.port),
-                     str(args.port+1), args.match], env=env)
+                     str(args.port+1), *args.match], env=env)
     wait_url(web + "/__audit/cases", preview)
     devices = tuple(dict.fromkeys(args.devices))
     browsers = []

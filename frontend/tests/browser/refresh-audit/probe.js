@@ -69,9 +69,11 @@
     }
     if (test.openViewer) {
       const open = region().querySelector('.world3d-consent .actions button');
-      if (!open) throw Error('Missing 3D consent action');
-      open.click();
-      await settled(client);
+      // All fixture browsers share this owner. Another viewport may have already granted region consent.
+      if (open) {
+        open.click();
+        await settled(client);
+      }
       if (!region().querySelector('canvas')) throw Error('Consented viewer did not mount');
     }
     const content = region();

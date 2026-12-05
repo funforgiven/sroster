@@ -4,12 +4,12 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {casesFor} from './routes.mjs';
 
-const [root, temporary, port, apiPort, filter = ''] = process.argv.slice(2);
+const [root, temporary, port, apiPort, ...matches] = process.argv.slice(2);
 const require = createRequire(pathToFileURL(join(root, 'package.json')));
 const {build, preview} = await import(pathToFileURL(require.resolve('vite')).href);
 const outDir = join(temporary, 'dist');
 const files = new URL('.', import.meta.url);
-const cases = (await casesFor(root)).filter(test => test.path.includes(filter));
+const cases = (await casesFor(root)).filter(test => !matches.length || matches.some(part => test.path.includes(part)));
 if (!cases.length) throw Error('The filter matched no routes');
 await build({root, configFile:join(root, 'vite.config.ts'), logLevel:'error', build:{outDir}, plugins:[{
   name:'audit-active-queries', enforce:'pre',
