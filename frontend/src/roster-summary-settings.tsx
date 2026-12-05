@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SlidersHorizontal } from "lucide-react";
@@ -8,7 +8,7 @@ import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { latestPreferenceRevision } from "./lib/preference-revision";
 import {
-  defaultMetrics, dropChoices, dropKey, rosterSummaryCopy, summaryMetrics,
+  defaultMetrics, dropChoices, dropKey, dropSources, rosterSummaryCopy, summaryMetrics,
   type DropChoice, type SummaryPreferences, type TownReturns,
 } from "./lib/roster-summary";
 import { RequestErrorText } from "./request-error-text";
@@ -60,7 +60,7 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
     const timer = window.setTimeout(() => { setTerm(text.trim()); setOffset(0); }, 300);
     return () => window.clearTimeout(timer);
   }, [text]);
-  const canSearch = !!source && term === text.trim() && term.length >= 2;
+  const canSearch = !!source && term === text.trim() && term.length > 0;
   const catalog = useQuery({
     queryKey: ["summary-item-catalog", scope, source?.id, source?.game_locale, source?.pick_rules_revision, term, offset],
     meta: { characterAccess: true },
@@ -71,8 +71,8 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
   });
   const page = canSearch ? readableQueryData(catalog) : undefined;
   const termKey = text.trim().toLocaleLowerCase(locale);
-  const local = dropChoices(members, drops, selected, []).filter((item) =>
-    !termKey || item.label?.toLocaleLowerCase(locale).includes(termKey) || String(item.model).includes(termKey));
+  const local = termKey ? dropChoices(source ? [source] : [], drops, selected, []).filter((item) =>
+    item.label?.toLocaleLowerCase(locale).includes(termKey) || String(item.model) === termKey) : selected;
   const matches = page && source ? page.rows.map((row) => ({
     server: source.server, locale: typeof source.game_locale === "number" ? source.game_locale : null,
     model: row.id, label: row.name ?? row.code,
@@ -87,7 +87,7 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
     </label>
     <input type="search" aria-label={t("search")} placeholder={t("search")} maxLength={120}
       value={text} onChange={(event) => setText(event.target.value)} />
-    <div className="summary-drop-options">
+    <div className="preference-options summary-drop-options">
       {options.map((item) => {
         const key = dropKey(item);
         const checked = keys.has(key);
@@ -101,7 +101,9 @@ function DropPicker({ members, drops, selected, setSelected, scope }: {
       })}
     </div>
     {page && page.status !== "ready" && <p role="status">{t(page.status === "waiting" ? "catalogWaiting" : "catalogUnavailable")}</p>}
-    {!options.length && !catalog.isFetching && (!page || page.status === "ready") && <p className="muted">{t("noItems")}</p>}
+    {!options.length && !termKey && <p className="muted">{t("searchToAdd")}</p>}
+    {!options.length && termKey && term === text.trim() && !catalog.isFetching && !catalog.error &&
+      (!page || page.status === "ready") && <p className="muted">{t("noItems")}</p>}
     {selected.length >= 256 && <p role="status">{t("maxItems", { count: (256).toLocaleString(locale) })}</p>}
     {catalog.error && canSearch && <p role="alert"><RequestErrorText error={catalog.error} /></p>}
     {offset > 0 && <Button variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - 40))}>{t("previous")}</Button>}
@@ -117,10 +119,12 @@ export function SummarySettings({ controls, members, observations }: {
   const [draft, setDraft] = useState<SummaryPreferences>();
   const { data, save } = controls;
   const stale = !!draft && data?.revision !== draft.revision;
+  const followsFilter = draft?.drop_mode === "pick_filter" || draft?.drop_mode === "pick_filter_rare";
   return <Dialog.Root open={!!draft} onOpenChange={(open) => {
     if (save.isPending) return;
     save.reset();
-    setDraft(open ? data : undefined);
+    setDraft(open && data ? { ...data, drop_mode: data.drop_mode ?? (data.drop_items ? "selected" : "all"),
+      drop_period: data.drop_period ?? "24h" } : undefined);
   }}>
     <Dialog.Trigger disabled={!data || !controls.editable} className={buttonVariants({ variant: "outline", size: "sm" })}>
       <SlidersHorizontal aria-hidden="true" />{t("configure")}
@@ -131,23 +135,43 @@ export function SummarySettings({ controls, members, observations }: {
         <Dialog.Title>{t("configure")}</Dialog.Title>
         <fieldset disabled={stale || save.isPending}>
           <legend>{t("metrics")}</legend>
-          {summaryMetrics.map((metric) => <label className="checkbox-option" key={metric}>
+          <div className="preference-options summary-metric-options">{summaryMetrics.map((metric) => <label className="checkbox-option" key={metric}>
             <input type="checkbox" checked={draft.visible.includes(metric)} onChange={(event) => {
               const visible = event.target.checked ? [...draft.visible, metric] : draft.visible.filter((key) => key !== metric);
               setDraft({ ...draft, visible: summaryMetrics.filter((key) => visible.includes(key)) });
             }} />{t(metric)}
-          </label>)}
+          </label>)}</div>
         </fieldset>
         <fieldset className="stack" disabled={stale || save.isPending}>
           <legend>{t("counted")}</legend>
-          <div className="actions">
-            <label className="checkbox-option"><input type="radio" name={groupId} checked={draft.drop_items === null}
-              onChange={() => setDraft({ ...draft, drop_items: null })} />{t("allItems")}</label>
-            <label className="checkbox-option"><input type="radio" name={groupId} checked={draft.drop_items !== null}
-              onChange={() => setDraft({ ...draft, drop_items: [] })} />{t("selectedItems")}</label>
+          <div className="preference-options">
+            {dropSources.map(([mode, label]) => <Fragment key={mode}>
+              <label className="checkbox-option">
+                <input type="radio" name={groupId} value={mode}
+                  checked={mode === "pick_filter" ? followsFilter : draft.drop_mode === mode}
+                  onChange={() => setDraft({ ...draft, drop_mode: mode === "pick_filter" ? "pick_filter_rare" : mode })} />{t(label)}
+              </label>
+              {mode === "pick_filter" && followsFilter && <div className="preference-options pickup-filter-details">
+                <label className="checkbox-option"><input type="checkbox" checked={draft.drop_mode === "pick_filter_rare"}
+                  aria-describedby={groupId + "-filter-help"}
+                  onChange={(event) => setDraft({ ...draft, drop_mode: event.target.checked ? "pick_filter_rare" : "pick_filter" })} />
+                  {t("filterRareOnly")}</label>
+                <p className="muted" id={groupId + "-filter-help"}>{t("filterHelp")}</p>
+              </div>}
+            </Fragment>)}
           </div>
-          {draft.drop_items !== null && <DropPicker members={members} drops={observations?.drops} selected={draft.drop_items}
+          {draft.drop_mode === "selected" && <DropPicker members={members} drops={observations?.drops} selected={draft.drop_items ?? []}
             setSelected={(items) => setDraft({ ...draft, drop_items: items })} scope={controls.scope} />}
+        </fieldset>
+        <fieldset className="stack" disabled={stale || save.isPending}>
+          <legend>{t("period")}</legend>
+          <div className="preference-options">
+            {(["run", "24h"] as const).map((period) => <label className="checkbox-option" key={period}>
+              <input type="radio" name={groupId + "-period"} value={period} checked={draft.drop_period === period}
+                onChange={() => setDraft({ ...draft, drop_period: period })} />{t(period === "run" ? "run" : "last24h")}
+            </label>)}
+          </div>
+          {draft.drop_period === "run" && <p className="muted">{t("runHelp")}</p>}
         </fieldset>
         {stale && <p role="alert">{t("changed")}</p>}
         {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
@@ -156,7 +180,7 @@ export function SummarySettings({ controls, members, observations }: {
             onSuccess: () => setDraft(undefined),
           })}>{t("save")}</Button>
           <Button variant="outline" disabled={stale || save.isPending}
-            onClick={() => setDraft({ ...draft, visible: [...defaultMetrics], drop_items: null })}>{t("reset")}</Button>
+            onClick={() => setDraft({ ...draft, visible: [...defaultMetrics], drop_mode: "rare", drop_period: "run", drop_items: null })}>{t("reset")}</Button>
           <Dialog.Close render={<Button variant="ghost" disabled={save.isPending} />}>{t("cancel")}</Dialog.Close>
         </div>
       </Dialog.Popup>
