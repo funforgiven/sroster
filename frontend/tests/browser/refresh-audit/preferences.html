@@ -37,6 +37,7 @@ const result = {path:'saved preferences (' + actor + ')', errors:[]};
 try {
   await openPage('/');
   const card = await wait(() => doc().querySelector('.roster-summary-card'), 'Shared character did not render');
+  if (!writer) assert(!!card.querySelector('[data-metric="next_level"]') === friend, 'Wrong metric visibility on fresh sign-in');
   const readout = await settings('/api/party/town-returns');
   const wantedCount = writer || friend ? 2 : 1;
   assert(readout.drop_counts?.[1] === wantedCount, 'Incorrect filtered pickup total on first load');
@@ -46,7 +47,6 @@ try {
     'Four-day-old repair return missing from rendered card');
   await wait(() => card.querySelector('[data-metric="drops_24h"] dd')?.textContent.trim() === String(wantedCount),
     'Rendered pickup total disagrees with selected models');
-  if (!writer) assert(!!card.querySelector('[data-metric="next_level"]') === friend, 'Wrong metric visibility on fresh sign-in');
   (await wait(() => button(doc(),'Customize summary'), 'Missing summary controls')).click();
   const summary = await wait(() => doc().querySelector('.roster-summary-dialog'), 'Summary editor did not open');
   const eta = choice(summary, 'Level-up estimate');
