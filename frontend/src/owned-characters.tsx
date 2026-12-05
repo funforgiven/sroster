@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { CharacterRemovalDialog } from "./character-removal-dialog";
 import { Button } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { ownedCharactersKey, ownedCharactersPath, type DeleteMode, type OwnedCharacter } from "./lib/character-removal";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -29,7 +29,8 @@ export function OwnedCharacters() {
     enabled: !!scope && !!session?.user,
     meta: { characterAccess: true },
   });
-  const rows = list.data ?? [];
+  const data = readableQueryData(list);
+  const rows = data ?? [];
   const picked = rows.filter(({ id }) => selected.has(id));
   const allPicked = rows.length > 0 && picked.length === rows.length;
   const disabled = !csrf || !!session?.user?.locked;
@@ -42,14 +43,14 @@ export function OwnedCharacters() {
   return (
     <section className="panel" aria-label={t("characters")}>
       <details>
-        <summary ref={summary}>{t("characters")}{list.data && ` (${rows.length.toLocaleString(locale)})`}</summary>
+        <summary ref={summary}>{t("characters")}{data && ` (${rows.length.toLocaleString(locale)})`}</summary>
         <p>{t("ownedHelp")}</p>
         {deleted && <p role="status">
           {t(deleted.mode === "delete_and_ignore" ? "ignoredCount" : "deletedCount", { count: deleted.count.toLocaleString(locale) })}
         </p>}
         {list.isPending && <p role="status">{t("ownedLoading")}</p>}
-        {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
-        {list.data && rows.length === 0 && <p>{t("ownedEmpty")}</p>}
+        {!data && list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+        {data && rows.length === 0 && <p>{t("ownedEmpty")}</p>}
         {rows.length > 0 && (
           <fieldset disabled={disabled} className="stack">
             <legend>{t("forDeletion")}</legend>

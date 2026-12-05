@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { deliveryCopy, deliveryStateLabel, discordCopy } from "./lib/alert-delivery-copy";
-import { ApiError, api, post } from "./lib/api";
+import { ApiError, api, post, readableQueryData } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -69,7 +69,7 @@ export function DiscordAlerts() {
     mutationFn: () => post<Settings>(`${path}/test`, csrf),
     onSuccess: update,
   });
-  const prefs = query.data;
+  const prefs = readableQueryData(query);
   const busy = !csrf || !!session.data?.user?.locked
     || savingWebhook || save.isPending || remove.isPending || send.isPending;
   const problem = webhookError ?? save.error ?? remove.error ?? send.error;
@@ -97,7 +97,7 @@ export function DiscordAlerts() {
     <section className="panel alert-settings">
       <h3>Discord</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
+      {!prefs && query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {problem && (
         <p role="alert">

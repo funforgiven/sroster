@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -45,12 +45,13 @@ export function BrowserSessions() {
   });
   const disabled =
     end.isPending || !session.data?.csrf_token || !!session.data.user?.locked;
-  const sessions = signedIn ? list.data?.sessions ?? [] : [];
+  const data = signedIn ? readableQueryData(list) : undefined;
+  const sessions = data?.sessions ?? [];
   return (
     <section className="panel" aria-label={t("sessions")}>
       <h2>{t("sessions")}</h2>
       {list.isPending && <p role="status">{t("loadingSessions")}</p>}
-      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+      {!data && list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       <ul aria-label={t("signedInBrowsers")}>
         {sessions.map((s) => (
           <li className="list-row list-row-center" key={s.id}>

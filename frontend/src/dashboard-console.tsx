@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { consoleCopy, consoleLogCategories } from "./lib/console-copy";
 import { consoleMessage, type ConsoleEntry } from "./lib/console-events";
 import { consoleLogRequest, visibleConsoleReporter } from "./lib/console-scope";
@@ -66,7 +66,8 @@ export default function DashboardConsole({
     enabled: (query) => observing && (!live || query.state.data === undefined),
     refetchInterval: observing && !live ? (shown.log && categories.size ? 1500 : 5000) : false,
   });
-  const rows = events.data?.events ?? [];
+  const data = readableQueryData(events);
+  const rows = data?.events ?? [];
 
   function setClearCursor(cursor?: string) {
     setCleared((previous) => {
@@ -133,7 +134,7 @@ export default function DashboardConsole({
 
   const log = (
     <>
-      {events.error ? (
+      {!data && events.error ? (
         <p role="alert"><RequestErrorText error={events.error} /></p>
       ) : events.isPending ? (
         <p role="status">{t("loading")}</p>

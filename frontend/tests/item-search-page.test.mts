@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { ApiError } from "../src/lib/api.ts";
+import { dashboardQueryCache } from "../src/lib/query-cache.ts";
 import { LiveViews } from "../src/lib/live-views.ts";
 import { currentPageResult, previousPageOffset } from "../src/lib/offset-pagination.ts";
 
@@ -84,4 +86,39 @@ test("a dashboard access change immediately tells filtered streams to discard th
   views.resetAccess();
   assert.equal(restarted, 1);
   stop();
+});
+
+test("an open result page keeps its rows and paging controls during fallback and forgets a denied response", async () => {
+  const client = new QueryClient({ queryCache: dashboardQueryCache() });
+  const rows = { items: ["blade"], previous_offset: 0, next: 100 };
+  let status = 200;
+  const observer = new QueryObserver(client, {
+    queryKey: ["items", "friend-session", "q=blade&offset=50"],
+    enabled: false,
+    retry: false,
+    queryFn: async () => {
+      if (status !== 200) throw new ApiError(status, "Could not retrieve items");
+      return rows;
+    },
+  });
+  const stop = observer.subscribe(() => {});
+  try {
+    const opened = currentPageResult(await observer.refetch(), false);
+    assert.deepEqual(opened, rows);
+    status = 503;
+    const interrupted = await observer.refetch();
+    assert.equal(interrupted.isRefetchError, true);
+    assert.equal(currentPageResult(interrupted, false), opened);
+    assert.equal(currentPageResult(interrupted, true), opened);
+
+    status = 403;
+    assert.equal(currentPageResult(await observer.refetch(), true), undefined);
+    status = 503;
+    assert.equal(currentPageResult(await observer.refetch(), false), undefined);
+    status = 200;
+    assert.deepEqual(currentPageResult(await observer.refetch(), false), rows);
+  } finally {
+    stop();
+    client.clear();
+  }
 });

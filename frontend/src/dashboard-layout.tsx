@@ -3,7 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, LayoutTemplate } from "lucide-react";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { Button, buttonVariants } from "./components/ui/button";
 import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { layoutCopy, layoutEditorCopy, layoutLabels, rosterBlockCopy } from "./lib/layout-copy";
@@ -90,16 +90,17 @@ export default function DashboardLayout({
       }),
     onSuccess: () => queries.invalidateQueries({ queryKey: key, exact: true }),
   });
-  if (!query.data) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+  const layout = readableQueryData(query);
+  if (!layout) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
     : <p role="status">{t("loadingRoster")}</p>;
-  const { settings, preset } = query.data;
+  const { settings, preset } = layout;
   const defaults = settings.defaults ?? { computer: settings.selected, phone: settings.selected };
   const active = settings.layouts.find((layout) => layout.id === defaults[viewport]);
   const current = settings.layouts.find((layout) => layout.id === editingId);
   const edit = !!current;
   const displayLayout = current ?? active;
   const screen = edit ? device : viewport;
-  const shared = edit ? null : query.data.adoptions?.[screen];
+  const shared = edit ? null : layout.adoptions?.[screen];
   const blocks = shared?.board.blocks ?? (displayLayout ?? preset).devices[screen];
   const saving = !csrf || !!session?.user?.locked || change.isPending || adoptedChoice.change.isPending;
   const board = shared?.board.grid ?? (displayLayout ?? preset).grid[screen];
@@ -169,7 +170,7 @@ export default function DashboardLayout({
         <>
           <div className="actions">
             {devices.map((target) => {
-              const incoming = query.data?.adoptions?.[target];
+              const incoming = layout.adoptions?.[target];
               return <label key={target}>
                 {t("sameDevice", { device: sharedText(target) })}{" "}
                 <select
@@ -322,9 +323,9 @@ export default function DashboardLayout({
           />
         </div>
       )}
-      {(change.error || query.error || adoptedChoice.change.error) && (
+      {(change.error || adoptedChoice.change.error) && (
         <p role="alert">
-          <RequestErrorText error={change.error ?? query.error ?? adoptedChoice.change.error} />{" "}
+          <RequestErrorText error={change.error ?? adoptedChoice.change.error} />{" "}
           <Button
             variant="outline"
             onClick={() => {

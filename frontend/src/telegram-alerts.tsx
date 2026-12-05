@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { api, post, readableQueryData } from "./lib/api";
 import { alertKindLabel } from "./lib/alert-copy";
 import { deliveryCopy, deliveryStateLabel, telegramCopy } from "./lib/alert-delivery-copy";
 import { useCopy, useLocale } from "./lib/locale";
@@ -83,12 +83,12 @@ function TelegramPanel({ scope, csrf, locked, activeKinds }: {
     mutationFn: () => post<Settings>(`${path}/test`, csrf),
     onSuccess: (data) => cache.setQueryData(key, data),
   });
-  const prefs = settings.data;
+  const prefs = readableQueryData(settings);
   const pending = prefs?.pending_until != null;
   const visibleLink = link && prefs?.pending_until === link.expires_at ? link : null;
   const busy = locked || !csrf || [connect, disconnect, save, test].some((operation) => operation.isPending);
   const rules = prefs?.available_kinds.filter((kind) => activeKinds.has(kind) || prefs.kinds.includes(kind)) ?? [];
-  const error = connect.error ?? save.error ?? disconnect.error ?? test.error ?? settings.error;
+  const error = connect.error ?? save.error ?? disconnect.error ?? test.error ?? (!prefs ? settings.error : null);
 
   function start() {
     const tab = window.open("about:blank", "_blank");

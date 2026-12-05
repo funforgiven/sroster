@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy, type FeedbackCategory, type FeedbackNotice } from "./lib/feedback";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -56,11 +56,12 @@ function EntryView({ id, scope }: { id: string; scope: string | null }) {
     queryFn: ({ signal }) => api<Entry>(path + "/" + encodeURIComponent(id), { signal }),
     refetchInterval: 15000,
   });
+  const entry = readableQueryData(result);
   return <>
     <h1>{t("entry")}</h1>
     <Link to="/feedback/review">{t("inbox")}</Link>
-    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !result.data ? <p role="status">{t("loading")}</p>
-      : <FeedbackEntry entry={result.data} detail />}
+    {!entry && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !entry ? <p role="status">{t("loading")}</p>
+      : <FeedbackEntry entry={entry} detail />}
   </>;
 }
 
@@ -72,10 +73,10 @@ function Inbox({ scope }: { scope: string | null }) {
     queryFn: ({ signal }) => api<{ entries: Entry[]; next_offset: number | null }>(path + "?offset=" + offset, { signal }),
     refetchInterval: 15000,
   });
-  const page = result.data;
+  const page = readableQueryData(result);
   return <>
     <h1>{t("inbox")}</h1>
-    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !page ? <p role="status">{t("loading")}</p>
+    {!page && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !page ? <p role="status">{t("loading")}</p>
       : page.entries.length ? page.entries.map((entry) => <FeedbackEntry key={entry.id} entry={entry} />)
       : <p>{t("empty")}</p>}
     {(offset > 0 || page?.next_offset != null) && <nav className="actions" aria-label={t("pages")}>

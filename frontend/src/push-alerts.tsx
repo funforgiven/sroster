@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { deliveryCopy, deliveryStateLabel, pushCopy } from "./lib/alert-delivery-copy";
-import { ApiError, api, post } from "./lib/api";
+import { ApiError, api, post, readableQueryData } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
@@ -49,8 +49,9 @@ export function PushAlerts() {
       return devices.length ? 10000 : false;
     },
   });
-  const publicKey = query.data?.public_key;
-  const current = query.data?.devices.find((device) => device.current);
+  const settings = readableQueryData(query);
+  const publicKey = settings?.public_key;
+  const current = settings?.devices.find((device) => device.current);
   useEffect(() => {
     if (!ready || !publicKey) return;
     let active = true;
@@ -143,13 +144,13 @@ export function PushAlerts() {
     <section className="panel alert-settings">
       <h3>{t("title")}</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
+      {!settings && query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {typeof issue === "string" ? <p role="alert">{t(issue)}</p>
         : issue && <p role="alert"><RequestErrorText error={issue} /></p>}
       {send.error && (send.error instanceof ApiError ? <p role="alert"><RequestErrorText error={send.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
-      {query.data && !publicKey && <p>{t("unavailable")}</p>}
+      {settings && !publicKey && <p>{t("unavailable")}</p>}
       {publicKey && !ready && <p>{t("unsupported")}</p>}
       {publicKey && ready && !current && (
         <div className="actions">
@@ -167,7 +168,7 @@ export function PushAlerts() {
           {t("reset")}
         </Button>
       )}
-      {query.data?.devices.map((device) => (
+      {settings?.devices.map((device) => (
         <div className="row" key={device.id}>
           <div>
             <strong>{device.name}</strong>

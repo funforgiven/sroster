@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { shellCopy } from "./lib/shell-copy";
@@ -43,6 +43,7 @@ export function Account() {
     },
     onError: () => client.invalidateQueries({ queryKey: key }),
   });
+  const currentProfile = readableQueryData(profile);
   const disabled =
     !session.data?.csrf_token || !!session.data.user?.locked || save.isPending;
   return (
@@ -55,7 +56,7 @@ export function Account() {
       <div className="columns">
         <section className="panel">
           <h2>{t("nickname")}</h2>
-          {profile.data && (
+          {currentProfile && (
             <form
               className="stack"
               onSubmit={(e) => {
@@ -66,14 +67,14 @@ export function Account() {
               <label>
                 {t("nickname")}{" "}
                 <input
-                  value={draft?.nickname ?? profile.data.nickname}
+                  value={draft?.nickname ?? currentProfile.nickname}
                   disabled={disabled}
                   maxLength={48}
                   onChange={(e) => {
                     save.reset();
                     setDraft({
                       nickname: e.target.value,
-                      expected: draft?.expected ?? profile.data.nickname,
+                      expected: draft?.expected ?? currentProfile.nickname,
                     });
                   }}
                 />
@@ -83,7 +84,7 @@ export function Account() {
                 <Button
                   type="submit"
                   disabled={
-                    disabled || !draft || draft.nickname === profile.data.nickname
+                    disabled || !draft || draft.nickname === currentProfile.nickname
                   }
                 >
                   {t("saveNickname")}
@@ -106,7 +107,7 @@ export function Account() {
           )}
           {save.isSuccess && <p role="status">{t("profileSaved")}</p>}
           {profile.isPending && <p role="status">{t("loadingProfile")}</p>}
-          {profile.error && <p role="alert"><RequestErrorText error={profile.error} /></p>}
+          {!currentProfile && profile.error && <p role="alert"><RequestErrorText error={profile.error} /></p>}
           {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
         </section>
         <BrowserSessions />

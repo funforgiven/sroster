@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
 import { goldComponentHelp, goldPreferencesCopy } from "./lib/gold-preferences-copy";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
@@ -59,13 +59,13 @@ export function GoldSettings() {
       void cache.invalidateQueries({ queryKey: todayGoldKey });
     },
   });
-  const data = query.isError ? undefined : query.data;
+  const data = readableQueryData(query);
   const selection = draft ?? (data && {
     revision: data.revision, aggregation: data.aggregation, excluded: data.excluded, components: data.components,
   });
-  const totals = today.isError ? undefined : today.data;
+  const totals = readableQueryData(today);
   const staleDraft = !!draft && !!data && draft.revision !== data.revision;
-  const readOnly = !data || !session?.csrf_token || !!session?.user?.locked || save.isPending || staleDraft;
+  const readOnly = !data || query.isError || !session?.csrf_token || !!session?.user?.locked || save.isPending || staleDraft;
   function update(patch: Partial<Omit<Selection, "revision">>) {
     if (selection && !readOnly) setDraft({ ...selection, ...patch });
   }
@@ -73,7 +73,7 @@ export function GoldSettings() {
   return <section className="panel" aria-labelledby="gold-preferences-title" lang={locale}>
     <h2 id="gold-preferences-title">{t("title")}</h2>
     <p>{t("help")}</p>
-    {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
+    {!data && query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
     {query.isPending && <p role="status">{t("loading")}</p>}
     <form className="stack" onSubmit={(event) => {
       event.preventDefault();
@@ -106,7 +106,7 @@ export function GoldSettings() {
           </tfoot>
         </table>
       </fieldset>
-      {today.error && <p role="alert"><RequestErrorText error={today.error} /></p>}
+      {!totals && today.error && <p role="alert"><RequestErrorText error={today.error} /></p>}
       <fieldset disabled={readOnly}>
         <legend>{t("roster")}</legend>
         <div className="actions">

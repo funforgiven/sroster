@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { alertGroupCopy } from "./lib/alert-copy";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -40,17 +40,18 @@ export function GroupAlertSettings({ csrf, disabled, label, kinds, enabled }: {
     onError: () => client.invalidateQueries({ queryKey: ["alert-settings", scope] }),
     onSettled: () => client.invalidateQueries({ queryKey: key }),
   });
-  const rows = groups.data?.groups ?? [];
-  const missing = id.startsWith("group-") && groups.isSuccess && !groups.isFetching &&
+  const data = readableQueryData(groups);
+  const rows = data?.groups ?? [];
+  const missing = id.startsWith("group-") && !!data &&
     !rows.some((group) => `group-${group.id}` === id);
   return <section className="panel alert-settings" aria-labelledby="alert-group-heading">
     <h2 id="alert-group-heading">{t("title")}</h2>
     <p>{t("help")}</p>
     {groups.isPending && <p role="status">{t("loading")}</p>}
     {missing && <p role="status">{t("unavailable")}</p>}
-    {groups.error && <p role="alert"><RequestErrorText error={groups.error} /></p>}
+    {!data && groups.error && <p role="alert"><RequestErrorText error={groups.error} /></p>}
     {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
-    {groups.isSuccess && !rows.length && !missing && <p>{t("empty")}</p>}
+    {data && !rows.length && !missing && <p>{t("empty")}</p>}
     {rows.map((group) => <GroupRules group={group} key={group.id} focused={`group-${group.id}` === id}
       disabled={disabled || save.isPending} label={label} kinds={kinds} enabled={enabled} save={save.mutate} />)}
   </section>;

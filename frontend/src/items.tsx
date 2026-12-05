@@ -151,7 +151,7 @@ export function ItemSearch() {
         </p>
       ) : term !== nextTerm ? (
         <p role="status">{t("searching")}</p>
-      ) : query.isError ? (
+      ) : !results && query.isError ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : !results || emptyLaterPage ? (
         <p role="status">{t("searching")}</p>

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, readableQueryData } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy } from "./lib/locale";
@@ -50,11 +50,12 @@ export default function Admissions({ csrf }: { csrf: string }) {
     },
     onSettled: () => client.invalidateQueries({ queryKey: key }),
   });
-  const busy = change.isPending || !csrf || !!session.data?.user?.locked;
+  const data = readableQueryData(list);
+  const busy = list.isError || change.isPending || !csrf || !!session.data?.user?.locked;
   return (
     <section className="panel" aria-labelledby="new-characters-heading">
       <h2 id="new-characters-heading">{t("title")}</h2>
-      {list.data && (
+      {data && (
         <>
           <fieldset disabled={busy}>
             <legend>{t("policy")}</legend>
@@ -63,7 +64,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                 <input
                   type="radio"
                   name="character-admission"
-                  checked={list.data.ask_first === ask}
+                  checked={data.ask_first === ask}
                   onChange={() => change.mutate({ ask_first: ask })}
                 />{" "}
                 {t(ask ? "ask" : "direct")}
@@ -71,11 +72,11 @@ export default function Admissions({ csrf }: { csrf: string }) {
             ))}
           </fieldset>
           <p>{t("help")}</p>
-          {list.data.characters.length === 0 ? (
+          {data.characters.length === 0 ? (
             <p>{t("empty")}</p>
           ) : (
             <ul className="divided-list">
-              {list.data.characters.map((c) => (
+              {data.characters.map((c) => (
                 <li key={c.id} className="list-row list-row-center">
                   <div>
                     <div className="actions">
@@ -131,7 +132,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
         </>
       )}
       {list.isPending && <p role="status">{t("loading")}</p>}
-      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+      {!data && list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     </section>
   );

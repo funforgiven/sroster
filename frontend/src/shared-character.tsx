@@ -1,4 +1,4 @@
-import type { Item } from "./lib/api";
+import { readableQueryData, type Item } from "./lib/api";
 import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { usePublicToken, usePublicView } from "./lib/public";
@@ -31,9 +31,10 @@ export function SharedCharacter() {
   const factLabel = useCopy(publicFactCopy);
   const slotLabel = useCopy(equipmentSlotCopy);
   const query = usePublicView(token, profileKey, "/api/public/profile", validProfile, 10000);
-  if (!token || query.data === null || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
-  if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
-  const { character, sections } = query.data;
+  const data = readableQueryData(query);
+  if (!token || data === null || (!data && query.isError)) return <p role="status" lang={locale}>{t("unavailable")}</p>;
+  if (!data) return <p role="status" lang={locale}>{t("loading")}</p>;
+  const { character, sections } = data;
   const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
     .filter((section) => sections[section] != null);
   return (

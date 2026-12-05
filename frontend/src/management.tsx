@@ -9,7 +9,7 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, ApiError, post } from "./lib/api";
+import { readableQueryData, api, ApiError, post } from "./lib/api";
 import {
   grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionCopy, presetChoices, presetCopy,
   type GrantPermission, type GrantPreset,
@@ -257,7 +257,7 @@ function InstallationSettings({ csrf, scope, canWrite }: {
     return () => window.clearInterval(timer);
   }, []);
   const roster = useParty();
-  const ownedCharacters = roster.data?.members.filter((character) => character.access === "owner") ?? [];
+  const ownedCharacters = readableQueryData(roster)?.members.filter((character) => character.access === "owner") ?? [];
   const issue = useWrite<{ id: number; token: string }>(
     "/api/installations",
     csrf,
@@ -273,11 +273,12 @@ function InstallationSettings({ csrf, scope, canWrite }: {
       { onSuccess: () => form.reset() },
     );
   }
-  const installations = list.data?.installations ?? [];
+  const data = readableQueryData(list);
+  const installations = data?.installations ?? [];
   const showCredential = canWrite && issue.data && installations.some((installation) =>
     installation.id === issue.data?.id && installation.revoked_at === null && installation.rotated_at == null);
   const elapsed = Math.max(0, Math.floor((clock - list.dataUpdatedAt) / 1000));
-  const now = list.data?.now === undefined ? Math.floor(clock / 1000) : list.data.now + elapsed;
+  const now = data?.now === undefined ? Math.floor(clock / 1000) : data.now + elapsed;
   return (
     <>
       <div className="page-header" lang={locale}>
@@ -293,7 +294,7 @@ function InstallationSettings({ csrf, scope, canWrite }: {
               <h2>{t("pcList")}</h2>
               <span className="badge">{installations.length.toLocaleString(locale)}</span>
             </div>
-            {list.isError ? (
+            {!data && list.isError ? (
               <p role="alert"><RequestErrorText error={list.error} /></p>
             ) : list.isPending ? (
               <p role="status">{t("loading")}</p>
@@ -479,7 +480,7 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
     refetchInterval: live ? false : 10000,
     refetchOnWindowFocus: !live,
   });
-  const data = list.error ? undefined : list.data;
+  const data = readableQueryData(list);
   const available = data?.available_sections.filter(isPublicSection) ?? [];
   const issue = useMutation({
     gcTime: 0,
@@ -511,7 +512,7 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
       <Suspense fallback={null}>
         <PictureLinks character={id} csrf={csrf} />
       </Suspense>
-      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+      {!data && list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       {!!data?.links.length && (
         <div className="divided-list">
           {data.links.map((l) => (
@@ -843,7 +844,7 @@ export function Friends({
       return Math.max(1000, delay ?? 10000);
     },
   });
-  const settings = query.data;
+  const settings = readableQueryData(query);
   return (
     <>
       <div className="page-header">
@@ -890,7 +891,7 @@ export function Friends({
           <ReceivedGrants />
         </Suspense>
       </div>
-      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
+      {!settings && query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {!!settings?.grants.length && (
         <section className="panel">
           <h2>{t("granted")}</h2>

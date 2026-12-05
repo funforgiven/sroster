@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { api, post, readableQueryData } from "./lib/api";
 import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
@@ -262,14 +262,15 @@ function StreamContent() {
   const t = useCopy(overlayCopy);
   const token = usePublicToken();
   const result = usePublicView(token, streamKey, "/api/public/stream", validOverlay, (data) => refreshAfter(data, 3000));
+  const frame = readableQueryData(result);
   return (
     <div className="stream-page" lang={locale}>
-      {!token || result.data === null || result.isError ? (
+      {!token || frame === null || (!frame && result.isError) ? (
         <p className="sr-only" role="status">
           {t("unavailable")}
         </p>
-      ) : result.data ? (
-        <Output frame={result.data} token={token} />
+      ) : frame ? (
+        <Output frame={frame} token={token} />
       ) : (
         <p className="sr-only" role="status">
           {t("loading")}
@@ -520,9 +521,10 @@ export function Overlay({ csrf }: { csrf: string }) {
     },
     onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),
   });
-  if (state.isError) return <p role="alert"><RequestErrorText error={state.error} /></p>;
-  if (!state.data) return <p role="status">{t("loadingSettings")}</p>;
-  const s = state.data;
+  const frame = readableQueryData(preview);
+  const s = readableQueryData(state);
+  if (!s && state.isError) return <p role="alert"><RequestErrorText error={state.error} /></p>;
+  if (!s) return <p role="status">{t("loadingSettings")}</p>;
   return (
     <>
       <div className="page-header">
@@ -568,14 +570,14 @@ export function Overlay({ csrf }: { csrf: string }) {
               </Button>
             </div>
             {sample.error && <p role="alert"><RequestErrorText error={sample.error} /></p>}
-            {preview.isError ? (
+            {!frame && preview.isError ? (
               <p role="alert"><RequestErrorText error={preview.error} /></p>
-            ) : preview.data ? (
+            ) : frame ? (
               <div className="preview-surface">
-                {!preview.data.panels.length && !preview.data.drops.length && (
+                {!frame.panels.length && !frame.drops.length && (
                   <p>{t("waiting")}</p>
                 )}
-                <Output frame={preview.data} />
+                <Output frame={frame} />
               </div>
             ) : (
               <p>{t("loadingPreview")}</p>

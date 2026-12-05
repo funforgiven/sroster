@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { quietHoursCopy } from "./lib/alert-copy";
-import { ApiError, api } from "./lib/api";
+import { ApiError, api, readableQueryData, rejectsCachedData } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -70,8 +70,9 @@ export function QuietHours({ label }: { label: (kind: string) => string }) {
       if (!live && error instanceof ApiError && error.status === 409) void query.refetch();
     },
   });
-  const options = save.data && save.data.settings.revision > (query.data?.settings.revision ?? -1)
-    ? save.data : query.data;
+  const saved = readableQueryData(query);
+  const options = !rejectsCachedData(query.error) && save.data && save.data.settings.revision > (saved?.settings.revision ?? -1)
+    ? save.data : saved;
   const settings = options?.settings;
   const current =
     draft ??
@@ -98,7 +99,7 @@ export function QuietHours({ label }: { label: (kind: string) => string }) {
       <p>{t("help")}</p>
       {options?.quiet_now && <p role="status">{t("active")}</p>}
       {query.isPending && !options && <p role="status">{t("loading")}</p>}
-      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
+      {!options && query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {current && (
         <form
           className="stack"

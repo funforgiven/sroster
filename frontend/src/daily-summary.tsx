@@ -106,10 +106,11 @@ export function CharacterGold({ id }: { id: number }) {
   const locale = useLocale();
   const t = useCopy(dailyCopy);
   const today = useTodayGold(id);
+  const gold = readableQueryData(today);
   return (
     <div lang={locale}>
       <dt>{t("goldToday")}</dt>
-      <dd>{today.isError ? t("unavailable") : goldAmount(today.data?.change, locale)}</dd>
+      <dd>{!gold && today.isError ? t("unavailable") : goldAmount(gold?.change, locale)}</dd>
     </div>
   );
 }
