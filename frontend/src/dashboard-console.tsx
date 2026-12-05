@@ -97,7 +97,7 @@ export default function DashboardConsole({
       <Button
         variant="outline"
         size="sm"
-        disabled={!rows.length || events.isError}
+        disabled={!saved || !rows.length}
         onClick={() => setClearCursor(rows[0].at + "." + rows[0].id)}
       >
         {t("clear")}
