@@ -191,7 +191,7 @@ struct Sample {
 
 #[derive(Clone, Copy)]
 pub(crate) struct BotRun {
-    observed_at: i64,
+    pub(crate) observed_at: i64,
     pub(crate) since: Option<i64>,
     received: Instant,
 }
@@ -318,6 +318,7 @@ struct Frame {
 #[derive(Default)]
 struct Changes {
     measurements: bool,
+    bot_run: bool,
     character_level: bool,
     map_area: bool,
     map_motion: bool,
@@ -609,6 +610,8 @@ impl Measurements {
             }
         }
         let deliveries = accept(&mut sample, same_report)?;
+        let bot_run = same_report.and_then(|prior| prior.bot_run.map(|run| run.since))
+            != sample.bot_run.map(|run| run.since);
         let previous = previous.filter(|previous| previous.current(&sample.reporter, sample.at));
         let guild_changed = LeasedObservation::update(&mut sample.guild, previous.and_then(|previous| previous.guild.as_ref()));
         let academy_changed = LeasedObservation::update(&mut sample.academy, previous.and_then(|previous| previous.academy.as_ref()));
@@ -656,7 +659,7 @@ impl Measurements {
         if changed {
             let _ = self.changes.send(MeasurementChange { character: id, values_or_position });
         }
-        Ok(Changes { measurements: changed, character_level, map_area: area_changed, map_motion: !same_teleport,
+        Ok(Changes { measurements: changed, bot_run, character_level, map_area: area_changed, map_motion: !same_teleport,
             map_height, location: location_changed,
             training_sightings,
             pets: pets_changed, party_roster: party_roster_changed, taxi: taxi_changed,
@@ -1050,6 +1053,9 @@ pub async fn ingest(
     }).await?;
     if changes.measurements {
         let _ = app.view_changes.send(crate::live::Change::Overview(id));
+    }
+    if changes.bot_run {
+        let _ = app.view_changes.send(crate::live::Change::BottingRun(id));
     }
     if changes.character_level {
         let _ = app.view_changes.send(crate::live::Change::CharacterLevel(id));

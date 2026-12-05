@@ -49,7 +49,7 @@ async fn town_returns_use_current_bindings_and_confirmed_arrivals() {
     }).await.unwrap();
     assert_eq!(read().await["returns"]["1"], json!({"at":now,"reason":"party_repair"}));
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
-    assert_eq!(read().await, json!({"returns":{},"drops":{},"drop_counts":{},"expires_at":null}));
+    assert_eq!(read().await, json!({"returns":{},"drops":{},"drop_counts":{},"drop_mode":"rare","drop_period":"run","expires_at":null}));
 }
 
 #[tokio::test]
@@ -66,18 +66,84 @@ async fn summary_retains_old_returns_clamps_the_running_clock_and_scopes_drop_co
             INSERT INTO roster_summary_preferences(player,settings) VALUES(2,
                 '{"revision":1,"view":"summary","visible":[],"drop_items":[{"server":"Legion","locale":22,"model":11,"label":"Potion"}]}');"#)?;
         super::returns::save(db,1,1,1,None,now-3*86400,"plugin",None)?;
-        assert_eq!(super::returns::snapshot(db,2)?["returns"]["1"]["at"], now-3*86400);
+        assert_eq!(super::returns::snapshot(db,2,&Default::default())?["returns"]["1"]["at"], now-3*86400);
         super::returns::save(db,1,1,1,None,now-15,"party_supplies",None)?;
         super::returns::save(db,1,1,1,None,now-100,"plugin",None)?;
-        let state = super::returns::snapshot(db,2)?;
+        let state = super::returns::snapshot(db,2,&Default::default())?;
         assert_eq!(state["returns"]["1"]["reason"],"party_supplies");
         assert_eq!(state["drop_counts"]["1"],2);
         assert_eq!(state["drops"]["1"].as_array().unwrap().len(),2);
-        assert_eq!(super::returns::snapshot(db,1)?["drop_counts"]["1"],3);
+        assert_eq!(super::returns::snapshot(db,1,&Default::default())?["drop_counts"]["1"],1);
         assert!((0..=16).contains(&snapshot(db,&Default::default(),2,now)?["members"][0]["botting_seconds"].as_i64().unwrap()));
         db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
             VALUES(2,'new','new',CURRENT_TIMESTAMP,1); UPDATE sroster_character SET installation_id=2;")?;
-        assert!(super::returns::snapshot(db,2)?["returns"]["1"].is_null());
+        assert!(super::returns::snapshot(db,2,&Default::default())?["returns"]["1"].is_null());
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn pickup_presets_apply_rarity_source_visibility_and_uninterrupted_period() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = chrono::Utc::now().timestamp();
+        db.execute_batch(r#"UPDATE sroster_character SET latest=json_object('botting',json('true'),
+            'botting_since',unixepoch()-100000,'pick_rules_source','personal','pick_rules_revision','revision','game_locale',22);
+            INSERT INTO pick_rule_frames(character,installation,at,revision,rules) VALUES(1,1,unixepoch(),'revision',
+                '[{"id":1,"pick":true,"pet_pick":false},{"id":2,"pick":false,"pet_pick":true},{"id":3,"pick":false,"pet_pick":false},{"id":4,"pick":null,"pet_pick":false}]');
+            INSERT INTO character_events(character,event_key,at,kind,amount,game_locale) VALUES
+                (1,'old',unixepoch()-110000,'rare_drop',1,22),(1,'before-day',unixepoch()-95000,'rare_drop',2,22),
+                (1,'ordinary',unixepoch()-20,'drop',1,22),(1,'promoted',unixepoch()-19,'drop',1,22),
+                (1,'pet',unixepoch()-10,'rare_drop',2,22),(1,'unpicked',unixepoch()-9,'rare_drop',3,22),
+                (1,'different-locale',unixepoch()-1,'rare_drop',1,56);
+            INSERT INTO drop_items(event,source,facts) SELECT id,'equipment','{"rare":true}' FROM character_events WHERE event_key='promoted';
+            INSERT INTO roster_summary_preferences(player,settings) VALUES (2,'{"revision":1,"view":"summary","visible":[],"drop_items":null}');"#)?;
+        crate::pick_rules::index_pickups(db,Some(1))?;
+        let live = Default::default();
+        let read = |viewer| super::returns::snapshot(db, viewer, &live);
+        let mode = |viewer: i64, mode: &str, period: &str| db.execute("INSERT INTO roster_summary_preferences(player,settings)
+            VALUES(?1,json_object('revision',1,'view','summary','visible',json('[]'),'drop_items',NULL,'drop_mode',?2,'drop_period',?3))
+            ON CONFLICT(player) DO UPDATE SET settings=excluded.settings", rusqlite::params![viewer,mode,period]);
+        let initial = read(1)?;
+        assert_eq!(initial["drop_mode"], "rare");
+        assert_eq!(initial["drop_period"], "run");
+        assert_eq!(initial["drop_counts"]["1"], 5);
+        assert_eq!(initial["drops"]["1"].as_array().unwrap().iter().map(|i|i["count"].as_i64().unwrap()).sum::<i64>(), 5);
+        let legacy = read(2)?;
+        assert_eq!(legacy["drop_mode"], "all");
+        assert_eq!(legacy["drop_period"], "24h");
+        assert_eq!(legacy["drop_counts"]["1"], 5);
+        mode(2, "pick_filter_rare", "24h")?;
+        assert_eq!(read(2)?["drop_counts"]["1"], 2);
+        mode(2, "pick_filter", "run")?;
+        assert_eq!(read(2)?["drop_counts"]["1"], 4);
+        super::returns::save(db,1,1,1,None,now-15,"plugin",None)?;
+        assert_eq!(read(2)?["drop_counts"]["1"], 1);
+        db.execute("INSERT INTO character_events(character,event_key,at,kind,amount,game_locale)
+            VALUES(1,'unknown',unixepoch(),'item_pickup',4,22)", [])?;
+        assert!(read(2)?["drop_counts"]["1"].is_null());
+        mode(2, "pick_filter_rare", "run")?;
+        assert_eq!(read(2)?["drop_counts"]["1"], 1);
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.pick_rules_source','unconfirmed')", [])?;
+        assert!(read(2)?["drop_counts"]["1"].is_null());
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.pick_rules_source','locale_shared')", [])?;
+        db.execute("UPDATE pick_rule_frames SET source='locale_shared'", [])?;
+        assert!(read(2)?["drop_counts"]["1"].is_null());
+        mode(1, "pick_filter_rare", "run")?;
+        assert_eq!(read(1)?["drop_counts"]["1"], 1);
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.pick_rules_revision','replacement')", [])?;
+        assert!(read(1)?["drop_counts"]["1"].is_null());
+        mode(1, "rare", "run")?;
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.botting_since',reported_at)", [])?;
+        assert_eq!(read(1)?["drop_counts"]["1"], 0);
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.botting_since')", [])?;
+        assert!(read(1)?["drop_counts"]["1"].is_null());
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.botting',json('false'),'$.botting_since',unixepoch()-40)", [])?;
+        assert!(read(1)?["drop_counts"]["1"].is_null());
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.botting',json('true')),received_at=datetime('now','-4 minutes')", [])?;
+        assert!(read(1)?["drop_counts"]["1"].is_null());
+        mode(1, "rare", "24h")?;
+        assert_eq!(read(1)?["drop_counts"]["1"], 4);
         Ok(())
     }).await.unwrap();
 }
