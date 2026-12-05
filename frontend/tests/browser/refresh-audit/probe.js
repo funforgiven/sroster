@@ -84,10 +84,16 @@
     let editor, edited;
     if (test.editor) {
       const summary = test.editor === 'summary';
-      const parent = summary ? region() : region().querySelector('section[aria-label="Console"]');
-      const trigger = [...(parent?.querySelectorAll('button') ?? [])].find(button =>
-        button.textContent.trim() === (summary ? 'Customize summary' : 'Show'));
-      if (!trigger || trigger.disabled) throw Error('Settings trigger unavailable: ' + test.editor);
+      // The console is a lazy route panel. Its module may still be mounting after queries settle.
+      let trigger;
+      for (let count = 0; count < 100; count++) {
+        const parent = summary ? region() : region().querySelector('section[aria-label="Console"]');
+        trigger = [...(parent?.querySelectorAll('button') ?? [])].find(button =>
+          button.textContent.trim() === (summary ? 'Customize summary' : 'Show'));
+        if (trigger && !trigger.disabled && shown(trigger)) break;
+        await pause(50);
+      }
+      if (!trigger || trigger.disabled || !shown(trigger)) throw Error('Settings trigger unavailable: ' + test.editor);
       trigger.scrollIntoView({block:'center'});
       trigger.click();
       await settled(client);
