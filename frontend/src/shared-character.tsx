@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
 import { Button } from "./components/ui/button";
-import type { Item } from "./lib/api";
+import { readableQueryData, type Item } from "./lib/api";
 import { equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentTopSlots } from "./lib/equipment-slot-copy";
 import { useItemArtUrl } from "./lib/item-art";
 import { inventoryCopy } from "./lib/inventory-copy";
@@ -96,9 +96,10 @@ export function SharedCharacter() {
   const sectionLabel = useCopy(publicSectionCopy);
   const factLabel = useCopy(publicFactCopy);
   const query = usePublicView(token, profileKey, "/api/public/profile", validProfile, 10000);
-  if (!token || query.data === null || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
-  if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
-  const { character, sections } = query.data;
+  const data = readableQueryData(query);
+  if (!token || data === null || (!data && query.isError)) return <p role="status" lang={locale}>{t("unavailable")}</p>;
+  if (!data) return <p role="status" lang={locale}>{t("loading")}</p>;
+  const { character, sections } = data;
   const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
     .filter((section) => sections[section] != null);
   return (

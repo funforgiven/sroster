@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
-import { api, ApiError } from "./lib/api";
+import { api, ApiError, readableQueryData } from "./lib/api";
 import { galleryPath, useGalleryChange, type OwnPublication, type PublicationPreview,
   type Surface, type Visibility } from "./lib/layout-gallery";
 import type { GalleryOrigin, GallerySource } from "./lib/layout-gallery-origin";
@@ -102,7 +102,8 @@ export function ShareLayout({
     refetchInterval: live ? false : 10_000,
     gcTime: 0,
   });
-  const legacy = !!preview.data && !Object.hasOwn(preview.data, "publication");
+  const layout = readableQueryData(preview);
+  const legacy = !!layout && !Object.hasOwn(layout, "publication");
   const mine = useQuery({
     queryKey: ["layout-gallery", scope, "mine"],
     queryFn: ({ signal }) => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`, { signal, cacheScope }),
@@ -110,11 +111,12 @@ export function ShareLayout({
     refetchInterval: legacy ? 10_000 : false,
   });
   const matchesPublication = (entry: OwnPublication) => entry.surface === surface && entry.source === source?.id && entry.device === screen;
-  const publication = legacy ? mine.data?.entries.find(matchesPublication) : preview.data?.publication;
+  const ownLayouts = readableQueryData(mine);
+  const publication = legacy ? ownLayouts?.entries.find(matchesPublication) : layout?.publication;
   const readError = preview.error ?? (legacy ? mine.error : null);
   const draftKey = JSON.stringify([scope, surface, source?.id, screen]);
-  const basis = preview.data && (!legacy || mine.data) && !readError
-    ? JSON.stringify([draftKey, preview.data.source_version, publication?.id, publication?.revision]) : null;
+  const basis = layout && (!legacy || ownLayouts)
+    ? JSON.stringify([draftKey, layout.source_version, publication?.id, publication?.revision]) : null;
   const draft = drafts[draftKey];
   const confirm = confirmation !== null;
   const stale = (draft !== undefined && draft.basis !== basis) || (confirm && confirmation !== basis);
@@ -126,7 +128,9 @@ export function ShareLayout({
     ...draft?.labels,
   };
   const publicPath = publication ? `${galleryPath}/${publication.id}` : galleryPath;
-  const canWrite = !saving && !stale && basis !== null && !preview.isFetching && !(legacy && mine.isFetching);
+  const openingPreview = preview.isFetching && !preview.isFetchedAfterMount;
+  const openingPublications = legacy && mine.isFetching && !mine.isFetchedAfterMount;
+  const canWrite = !saving && !stale && basis !== null && !readError && !openingPreview && !openingPublications;
 
   function selectScreen(next: Device) {
     setScreen(next);
@@ -187,18 +191,18 @@ export function ShareLayout({
         }}>
           <option value="computer">{t("computer")}</option><option value="phone">{t("phone")}</option>
         </select></label>
-        {readError ? <p role="alert"><RequestErrorText error={readError} /></p> : preview.data
-          ? <LayoutPreview layout={preview.data} label={t("devicePreview", { device: t(screen) })} />
-          : preview.data === null ? <p role="status">{t("sourceUnavailable")}</p>
+        {!layout && readError ? <p role="alert"><RequestErrorText error={readError} /></p> : layout
+          ? <LayoutPreview layout={layout} label={t("devicePreview", { device: t(screen) })} />
+          : layout === null ? <p role="status">{t("sourceUnavailable")}</p>
           : <p role="status">{t("loadingPreview")}</p>}
-        {legacy && !mine.data && !readError && <p role="status">{t("loadingSharing")}</p>}
+        {legacy && !ownLayouts && (readError ? <p role="alert"><RequestErrorText error={readError} /></p> : <p role="status">{t("loadingSharing")}</p>)}
         {basis !== null && (
           <form className="stack" noValidate onSubmit={(event) => {
             event.preventDefault();
             if (!canWrite || confirm) return;
             change.mutate({ url: publicPath, method: publication ? "PUT" : "POST",
               body: publication ? { ...labels, revision: publication.revision } : {
-                ...labels, source: source.id, surface, device: screen, source_version: preview.data?.source_version,
+                ...labels, source: source.id, surface, device: screen, source_version: layout?.source_version,
               },
             }, { onSuccess: () => saved(publication ? "sharingSaved" : "published") });
           }}>
@@ -233,7 +237,7 @@ export function ShareLayout({
         {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
         {status && <p role="status">{t(status)}</p>}
         <div className="actions">
-          {(change.error || readError) && <Button variant="outline" onClick={reload}>{t("reloadSharing")}</Button>}
+          {(change.error || (basis === null && readError)) && <Button variant="outline" onClick={reload}>{t("reloadSharing")}</Button>}
           <Dialog.Close render={<Button variant="outline" disabled={change.isPending} />}>{t("close")}</Dialog.Close>
         </div>
       </Dialog.Popup>

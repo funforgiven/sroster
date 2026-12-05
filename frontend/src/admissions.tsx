@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { admissionListKey, invalidateAdmissions } from "./lib/admission-queries";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { admissionCopy } from "./lib/installation-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy } from "./lib/locale";
@@ -55,8 +55,8 @@ export default function Admissions({ csrf }: { csrf: string }) {
     onSettled: (_data, _error, request) => invalidateAdmissions(client, request.scope),
   });
   const currentChange = change.variables?.scope === scope;
-  const busy = scope === null || !csrf || !!session.data?.user?.locked || (currentChange && change.isPending);
-  const review = list.isError ? undefined : list.data;
+  const busy = list.isError || scope === null || !csrf || !!session.data?.user?.locked || (currentChange && change.isPending);
+  const review = readableQueryData(list);
   function apply(edit: Edit) {
     if (scope !== null && !busy) change.mutate({ edit, csrf, scope });
   }
@@ -140,7 +140,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
         </>
       )}
       {list.isPending && <p role="status">{t("loading")}</p>}
-      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+      {!review && list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       {currentChange && change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     </section>
   );

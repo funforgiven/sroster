@@ -1,3 +1,5 @@
+import { readableQueryData } from "./api.ts";
+
 export function previousPageOffset(offset: number, matchCount?: number, suppliedOffset?: number | null) {
   if (offset === 0) return null;
   if (suppliedOffset != null && Number.isSafeInteger(suppliedOffset) && suppliedOffset >= 0 && suppliedOffset < offset) {
@@ -11,8 +13,8 @@ export function previousPageOffset(offset: number, matchCount?: number, supplied
 }
 
 export function currentPageResult<Page>(
-  query: { data: Page | undefined; isFetchedAfterMount: boolean }, live: boolean,
+  query: { data: Page | undefined; isFetchedAfterMount: boolean; error: unknown }, live: boolean,
 ): Page | undefined {
   // A cached page may describe stock or access from before the latest navigation.
-  return live || query.isFetchedAfterMount ? query.data : undefined;
+  return live || query.isFetchedAfterMount ? readableQueryData(query) : undefined;
 }

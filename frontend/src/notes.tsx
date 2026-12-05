@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, ApiError } from "./lib/api";
+import { readableQueryData, api, ApiError } from "./lib/api";
 import { useCharacterChoices, type CharacterChoice } from "./lib/character-choices";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -80,8 +80,9 @@ export function Notes({ csrf }: { csrf: string }) {
   const [editorOpen, setEditorOpen] = useState(false);
   const [search, setSearch] = useState("");
   const targets = useCharacterChoices();
-  const characterRevoked = !!targets.data && character !== "" && character !== "none"
-    && !targets.data.characters.some((c) => String(c.id) === character);
+  const choices = readableQueryData(targets);
+  const characterRevoked = !!choices && character !== "" && character !== "none"
+    && !choices.characters.some((c) => String(c.id) === character);
   const activeCharacter = characterRevoked ? "" : character;
   const activeOffset = characterRevoked ? 0 : offset;
   useEffect(() => {
@@ -215,7 +216,7 @@ export function Notes({ csrf }: { csrf: string }) {
               value={q} maxLength={200} onChange={(event) => setQ(event.target.value)} />
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
-          <GroupedCharacterSelect characters={targets.data?.characters} aria-label={t("characterFilter")} value={activeCharacter} onChange={(event) => {
+          <GroupedCharacterSelect characters={choices?.characters} aria-label={t("characterFilter")} value={activeCharacter} onChange={(event) => {
             setCharacter(event.target.value);
             setOffset(0);
           }}>
@@ -237,10 +238,10 @@ export function Notes({ csrf }: { csrf: string }) {
             ))}
           </div>
         </form>
-        {targets.error && <p role="alert"><RequestErrorText error={targets.error} /></p>}
+        {!choices && targets.error && <p role="alert"><RequestErrorText error={targets.error} /></p>}
       </div>
       {complete.error && <p role="alert"><RequestErrorText error={complete.error} /></p>}
-      {list.isError ? (
+      {!page && list.isError ? (
         <p role="alert"><RequestErrorText error={list.error} /></p>
       ) : !page || recovering ? (
         <p role="status">{t("loading")}</p>
@@ -326,8 +327,8 @@ export function Notes({ csrf }: { csrf: string }) {
           open={editorOpen}
           csrf={csrf}
           scope={scope}
-          roster={targets.data?.characters ?? []}
-          accessReady={!!targets.data && !targets.error}
+          roster={choices?.characters ?? []}
+          accessReady={!!choices && !targets.error}
           accessError={targets.error?.message}
           returnFocus={() => origin.current?.isConnected ? origin.current : composer.current}
           onClose={closeEditor}
@@ -389,7 +390,7 @@ function Editor({
     refetchInterval: live ? false : 15000,
     refetchOnWindowFocus: !live,
   });
-  const stored = live || latest.isFetchedAfterMount ? latest.data?.note : undefined;
+  const stored = live || latest.isFetchedAfterMount ? readableQueryData(latest)?.note : undefined;
   const newer = stored != null && stored.revision !== draft.revision ? stored : null;
   const writable = !!csrf && stored?.revision === draft.revision && !latest.isError;
   const visibleIds = new Set(roster.map((c) => c.id));
@@ -577,7 +578,7 @@ function Editor({
               {t("doneStatus")}
             </label>
             {accessError && <p role="alert"><RequestErrorText error={accessError} /></p>}
-            {latest.error && <p role="alert"><RequestErrorText error={latest.error} /></p>}
+            {!stored && latest.error && <p role="alert"><RequestErrorText error={latest.error} /></p>}
             {stored === null && <p role="status">{t("noteUnavailableDraft")}</p>}
             {newer && <div className="stack">
               <p role="status">{t("noteChangedDraft")}</p>

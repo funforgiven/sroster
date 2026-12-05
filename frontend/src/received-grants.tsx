@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -39,18 +39,19 @@ export default function ReceivedGrants() {
       return Math.max(1000, delay ?? 10000);
     },
   });
+  const data = readableQueryData(query);
   return (
     <section className="panel" aria-label={t("received")}>
       <h2>{t("received")}</h2>
-      {query.isPending ? (
+      {!data && !query.error ? (
         <p role="status">{t("loadingReceived")}</p>
-      ) : query.error ? (
+      ) : !data ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : query.data.grants.length === 0 ? (
+      ) : data.grants.length === 0 ? (
         <p>{t("noReceived")}</p>
       ) : (
         <ul className="divided-list">
-          {query.data.grants.map((grant) => (
+          {data.grants.map((grant) => (
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}
               {grantAccessLabel(locale, grant.access, grant.permissions)}

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "./lib/api";
+import { api, ApiError, readableQueryData } from "./lib/api";
 import { expiryWarningCopy } from "./lib/expiry-warning-copy";
 import { latestExpiryWarningOptions, type ExpiryOptions, type ExpirySettings, type ExpiryStyle } from "./lib/expiry-warning-options";
 import { expiryWarningsPath, useExpiryWarnings } from "./lib/expiry-warnings";
@@ -28,7 +28,7 @@ export function ExpiryWarningSettings() {
       if (error instanceof ApiError && error.status === 409) return cache.invalidateQueries({ queryKey: key });
     },
   });
-  const options = query.data;
+  const options = readableQueryData(query);
   const pending = save.isPending && save.variables?.revision === options?.settings.revision ? save.variables : undefined;
   const values = pending ?? options?.settings;
   const disabled = !csrf || !!session?.user?.locked || save.isPending;
@@ -40,7 +40,7 @@ export function ExpiryWarningSettings() {
     <h2 id="expiry-warning-title">{t("title")}</h2>
     <p>{t("help")}</p>
     {query.isPending && <p role="status">{t("loading")}</p>}
-    {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
+    {!options && query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
     {options && values && <div className="actions">
       <label>{t("warn")}{" "}
         <select value={values.days} disabled={disabled} onChange={(event) => change({ days: Number(event.target.value) })}>

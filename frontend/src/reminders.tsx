@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { alertCopy } from "./lib/alert-copy";
-import { api, post } from "./lib/api";
+import { readableQueryData, api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { notesCopy, reminderDescription } from "./lib/notes-copy";
@@ -236,6 +236,7 @@ export function Notifications({ csrf }: { csrf: string }) {
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   const query = useNotifications();
+  const data = readableQueryData(query);
   const client = useQueryClient();
   const read = useMutation({
     mutationFn: (n: Notification) =>
@@ -247,22 +248,22 @@ export function Notifications({ csrf }: { csrf: string }) {
       <div className="page-header">
         <div className="actions">
           <h1>{shell("notifications")}</h1>
-          {!!query.data?.unread && (
+          {!!data?.unread && (
             <span className="badge" data-tone="primary" data-dot>
-              {query.data.unread.toLocaleString(locale)}
+              {data.unread.toLocaleString(locale)}
             </span>
           )}
         </div>
       </div>
       {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
-      {query.isError ? (
+      {!data && query.isError ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : query.isPending ? (
+      ) : !data ? (
         <p role="status">{t("loadingNotifications")}</p>
-      ) : query.data.notifications.length ? (
+      ) : data.notifications.length ? (
         <section className="panel">
           <div className="divided-list">
-            {query.data.notifications.map((n) => (
+            {data.notifications.map((n) => (
               <div key={n.note + n.id} className="list-row">
                 <div>
                   <div className="actions">

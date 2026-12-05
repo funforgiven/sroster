@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { useParty } from "./lib/party";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
@@ -63,7 +63,7 @@ export default function Market() {
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [offset, setOffset] = useState(0);
-  const roster = session.data?.user && !ownServers.isError ? ownServers.data?.members ?? [] : [];
+  const roster = session.data?.user ? readableQueryData(ownServers)?.members ?? [] : [];
   const home = roster.find((member) => member.access === "owner")?.server ?? roster[0]?.server;
   const requestedServer = server || home;
   const params = new URLSearchParams({
@@ -159,7 +159,7 @@ export default function Market() {
             </select>
           </label>
         </div>
-        {query.error ? (
+        {!results && query.error ? (
           <div className="data-card-empty" role="alert"><RequestErrorText error={query.error} /></div>
         ) : !results || canRecoverPage ? (
           <p className="data-card-empty" role="status">{t("loading")}</p>

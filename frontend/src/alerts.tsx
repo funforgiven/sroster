@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
-import { api, ApiError, post } from "./lib/api";
+import { readableQueryData, api, ApiError, post } from "./lib/api";
 import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, alertUnreadBadge, describeDeathAlert,
   disconnectAlertContent, type AlertCharacter, type AlertPosition, type DeathAlert } from "./lib/alert-copy";
 import { describeConsignmentSale, describeStallSale, type ConsignmentSale, type StallSale } from "./lib/history-events";
@@ -111,11 +111,12 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const markAll = useRef<HTMLButtonElement>(null);
   const query = useAlerts();
   const read = useAlertRead(csrf);
-  const unread = query.data?.unread;
+  const data = readableQueryData(query);
+  const unread = data?.unread;
   const disabled = locked || !csrf || read.isPending;
   const markAllDisabled = disabled || !unread;
   const badge = alertUnreadBadge(unread, locale);
-  const recent = query.data?.alerts.slice(0, 10) ?? [];
+  const recent = data?.alerts.slice(0, 10) ?? [];
   const now = Math.floor(Date.now() / 1000);
   return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
     <Popover.Trigger className={buttonVariants({ variant: "outline", className: "dashboard-tool-bell" })}
@@ -133,7 +134,7 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
             {t("markAll")}
           </Button>
           {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
-          {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+          {!data && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
             : query.isPending ? <p role="status">{t("loading")}</p>
             : recent.length ? <ul className="alert-bell-rows">
               {recent.map((alert) => <li key={alert.id}>
@@ -203,10 +204,12 @@ export function Alerts({ csrf }: { csrf: string }) {
     onSuccess: update,
   });
   const read = useAlertRead(csrf);
-  const prefs = settings.data?.settings;
+  const options = readableQueryData(settings);
+  const prefs = options?.settings;
+  const recent = readableQueryData(inbox);
   const terms = prefs?.watch_terms ?? [];
   const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
-  const markAllDisabled = disabled || read.isPending || !inbox.data?.unread;
+  const markAllDisabled = disabled || read.isPending || !recent?.unread;
   return (
     <>
       <div className="page-header">
@@ -214,7 +217,7 @@ export function Alerts({ csrf }: { csrf: string }) {
           <h1>{t("alerts")}</h1>
         </div>
       </div>
-      {settings.error && <p role="alert"><RequestErrorText error={settings.error} /></p>}
+      {!options && settings.error && <p role="alert"><RequestErrorText error={settings.error} /></p>}
       {save.error && (
         <p role="alert">
           <span><RequestErrorText error={save.error} /></span>{" "}
@@ -272,7 +275,7 @@ export function Alerts({ csrf }: { csrf: string }) {
             <section className="panel stack">
               <h2>{t("triggers")}</h2>
               {triggerGroups.map(([title, group]) => {
-                const available = group.filter((kind) => settings.data?.available.includes(kind));
+                const available = group.filter((kind) => options?.available.includes(kind));
                 if (available.length === 0) return null;
                 return (
                   <div className="alert-category" key={title}>
@@ -303,7 +306,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                           {t("after")}{" "}
                           <select disabled={disabled} value={prefs.no_progress_minutes} onChange={(event) =>
                             save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
-                            {settings.data?.no_progress_options.map((minutes) => (
+                            {options?.no_progress_options.map((minutes) => (
                               <option key={minutes} value={minutes}>
                                 {t(minutes === 1 ? "minute" : "minutes", { count: minutes.toLocaleString(locale) })}
                               </option>
@@ -353,7 +356,7 @@ export function Alerts({ csrf }: { csrf: string }) {
             </section>
           )}
           <GroupAlertSettings csrf={csrf} disabled={disabled} label={label}
-            kinds={settings.data?.available ?? []} enabled={prefs?.kinds ?? []} />
+            kinds={options?.available ?? []} enabled={prefs?.kinds ?? []} />
         </div>
         <div className="stack">
           <QuietHours label={label} />
@@ -361,23 +364,23 @@ export function Alerts({ csrf }: { csrf: string }) {
             <div className="row">
               <h2>
                 {t("recent")}
-                {!!inbox.data?.unread && (
-                  <> <span className="badge" data-tone="warn">{t("unreadCount", { count: inbox.data.unread.toLocaleString(locale) })}</span></>
+                {!!recent?.unread && (
+                  <> <span className="badge" data-tone="warn">{t("unreadCount", { count: recent.unread.toLocaleString(locale) })}</span></>
                 )}
               </h2>
               <Button ref={markAll} size="sm" variant="outline" className="aria-disabled:opacity-50" disabled={markAllDisabled}
                 focusableWhenDisabled onClick={() => read.mutate("all")}>{t("markAll")}</Button>
             </div>
             {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
-            {inbox.error ? (
+            {!recent && inbox.error ? (
               <p role="alert"><RequestErrorText error={inbox.error} /></p>
-            ) : !inbox.data ? (
+            ) : !recent ? (
               <p role="status">{t("loading")}</p>
-            ) : !inbox.data.alerts.length ? (
+            ) : !recent.alerts.length ? (
               <p>{t("empty")}</p>
             ) : (
               <div className="divided-list alert-recent-list">
-                {inbox.data.alerts.map((a) => (
+                {recent.alerts.map((a) => (
                   <article className="alert-recent-item" key={a.id}>
                     <div>
                       <AlertSummary alert={a} titleId={`${titlePrefix}-${a.id}`} linked />

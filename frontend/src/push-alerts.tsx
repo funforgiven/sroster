@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { deliveryCopy, deliveryStateLabel, pushCopy } from "./lib/alert-delivery-copy";
-import { ApiError, api, post, type Session } from "./lib/api";
+import { ApiError, api, post, type Session, readableQueryData } from "./lib/api";
 import { resetBrowserPush, withBrowserPushLock } from "./lib/browser-push";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
@@ -67,7 +67,7 @@ function PushDeviceSettings({ cacheScope, session }: { cacheScope: string; sessi
     },
   });
   const lostSession = query.error instanceof ApiError && [401, 409].includes(query.error.status);
-  const settings = lostSession ? undefined : query.data;
+  const settings = readableQueryData(query);
   const publicKey = settings?.public_key;
   const current = settings?.devices.find((device) => device.current);
   useEffect(() => {
@@ -172,7 +172,7 @@ function PushDeviceSettings({ cacheScope, session }: { cacheScope: string; sessi
     <section className="panel alert-settings">
       <h3>{t("title")}</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
+      {!settings && query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {typeof issue === "string" ? <p role="alert">{t(issue)}</p>
         : issue && <p role="alert"><RequestErrorText error={issue} /></p>}

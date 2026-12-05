@@ -8,7 +8,7 @@ const DailySummary = lazy(() =>
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { useCharacterChoices } from "./lib/character-choices";
 import { useHistoryMarks, type Mark } from "./history-mark";
 import type { ItemCategory } from "./lib/item-categories";
@@ -258,13 +258,14 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState<string>();
   const marks = useHistoryMarks(active && !deaths);
-  const availableMarks = marks.data?.marks.filter((entry) =>
+  const markData = readableQueryData(marks);
+  const availableMarks = markData?.marks.filter((entry) =>
     characterId === undefined || entry.characters.some((character) => character.id === characterId),
   ) ?? [];
   const selectedMark = availableMarks.find((m) => m.id === mark);
   const confirmingMark = selectedMark ? JSON.stringify([selectedMark.id, selectedMark.at]) : undefined;
   const confirmed = confirmingMark !== undefined && confirmingMark === confirm;
-  const readAllowed = !mark || (marks.isSuccess && selectedMark !== undefined);
+  const readAllowed = !mark || selectedMark !== undefined;
   const markScope = selectedMark ? [selectedMark.at, selectedMark.characters.map(({ id }) => id)] : null;
   function chooseMark(nextMark?: string) {
     setPages([]);
@@ -287,9 +288,10 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const [category, setCategory] = useState<ItemCategory>("all");
   const [characterFilter, setCharacterFilter] = useState("");
   const choices = useCharacterChoices(active && characterId === undefined);
-  const availableCharacters = mark ? selectedMark?.characters : choices.data?.characters;
-  const selectionRevoked = characterId === undefined && characterFilter !== "" && !!choices.data
-    && !choices.data.characters.some(({ id }) => String(id) === characterFilter);
+  const characterChoices = readableQueryData(choices);
+  const availableCharacters = mark ? selectedMark?.characters : characterChoices?.characters;
+  const selectionRevoked = characterId === undefined && characterFilter !== "" && !!characterChoices
+    && !characterChoices.characters.some(({ id }) => String(id) === characterFilter);
   const outsideMark = !!selectedMark && !selectedMark.characters.some(({ id }) => String(id) === characterFilter);
   const character = characterId !== undefined ? String(characterId)
     : selectionRevoked || outsideMark ? "" : characterFilter;
@@ -352,10 +354,11 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     setQ(text.trim());
     setPages([]);
   }
+  const page = readAllowed ? readableQueryData(history) : undefined;
   const searchLabel = t(drops ? "searchItems" : deaths ? "searchDeaths" : "searchEvents");
   return (
     <>
-      {!deaths && marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
+      {!deaths && !markData && marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
       {selectedMark && (
         <div className="actions" lang={locale}>
           <p>
@@ -476,24 +479,24 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
             />
           </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
-          {deaths && history.isSuccess && history.data.total != null && (
+          {deaths && page?.total != null && (
             <output className="muted">
-              {t(history.data.total === 1 ? "deathCountOne" : "deathCount", {
-                count: history.data.total.toLocaleString(locale),
+              {t(page.total === 1 ? "deathCountOne" : "deathCount", {
+                count: page.total.toLocaleString(locale),
               })}
             </output>
           )}
         </form>
-        {!mark && characterId === undefined && choices.isError && (
+        {!mark && characterId === undefined && !characterChoices && choices.isError && (
           <p className="data-card-empty" role="alert"><RequestErrorText error={choices.error} /></p>
         )}
         {!readAllowed && marks.isSuccess ? (
           <p className="data-card-empty" role="alert"><RequestErrorText error="Mark unavailable." /></p>
-        ) : history.isError ? (
+        ) : !page && history.isError ? (
           <p className="data-card-empty" role="alert"><RequestErrorText error={history.error} /></p>
-        ) : !readAllowed || history.isPending ? (
+        ) : !page ? (
           <p className="data-card-empty" role="status" lang={locale}>{t("loadingHistory")}</p>
-        ) : history.data.events.length ? (
+        ) : page.events.length ? (
           <div className="table-scroll" tabIndex={0} role="region" aria-label={t(journal.label)}>
             <table>
               <thead>
@@ -506,7 +509,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 </tr>
               </thead>
               <tbody>
-                {history.data.events.map((e) => (
+                {page.events.map((e) => (
                   <tr key={e.id}>
                     <td>{new Date(e.at * 1000).toLocaleString(locale)}</td>
                     <td>
@@ -529,7 +532,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           <p className="data-card-empty" lang={locale}>{t(journal.empty)}</p>
         )}
       </section>
-      {readAllowed && (pages.length > 0 || history.data?.next) && (
+      {readAllowed && (pages.length > 0 || page?.next) && (
         <nav className="actions" lang={locale} aria-label={t("pages")}>
           <Button
             variant="outline"
@@ -540,9 +543,9 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </Button>
           <Button
             variant="outline"
-            disabled={!history.data?.next}
+            disabled={!page?.next}
             onClick={() => {
-              if (history.data?.next) setPages([...pages, history.data.next]);
+              if (page?.next) setPages([...pages, page.next]);
             }}
           >
             {t("older")}

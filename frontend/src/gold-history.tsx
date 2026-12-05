@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { DivergingBarChart } from "./components/charts";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib/gold";
 import { formatHistoryDay } from "./lib/history-day";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
@@ -110,8 +110,9 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   const [start, setStart] = useState("00:00");
   const [draftStart, setDraftStart] = useState(start);
   const { query: org, scope } = useRosterOrganization(character === undefined);
-  const groups = org.isSuccess ? org.data.groups : [];
-  const groupError = character === undefined ? org.error : null;
+  const organization = readableQueryData(org);
+  const groups = organization?.groups ?? [];
+  const groupError = character === undefined && !organization ? org.error : null;
   const activeGroup = character === undefined && groups.some((saved) => saved.id === group) ? group : "";
   useEffect(() => {
     if (character === undefined && org.isSuccess && group && !activeGroup) setGroup("");
@@ -125,7 +126,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   if (character !== undefined) params.set("character", String(character));
   else if (activeGroup) params.set("group", activeGroup);
   const enabled = scope !== null && (character === undefined
-    ? group === "" || org.isSuccess : Number.isSafeInteger(character) && character > 0);
+    ? group === "" || !!organization : Number.isSafeInteger(character) && character > 0);
   const queryKey = ["gold-history", scope, timezone, period, start, activeGroup, basis, character];
   const live = useLiveView({
     topic: "gold_history",
@@ -138,7 +139,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
     enabled: (query) => enabled && (!live || query.state.data === undefined),
     refetchInterval: enabled && !live ? 15000 : false,
   });
-  const data = enabled ? result.data : undefined;
+  const data = enabled ? readableQueryData(result) : undefined;
   const today = data?.days.at(-1)?.components;
   const fields: [keyof Summary, string][] = [
     ["today", t("todaySoFar")],
@@ -174,7 +175,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           <>
             <label>
               {t("rosterGroup")}{" "}
-              <select value={activeGroup} disabled={!org.isSuccess} onChange={(e) => setGroup(e.target.value)}>
+              <select value={activeGroup} disabled={!organization} onChange={(e) => setGroup(e.target.value)}>
                 <option value="">{t("allIncluded")}</option>
                 {groups.map((g) => (
                   <option value={g.id} key={g.id}>{g.name}</option>
@@ -221,7 +222,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
         </small>
       </div>
       {groupError && <p role="alert"><RequestErrorText error={groupError} /></p>}
-      {enabled && result.error ? (
+      {enabled && !data && result.error ? (
         <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : !data ? (
         (!group || !groupError) && <p role="status">{t("loadingGold")}</p>

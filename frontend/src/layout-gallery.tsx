@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
-import { api, ApiError } from "./lib/api";
+import { readableQueryData, api, ApiError } from "./lib/api";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
 import {
   galleryPath, useGalleryChange,
@@ -123,6 +123,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
     enabled: ({ state }) => !session.isPending && (!live || state.data === undefined),
     refetchInterval: live ? false : 30000,
   });
+  const page = readableQueryData(query);
   return <div className="stack">
     {origin && <GalleryReturnLink origin={origin} />}
     <div className="page-header">
@@ -156,13 +157,13 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
         ))}
       </div>
     </div>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">{t("loadingGallery")}</p>
-      : query.data.entries.length ? <div className="layout-gallery-cards">
-        {query.data.entries.map((layout) => <GalleryCard key={layout.id} layout={layout} search={search} origin={origin} />)}
+    {!page && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !page ? <p role="status">{t("loadingGallery")}</p>
+      : page.entries.length ? <div className="layout-gallery-cards">
+        {page.entries.map((layout) => <GalleryCard key={layout.id} layout={layout} search={search} origin={origin} />)}
       </div> : <p>{t(offset ? "noMore" : "noMatch")}</p>}
     <div className="actions">
       {offset > 0 && <Button variant="outline" onClick={() => select({ ...search, offset: Math.max(0, offset - 24) || undefined })}>{t("previous")}</Button>}
-      {query.data?.next_offset != null && <Button variant="outline" onClick={() => select({ ...search, offset: query.data!.next_offset! })}>{t("next")}</Button>}
+      {page?.next_offset != null && <Button variant="outline" onClick={() => select({ ...search, offset: page.next_offset! })}>{t("next")}</Button>}
     </div>
   </div>;
 }
@@ -191,15 +192,16 @@ export function PublishedLayout({ id, search }: { id: string; search: GallerySea
     enabled: ({ state }) => !session.isPending && (!live || state.data === undefined),
     refetchInterval: live ? false : 30000,
   });
+  const layout = readableQueryData(query);
   return <div className="stack gallery-detail">
     <div className="actions">
-      <Link to="/layouts" search={{ ...search, surface: search.surface ?? query.data?.surface }}
+      <Link to="/layouts" search={{ ...search, surface: search.surface ?? layout?.surface }}
         state={{ layoutGalleryOrigin: origin }}>{t("allLayouts")}</Link>
       {origin && <GalleryReturnLink origin={origin} />}
     </div>
-    {query.error || query.data === null ? <p role="alert"><RequestErrorText error={query.error ?? unavailable} /></p>
-      : !query.data ? <p role="status">{t("loadingOne")}</p>
-      : <GalleryCard key={id} layout={query.data} detail search={search} />}
-    {!session.data?.user && query.data && <p><a href="/auth/login">{t("signInGallery")}</a></p>}
+    {(!layout && query.error) || layout === null ? <p role="alert"><RequestErrorText error={query.error ?? unavailable} /></p>
+      : !layout ? <p role="status">{t("loadingOne")}</p>
+      : <GalleryCard key={id} layout={layout} detail search={search} />}
+    {!session.data?.user && layout && <p><a href="/auth/login">{t("signInGallery")}</a></p>}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { readableQueryData } from "./lib/api";
 import { lazy, Suspense, useState } from "react";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
@@ -69,7 +70,7 @@ function AppearanceSettings() {
   const query = useAppearance();
   const [draft, setDraft] = useState<AppearanceDraft>();
   const save = useSaveAppearance();
-  const saved = query.data;
+  const saved = readableQueryData(query);
   const value = saved && { ...saved, ...draft?.changes };
   const update = saved && draft ? appearanceDraftUpdate(saved, draft) : null;
   const conflict = !!saved && !!draft && update === null;
@@ -89,7 +90,7 @@ function AppearanceSettings() {
     <section className="panel" aria-labelledby="character-page-preference">
       <h2 id="character-page-preference">{t("navigationAppearance")}</h2>
       <p>{t("accountScope")}</p>
-      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
+      {!saved && query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {query.isPending && <p role="status">{t("loadingAppearance")}</p>}
       {value && (
         <form className="stack" onSubmit={(event) => {
