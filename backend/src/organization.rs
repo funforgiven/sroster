@@ -2,6 +2,7 @@ pub mod columns;
 pub mod gallery;
 pub mod layouts;
 pub mod overviews;
+pub mod summary;
 use std::collections::HashSet;
 
 use axum::{

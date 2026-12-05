@@ -426,6 +426,7 @@ fn router(state: db::App) -> Router {
         .route("/api/party/town-returns", get(roster::town_returns))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))
+        .route("/api/roster/summary-preferences", get(organization::summary::get).put(organization::summary::save))
         .route(
             "/api/roster/columns",
             get(organization::columns::get).put(organization::columns::save),
