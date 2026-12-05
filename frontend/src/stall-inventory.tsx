@@ -2,7 +2,7 @@ import { useDeferredValue, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
-import { api, type Character, type Item } from "./lib/api";
+import { readableQueryData, api, type Character, type Item } from "./lib/api";
 import { useLiveView, type StallInventoryFilter } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { stallCopy } from "./lib/stall-copy";
@@ -58,9 +58,9 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
     queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/stall-inventory?${params}`, { signal }),
     refetchInterval: live ? false : 15000,
   });
-  const page = request.error ? undefined : request.data;
+  const page = readableQueryData(request);
   const rows = page?.rows ?? [];
-  const revision = canWrite && csrf && character.online && character.stall_rules_edit && page?.fresh && page.rules_editable
+  const revision = !request.error && canWrite && csrf && character.online && character.stall_rules_edit && page?.fresh && page.rules_editable
     && page.rules_status === "ready" && page.rules_revision === character.stall_rules_revision ? page.rules_revision : null;
   const scope = revision ? JSON.stringify([id, revision]) : null;
   const current = draft !== null && draft.edit.scope === scope && rows.some((row) =>
@@ -73,7 +73,7 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
         onChange={(event) => setQuery(event.target.value)} /></label>
       <Button variant="outline" onClick={() => void request.refetch({ cancelRefetch: false })}>{t("refresh")}</Button>
     </div>
-    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">{t("loadingInventory")}</p> : <>
+    {!page && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">{t("loadingInventory")}</p> : <>
       {page.status === "unavailable" ? <p>{t("noBag")}</p> : <>
         <p role="status">{page.at !== null && <>{t("sampled", { time: new Date(page.at * 1000).toLocaleString(locale) })} · </>}
           {t(rows.length === 1 ? "itemOne" : "itemMany", { count: rows.length.toLocaleString(locale) })}{!page.fresh && <> · {t("stale")}</>}</p>

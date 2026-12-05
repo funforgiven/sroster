@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, ShieldAlert } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useDashboardLanguage } from "../language";
-import { api, ApiError } from "../lib/api";
+import { readableQueryData, api, ApiError } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useLiveRoster } from "../lib/live";
 import { LocaleContext, useCopy, useLocale } from "../lib/locale";
@@ -183,8 +183,9 @@ export function World3dViewer({
     retry: false,
   });
 
-  const currentRegion = sceneQuery.data?.character.region ?? null;
-  const currentServer = sceneQuery.data?.character.server ?? null;
+  const scene = readableQueryData(sceneQuery);
+  const currentRegion = scene?.character.region ?? null;
+  const currentServer = scene?.character.server ?? null;
 
   // Consent status
   const consentQuery = useQuery({
@@ -201,9 +202,9 @@ export function World3dViewer({
     retry: false,
   });
 
-  const consented =
-    consentQuery.data?.consented === true ||
-    (sceneQuery.data?.consent.consented === true && consentQuery.data == null);
+  const consent = readableQueryData(consentQuery);
+  const consented = consent?.consented === true
+    || (!consentQuery.isError && consent == null && scene?.consent.consented === true);
 
   // Asset status (only after consent)
   const assetStatusQuery = useQuery({
@@ -226,20 +227,22 @@ export function World3dViewer({
     retry: false,
   });
 
-  const regionReady = assetStatusQuery.data?.region_ready === true;
+  const assetStatus = readableQueryData(assetStatusQuery);
+  const regionReady = assetStatus?.region_ready === true;
   const assetScope = currentRegion == null ? null
-    : JSON.stringify([characterId, currentServer, currentRegion, assetStatusQuery.data?.build ?? null]);
+    : JSON.stringify([characterId, currentServer, currentRegion, assetStatus?.build ?? null]);
 
   // Region 3D geometry bundle (loaded when configured or publisher asset ready)
   const regionBundleQuery = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["world3d-region", characterId, currentServer, currentRegion, assetStatusQuery.data?.build ?? "static"],
+    queryKey: ["world3d-region", characterId, currentServer, currentRegion, assetStatus?.build ?? "static"],
     queryFn: ({ signal }) =>
       api<Region3dBundle>(`/api/characters/${characterId}/3d/assets/region/${currentRegion}`, { signal }),
     enabled: Boolean(session.data?.user) && !paused && consented && regionReady && currentRegion != null,
     staleTime: 600_000,
     retry: false,
   });
+  const regionBundle = readableQueryData(regionBundleQuery);
 
   // Mutations
   const grantConsent = useMutation({
@@ -332,14 +335,14 @@ export function World3dViewer({
     }
     if (requestedScope.current !== assetScope) requestedScope.current = null;
     if (paused || !csrf || currentRegion == null) return;
-    const status = assetStatusQuery.data;
+    const status = assetStatus;
     if (status?.source !== "publisher" || status.state !== "loading" || status.pending !== 0 || requestedScope.current === assetScope) return;
     requestedScope.current = assetScope;
     loadAssets({ character: characterId, region: currentRegion, scope: assetScope, retry: false });
-  }, [assetScope, assetStatusQuery.data, characterId, consented, csrf, currentRegion, paused, loadAssets]);
+  }, [assetScope, assetStatus, characterId, consented, csrf, currentRegion, paused, loadAssets]);
 
   // Live 3D frame heartbeat while consented, active, and visible
-  const isOnline = sceneQuery.data?.character.online === true;
+  const isOnline = scene?.character.online === true;
   useEffect(() => {
     if (!consented || paused || !csrf || !isOnline) return;
     let activeController: AbortController | undefined;
@@ -370,8 +373,8 @@ export function World3dViewer({
   }, [characterId, consented, csrf, isOnline, paused, viewer]);
 
   // Ref-stabilized callbacks for the WebGL engine
-  const latestSceneRef = useRef<Scene3dSnapshot | undefined>(sceneQuery.data);
-  latestSceneRef.current = sceneQuery.data;
+  const latestSceneRef = useRef<Scene3dSnapshot | undefined>(scene);
+  latestSceneRef.current = scene;
   const latestLockedRef = useRef(locked);
   latestLockedRef.current = locked;
   const latestCsrfRef = useRef(csrf);
@@ -434,9 +437,9 @@ export function World3dViewer({
     [csrf, locked, sendCommand, showToast],
   );
 
-  const canvasReady = consented && !sceneQuery.isPending && !consentQuery.isPending && !sceneQuery.isError;
+  const canvasReady = consented && scene !== undefined && !consentQuery.isPending;
 
-  const assetSource = assetStatusQuery.data?.source ?? sceneQuery.data?.assets.source ?? "procedural";
+  const assetSource = assetStatus?.source ?? scene?.assets.source ?? "procedural";
 
   // Manage authorized native asset manager for the consented region
   useEffect(() => {
@@ -500,10 +503,10 @@ export function World3dViewer({
       setInitialLoaded(true);
       return;
     }
-    if (regionReady && Boolean(regionBundleQuery.data) && engineReadiness.ready && uiSkinsReady) {
+    if (regionReady && Boolean(regionBundle) && engineReadiness.ready && uiSkinsReady) {
       setInitialLoaded(true);
     }
-  }, [assetSource, engineReadiness.ready, regionBundleQuery.data, regionReady, uiSkinsReady]);
+  }, [assetSource, engineReadiness.ready, regionBundle, regionReady, uiSkinsReady]);
 
   // Stream adjacent outdoor sectors when background sight range expands beyond the current sector
   useEffect(() => {
@@ -554,7 +557,7 @@ export function World3dViewer({
     engineRef.current = engine;
     engine.setAssetManager(assetManager);
     if (latestSceneRef.current) {
-      engine.updateSnapshot(latestSceneRef.current, regionBundleQuery.data ?? null);
+      engine.updateSnapshot(latestSceneRef.current, regionBundle ?? null);
     }
 
     return () => {
@@ -579,10 +582,10 @@ export function World3dViewer({
   }, [selected]);
 
   useEffect(() => {
-    if (sceneQuery.data) {
-      engineRef.current?.updateSnapshot(sceneQuery.data, regionBundleQuery.data ?? null);
+    if (scene) {
+      engineRef.current?.updateSnapshot(scene, regionBundle ?? null);
     }
-  }, [sceneQuery.data, regionBundleQuery.data]);
+  }, [scene, regionBundle]);
 
   // Browser fullscreen state sync
   useEffect(() => {
@@ -698,7 +701,7 @@ export function World3dViewer({
   }, [cancelSettings, consented, expanded, inventoryOpen, paused, petOpen, settingsOpen]);
 
   // Access revoked or missing character
-  if (sceneQuery.isError) {
+  if (!scene && sceneQuery.isError) {
     const isGone = sceneQuery.error instanceof ApiError && (sceneQuery.error.status === 404 || sceneQuery.error.status === 403);
     return (
       <div className="world3d-state-card" role="alert">
@@ -726,7 +729,7 @@ export function World3dViewer({
     );
   }
 
-  const snapshot = sceneQuery.data;
+  const snapshot = scene;
   const resolvedName = snapshot?.character.name ?? characterName ?? t("characterFallback", { id: String(characterId) });
 
   // First-open consent gate (`3D-FIRST-OPEN`)
@@ -771,11 +774,10 @@ export function World3dViewer({
     );
   }
 
-  const assetStatus = assetStatusQuery.data;
   const currentRequest = assetScope != null && requestAssets.variables?.scope === assetScope;
   const receipt = currentRequest ? requestAssets.data?.assets[0]?.status : undefined;
   const assetRequestPending = currentRequest && requestAssets.isPending;
-  const assetTrouble = assetStatusQuery.isError || regionBundleQuery.isError
+  const assetTrouble = (!assetStatus && assetStatusQuery.isError) || (!regionBundle && regionBundleQuery.isError)
     || (!regionReady && ((currentRequest && requestAssets.isError) || receipt === "unavailable"));
   const assetMissing = !regionReady && (assetStatus?.state === "missing" || receipt === "missing");
   const assetBusy = !regionReady && receipt === "busy";
@@ -800,11 +802,11 @@ export function World3dViewer({
   const showFullLoadingScreen =
     isNativeScene &&
     !initialLoaded &&
-    (showAssetOverlay || !regionReady || !regionBundleQuery.data || !engineReadiness.ready || !uiSkinsReady);
+    (showAssetOverlay || !regionReady || !regionBundle || !engineReadiness.ready || !uiSkinsReady);
 
   const loadReadySteps =
     (regionReady ? 1 : 0) +
-    (regionBundleQuery.data ? 1 : 0) +
+    (regionBundle ? 1 : 0) +
     (uiSkinsReady ? 1 : 0) +
     engineReadiness.loaded +
     (assetStatus?.ready ?? 0);

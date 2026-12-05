@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ItemCard, type CardItem } from "./item-card";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { stallCopy } from "./lib/stall-copy";
 import { historyCopy } from "./lib/history-copy";
@@ -60,11 +60,11 @@ export function StallConsignment({ id }: { id: number }) {
     queryFn: ({ signal }) => api<Consignment>(`/api/characters/${id}/consignment`, { signal }),
     refetchInterval: live ? false : 15000,
   });
-  const frame = query.data;
+  const frame = readableQueryData(query);
   const at = (time: number) => new Date(time * 1000).toLocaleString(locale);
   return <section className="panel stack">
     <h2>{t("title")}</h2>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {!frame && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : !frame ? <p role="status">{t("loading")}</p>
       : frame.status !== "ready" ? <p role="status">{t(frame.status)}</p>
       : <>

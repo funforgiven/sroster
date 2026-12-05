@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { useReportedRevision } from "./lib/reported-revision";
+import { readableQueryData, rejectsCachedData, api, type Character } from "./lib/api";
 import { useLiveCatalogMarker } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { questCopy } from "./lib/quest-copy";
@@ -72,11 +73,11 @@ export function questNpcLabel(observed: ActiveQuestNpc[] | undefined, definition
 }
 
 function currentPage(page: CatalogPage | undefined, marker: CatalogMarker | undefined) {
-  if (!page || !marker || page.status !== marker.status || page.revision !== marker.revision
-      || page.rules_revision !== marker.rules_revision
+  if (!page || !marker || page.status !== marker.status
       || (page.search_locale ?? null) !== (marker.search_locale ?? null)) return undefined;
   const fresh = page.fresh && marker.fresh;
-  const profile = fresh && page.edit_profile === marker.edit_profile ? page.edit_profile : null;
+  const current = page.revision === marker.revision && page.rules_revision === marker.rules_revision;
+  const profile = current && fresh && page.edit_profile === marker.edit_profile ? page.edit_profile : null;
   return {
     ...page,
     fresh,
@@ -92,18 +93,21 @@ export function useQuestCatalog(id: string, filter: Record<string, string>, char
   const { live, marker } = useLiveCatalogMarker<CatalogMarker>(
     { topic: "quest_catalog", character: Number(id) }, id, "quest_catalog", catalogPageKeys, enabled,
   );
+  const queryKey = ["quest-catalog", id, query, character?.profile, activityScope];
   const result = useQuery({
-    queryKey: ["quest-catalog", id, query, character?.quest_catalog_revision, character?.quest_rules_revision,
-      character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile, activityScope],
+    queryKey,
     queryFn: ({ signal }) => api<CatalogPage>(`/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal }),
     meta: { characterAccess: true },
     enabled,
     refetchInterval: live ? false : 10000,
     refetchOnWindowFocus: !live,
   });
-  const data = live ? currentPage(result.data, marker) : result.data;
+  useReportedRevision(queryKey, [character?.quest_catalog_revision, character?.quest_rules_revision,
+    character?.quest_rules_edit, character?.quest_rules_bulk], enabled && !live, result.refetch);
+  const received = readableQueryData(result);
+  const data = live ? currentPage(received, marker) : received;
   return { data, error: result.error, isFetching: result.isFetching, refetch: result.refetch,
-    isPending: !result.error && (result.isPending || (live && !data)), accessLost: live && !marker };
+    isPending: !result.error && (result.isPending || (live && !data)), accessLost: (live && !marker) || rejectsCachedData(result.error) };
 }
 
 function flagLabel(value: boolean | null | undefined, trueLabel: string, falseLabel: string) {
@@ -159,7 +163,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const selectionRead = useRef<AbortController | null>(null);
   const catalog = useQuestCatalog(id, { q: search, sort, direction, offset: String(offset) }, character);
   const page = catalog.data;
-  const details = catalog.error || catalog.accessLost || page?.status === "unavailable"
+  const details = catalog.accessLost || page?.status === "unavailable"
     || (page?.status === "ready" && !page.rows.some((row) => row.id === viewing?.id && row.code === viewing?.code)) ? null : viewing;
   const { saved: save, editProfile, scope, bulkSelection, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const listing = JSON.stringify([scope, search, sort, direction]);
@@ -321,7 +325,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       <Button type="button" variant="outline" disabled={catalog.isFetching}
         onClick={() => void catalog.refetch()}>{t("update")}</Button>
     </form>
-    {catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
+    {!page && catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
       : !page ? <p role="status">{t("loading")}</p>
       : page.status === "waiting" ? <p role="status">{t("waiting")}</p>
       : page.status === "unavailable" ? <p>{t("unavailableCatalog")}</p>
@@ -556,7 +560,7 @@ export function QuestDetails({ id, character, quest, npcModels, objectives, acti
   if (active) filter.active = "true";
   const canRead = quest?.code != null;
   const result = useQuestCatalog(id, filter, character, canRead, activityScope);
-  const details = result.error ? undefined : result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
+  const details = result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
   const npc = questNpcLabel(npcModels, details?.npcs, (model) => t("model", { id: String(model) }));
   return <Dialog.Root open={quest !== null && !result.accessLost} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>

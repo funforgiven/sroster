@@ -6,7 +6,7 @@ import CombatStatistics, { useCurrentCombat } from "./combat-statistics";
 import { Button, buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
-import type { Character, CharacterDetails } from "./lib/api";
+import { readableQueryData, type Character, type CharacterDetails } from "./lib/api";
 import { characterPresence } from "./lib/character-presence";
 import { combatCopy } from "./lib/combat-copy";
 import { goldAmount } from "./lib/gold";
@@ -79,7 +79,8 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
   const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0 && jobXp <= maxJobXp
     ? 100 * jobXp / maxJobXp : undefined;
   const run = useOverviewMetrics(character.id, true, character.online);
-  const gains = run.isError ? null : run.data?.values;
+  const metrics = readableQueryData(run);
+  const gains = metrics?.values;
   function skillPointReading(native: number | undefined, observed: unknown) {
     const value = native ?? observed;
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -139,11 +140,11 @@ function Live({ character, showCombat }: { character: Character; showCombat: () 
     <section className="panel">
       <div className="row">
         <h2>{t("details")}</h2>
-        {gains && run.data?.start != null && (
-          <small className="muted">{t("gainsSince", { time: new Date(run.data.start * 1000).toLocaleString(locale) })}</small>
+        {gains && metrics?.start != null && (
+          <small className="muted">{t("gainsSince", { time: new Date(metrics.start * 1000).toLocaleString(locale) })}</small>
         )}
       </div>
-      {run.error && <p role="alert"><RequestErrorText error={run.error} /></p>}
+      {!metrics && run.error && <p role="alert"><RequestErrorText error={run.error} /></p>}
       <div className="stats-details-grid">
         <dl>
           {leftDetails.map(([label, value]) => (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2, X } from "lucide-react";
-import { api, post } from "./lib/api";
+import { readableQueryData, api, post } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
@@ -151,9 +151,9 @@ export function LoadRouteDialog({
       await cache.invalidateQueries({ queryKey: ["route-library"] });
     },
   });
-  const pending = remove.isPending || busy;
-  const error = remove.error || library.error || loadError;
-  const data = library.error ? undefined : library.data;
+  const data = readableQueryData(library);
+  const pending = remove.isPending || busy || !!library.error;
+  const error = remove.error || (!data && library.error) || loadError;
 
   return (
     <Dialog.Root

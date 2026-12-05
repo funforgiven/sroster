@@ -5,7 +5,7 @@ import { ChatComposer } from "./chat-compose";
 import { ChatError } from "./chat-error";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { ChatTimeline } from "./chat-timeline";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { useConfirmedChatData } from "./lib/chat-query";
 import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
@@ -33,8 +33,9 @@ export default function GameChat({ character, compact = false, filter }: {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
   const session = useSession();
-  const scope = session.isSuccess ? session.data.cache_scope : null;
-  const unlocked = Boolean(scope && session.data?.user && !session.data.user.locked);
+  const access = readableQueryData(session);
+  const scope = access?.cache_scope ?? null;
+  const unlocked = Boolean(scope && access?.user && !access.user.locked);
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!compact && location.hash === "#game-chat") section.current?.scrollIntoView();
@@ -43,14 +44,14 @@ export default function GameChat({ character, compact = false, filter }: {
     <section ref={section} className={compact ? "game-chat" : "panel game-chat"}
       lang={locale} aria-label={t("gameChat")} id={compact ? undefined : "game-chat"}>
       {!compact && <h2>{t("gameChat")}</h2>}
-      {session.data?.user?.locked ? <p>{t("unlock")}</p>
+      {access?.user?.locked ? <p>{t("unlock")}</p>
         : !window.isSecureContext || !window.crypto?.subtle ? <p>{t("secureConnection")}</p>
         : unlocked && scope ? (filter ? (
           <OwnerChat key={scope + ":" + character} scope={scope} character={character}
-            csrf={session.data?.csrf_token ?? ""} filter={filter} />
+            csrf={session.error ? "" : access?.csrf_token ?? ""} filter={filter} />
         ) : <StandaloneOwnerChat key={scope + ":" + character} scope={scope} character={character}
-          csrf={session.data?.csrf_token ?? ""} />)
-          : session.isSuccess && session.data.user ? <p>{t("updateApi")}</p> : null}
+          csrf={session.error ? "" : access?.csrf_token ?? ""} />)
+          : access?.user ? <p>{t("updateApi")}</p> : null}
     </section>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import type { Character } from "./lib/api";
+import { readableQueryData, type Character } from "./lib/api";
 import { characterTabs } from "./lib/character-tabs";
 import { useCopy, useLocale } from "./lib/locale";
 import { trainingScriptCopy } from "./lib/profile-workflow-copy";
@@ -43,7 +43,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const save = useProfileSave<TrainingAreaRequest | EnableAreaRequest>(id, csrf, canWrite);
   const client = useQueryClient();
   const query = useSavedProfileSettings(id, character, "training");
-  const sample = query.data;
+  const sample = readableQueryData(query);
   const areas = sample?.areas;
   const profile = sample?.profile;
   const revision = sample?.area_revision;
@@ -82,7 +82,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
 
   return <div className="stack" aria-labelledby="saved-training-heading">
     <h2 id="saved-training-heading" ref={heading} tabIndex={-1} className="sr-only">{t("title")}</h2>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? (
+    {!sample && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? (
       <p role="status">{t("loading")}</p>
     ) : <div className="workspace-main-side">
       <div className="stack">

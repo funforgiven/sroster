@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { ApiError, api, post, type Character } from "./lib/api";
+import { useReportedRevision } from "./lib/reported-revision";
+import { readableQueryData, ApiError, api, post, type Character } from "./lib/api";
 import { characterPanels } from "./lib/character-panels";
 import { commandStatusCopy } from "./lib/console-copy";
 import { useLiveView, type ProfileSettingsPanel as Panel } from "./lib/live-views";
@@ -675,7 +676,8 @@ export function reportedSettingsRevision(panel: Panel, character: Character) {
 }
 
 export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
-  const queryKey = [panel, id, character.profile, reportedSettingsRevision(panel, character),
+  const queryKey = [panel, id, character.profile];
+  const revisions = [reportedSettingsRevision(panel, character),
     panel === "training" ? character.training_area_edit_revision : null,
     panel === "training" ? character.saved_training_script_revision : null,
     panel === "training" ? character.training_conditions_edit_revision : null,
@@ -684,7 +686,7 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
     panel === "attack" ? character.lure_script_revision : null];
   const live = useLiveView({ topic: "profile_settings", character: Number(id), panel }, queryKey, observe);
-  return useQuery({
+  const query = useQuery({
     meta: { characterAccess: true },
     queryKey,
     queryFn: ({ signal }) => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`, { signal }),
@@ -692,6 +694,8 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     refetchInterval: observe && !live ? 15000 : false,
     refetchOnWindowFocus: !live,
   });
+  useReportedRevision(queryKey, revisions, observe && !live, query.refetch);
+  return query;
 }
 
 export function useProfileSave<Request = ProfileUpdate>(id: string, csrf: string, canWrite: boolean) {
@@ -861,7 +865,7 @@ export function SavedProfileSettings({
   const reportedRevision = reportedSettingsRevision(panel, character);
   const query = useSavedProfileSettings(id, character, panel, observe);
   const save = useProfileSave(id, csrf, canWrite);
-  const data = query.data;
+  const data = readableQueryData(query);
   const profile = data?.profile;
   const revision = data?.revision;
   const editable = canWrite && character.online && profile != null && profile === character.profile
@@ -874,7 +878,7 @@ export function SavedProfileSettings({
     configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
     required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
     busy={save.blocked || !editable} />;
-  const content = query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? (
+  const content = !data && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? (
     <p role="status">{t("loading")}</p>
   ) : <div className="stack">
     {externalSection === undefined && (data.values !== null || data.lure_script != null)
@@ -894,7 +898,7 @@ export function SavedProfileSettings({
     </section>}
     {data.values === null ? <section className="panel empty"><p>{t("settingsUnavailable")}</p></section> : <>
       {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
-        profile={profile} pending={save.blocked} onSave={(changes) => {
+        profile={profile} pending={save.blocked || !!query.error} onSave={(changes) => {
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
             parameters: { profile, expected_revision: revision, changes } });
         }} /> : <ProfileFieldList fields={data.fields.filter((field) => field.section === section)}

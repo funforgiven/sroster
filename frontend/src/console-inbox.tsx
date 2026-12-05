@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
 import { ChatTimeline } from "./chat-timeline";
-import { api } from "./lib/api";
+import { readableQueryData, api } from "./lib/api";
 import { useConfirmedChatData } from "./lib/chat-query";
 import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
@@ -24,12 +24,13 @@ type Props = { filter: ChatFilter; onReporter: (reporter: string) => void };
 export default function ConsoleInboxView(props: Props) {
   const t = useCopy(chatCopy);
   const session = useSession();
-  const scope = session.isSuccess ? session.data.cache_scope : null;
+  const access = readableQueryData(session);
+  const scope = access?.cache_scope ?? null;
   return <section aria-label={t("encryptedAcrossOwned")} className="game-chat">
     <h3>{t("encryptedChat")}</h3>
-    {session.data?.user?.locked ? <p>{t("unlock")}</p>
+    {access?.user?.locked ? <p>{t("unlock")}</p>
       : !window.isSecureContext || !window.crypto?.subtle ? <p>{t("secureConnection")}</p>
-      : scope && session.data?.user ? <OwnerInbox key={scope} scope={scope} {...props} /> : null}
+      : scope && access?.user ? <OwnerInbox key={scope} scope={scope} {...props} /> : null}
   </section>;
 }
 

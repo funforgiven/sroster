@@ -253,7 +253,7 @@ function Scene({
     onSettled: viewer.refreshPreferences,
   });
   const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
-  const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
+  const eventFrame = eventSettings?.visible ? readableQueryData(eventFeed) : undefined;
   const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
     && (eventFrame.floor_calibrated !== true || heightInRange(focus.z, eventFrame.height_range))
     ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
@@ -332,7 +332,9 @@ function Scene({
     gcTime: 15000,
     retry: false,
   });
-  const mapFloor = currentMapFloor(frame.isError ? undefined : frame.data?.cave, focus);
+  const nearby = readableQueryData(frame);
+  const radarData = readableQueryData(groupRadar);
+  const mapFloor = currentMapFloor(nearby?.cave, focus);
   const visible = members.filter((member) => !hidden.includes(member.id) && inMapArea(focus, member)
     && (member.id === focus.id || onMapFloor(mapFloor, member.z)));
   const areas = visible.flatMap((m) => {
@@ -543,7 +545,7 @@ function Scene({
       { length: Math.ceil((end - start) / tick) + 1 },
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
-  const plotLayers = focus.online && !frame.isError && mapFloor !== undefined ? frame.data?.layers : null;
+  const plotLayers = focus.online && mapFloor !== undefined ? nearby?.layers : null;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
   function capturedOnFloor(observer?: { region: number; z: number }) {
     return mapFloor === null || observer?.region === focus.region && onMapFloor(mapFloor, observer.z);
@@ -556,10 +558,9 @@ function Scene({
   const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;
   const liveObjects = liveLayerAccess && actorFrame?.position && inMapArea(focus, actorFrame.position)
     ? actorFrame.nearby_objects : undefined;
-  const radarSnapshot = group && !groupRadar.isError &&
-    groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
-    && (groupRadar.data.floor_calibrated !== true || heightInRange(focus.z, groupRadar.data.height_range))
-    ? groupRadar.data : null;
+  const radarSnapshot = group && radarData?.server === focus.server && radarData.region === focus.region
+    && (radarData.floor_calibrated !== true || heightInRange(focus.z, radarData.height_range))
+    ? radarData : null;
   const radarReporters = radarSnapshot?.reporters.filter((row) =>
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
   ) ?? [];
@@ -701,7 +702,7 @@ function Scene({
         </label>
         {radar.sampling && !canSample && <p>{radarText("unavailable")}</p>}
         {sampling && radarRequestError && <p role="alert"><RequestErrorText error={radarRequestError} /></p>}
-        {group && (groupRadar.isError ? <p role="alert"><RequestErrorText error={groupRadar.error} /></p>
+        {group && (!radarData && groupRadar.isError ? <p role="alert"><RequestErrorText error={groupRadar.error} /></p>
           : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
           : radarReporters.length ? <details>
             <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
@@ -1011,10 +1012,10 @@ function Scene({
             </g>
             </svg>
           </div>
-          {(preferences.error || updateLayer.error) && (
+          {((!readableQueryData(preferences) && preferences.error) || updateLayer.error) && (
             <p role="alert"><RequestErrorText error={preferences.error || updateLayer.error} /></p>
           )}
-          {showLive && !group && frame.isError && <p role="alert"><RequestErrorText error={frame.error} /></p>}
+          {showLive && !group && !nearby && frame.isError && <p role="alert"><RequestErrorText error={frame.error} /></p>}
           {updateEvents.error && <p role="alert"><RequestErrorText error={updateEvents.error} /></p>}
           <div className="actions map-pan">
             {(
@@ -1039,7 +1040,7 @@ function Scene({
               {t("centerGrid", { point: coordinatesLabel({ x: cx, y: cy }), step: tick.toLocaleString(locale) })}
             </span>
           </div>
-          {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert"><RequestErrorText error={eventFeed.error} /></p>
+          {showLive && eventSettings?.visible && (!eventFrame && eventFeed.error ? <p role="alert"><RequestErrorText error={eventFeed.error} /></p>
             : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
               loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
         </div>
@@ -1160,7 +1161,8 @@ export function CharacterMap({ member, draft, onDraft }: {
   const [mode, setMode] = useState<"2d" | "3d">("2d");
   const roster = useParty({ enabled: !viewer.paused && mode === "2d", refetchInterval: 10000 });
   if (!located(member)) return <p>{t("noPosition")}</p>;
-  const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
+  const party = readableQueryData(roster);
+  const members = (party?.members ?? []).filter(located).filter((candidate) =>
     candidate.id !== member.id && candidate.server === member.server,
   );
   return (
@@ -1191,7 +1193,7 @@ export function CharacterMap({ member, draft, onDraft }: {
       <div hidden={viewer.paused}>
         {mode === "2d" ? (
           <Scene key={`${member.id}/${member.server}`} focus={member}
-            members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
+            members={[member, ...members]} at={party?.now ?? Math.floor(Date.now() / 1000)}
             draft={draft} onDraft={onDraft} viewer={viewer} />
         ) : (
           <Suspense fallback={<p role="status">{t("loading3d")}</p>}>

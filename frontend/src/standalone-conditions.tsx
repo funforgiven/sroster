@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
 import { standaloneConditionCopy } from "./lib/standalone-condition-copy";
+import { readableQueryData } from "./lib/api";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings,
@@ -25,8 +26,9 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
   const [review, setReview] = useState<Review | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const profile = query.data?.profile;
-  const frame = query.data?.standalone;
+  const settings = readableQueryData(query);
+  const profile = settings?.profile;
+  const frame = settings?.standalone;
   const revision = frame?.revision;
   const editable = !query.isError && canWrite && Boolean(csrf) && character.online &&
     profile != null && profile === character.profile && revision != null && revision === character.standalone_conditions_revision;
@@ -61,7 +63,7 @@ function RuleList({ id, character, csrf, canWrite, canRun, build, edit }: Condit
   return <section className="panel stack" aria-labelledby="standalone-conditions-heading">
     <h2 id="standalone-conditions-heading" ref={heading} tabIndex={-1}>{t("rules")}</h2>
     {profile != null && <p className="muted">{profileLabel(profile, locale)}</p>}
-    {query.isError ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {!settings && query.isError ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending ? <p role="status">{t("loading")}</p>
       : !frame ? <p>{t("unavailable")}</p>
       : frame.rules.length === 0 ? <div className="actions"><p>{t("empty")}</p>

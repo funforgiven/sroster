@@ -3,7 +3,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useRef } from "react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
-import type { Character, TradeTransportChoice } from "./lib/api";
+import { readableQueryData, type Character, type TradeTransportChoice } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { commerceCopy } from "./lib/commerce-copy";
@@ -51,6 +51,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
   const locale = useLocale();
   const [tab, setTab] = useCharacterTab(id, "trade");
   const cargo = useCharacterContainers(id, tab === "loop");
+  const containers = readableQueryData(cargo)?.containers;
   const jobType = typeof character.job_type === "string" ? character.job_type : "";
   const nickname = typeof character.job_name === "string" ? character.job_name : "";
   const level = typeof character.job_level === "number" ? character.job_level : null;
@@ -94,13 +95,13 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
       <div className="row">
         <h2>{t("cargo")}</h2>
         <Button type="button" variant="outline" disabled={cargo.isFetching} onClick={() => void cargo.refetch()}>
-          {t(cargo.isFetching ? "loadingCargo" : "refreshCargo")}
+          {t(!containers && cargo.isFetching ? "loadingCargo" : "refreshCargo")}
         </Button>
       </div>
-      {cargo.error ? <p role="alert"><RequestErrorText error={cargo.error} /></p> : cargo.isPending ? <p role="status">{t("loadingCargo")}</p>
+      {!containers && cargo.error ? <p role="alert"><RequestErrorText error={cargo.error} /></p> : cargo.isPending ? <p role="status">{t("loadingCargo")}</p>
         : cargoSections.map((kind) => {
           const title = t(kind);
-          const sample = cargo.data?.containers[kind];
+          const sample = containers?.[kind];
           const contents = sample?.contents;
           return <section key={kind} aria-label={title}>
             <h3>{title}</h3>

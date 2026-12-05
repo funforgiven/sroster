@@ -117,10 +117,10 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: keyof RecentEve
     refetchInterval: streaming ? false : 15000,
     refetchOnWindowFocus: !streaming,
   });
-  const events = result.data?.[kind];
+  const events = readableQueryData(result)?.[kind];
   return <section className="panel">
     <h2 className="card-label">{t(drops ? "recentDrops" : "recentDeaths")}</h2>
-    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
+    {!events && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !events ? <p role="status">{t("recentLoading")}</p>
       : events.length ? <ul className="divided-list">{events.map((event) => {
         const at = new Date(event.at * 1000);

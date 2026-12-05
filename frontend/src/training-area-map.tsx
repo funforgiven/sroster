@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { useCopy, useLocale } from "./lib/locale";
@@ -268,8 +268,9 @@ export function TrainingAreaMap({ id, character, profile, area }: {
     queryFn: ({ signal }) => api<Preview>(`${path}?${new URLSearchParams({ profile, area })}`, { signal }),
     refetchInterval: live ? false : 5000,
   });
-  const showSpawns = layer === "spawns" && query.data?.spawn_catalog === true && !query.error;
-  const geometry = [query.data?.center, query.data?.radius, query.data?.pick_radius];
+  const saved = readableQueryData(query);
+  const showSpawns = layer === "spawns" && saved?.spawn_catalog === true;
+  const geometry = [saved?.center, saved?.radius, saved?.pick_radius];
   const spawns = useQuery({
     meta: { characterAccess: true },
     queryKey: ["training", id, "area-spawns", profile, area, ...geometry],
@@ -277,20 +278,21 @@ export function TrainingAreaMap({ id, character, profile, area }: {
       `${path}?${new URLSearchParams({ profile, area, include_spawns: "true" })}`, { signal }),
     enabled: showSpawns,
   });
-  const renderSpawns = showSpawns && !!spawns.data && !spawns.error;
-  const display = query.data && { ...query.data, live: character.online ? query.data.live : null,
-    monsters: renderSpawns ? spawns.data?.spawns ?? null : character.online ? query.data.monsters : null };
+  const spawnData = readableQueryData(spawns);
+  const renderSpawns = showSpawns && !!spawnData;
+  const display = saved && { ...saved, live: character.online ? saved.live : null,
+    monsters: renderSpawns ? spawnData.spawns ?? null : character.online ? saved.monsters : null };
   return <section className="panel stack training-area-map-card" aria-label={t("savedMap")}>
     <h3>{t("onMap", { name: area })}</h3>
-    {query.data?.spawn_catalog && !query.error && (
+    {saved?.spawn_catalog && (
       <label>{t("monsterLayer")} <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>
         <option value="sightings">{t("nearbySightings")}</option>
         <option value="spawns">{t("spawnLocations")}</option>
       </select></label>
     )}
     {showSpawns && spawns.isPending && <p role="status">{t("loadingMap")}</p>}
-    {showSpawns && spawns.error && <p role="alert"><RequestErrorText error={spawns.error} /></p>}
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
+    {showSpawns && !spawnData && spawns.error && <p role="alert"><RequestErrorText error={spawns.error} /></p>}
+    {!saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : display ? <PreviewMap key={JSON.stringify([profile, area, ...geometry])} preview={display}
         source={renderSpawns ? "spawns" : undefined}
         terrain={{ id: character.id, server: character.server, source: { kind: "training", profile, area } }} />

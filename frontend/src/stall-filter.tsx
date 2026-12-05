@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
+import { useReportedRevision } from "./lib/reported-revision";
 import { useSavedItemRules } from "./lib/saved-item-rules";
 import { stallCategoryCopy, stallCopy } from "./lib/stall-copy";
 import { ProfileSaveFeedback } from "./profile-settings";
@@ -45,16 +46,19 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
   if (category) query.set("category", category);
   const path = `/api/characters/${encodeURIComponent(id)}/stall-rules?${query}`;
   const updates = useSavedItemRules("stall_rules", id);
+  const queryKey = ["stall-rules", id, character.profile, path, offset];
   const request = useQuery({
-    queryKey: ["stall-rules", id, path, offset, character.stall_rules_revision, character.stall_rules_edit],
+    queryKey,
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Snapshot>(`${path}&offset=${offset}`, { signal }),
     refetchInterval: updates.live ? false : 15000,
     refetchOnWindowFocus: !updates.live,
   });
-  const page = !request.error && request.data && updates.matches(request.data) ? request.data : undefined;
+  useReportedRevision(queryKey, [character.stall_rules_revision, character.stall_rules_edit], !updates.live, request.refetch);
+  const received = readableQueryData(request);
+  const page = received && updates.readable(received) ? received : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
-    && page.revision === character.stall_rules_revision && updates.editable ? page.revision : null;
+    && page.revision === character.stall_rules_revision && !request.error && updates.matches(page) && updates.editable ? page.revision : null;
   const scope = revision === null ? null : JSON.stringify([revision, path]);
   const active = selection?.scope === scope ? selection : null;
   const edit = draft?.scope === scope ? draft : null;
@@ -147,7 +151,7 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
       </Button>
       <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>{t("refresh")}</Button>
     </div>
-    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page || page.status === "waiting" ? (
+    {!page && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page || page.status === "waiting" ? (
       <p role="status">{t("waitingStall")}</p>
     ) : page.status === "unavailable" ? <p>{t("unavailableStall")}</p> : <>
       <p role="status">{t(page.total === 1 ? "itemOne" : "itemMany", { count: page.total.toLocaleString(locale) })}

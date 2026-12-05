@@ -3,9 +3,10 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { readableQueryData, api, type Character } from "./lib/api";
 import { commerceCopy } from "./lib/commerce-copy";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { useReportedRevision } from "./lib/reported-revision";
 import { useSavedItemRules } from "./lib/saved-item-rules";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -40,8 +41,9 @@ export function TradeItems({ id, character, canWrite, csrf }: {
   const client = useQueryClient();
   const save = useProfileSave<Command>(id, csrf, canWrite);
   const updates = useSavedItemRules("trade_items", id);
+  const queryKey = ["trade-items", id, character.profile, search, sort, descending];
   const result = useQuery({
-    queryKey: ["trade-items", id, search, sort, descending, character.trade_items_revision, character.trade_items_edit],
+    queryKey,
     queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/trade-items?${new URLSearchParams({
       q: search, sort, descending: String(descending),
     })}`, { signal }),
@@ -49,9 +51,11 @@ export function TradeItems({ id, character, canWrite, csrf }: {
     refetchInterval: updates.live ? false : 10000,
     refetchOnWindowFocus: !updates.live,
   });
-  const page = !result.error && result.data && updates.matches(result.data) ? result.data : undefined;
+  useReportedRevision(queryKey, [character.trade_items_revision, character.trade_items_edit], !updates.live, result.refetch);
+  const received = readableQueryData(result);
+  const page = received && updates.readable(received) ? received : undefined;
   const revision = page?.editable && page.fresh && character.online && canWrite && csrf
-    && page.revision === character.trade_items_revision && updates.editable ? page.revision : null;
+    && page.revision === character.trade_items_revision && !result.error && updates.matches(page) && updates.editable ? page.revision : null;
   const items = page?.items ?? [];
   const eligible = items.filter(canSelect);
   const active = selection?.revision === revision ? selection : null;
@@ -107,7 +111,7 @@ export function TradeItems({ id, character, canWrite, csrf }: {
       }}>{t("clearSearch")}</Button>
       <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>{t("refresh")}</Button>
     </form>
-    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
+    {!page && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">{t("loadingTrade")}</p>
       : page.status === "waiting" ? <p>{t("waitingTrade")}</p>
       : page.status === "unavailable" ? <p>{t("noTradeSource")}</p>
