@@ -16,6 +16,8 @@
   --color-ring: var(--mint);
 }
 
+html:has(.dashboard-shell, .public-header) { scrollbar-gutter: stable; }
+
 .site-footer {
   display: flex;
   justify-content: space-between;
