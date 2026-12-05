@@ -78,7 +78,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
     ticker.tick().await;
     expiry.tick().await;
     let mut last: Option<Value> = None;
-    let mut last_scope = None;
+    let mut last_revision = None;
     let mut last_chat = None;
     let mut visible = true;
     let mut views = BTreeSet::new();
@@ -86,7 +86,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
     let mut last_ping = Instant::now();
     loop {
         // Establish the access baseline before serving queued subscriptions.
-        let wake = if last_scope.is_none() {
+        let wake = if last_revision.is_none() {
             Wake::Roster { refresh: false }
         } else { tokio::select! {
             _ = ticker.tick() => Wake::Roster { refresh: false },
@@ -171,25 +171,25 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, viewer: i64
                 }
                 last_ping = Instant::now();
             }
-            let prior_scope = last_scope.take();
+            let prior_revision = last_revision.take();
             let viewer = player.id;
             let session = player.session_digest().to_owned();
             let measurements = app.live_measurements.clone();
-            let Ok((data, scope, access_changed, chat_version)) = app
+            let Ok((data, revision, access_changed, chat_version)) = app
                 .db(move |db| {
                     let tx = db.transaction()?;
-                    let scope = roster::access_scope(&tx, viewer)?;
-                    let access_changed = prior_scope.as_ref() != Some(&scope);
+                    let revision = roster::access_revision(&tx, viewer, &session)?;
+                    let access_changed = prior_revision.as_ref() != Some(&revision);
                     let data = (visible || access_changed)
-                        .then(|| roster::snapshot(&tx, &measurements, viewer, Utc::now().timestamp()))
+                        .then(|| roster::dashboard_snapshot(&tx, &measurements, viewer, &revision))
                         .transpose()?;
-                    Ok((data, scope, access_changed, chat::inbox_version(&tx, &session)?))
+                    Ok((data, revision, access_changed, chat::inbox_version(&tx, &session)?))
                 })
                 .await
             else {
                 return;
             };
-            last_scope = Some(scope);
+            last_revision = Some(revision);
             if access_changed {
                 sent.clear();
             }
