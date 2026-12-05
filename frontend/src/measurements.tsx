@@ -6,7 +6,8 @@ import {
   PawPrint, Shield, ShoppingBag, Sparkles, Truck, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, ApiError, type Character, type InventoryCount, type Item } from "./lib/api";
+import { api, readableQueryData, rejectsCachedData, type Character, type InventoryCount, type Item } from "./lib/api";
+import { carriedBag, type ContainerSnapshot } from "./lib/carried-bag";
 import { characterCopy } from "./lib/character-copy";
 import { containerCopy, containerTabCopy, inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
@@ -14,7 +15,7 @@ import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { useCharacterTab } from "./lib/use-character-tab";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
-import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
+import { EquipmentPaperdoll, ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { SavedProfileSettings } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 const InventoryTable = lazy(() => import("./item-table"));
@@ -84,14 +85,8 @@ const inventoryTabIcons: Record<Kind, LucideIcon> = {
   guild: Building2,
 };
 const inventoryKinds = Object.keys(containerTabCopy) as Kind[];
-interface Snapshot {
-  at: number;
-  report_at?: number;
-  changed_at?: number;
-  contents: { size: number; items: Item[] } | null;
-}
 type ContainerResponse = {
-  containers: Partial<Record<Kind, Snapshot>>;
+  containers: Partial<Record<Kind, ContainerSnapshot>>;
   counts?: Partial<Record<Kind, { report_at: number | null; groups: InventoryCount[] | null }>>;
 };
 
@@ -117,12 +112,10 @@ export function useCharacterContainers(id: string, enabled = true,
   });
 }
 
-function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
-  const t = useCopy(inventoryCopy);
-  const container = useCopy(containerCopy);
+function useRefreshContainer(id: string) {
   const client = useQueryClient();
-  const refresh = useMutation({
-    mutationFn: async () => {
+  return useMutation({
+    mutationFn: async (kind: Kind) => {
       const keys = [["containers", id]];
       if (kind === "carried") keys.push(["character", id]);
       if (kind === "guild") keys.push(["guild-storage", id]);
@@ -130,30 +123,12 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
         keys.map((queryKey) =>
           client.refetchQueries(
             { queryKey, exact: queryKey[0] === "guild-storage", type: "active" },
-            { throwOnError: true },
+            { throwOnError: true, cancelRefetch: false },
           ),
         ),
       );
     },
   });
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => refresh.mutate()}
-        disabled={refresh.isPending}
-      >
-        {t(refresh.isPending ? "refreshing" : "refresh")}
-      </Button>
-      {refresh.isSuccess && (
-        <span role="status">
-          {t("refreshed", { container: container(kind) })}
-        </span>
-      )}
-      {refresh.isError && <span role="alert"><RequestErrorText error={refresh.error} /></span>}
-    </>
-  );
 }
 
 export function CharacterInventory({
@@ -162,6 +137,7 @@ export function CharacterInventory({
   id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean; canEditPickRules: boolean;
 }) {
   const t = useCopy(inventoryCopy);
+  const container = useCopy(containerCopy);
   const tab = useCopy(containerTabCopy);
   const labels = useCopy(characterCopy);
   const locale = useLocale();
@@ -173,27 +149,26 @@ export function CharacterInventory({
     setRule((current) => current?.kind === kind ? current : null);
   }, [kind]);
   const carried = kind === "carried";
+  const refresh = useRefreshContainer(id);
   const query = useCharacterContainers(id, kind !== "exchange", {
-    carriedAndWorn: character.online && (carried || kind === "equipment" || kind === "job_equipment"),
+    carriedAndWorn: carried || kind === "equipment" || kind === "job_equipment",
     includeCounts: kind !== "exchange",
   });
-  const accessLost = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
-  const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
-  const bagSample = carried && !query.isError &&
-    (sample?.report_at == null || character.reported_at == null || sample.report_at === character.reported_at)
-    ? sample : undefined;
-  const countFrame = kind === "exchange" || query.isError ? undefined : query.data?.counts?.[kind];
-  const counts = !carried || bagSample || (!sample && countFrame?.report_at === character.reported_at)
-    ? countFrame?.groups : undefined;
-  const liveBag = bagSample?.contents;
-  const bag = bagSample ? liveBag?.items : character.inventory;
-  const receivedAt = bagSample?.at ?? character.received_at;
+  if (kind !== "exchange" && rejectsCachedData(query.error)) {
+    return <p role="alert"><RequestErrorText error={query.error} /></p>;
+  }
+  const data = readableQueryData(query);
+  const sample = kind === "exchange" ? undefined : data?.containers[kind];
+  const countFrame = kind === "exchange" ? undefined : data?.counts?.[kind];
+  const bagView = carried ? carriedBag(character, sample, countFrame) : undefined;
+  const bag = bagView?.items;
+  const counts = carried ? bagView?.groups : countFrame?.groups;
   const canSort = canWrite && character.online && character.sort_controls === true;
   const avatar = kind === "avatar";
   const job = kind === "job_equipment";
   const items = carried ? bag : sample?.contents?.items;
   const ruleKind = kind === "carried" || kind === "pickup_pet" ? kind : null;
-  const ruleItemPresent = rule !== null && rule.kind === kind && !(!carried && query.isError)
+  const ruleItemPresent = rule !== null && rule.kind === kind
     && !!items?.some((item) => item.slot === rule.item.slot && item.model === rule.item.model && item.code === rule.item.code);
   const pickRulesHandler = ruleKind !== null && typeof character.pick_rules_revision === "string"
     ? (item: Item & { model: number }, origin: HTMLButtonElement) => {
@@ -201,18 +176,14 @@ export function CharacterInventory({
       setRule({ kind: ruleKind, item });
     } : undefined;
   const characterId = Number(id);
-  const equipmentItems = query.data?.containers.equipment?.contents?.items;
-  const jobItems = query.data?.containers.job_equipment?.contents?.items;
-  const avatarItems = query.data?.containers.avatar?.contents?.items;
-  const freeSlots = typeof character.free_slots === "number" ? character.free_slots : null;
-  const bagCapacity = liveBag ? liveBag.size - FIRST_CARRIED_SLOT : carried && bag
-    ? Math.max(96, bag.reduce((max, item) => Math.max(max, item.slot - FIRST_CARRIED_SLOT + 1), 0),
-      freeSlots != null ? bag.length + freeSlots : 96)
-    : sample?.contents?.size ?? 0;
+  const equipmentItems = data?.containers.equipment?.contents?.items;
+  const jobItems = data?.containers.job_equipment?.contents?.items;
+  const avatarItems = data?.containers.avatar?.contents?.items;
+  const bagCapacity = bagView?.capacity ?? null;
   const visibleCapacity = job ? undefined : carried ? bagCapacity : sample?.contents?.size;
 
   let content;
-  if (query.isError && (!carried || accessLost)) {
+  if (query.isError && !data && !bag) {
     content = <p role="alert"><RequestErrorText error={query.error} /></p>;
   } else if (kind === "equipment" && viewMode === "grid") {
     content = items == null && query.isPending ? (
@@ -348,19 +319,19 @@ export function CharacterInventory({
                       {character.gold.toLocaleString(locale)}
                     </span>
                   )}
-                  {kind === "storage" && !query.isError && (
+                  {kind === "storage" && data && (
                     <span className="sro-gold-chip">
                       <Coins aria-hidden="true" />
                       {labels("storageGold")}{" "}
                       {display(character.bank_gold, locale)}
                     </span>
                   )}
-                  {carried && bag && (
+                  {carried && bag && bagView && (
                     <small className="muted">
-                      {t("reportedAt", { time: new Date(receivedAt * 1000).toLocaleString(locale) })}
+                      {t("reportedAt", { time: new Date(bagView.at * 1000).toLocaleString(locale) })}
                     </small>
                   )}
-                  {!carried && sample && !query.isError && (
+                  {!carried && sample && (
                     <small className="muted">
                       {sample.changed_at !== undefined && (
                         <>{t("changedAt", { time: new Date(sample.changed_at * 1000).toLocaleString(locale) })} · </>
@@ -393,7 +364,10 @@ export function CharacterInventory({
                     </Button>
                   </div>
                   {value === "carried" && canSort && <InventorySort character={id} />}
-                  <RefreshContainer key={value} id={id} kind={value} />
+                  <Button variant="outline" size="sm" aria-busy={refresh.isPending && refresh.variables === value}
+                    onClick={() => { if (!refresh.isPending || refresh.variables !== value) refresh.mutate(value); }}>
+                    {t("refresh")}
+                  </Button>
                 </div>
               </div>
               {kind === "guild" ? (
@@ -401,6 +375,11 @@ export function CharacterInventory({
                   <GuildStorage character={id} fallback={content} />
                 </Suspense>
               ) : content}
+              {refresh.variables === value && <div aria-live="polite">
+                {refresh.isPending && t("refreshing")}
+                {refresh.isSuccess && t("refreshed", { container: container(value) })}
+                {refresh.isError && <span role="alert"><RequestErrorText error={refresh.error} /></span>}
+              </div>}
             </>}
           </Tabs.Panel>
         ))}

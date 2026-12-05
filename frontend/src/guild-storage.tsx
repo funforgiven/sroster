@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { api, type Item } from "./lib/api";
+import { api, readableQueryData, type Item } from "./lib/api";
 import { guildStorageCopy } from "./lib/history-measurement-copy";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
@@ -122,14 +122,15 @@ export default function GuildStorage({
       ),
     refetchInterval: live ? false : 10000,
   });
+  const data = readableQueryData(query);
   useEffect(() => {
-    const guilds = query.data?.guilds;
+    const guilds = data?.guilds;
     if (!guilds) return;
     setSelected((current) => {
       const next = current.filter((choice) => guilds.some((guild) => matchesObserver(guild, choice)));
       return next.length === current.length ? current : next;
     });
-  }, [query.data]);
+  }, [data]);
 
   function choose(guild: Guild, id: number | null) {
     setSelected((current) => {
@@ -141,18 +142,14 @@ export default function GuildStorage({
   return (
     <>
       <h2 lang={locale}>{t("observations")}</h2>
-      {query.isError ? (
+      {!data && query.isError ? (
         <p role="alert"><RequestErrorText error={query.error} /></p>
-      ) : !query.data ? (
+      ) : !data ? (
         <p role="status" lang={locale}>{t("loadingGuild")}</p>
-      ) : query.data.guilds.length ? (
-        query.data.guilds.map((g) => (
+      ) : data.guilds.length ? (
+        data.guilds.map((g) => (
           <GuildStore
-            key={JSON.stringify([
-              g.server,
-              g.guild,
-              g.observers.map((o) => o.character_id).sort((a, b) => a - b),
-            ])}
+            key={JSON.stringify([g.server, g.guild])}
             guild={g}
             selected={selected.find((choice) => matchesObserver(g, choice))?.id ?? null}
             choose={(id) => choose(g, id)}

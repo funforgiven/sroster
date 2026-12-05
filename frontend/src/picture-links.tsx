@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, post } from "./lib/api";
+import { api, post, readableQueryData } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, localeNames, useLocale, type Locale } from "./lib/locale";
@@ -230,6 +230,7 @@ export function PictureLinks({
     refetchInterval: open && !live ? 10000 : false,
     refetchOnWindowFocus: !live,
   });
+  const data = readableQueryData(list);
   return (
     <details
       className="picture-links"
@@ -238,17 +239,17 @@ export function PictureLinks({
     >
       <summary>{t("sharedPictures")}</summary>
       {open &&
-        (list.error ? (
+        (!data && list.error ? (
           <p role="alert"><RequestErrorText error={list.error} /></p>
-        ) : list.data?.links.length ? (
-          list.data.links.map((l) => (
+        ) : data?.links.length ? (
+          data.links.map((l) => (
             <ManagedPicture
               key={l.id}
               entry={l}
               csrf={csrf}
             />
           ))
-        ) : list.data ? (
+        ) : data ? (
           <p>{t("empty")}</p>
         ) : (
           <p role="status">{t("loadingLinks")}</p>

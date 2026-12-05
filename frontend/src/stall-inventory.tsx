@@ -71,7 +71,7 @@ export function StallInventory({ id, character, csrf, canWrite, onRule }: {
     <div className="actions">
       <label>{t("query")}{" "}<input type="search" value={query} maxLength={120}
         onChange={(event) => setQuery(event.target.value)} /></label>
-      <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>{t("refresh")}</Button>
+      <Button variant="outline" onClick={() => void request.refetch({ cancelRefetch: false })}>{t("refresh")}</Button>
     </div>
     {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">{t("loadingInventory")}</p> : <>
       {page.status === "unavailable" ? <p>{t("noBag")}</p> : <>

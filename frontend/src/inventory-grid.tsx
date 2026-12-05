@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ItemCard, ItemIcon, type CardItem, type CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import type { InventoryCount, Item } from "./lib/api";
+import { FIRST_CARRIED_SLOT } from "./lib/carried-bag";
 import {
   equipmentLeftSlots, equipmentRightSlots, equipmentSlotCopy, equipmentSlotItemLabel, equipmentTopSlots,
 } from "./lib/equipment-slot-copy";
@@ -12,8 +13,6 @@ import { itemSearchCopy } from "./lib/item-search-copy";
 import { useCopy, useLocale } from "./lib/locale";
 
 export type GridContainerKind = keyof typeof containerCopy;
-
-export const FIRST_CARRIED_SLOT = 13;
 
 function SlotTile({
   item,
@@ -211,17 +210,17 @@ export function SlotGrid({
 }: {
   kind: GridContainerKind;
   items: Item[];
-  size: number;
+  size: number | null;
   characterId: number;
   onPickRules?: (item: Item & { model: number }, origin: HTMLButtonElement) => void;
 }) {
   const t = useCopy(equipmentSlotCopy);
   const locale = useLocale();
   const [page, setPage] = useState(0);
-  const { cols, rows, offset } = gridGeometry(kind, size);
+  const { cols, rows, offset } = gridGeometry(kind, size ?? 0);
   const pageSize = cols * rows;
   const maxSlotIndex = items.reduce((max, item) => Math.max(max, item.slot - offset + 1), 0);
-  const capacity = Math.max(size, maxSlotIndex);
+  const capacity = Math.max(size ?? 0, maxSlotIndex);
   const pageCount = Math.max(1, Math.ceil(capacity / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   const bySlot = useMemo(() => {
@@ -258,6 +257,7 @@ export function SlotGrid({
           const relative = start + index;
           const slot = offset + relative;
           const locked = relative >= capacity;
+          if (locked && size === null) return <span key={slot} className="sro-slot sro-slot-empty" aria-hidden="true" />;
           const item = locked ? undefined : bySlot.get(slot);
           const avatarName = kind === "avatar" && item?.avatar_kind ? t(item.avatar_kind) : undefined;
           const jobSuit = kind === "job_equipment" && relative === 0;
@@ -276,9 +276,9 @@ export function SlotGrid({
           );
         })}
       </div>
-      <div className="sro-bag-footer">
+      {size !== null && <div className="sro-bag-footer">
         {items.length.toLocaleString(locale)} / {capacity.toLocaleString(locale)}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character, type Item } from "./lib/api";
+import { api, readableQueryData, type Character, type Item } from "./lib/api";
 import { inventoryPickCopy } from "./lib/inventory-pick-copy";
 import {
   exactInventoryRule, inventoryRuleChanges, inventoryRuleFlags,
@@ -54,19 +54,20 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
     refetchInterval: ({ state }) => !updates.live && state.data?.status === "waiting" ? 3000 : false,
     refetchOnWindowFocus: !updates.live,
   });
-  const frame = !request.isError && request.data && updates.matches(request.data) ? request.data : undefined;
+  const data = readableQueryData(request);
+  const frame = data && updates.readable(data) ? data : undefined;
   const row = item && exactInventoryRule(item, frame);
   const profile = frame?.edit_profile;
   const revision = frame?.revision;
   const editable = !!row && !!revision && !!csrf && itemPresent && canWrite && character.online
-    && character.pick_rules_edit === true && updates.editable
+    && character.pick_rules_edit === true && updates.editable && frame != null && updates.matches(frame)
     && !!frame?.fresh && profile != null && profile === character.profile
     && revision === character.pick_rules_revision && frame.source === (character.pick_rules_source ?? null)
     && !(save.status === "done" && revision === submittedRevision);
   const changes: InventoryRuleChanges = row && draft && draft.revision === revision
     ? inventoryRuleChanges(row, draft.changes) : {};
   const changed = inventoryRuleFlags.filter((flag) => flag in changes);
-  const reviewing = editable && !!draft && draft.revision === revision && draft.review;
+  const reviewing = !!row && !!draft && draft.revision === revision && draft.review;
   const shared = frame?.source === "locale_shared";
 
   useEffect(() => {
@@ -82,7 +83,7 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
   }
 
   function confirm() {
-    if (!reviewing || !row || !revision || profile == null || !changed.length || save.blocked) return;
+    if (!editable || request.error || !reviewing || !row || !revision || profile == null || !changed.length || save.blocked) return;
     save.submit({ action: "edit_pick_rules", request_id: crypto.randomUUID(), parameters: {
       profile, expected_revision: revision, scope: shared ? "locale_shared" : undefined, item_ids: [row.id], changes,
     } });
@@ -99,7 +100,7 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
           <Dialog.Title>{t("pickRules")}</Dialog.Title>
           {item && <Dialog.Description>{item.name} · {item.model}</Dialog.Description>}
           {!itemPresent ? <p role="status">{t("moved")}</p>
-            : request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
+            : !frame && request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
             : !frame || frame.status === "waiting" ? <p role="status">{t("waiting")}</p>
             : !row ? <p>{t("missing")}</p>
             : reviewing ? <>
@@ -125,7 +126,7 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
             </>}
           <div className="actions">
             {reviewing ? <>
-              <Button disabled={save.blocked || !changed.length} onClick={confirm}>{t("save")}</Button>
+              <Button disabled={!editable || !!request.error || save.blocked || !changed.length} onClick={confirm}>{t("save")}</Button>
               <Button variant="outline" onClick={() => { if (draft) setDraft({ ...draft, review: false }); }}>
                 {t("back")}
               </Button>
