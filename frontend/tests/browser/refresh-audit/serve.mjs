@@ -43,13 +43,13 @@ await preview({root, configFile:false, logLevel:'silent', build:{outDir}, previe
     } else if (path === '/__audit/cases') {
       res.setHeader('Content-Type','application/json');
       res.end(JSON.stringify(cases));
-    } else if (req.method === 'POST' && /^\/__audit\/progress\/(desktop|phone)$/.test(path)) {
+    } else if (req.method === 'POST' && /^\/__audit\/progress\/(desktop|compact|phone)$/.test(path)) {
       let body = '';
       for await (const chunk of req) body += chunk;
       const {count, path:route, errors} = JSON.parse(body);
       console.log(path.split('/').pop(), count, route, errors.join(' | '));
       res.end();
-    } else if (req.method === 'POST' && /^\/__audit\/results\/(desktop|phone)$/.test(path)) {
+    } else if (req.method === 'POST' && /^\/__audit\/results\/(desktop|compact|phone)$/.test(path)) {
       let body = '';
       for await (const chunk of req) body += chunk;
       const result = JSON.parse(body);

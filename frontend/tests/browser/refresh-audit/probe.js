@@ -44,6 +44,14 @@
   window.checkRefresh = async test => {
     const client = window.auditClient;
     await settled(client);
+    const toggle = document.querySelector('button[aria-controls="dashboard-navigation"]');
+    if (test.collapsed && toggle?.getAttribute('aria-expanded') === 'true') {
+      toggle.click();
+      await settled(client);
+    }
+    if (test.collapsed && toggle && toggle.getAttribute('aria-expanded') !== 'false') {
+      throw Error('Desktop rail did not collapse');
+    }
     const controls = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)';
     let chosen;
     if (test.choice !== undefined) {
@@ -120,6 +128,6 @@
       clearInterval(timer);
     }
     return {errors:[...errors], heading:heading?.textContent ?? message.slice(0, 55),
-      controls:watched.length, failedReads:failures, dark:matchMedia('(prefers-color-scheme: dark)').matches};
+      controls:watched.length, failedReads:failures, dark:matchMedia('(prefers-color-scheme: dark)').matches, rail:toggle?.getAttribute('aria-expanded')};
   };
 })();

@@ -5,7 +5,7 @@
 <output>Preparing fixture</output>
 <div id="view"></div>
 <script type="module">
-const device = new URL(location.href).searchParams.get('device') === 'phone' ? 'phone' : 'desktop';
+const device = new URL(location.href).searchParams.get('device') ?? 'desktop';
 const cases = await (await fetch('/__audit/cases')).json();
 const status = document.querySelector('output');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -23,7 +23,7 @@ for (const test of cases) {
     await Promise.race([loaded, pause(6000).then(() => {throw Error('Page load timeout');})]);
     for (let n=0; n<120 && !frame.contentWindow.auditClient; n++) await pause(50);
     if (!frame.contentWindow.auditClient) throw Error('Audit instrumentation did not mount');
-    result = await frame.contentWindow.checkRefresh(test);
+    result = await frame.contentWindow.checkRefresh({...test, collapsed:device === 'compact'});
   } catch (error) {
     result = {errors:[String(error)]};
   }

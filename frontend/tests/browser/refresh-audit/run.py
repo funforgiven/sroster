@@ -20,6 +20,8 @@ source.add_argument("--api", type=Path, help="Built sroster-api binary")
 source.add_argument("--image", help="Locally built API image in Podman")
 parser.add_argument("--chromium", default="chromium")
 parser.add_argument("--port", type=int, default=18592)
+parser.add_argument("--devices", nargs="+", choices=("desktop", "compact", "phone"),
+                    default=["desktop","compact","phone"], help="Choose desktop rail states and phone")
 parser.add_argument("--match", default="", help="Only run paths containing this text")
 parser.add_argument("--results", required=True, type=Path)
 args = parser.parse_args()
@@ -96,14 +98,14 @@ with tempfile.TemporaryDirectory(prefix="sroster-refresh-") as name, ExitStack()
     preview = start(["node", here/"serve.mjs", repo/"frontend", directory, str(args.port),
                      str(args.port+1), args.match], env=env)
     wait_url(web + "/__audit/cases", preview)
-    devices = ("desktop", "phone")
+    devices = tuple(dict.fromkeys(args.devices))
     browsers = []
     for device in devices:
         command = [args.chromium, "--headless", "--disable-background-networking", "--no-first-run",
                    "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                    f"--user-data-dir={directory/device}", "--window-size=1500,1000",
                    "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
-        if device == "phone":
+        if device in ("compact", "phone"):
             command.append("--force-dark-mode")
         command.append(f"{web}/__audit?device={device}")
         browsers.append(start(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
