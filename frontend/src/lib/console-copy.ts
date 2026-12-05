@@ -13,6 +13,12 @@ export const consoleCopy = {
   chat: ["Chat", "Sohbet", "Chat", "Chat", "Chat"],
   openingChat: ["Opening Console Chat…", "Konsol sohbeti açılıyor…", "Konsolenchat wird geöffnet…", "Abriendo el chat de la consola…", "Abrindo o chat do console…"],
   show: ["Show", "Göster", "Anzeigen", "Mostrar", "Mostrar"],
+  topics: ["Activity types", "Etkinlik türleri", "Aktivitätstypen", "Tipos de actividad", "Tipos de atividade"],
+  critical: ["Critical only", "Yalnızca kritik olaylar", "Nur wichtige Ereignisse", "Solo eventos críticos", "Apenas eventos críticos"],
+  defaults: ["Restore defaults", "Varsayılanlara dön", "Standard wiederherstellen", "Restaurar valores predeterminados", "Restaurar padrões"],
+  saveFilters: ["Save filters", "Filtreleri kaydet", "Filter speichern", "Guardar filtros", "Salvar filtros"],
+  reloadFilters: ["Reload filters", "Filtreleri yeniden yükle", "Filter neu laden", "Volver a cargar los filtros", "Recarregar filtros"],
+  chooseTopics: ["Open Show to select activity types.", "Etkinlik türlerini seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um Aktivitätstypen auszuwählen.", "Abre Mostrar para elegir tipos de actividad.", "Abra Mostrar para selecionar tipos de atividade."],
   sources: ["Console sources", "Konsol kaynakları", "Konsolenquellen", "Fuentes de la consola", "Fontes do console"],
   sourceEvents: ["Sroster events", "Sroster olayları", "Sroster-Ereignisse", "Eventos de Sroster", "Eventos do Sroster"],
   sourceCommands: ["Commands", "Komutlar", "Befehle", "Comandos", "Comandos"],
@@ -24,7 +30,19 @@ export const consoleCopy = {
   loading: ["Loading activity…", "Etkinlikler yükleniyor…", "Aktivität wird geladen…", "Cargando actividad…", "Carregando atividades…"],
   recent: ["Recent activity", "Son etkinlikler", "Letzte Aktivität", "Actividad reciente", "Atividade recente"],
   observed: ["Observed by the publisher", "Yayıncı tarafından gözlemlendi", "Vom Publisher erfasst", "Observado por el publicador", "Observado pelo publicador"],
+  chooseLogSources: ["Open Show to select a log source.", "Günlük kaynağı seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um eine Protokollquelle auszuwählen.", "Abre Mostrar para seleccionar una fuente del registro.", "Abra Mostrar para selecionar uma fonte do registro."],
+  chooseLogCategories: ["Open Show to select which phBot log entries to display.", "Hangi phBot kayıtlarının gösterileceğini seçmek için Göster menüsünü açın.", "Öffne Anzeigen, um die gewünschten phBot-Protokolleinträge auszuwählen.", "Abre Mostrar para elegir qué entradas del registro de phBot ver.", "Abra Mostrar para escolher quais entradas do registro do phBot exibir."],
   empty: ["No matching activity.", "Eşleşen etkinlik yok.", "Keine passende Aktivität.", "No hay actividad que coincida.", "Nenhuma atividade correspondente."],
+} satisfies Record<string, Translation>;
+
+export const consoleTopicCopy = {
+  rare_items: ["Rare item pickups", "Nadir eşya toplamaları", "Seltene Gegenstandsfunde", "Recogidas de objetos raros", "Coletas de itens raros"],
+  levels: ["Level changes", "Seviye değişiklikleri", "Stufenänderungen", "Cambios de nivel", "Mudanças de nível"],
+  deaths: ["Deaths", "Ölümler", "Todesfälle", "Muertes", "Mortes"],
+  returns: ["Town returns", "Şehre dönüşler", "Stadtrückkehr", "Regresos a la ciudad", "Retornos à cidade"],
+  items: ["Other item pickups", "Diğer eşya toplamaları", "Weitere Gegenstandsfunde", "Otras recogidas de objetos", "Outras coletas de itens"],
+  connections: ["Connections", "Bağlantılar", "Verbindungen", "Conexiones", "Conexões"],
+  other: ["Other activity", "Diğer etkinlikler", "Weitere Aktivitäten", "Otras actividades", "Outras atividades"],
 } satisfies Record<string, Translation>;
 
 export const consoleLogCategories = {

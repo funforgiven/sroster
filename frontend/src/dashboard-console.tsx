@@ -4,7 +4,9 @@ import { Popover } from "@base-ui/react/popover";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 import { readableQueryData, api, type Character } from "./lib/api";
-import { consoleCopy, consoleLogCategories } from "./lib/console-copy";
+import { consoleCopy } from "./lib/console-copy";
+import { ConsoleLogFilters, useConsolePreferences } from "./console-log-filters";
+import { consoleDefaults, consoleTopics } from "./lib/console-preferences";
 import { consoleMessage, type ConsoleEntry } from "./lib/console-events";
 import { consoleLogRequest, visibleConsoleReporter } from "./lib/console-scope";
 import { useFilteredLiveRead } from "./lib/filtered-live-read";
@@ -15,12 +17,6 @@ import { ConsoleReporters } from "./console-reporters";
 import { RequestErrorText } from "./request-error-text";
 
 const ConsoleChat = lazy(() => import("./console-chat"));
-
-type LogCategory = keyof typeof consoleLogCategories;
-const logCategoryIds = Object.keys(consoleLogCategories) as LogCategory[];
-const sources = [
-  ["events", "sourceEvents"], ["commands", "sourceCommands"], ["log", "sourceLog"],
-] as const;
 
 const consoleKey = "dashboard-console";
 type ConsoleResult = { events: ConsoleEntry[] };
@@ -38,10 +34,15 @@ export default function DashboardConsole({
 }) {
   const locale = useLocale();
   const t = copyFor(consoleCopy, locale);
-  const categoryName = copyFor(consoleLogCategories, locale);
+  const session = readableQueryData(useSession());
+  const sessionScope = session?.cache_scope ?? null;
+  const prefs = useConsolePreferences(sessionScope);
+  const saved = readableQueryData(prefs);
+  const settings = saved ?? consoleDefaults;
+  const shown = { events: settings.sources.includes("events"), commands: settings.sources.includes("commands"), log: settings.sources.includes("log") };
+  const categories = new Set(settings.log_categories);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [selected, setSelected] = useState("");
-  const [shown, setShown] = useState({ events: true, commands: true, log: false });
-  const [categories, setCategories] = useState(() => new Set(logCategoryIds));
   const [cleared, setCleared] = useState(() => new Map<string, string>());
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<"log" | "chat">("log");
@@ -50,25 +51,24 @@ export default function DashboardConsole({
   const activeChatReporter = visibleConsoleReporter(members, chatReporter);
   if (selected !== logReporter) setSelected(logReporter);
   if (chatReporter !== activeChatReporter) setChatReporter(activeChatReporter);
-  const { scope, after, query } = consoleLogRequest(
+  const { scope, after, query, emptySelection } = consoleLogRequest(
     character == null ? logReporter : String(character), shown, categories, cleared,
+    settings.topics.length === consoleTopics.length ? undefined : settings.topics,
   );
-  const sessionScope = useSession().data?.cache_scope ?? null;
-  const observing = !!sessionScope && open && tab === "log";
+  const observing = !!saved && !!sessionScope && open && tab === "log" && emptySelection === null;
   const live = useFilteredLiveRead({
     path: "/api/console/live", namespace: consoleKey, scope: sessionScope, query, enabled: observing, valid: validConsole,
-    heartbeat: true, characterAccess: true,
+    heartbeat: true, characterAccess: true, sessionBound: true,
   });
   const events = useQuery({
     queryKey: [consoleKey, sessionScope, query],
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<ConsoleResult>("/api/console?" + query, { signal }),
+    queryFn: ({ signal }) => api<ConsoleResult>("/api/console?" + query, { signal, cacheScope: sessionScope }),
     enabled: (query) => observing && (!live || query.state.data === undefined),
     refetchInterval: observing && !live ? (shown.log && categories.size ? 1500 : 5000) : false,
   });
   const data = readableQueryData(events);
   const rows = data?.events ?? [];
-
   function setClearCursor(cursor?: string) {
     setCleared((previous) => {
       const next = new Map(previous);
@@ -80,7 +80,7 @@ export default function DashboardConsole({
 
   const logTools = (
     <div className="actions">
-      <Popover.Root>
+      <Popover.Root open={filterOpen} onOpenChange={setFilterOpen}>
         <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
           <SlidersHorizontal aria-hidden="true" />
           {t("show")}
@@ -88,30 +88,8 @@ export default function DashboardConsole({
         <Popover.Portal>
           <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
             <Popover.Popup className="layout-popover-popup console-popover-popup" lang={locale}>
-              <fieldset>
-                <legend>{t("sources")}</legend>
-                {sources.map(([key, label]) => <label key={key} className="checkbox-option">
-                  <input type="checkbox" checked={shown[key]}
-                    onChange={(event) => { const checked = event.target.checked; setShown((state) => ({ ...state, [key]: checked })); }} />
-                  {t(label)}
-                </label>)}
-              </fieldset>
-              <fieldset disabled={!shown.log}>
-                <legend>{t("botLogLines")}</legend>
-                {logCategoryIds.map((key) => <label key={key} className="checkbox-option">
-                  <input type="checkbox" checked={categories.has(key)} onChange={(event) => {
-                    const checked = event.target.checked;
-                    setCategories((previous) => {
-                      const next = new Set(previous);
-                      if (checked) next.add(key);
-                      else next.delete(key);
-                      return next;
-                    });
-                  }} />
-                  {categoryName(key)}
-                </label>)}
-              </fieldset>
-              {shown.log && <p className="muted">{t("optIn")}</p>}
+              {saved && session ? <ConsoleLogFilters key={sessionScope} saved={saved} session={session} onSaved={() => setFilterOpen(false)} />
+                : prefs.error ? <p role="alert"><RequestErrorText error={prefs.error} /></p> : <p role="status">{t("loading")}</p>}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
@@ -134,7 +112,11 @@ export default function DashboardConsole({
 
   const log = (
     <>
-      {!data && events.error ? (
+      {!saved && prefs.error ? (
+        <p role="alert"><RequestErrorText error={prefs.error} /></p>
+      ) : emptySelection ? (
+        <p className="muted" role="status">{t(emptySelection)}</p>
+      ) : !data && events.error ? (
         <p role="alert"><RequestErrorText error={events.error} /></p>
       ) : events.isPending ? (
         <p role="status">{t("loading")}</p>

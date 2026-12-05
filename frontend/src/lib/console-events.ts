@@ -1,4 +1,5 @@
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "./console-copy.ts";
+import { returnReason, rosterSummaryCopy } from "./roster-summary.ts";
 import { describe, eventKindLabel, type HistoryEvent } from "./history-events.ts";
 import { copyFor, type Locale } from "./locale.ts";
 
@@ -36,7 +37,10 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
     case "character_level_up": return t("levelUp");
     case "mastery_level_up": return t("masteryUp", { name: entry.label ?? t("mastery"), level: number(entry.amount) });
     case "skill_level_up": return t("skillUp", { name: entry.label ?? t("skill") });
-    case "return_to_town_plugin": return t("townReturn");
+    case "return_to_town_plugin":
+      return entry.label ? copyFor(rosterSummaryCopy, locale)(returnReason(entry.label)) : t("townReturn");
+    case "return_to_town_native":
+      return copyFor(rosterSummaryCopy, locale)("native");
     case "town_loaded": return t("townLoaded");
     case "blacksmith_enter": return t("blacksmithEnter");
     case "repair_item": return entry.label ? t("repairItem", { name: entry.label }) : t("repairEquipment");
