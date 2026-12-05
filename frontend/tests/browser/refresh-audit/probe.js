@@ -76,16 +76,39 @@
       }
       if (!region().querySelector('canvas')) throw Error('Consented viewer did not mount');
     }
+    let editor, edited;
+    if (test.editor) {
+      const summary = test.editor === 'summary';
+      const parent = summary ? region() : region().querySelector('section[aria-label="Console"]');
+      const trigger = [...(parent?.querySelectorAll('button') ?? [])].find(button =>
+        button.textContent.trim() === (summary ? 'Customize summary' : 'Show'));
+      if (!trigger || trigger.disabled) throw Error('Settings trigger unavailable: ' + test.editor);
+      trigger.scrollIntoView({block:'center'});
+      trigger.click();
+      await settled(client);
+      editor = document.querySelector(summary ? '.roster-summary-dialog' : '.console-popover-popup');
+      edited = editor?.querySelector('input[type=checkbox]');
+      if (!edited || edited.disabled) throw Error('Editor has no available settings: ' + test.editor);
+      edited.click();
+      if (summary) {
+        const selected = editor.querySelectorAll('input[type=radio]')[1];
+        selected.click();
+        await settled(client);
+        if (!editor.querySelector('input[type=search]')) throw Error('Selected-item picker did not open');
+      }
+    }
     const content = region();
     const message = content.innerText.trim();
     if ((!test.guest && message.includes('Sign in to see your characters')) || message.includes('This page could not load'))
       throw Error('Unexpected initial page: ' + message.slice(0,100));
-    const watched = [...content.querySelectorAll('h1,h2,h3,.panel,.data-card,.sro-bag-grid,canvas,[role=tabpanel],' + controls)].filter(shown);
+    const watched = [...content.querySelectorAll('h1,h2,h3,.panel,.data-card,.sro-bag-grid,canvas,[role=tabpanel],' + controls),
+      ...(editor ? [editor, ...editor.querySelectorAll(controls)] : [])].filter(shown);
     const labels = new Map(watched.map(node => {
       const group = node.closest('.sro-count-row,.sro-slot,.panel,[role=tabpanel]');
       return [node, description(node) + (group && group !== node ? ' in ' + group.className : '')];
     }));
-    const focus = chosen ?? [...content.querySelectorAll(controls)].find(shown);
+    const focus = edited ?? chosen ?? [...content.querySelectorAll(controls)].find(shown);
+    const draftChecked = edited?.checked;
     focus?.focus({preventScroll:true});
     const heading = content.querySelector('h1') ?? content.querySelector('h2');
     const page = () => heading ? heading.getBoundingClientRect().top + window.scrollY : 0;
@@ -104,12 +127,14 @@
         if (Math.abs(dx)>1 || Math.abs(dy)>1) errors.add('Focused control moved ' + dx + ',' + dy + 'px: ' + description(focus));
       }
       if (chosen && chosen.getAttribute('aria-pressed') !== 'true') errors.add('Selected filter changed');
+      if (edited && edited.checked !== draftChecked) errors.add('Unsaved preference changed');
       for (const node of watched) if (!shown(node)) errors.add('Disappeared during ' + phase + ': ' + labels.get(node));
       if (Math.abs(page() - initial) > 1) errors.add('Heading shifted ' + Math.round(page() - initial) + 'px');
       if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) errors.add('Horizontal overflow');
     }
     const observer = new MutationObserver(check);
     observer.observe(content, {childList:true, subtree:true});
+    if (editor) observer.observe(editor, {childList:true, subtree:true});
     const timer = setInterval(check, 20);
     async function generation() { return (await (await nativeFetch('/__audit/generation', {cache:'no-store'})).text()).trim(); }
     try {

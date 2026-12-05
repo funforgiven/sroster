@@ -37,6 +37,7 @@ export async function casesFor(frontend) {
   for (const path of ['/layouts?surface=roster&device=phone&sort=newest',
     '/layouts?surface=roster&device=computer&sort=used']) cases.push({path});
   cases.push({path:'/characters/1/3d', openViewer:true});
+  cases.push({path:'/', editor:'summary'}, {path:'/characters/1?panel=overview', editor:'console'});
   for (const path of ['/', '/market', '/layouts', '/layouts/00000000-0000-4000-a000-000000000001',
     '/shared#' + 'b'.repeat(43), '/stream#' + 'c'.repeat(43)]) cases.push({path,guest:true});
   return cases;
