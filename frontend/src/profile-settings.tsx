@@ -924,7 +924,7 @@ function SavedProfileSettingsPage({
     : panel === "academy" && section === "Options" ? panel : null;
   const passwordEditor = visible && canWrite && passwordPanel && <MatchingPasswordEditor key={`${id}:${passwordPanel}`}
     id={id} name={character.name} panel={passwordPanel} profile={profile ?? null} csrf={csrf}
-    revision={editable && !query.error ? data?.matching_password_revision ?? null : null}
+    revision={editable ? data?.matching_password_revision ?? null : null}
     configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
     required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
     busy={save.blocked || !editable || awaitingReadback} />;

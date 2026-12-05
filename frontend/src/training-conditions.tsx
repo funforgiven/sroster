@@ -36,7 +36,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
   const profile = sample?.profile;
   const revision = sample?.condition_revision;
   const levelType = (sample?.condition_types ?? [legacyConditionType]).find(({ kind }) => kind === "level");
-  const editable = !query.error && canWrite && Boolean(csrf) && character.online && rules != null && levelType != null
+  const editable = canWrite && Boolean(csrf) && character.online && rules != null && levelType != null
     && profile != null && profile === character.profile
     && revision != null && revision === character.training_conditions_edit_revision;
   const current = editable && edit !== null && edit.character === id && edit.revision === revision && edit.profile === profile;
@@ -64,7 +64,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
   }
 
   function confirm() {
-    if (!edit || !changes || !review || save.blocked) return;
+    if (query.isError || !edit || !changes || !review || save.blocked) return;
     save.submit({ action: "edit_training_condition", request_id: crypto.randomUUID(),
       parameters: { profile: edit.profile, expected_revision: edit.revision, changes } });
   }
@@ -136,7 +136,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
                   level: Number(edit.level).toLocaleString(locale), area: edit.area,
                 }) : t("addPrompt", { level: Number(edit.level).toLocaleString(locale), area: edit.area })}</p>
               <div className="actions">
-                <Button type="button" onClick={confirm} disabled={!changes || save.blocked}>{t("confirm")}</Button>
+                <Button type="button" onClick={confirm} disabled={query.isError || !changes || save.blocked}>{t("confirm")}</Button>
                 {changingTarget && <Button type="button" variant="outline" disabled={save.blocked}
                   onClick={() => setEdit({ ...edit, review: false })}>{t("back")}</Button>}
                 <Dialog.Close render={<Button variant="outline" disabled={save.pending} />}>{t("close")}</Dialog.Close>
