@@ -1,8 +1,47 @@
 import type { Character } from "./api";
 import type { Translation } from "./locale";
 
-export type TownReturn = { at: number; reason: "plugin" | "dashboard" | "schedule" };
-export type TownReturns = { returns: Record<string, TownReturn | null> };
+export const returnReasons = ["plugin", "dashboard", "schedule", "party_return", "party_repair",
+  "party_supplies", "party_inventory", "party_regroup", "party_upgrade", "party_quest", "native"] as const;
+export type TownReturn = { at: number; reason: string; detail?: string };
+export function returnReason(reason: string) {
+  return returnReasons.find((key) => key === reason) ?? "unknownReason";
+}
+export type DropChoice = { server: string; locale: number | null; model: number; label: string | null };
+export type DropObservation = Omit<DropChoice, "server"> & { count: number };
+export type TownReturns = {
+  returns: Record<string, TownReturn | null>;
+  drops?: Record<string, DropObservation[]>;
+  drop_counts?: Record<string, number>;
+};
+export const defaultMetrics = ["next_level", "training_area", "last_return", "bot_activity", "uninterrupted", "drops_24h"] as const;
+export const summaryMetrics = [...defaultMetrics, "free_slots", "gold"] as const;
+export type SummaryMetric = typeof summaryMetrics[number];
+export type SummaryPreferences = {
+  revision: number; view: "summary" | "table"; visible: SummaryMetric[]; drop_items: DropChoice[] | null;
+};
+export const dropKey = (item: DropChoice) => JSON.stringify([item.server, item.locale, item.model]);
+
+export function dropChoices(members: readonly Character[], drops: TownReturns["drops"],
+  selected: readonly DropChoice[], catalog: readonly DropChoice[]) {
+  const options = new Map<string, DropChoice>();
+  function add(item: DropChoice) {
+    const key = dropKey(item);
+    if (!options.has(key) || item.label) options.set(key, item);
+  }
+  for (const item of selected) add(item);
+  for (const member of members) {
+    const locale = typeof member.game_locale === "number" ? member.game_locale : null;
+    for (const item of member.inventory ?? []) {
+      if (item.model) add({ server: member.server, locale, model: item.model, label: item.name });
+    }
+    for (const item of drops?.[member.id] ?? []) {
+      add({ server: member.server, locale: item.locale, model: item.model, label: item.label });
+    }
+  }
+  for (const item of catalog) add(item);
+  return [...options.values()];
+}
 
 export const rosterSummaryCopy = {
   summary: ["Summary", "Özet", "Übersicht", "Resumen", "Resumo"],
@@ -10,11 +49,41 @@ export const rosterSummaryCopy = {
   view: ["Roster view", "Kadro görünümü", "Kaderansicht", "Vista de la lista", "Visualização da lista"],
   groupPresence: ["{online}/{total} online", "{online}/{total} çevrimiçi", "{online}/{total} online", "{online}/{total} en línea", "{online}/{total} online"],
   level: ["Level {level}", "Seviye {level}", "Stufe {level}", "Nivel {level}", "Nível {level}"],
-  nextLevel: ["Level-up estimate", "Seviye tahmini", "Aufstieg in ca.", "Subida estimada", "Próximo nível (est.)"],
-  lastReturn: ["Last town return", "Şehre son dönüş", "Letzte Stadtrückkehr", "Último regreso a la ciudad", "Último retorno à cidade"],
-  noReturn: ["No recent return", "Yakın zamanda dönüş yok", "Keine kürzliche Rückkehr", "Sin regreso reciente", "Sem retorno recente"],
+  next_level: ["Level-up estimate", "Seviye tahmini", "Aufstieg in ca.", "Subida estimada", "Próximo nível (est.)"],
+  last_return: ["Last town return", "Şehre son dönüş", "Letzte Stadtrückkehr", "Último regreso a la ciudad", "Último retorno à cidade"],
+  noReturn: ["No return recorded", "Kayıtlı dönüş yok", "Keine Rückkehr erfasst", "Sin regresos registrados", "Nenhum retorno registrado"],
   unavailable: ["Unavailable", "Kullanılamıyor", "Nicht verfügbar", "No disponible", "Indisponível"],
-  training: ["Training area", "Antrenman alanı", "Trainingsgebiet", "Zona de entrenamiento", "Área de treino"],
+  training_area: ["Training area", "Antrenman alanı", "Trainingsgebiet", "Zona de entrenamiento", "Área de treino"],
+  bot_activity: ["Bot activity", "Bot etkinliği", "Bot-Aktivität", "Actividad del bot", "Atividade do bot"],
+  uninterrupted: ["Uninterrupted botting", "Kesintisiz bot süresi", "Ununterbrochene Laufzeit", "Tiempo de bot sin interrupción", "Tempo de bot sem interrupção"],
+  drops_24h: ["Items picked up · 24h", "Toplanan eşyalar · 24 sa.", "Aufgehobene Gegenstände · 24 Std.", "Objetos recogidos · 24 h", "Itens coletados · 24 h"],
+  gold: ["Gold", "Altın", "Gold", "Oro", "Ouro"],
+  free_slots: ["Free bag slots", "Çantadaki boş yuvalar", "Freie Taschenplätze", "Espacios libres en la bolsa", "Espaços livres na bolsa"],
+  running: ["Botting", "Bot çalışıyor", "Bot läuft", "Bot en marcha", "Bot em execução"],
+  stopped: ["Stopped", "Durduruldu", "Angehalten", "Detenido", "Parado"],
+  configure: ["Customize summary", "Özeti özelleştir", "Übersicht anpassen", "Personalizar resumen", "Personalizar resumo"],
+  metrics: ["Visible metrics", "Gösterilen bilgiler", "Sichtbare Werte", "Datos visibles", "Dados visíveis"],
+  counted: ["Items to count", "Sayılacak eşyalar", "Zu zählende Gegenstände", "Objetos que contar", "Itens a contar"],
+  allItems: ["All pickups", "Tüm toplanan eşyalar", "Alle aufgehobenen Gegenstände", "Todos los objetos recogidos", "Todos os itens coletados"],
+  selectedItems: ["Selected items", "Seçilen eşyalar", "Ausgewählte Gegenstände", "Objetos seleccionados", "Itens selecionados"],
+  catalog: ["Search this character’s item catalog", "Bu karakterin eşya kataloğunda ara", "Gegenstandskatalog dieses Charakters durchsuchen", "Buscar en el catálogo de este personaje", "Buscar no catálogo deste personagem"],
+  search: ["Search by item name or model ID", "Eşya adı veya model kimliğiyle ara", "Nach Gegenstandsname oder Modell-ID suchen", "Buscar por nombre o ID de modelo", "Buscar por nome ou ID do modelo"],
+  noItems: ["No matching items", "Eşleşen eşya yok", "Keine passenden Gegenstände", "Ningún objeto coincide", "Nenhum item correspondente"],
+  item: ["Model {id}", "Model {id}", "Modell {id}", "Modelo {id}", "Modelo {id}"],
+  locale: ["Game locale {id}", "Oyun sürümü {id}", "Spielregion {id}", "Región de juego {id}", "Região do jogo {id}"],
+  more: ["More matches", "Daha fazla sonuç", "Weitere Treffer", "Más resultados", "Mais resultados"],
+  cancel: ["Cancel", "İptal", "Abbrechen", "Cancelar", "Cancelar"],
+  save: ["Save summary", "Özeti kaydet", "Übersicht speichern", "Guardar resumen", "Salvar resumo"],
+  reset: ["Restore defaults", "Varsayılanlara dön", "Standard wiederherstellen", "Restablecer valores", "Restaurar padrão"],
+  changed: ["Settings changed in another session. Reopen to edit the latest version.", "Ayarlar başka bir oturumda değişti. Güncel sürümü düzenlemek için yeniden aç.", "Die Einstellungen wurden in einer anderen Sitzung geändert. Öffne sie erneut, um die aktuelle Version zu bearbeiten.", "La configuración cambió en otra sesión. Vuelve a abrirla para editar la versión actual.", "As configurações mudaram em outra sessão. Reabra para editar a versão atual."],
+  party_return: ["Coordinated party return", "Toplu grup dönüşü", "Gemeinsame Gruppenrückkehr", "Regreso coordinado del grupo", "Retorno coordenado do grupo"],
+  party_repair: ["Party return for repairs", "Onarım için toplu dönüş", "Gruppenrückkehr zur Reparatur", "Regreso del grupo para reparar", "Retorno do grupo para reparos"],
+  party_supplies: ["Party return for supplies", "İkmal için toplu dönüş", "Gruppenrückkehr für Vorräte", "Regreso del grupo por suministros", "Retorno do grupo para reabastecer"],
+  party_inventory: ["Party return to empty bags", "Çantaları boşaltmak için toplu dönüş", "Gruppenrückkehr zum Leeren der Taschen", "Regreso del grupo para vaciar las bolsas", "Retorno do grupo para esvaziar as bolsas"],
+  party_regroup: ["Party regroup", "Grup yeniden toplanıyor", "Gruppe sammelt sich", "Reagrupación del grupo", "Reagrupamento do grupo"],
+  party_upgrade: ["Party return for upgrades", "Yükseltme için toplu dönüş", "Gruppenrückkehr für Verbesserungen", "Regreso del grupo para mejoras", "Retorno do grupo para melhorias"],
+  party_quest: ["Party return for a quest", "Görev için toplu dönüş", "Gruppenrückkehr für eine Quest", "Regreso del grupo por una misión", "Retorno do grupo para missão"],
+  native: ["phBot return", "phBot dönüşü", "phBot-Rückkehr", "Regreso de phBot", "Retorno do phBot"],
   unknownReason: ["Reason unavailable", "Dönüş nedeni bilinmiyor", "Grund nicht verfügbar", "Motivo no disponible", "Motivo indisponível"],
   plugin: ["Plugin requested return", "Eklenti dönüş istedi", "Plugin forderte Rückkehr an", "El complemento solicitó el regreso", "O plugin solicitou o retorno"],
   dashboard: ["Dashboard command", "Panel komutu", "Dashboard-Befehl", "Comando del panel", "Comando do painel"],

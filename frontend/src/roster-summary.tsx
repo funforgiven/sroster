@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, type Character } from "./lib/api";
@@ -6,7 +6,8 @@ import { characterPresence } from "./lib/character-presence";
 import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapPointFormatter } from "./lib/map-copy";
-import { levelEtaMinutes, rosterCampPoint, rosterSummaryCopy, type TownReturn, type TownReturns } from "./lib/roster-summary";
+import { levelEtaMinutes, rosterCampPoint, rosterSummaryCopy, returnReason, type SummaryMetric, type TownReturns } from "./lib/roster-summary";
+import { levelDuration } from "./lib/history-events";
 import { shellCopy } from "./lib/shell-copy";
 
 export function useRosterTownReturns(scope: string | null, enabled: boolean) {
@@ -21,9 +22,10 @@ export function useRosterTownReturns(scope: string | null, enabled: boolean) {
   });
 }
 
-export function RosterSummary({ members, returns, select }: {
+export function RosterSummary({ members, observations, metrics, select }: {
   members: Character[];
-  returns: Record<string, TownReturn | null> | undefined;
+  observations: TownReturns | undefined;
+  metrics: readonly SummaryMetric[];
   select?: (member: Character) => ReactNode;
 }) {
   const t = useCopy(rosterSummaryCopy);
@@ -32,13 +34,37 @@ export function RosterSummary({ members, returns, select }: {
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const minutes = new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "short" });
   const coordinates = mapPointFormatter(locale, true);
-  return <div className="roster-summary-grid">
+  const gridRows = { "--summary-rows": metrics.length + 1, "--metric-rows": metrics.length } as CSSProperties;
+  return <div className="roster-summary-grid" style={gridRows}>
     {members.map((member) => {
       const eta = levelEtaMinutes({ online: member.online, level_eta_seconds: member.level_eta_seconds });
-      const returned = returns?.[member.id];
+      const returned = observations?.returns[member.id];
       const when = returned && new Date(returned.at * 1000);
       const point = rosterCampPoint(member.camp_x, member.camp_y, member.camp_z);
       const presence = characterPresence(member);
+      function value(metric: SummaryMetric): ReactNode {
+        switch (metric) {
+          case "next_level": return eta === undefined ? t("unavailable") : minutes.format(eta);
+          case "training_area": return point ? <>
+            <span>{coordinates(point)}</span>{member.camp && <small>{member.camp}</small>}
+          </> : member.camp || t("unavailable");
+          case "last_return": return when && returned ? <>
+            <time dateTime={when.toISOString()}>{date.format(when)}</time>
+            <small>{returned.detail || t(returnReason(returned.reason))}</small>
+          </> : t(observations ? "noReturn" : "unavailable");
+          case "bot_activity":
+            if (!member.online) return shell("offline");
+            if (typeof member.bot_activity === "string" && member.bot_activity) return member.bot_activity;
+            return t(typeof member.botting === "boolean" ? member.botting ? "running" : "stopped" : "unavailable");
+          case "uninterrupted":
+            if (!member.online) return shell("offline");
+            if (member.botting === false) return t("stopped");
+            return typeof member.botting_seconds === "number" ? levelDuration(member.botting_seconds, locale) : t("unavailable");
+          case "drops_24h": return observations?.drop_counts?.[member.id]?.toLocaleString(locale) ?? t("unavailable");
+          case "free_slots": return member.free_slots?.toLocaleString(locale) ?? t("unavailable");
+          case "gold": return typeof member.gold === "number" ? member.gold.toLocaleString(locale) : t("unavailable");
+        }
+      }
       return <article className="panel roster-summary-card" key={member.id}>
         <header className="roster-summary-header">
           {select?.(member)}
@@ -48,26 +74,11 @@ export function RosterSummary({ members, returns, select }: {
           </div>
           <span className="badge" data-tone={presence === "online" ? "ok" : undefined}>{shell(presence === "stale" ? "offline" : presence)}</span>
         </header>
-        <dl className="roster-summary-metrics">
-          <div>
-            <dt>{t("nextLevel")}</dt>
-            <dd>{eta === undefined ? t("unavailable") : minutes.format(eta)}</dd>
+        {metrics.length > 0 && <dl className="roster-summary-metrics">{metrics.map((metric) => (
+          <div key={metric} data-metric={metric}>
+            <dt>{t(metric)}</dt><dd>{value(metric)}</dd>
           </div>
-          <div>
-            <dt>{t("training")}</dt>
-            <dd>{point ? <>
-              <span>{coordinates(point)}</span>
-              {member.camp && <small>{member.camp}</small>}
-            </> : member.camp || t("unavailable")}</dd>
-          </div>
-          <div>
-            <dt>{t("lastReturn")}</dt>
-            <dd>{when && returned ? <>
-              <time dateTime={when.toISOString()}>{date.format(when)}</time>
-              <small>{t(Object.hasOwn(rosterSummaryCopy, returned.reason) ? returned.reason : "unknownReason")}</small>
-            </> : t(returns ? "noReturn" : "unavailable")}</dd>
-          </div>
-        </dl>
+        ))}</dl>}
       </article>;
     })}
   </div>;
