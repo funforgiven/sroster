@@ -24,7 +24,8 @@ import { RequestErrorText } from "./request-error-text";
 import { GroupedCharacterChoices } from "./roster-character-choices";
 import { RosterGroupActions } from "./roster-group-actions";
 import { RosterSummary, useRosterTownReturns } from "./roster-summary";
-import { rosterSummaryCopy } from "./lib/roster-summary";
+import { SummarySettings, useSummaryPreferences } from "./roster-summary-settings";
+import { defaultMetrics, rosterSummaryCopy, type SummaryPreferences } from "./lib/roster-summary";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -265,8 +266,18 @@ export function OrganizedRoster({
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
   const [sharing, setSharing] = useState(false);
   const [arranging, setArranging] = useState(false);
-  const [view, setView] = useState<"summary" | "table">("summary");
+  const settings = useSummaryPreferences(scope, csrf);
+  const [localView, setLocalView] = useState<SummaryPreferences["view"]>();
+  const view = (settings.save.isPending ? settings.save.variables?.view : null) ?? localView ?? settings.data?.view ?? "summary";
   const showTable = arranging || view === "table";
+  function setView(next: SummaryPreferences["view"]) {
+    if (settings.editable && settings.data) {
+      if (!settings.save.isPending && settings.data.view !== next) {
+        setLocalView(undefined);
+        settings.save.mutate({ ...settings.data, view: next });
+      }
+    } else setLocalView(next);
+  }
   const returns = useRosterTownReturns(scope, !showTable && members.length > 0);
   const [editor, setEditor] = useState<{ group: RosterGroup; revision: number } | null>(null);
   const [remove, setRemove] = useState<{ id: string; revision: number } | null>(null);
@@ -334,14 +345,17 @@ export function OrganizedRoster({
   const markAction = <Suspense key="roster-mark" fallback={null}>
     <MarkButton targets={org ? selected : []} csrf={csrf} draft="roster" />
   </Suspense>;
-  const viewPicker = <div className="segmented" role="group" aria-label={summaryText("view")}>
+  const viewPicker = <><div className="segmented" role="group" aria-label={summaryText("view")}>
     <Button variant="ghost" size="sm" aria-pressed={!showTable} disabled={arranging}
       onClick={() => setView("summary")}>{summaryText("summary")}</Button>
     <Button variant="ghost" size="sm" aria-pressed={showTable}
       onClick={() => setView("table")}>{summaryText("table")}</Button>
-  </div>;
+  </div>
+    {!showTable && <SummarySettings key={scope} controls={settings} members={members} observations={readableQueryData(returns)} />}
+    {showTable && settings.save.error && <span role="alert"><RequestErrorText error={settings.save.error} /></span>}
+  </>;
   const summary = (rows: Character[], selectable = true) => <RosterSummary members={rows}
-    returns={readableQueryData(returns)?.returns}
+    metrics={settings.data?.visible ?? defaultMetrics} observations={readableQueryData(returns)}
     select={selectable ? (row) => <PickRows rows={[row]}
       label={t("pickCharacter", { name: row.name, server: row.server })} selection={selection} /> : undefined} />;
   if (!org)
