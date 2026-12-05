@@ -79,7 +79,10 @@ export function ActivityStatus({ result }: { result: ReturnType<typeof useActivi
   if (result.isPending) return <p role="status">{t("loading")}</p>;
   if (frame?.at == null) return <p>{t("waiting")}</p>;
   const at = new Date(frame.at * 1000);
-  return <p className="muted">{t(frame.fresh ? "observed" : "stale")}{" "}
+  return <p className="muted activity-observation">
+    <span className="activity-observation-state" data-stale-label={t("stale")}>
+      <span>{t(frame.fresh ? "observed" : "stale")}</span>
+    </span>{" "}
     <time dateTime={at.toISOString()}>{at.toLocaleString(locale)}</time></p>;
 }
 

@@ -1055,6 +1055,12 @@ body:has(.stream-page) {
 }
 .roster-summary-card:not(:has(dl)) .roster-summary-header { padding-block-end: .8rem; }
 .pin-dialog.roster-summary-dialog { width: min(32rem, calc(100vw - 2rem)); }
+.activity-observation-state { display: grid; }
+.activity-observation-state > span,
+.activity-observation-state::before { grid-area: 1 / 1; }
+/* Reserve the translated stale label's height across successful and failed live reads. */
+.activity-observation-state::before { content: attr(data-stale-label); visibility: hidden; }
+.activity-observation time { display: block; font-variant-numeric: tabular-nums; }
 .roster-summary-dialog fieldset { margin: 0; min-width: 0; }
 .roster-summary-dialog legend { margin-inline-start: -.35rem; }
 .preference-options { display: grid; gap: 0 .875rem; min-width: 0; }
