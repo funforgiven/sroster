@@ -1,0 +1,125 @@
+// Loaded only in the instrumented test build. Requests and sockets use the real, local Axum receiver.
+(() => {
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const nativeFetch = window.fetch;
+  const NativeSocket = window.WebSocket;
+  const sockets = new Set();
+  let phase = 'normal';
+  let failures = 0;
+  window.fetch = async (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input, location.href);
+    if (url.pathname.startsWith('/api/') && phase !== 'normal') {
+      const reject = phase === 'fail';
+      await pause(75);
+      if (reject) {
+        failures++;
+        return new Response('{"error":"Temporary fixture interruption"}', {status: 503});
+      }
+    }
+    return nativeFetch.call(window, input, options);
+  };
+  window.WebSocket = class extends NativeSocket {
+    constructor(...args) {
+      super(...args);
+      sockets.add(this);
+      this.addEventListener('close', () => sockets.delete(this));
+    }
+  };
+
+  function region() { return document.querySelector('main') ?? document.getElementById('root'); }
+  function shown(node) { return node.isConnected && node.getBoundingClientRect().height > 0; }
+  function description(node) { return node.tagName + ' ' + (node.getAttribute('aria-label') || node.textContent?.trim() || node.id || node.name || node.type || node.className || '').slice(0, 50); }
+
+  async function settled(client) {
+    let quiet = 0;
+    for (let n = 0; n < 100; n++) {
+      const visible = region()?.innerText.trim() || region()?.querySelector('canvas');
+      quiet = visible && !client.isFetching() && client.getQueryCache().getAll().length ? quiet + 1 : 0;
+      if (quiet >= 4) return;
+      await pause(80);
+    }
+    throw Error('Page did not settle after loading');
+  }
+
+  window.checkRefresh = async test => {
+    const client = window.auditClient;
+    await settled(client);
+    const controls = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)';
+    let chosen;
+    if (test.choice !== undefined) {
+      chosen = region().querySelectorAll('.segmented button[aria-pressed]')[test.choice];
+      if (!chosen) throw Error('Filter choice missing');
+      chosen.click();
+      await settled(client);
+    }
+    if (test.path.includes('panel=inventory&tab=carried')) {
+      const pages = region().querySelectorAll('.sro-bag-pages button');
+      if (pages.length !== 3) throw Error('Synthetic 96-slot bag must have three pages');
+      chosen = pages[2];
+      chosen.click();
+      await settled(client);
+    }
+    if (test.openViewer) {
+      const open = region().querySelector('.world3d-consent .actions button');
+      if (!open) throw Error('Missing 3D consent action');
+      open.click();
+      await settled(client);
+      if (!region().querySelector('canvas')) throw Error('Consented viewer did not mount');
+    }
+    const content = region();
+    const message = content.innerText.trim();
+    if ((!test.guest && message.includes('Sign in to see your characters')) || message.includes('This page could not load'))
+      throw Error('Unexpected initial page: ' + message.slice(0,100));
+    const watched = [...content.querySelectorAll('h1,h2,h3,.panel,.data-card,.sro-bag-grid,canvas,[role=tabpanel],' + controls)].filter(shown);
+    const focus = chosen ?? [...content.querySelectorAll(controls)].find(shown);
+    focus?.focus({preventScroll:true});
+    const heading = content.querySelector('h1') ?? content.querySelector('h2');
+    const page = () => heading ? heading.getBoundingClientRect().top + window.scrollY : 0;
+    const initial = page();
+    const start = focus?.getBoundingClientRect();
+    const position = start && start.bottom>0 && start.top<innerHeight
+      ? [start.left + scrollX, start.top + scrollY] : null;
+    const errors = new Set();
+    function check() {
+      if (content !== region()) errors.add('Page root replaced');
+      if (focus && document.activeElement !== focus) errors.add('Focus lost: ' + description(focus));
+      if (position && focus?.isConnected) {
+        const now = focus.getBoundingClientRect();
+        const dx = Math.round(now.left + scrollX - position[0]);
+        const dy = Math.round(now.top + scrollY - position[1]);
+        if (Math.abs(dx)>1 || Math.abs(dy)>1) errors.add('Focused control moved ' + dx + ',' + dy + 'px: ' + description(focus));
+      }
+      if (chosen && chosen.getAttribute('aria-pressed') !== 'true') errors.add('Selected filter changed');
+      for (const node of watched) if (!shown(node)) errors.add('Disappeared: ' + description(node));
+      if (Math.abs(page() - initial) > 1) errors.add('Heading shifted ' + Math.round(page() - initial) + 'px');
+      if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) errors.add('Horizontal overflow');
+    }
+    const observer = new MutationObserver(check);
+    observer.observe(content, {childList:true, subtree:true});
+    const timer = setInterval(check, 20);
+    async function generation() { return (await (await nativeFetch('/__audit/generation', {cache:'no-store'})).text()).trim(); }
+    try {
+      const previous = await generation();
+      let current = previous;
+      for (let i=0; i<35 && current===previous; i++) { await pause(80); current=await generation(); }
+      if (!current || current===previous) errors.add('No new publisher generation during observation');
+      await pause(100);
+      check();
+      phase = 'fail';
+      for (const socket of sockets) if (socket.readyState < 2) socket.close();
+      await client.invalidateQueries();
+      await pause(130);
+      check();
+      phase = 'delay';
+      await client.invalidateQueries();
+      await pause(130);
+      check();
+    } finally {
+      phase = 'normal';
+      observer.disconnect();
+      clearInterval(timer);
+    }
+    return {errors:[...errors], heading:heading?.textContent ?? message.slice(0, 55),
+      controls:watched.length, failedReads:failures, dark:matchMedia('(prefers-color-scheme: dark)').matches};
+  };
+})();

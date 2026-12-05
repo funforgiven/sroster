@@ -1,0 +1,17 @@
+# Route refresh audit
+
+Run this opt-in browser check after frontend implementation. It uses Python 3, Node 24 or later, installed frontend dependencies and a Chromium executable. Supply a built Axum binary or a locally available Podman API image. Run from the repository root.
+
+```sh
+python3 frontend/tests/browser/refresh-audit/run.py \
+  --api backend/target/debug/sroster-api \
+  --results /tmp/sroster-refresh-results.json
+```
+
+Use `--repo /path/to/checkout` to test another frontend and its publisher fixture, `--match /history` for individual routes, or `--image localhost/sroster-api:<revision>` to use a specific API release. The runner creates a temporary SQLite database, isolated browser profiles and a test-only instrumented Vite bundle. Both listeners bind to loopback. Set `--port` to choose another unused pair of consecutive ports.
+
+A synthetic phBot fixture publishes a character and 96 carried slots. The test enters signed-in, signed-out, published layout, feedback review, character-sharing and stream views. The route matrix reads the router paths, character panel names and tab registry from the checkout under test. It also covers History and Preferences subviews and nondefault Market, Items, Notes and gallery filters.
+
+Desktop and phone run in separate Chromium processes, each visiting one page at a time. The phone viewport uses the system dark theme. Each case waits for an initial rendered view, focuses a control, waits for a fresh publisher report, disconnects active WebSockets, injects HTTP 503 responses into a background refetch, then restores successful reads. The results report disappearing headings, panels and controls, focus or filter loss, movement of the heading or visible focused control and horizontal overflow. The inventory case selects page three before the exercise. A nonzero exit status indicates flagged views or a fixture failure.
+
+The normal production bundle contains no test instrumentation. The synthetic data covers the available and empty states it can generate. Native 3D art fidelity, conditional gameplay states for particular servers and device thermal behavior require separate fixtures.

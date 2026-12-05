@@ -1,0 +1,84 @@
+"""Run a synthetic publisher against the disposable refresh-audit database."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import time
+import urllib.request
+
+repository, database, origin = sys.argv[1:]
+sys.path.insert(0, str(Path(repository) / "plugin" / "tests"))
+from test_publisher import PublisherTests
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+fixture = PublisherTests()
+fixture.setUp()
+db = sqlite3.connect(database)
+with db:
+    db.execute("""INSERT INTO sroster_player VALUES
+        (1,'https://auth.cloud.fahrican.com','fixture-owner','Fixture owner','owner')""")
+    db.execute("INSERT INTO web_sessions VALUES (?,1,'synthetic-csrf',unixepoch()+3600)",
+               (digest(os.environ["AUDIT_SESSION"]),))
+    db.execute("""INSERT INTO sroster_installation(name,credential_digest,created_at,owner_id)
+        VALUES ('Fixture installation',?,CURRENT_TIMESTAMP,1)""", (digest(fixture.token),))
+    board = {"grid": {"mode": "simple", "blocks": []},
+             "blocks": [{"kind": "characters", "visible": True, "width": 2}]}
+    db.execute("""INSERT INTO layout_gallery
+        (id,owner,surface,device,source,title,author,visibility,board,created)
+        VALUES ('00000000-0000-4000-a000-000000000001',1,'roster','computer',
+        '00000000-0000-4000-a000-000000000004','Fixture layout','Fixture author','public',?,unixepoch())""",
+               (json.dumps(board),))
+    db.execute("""INSERT INTO feedback(id,author,request_id,category,page,message,created,relay_state)
+        VALUES ('00000000-0000-4000-a000-000000000002',1,'fixture-request','idea','/',
+        'Synthetic feedback for the refresh audit',unixepoch(),'not_configured')""")
+    db.execute("""INSERT INTO notes VALUES
+        ('00000000-0000-4000-a000-000000000003',1,'Fixture note','Synthetic note',0,'[]',1,unixepoch())""")
+
+bag = fixture.plugin.get_inventory.return_value
+bag["size"] = 109  # Equipment followed by three pages of 32 carried slots.
+bag["items"].extend([None] * (bag["size"] - len(bag["items"])))
+for slot in (45, 77):
+    bag["items"][slot] = dict(name=f"Fixture potion {slot}", model=8,
+                              servername="ITEM_ETC_HP_POTION_01", quantity=3)
+character = fixture.plugin.get_character_data()
+
+
+def publish():
+    containers = {}
+    report = fixture.plugin.collect(character, containers, {})
+    contents = {key: report[key] for key in ("server", "name", "at")}
+    contents["containers"] = containers
+    for path, body in (("report", report), ("containers", contents)):
+        request = urllib.request.Request(f"{origin}/v1/{path}", json.dumps(body).encode(),
+                                        {"Content-Type": "application/json",
+                                         "Authorization": "Bearer " + fixture.token})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 204
+        time.sleep(0.15)
+    Path(database).with_suffix(".generation").write_text(str(report["at"]))
+
+
+try:
+    publish()
+    with db:
+        db.execute("""INSERT INTO sroster_publiclink(id,digest,label,sections,created_at,character_id)
+            VALUES (1,?,'Browser fixture','["inventory","location"]',CURRENT_TIMESTAMP,1)""",
+                   (digest("b" * 43),))
+        settings = dict(characters=[1], corner="top_left", hide_names=False, split=False, panels=True,
+                        level_xp=True, hp_mp=True, session_totals=True, drops=True)
+        db.execute("INSERT INTO stream_overlays VALUES (1,1,?,?,?,unixepoch(),0)",
+                   (json.dumps(settings), digest("c" * 43), digest("d" * 43)))
+    print("Fixture ready", flush=True)
+    while True:
+        time.sleep(0.9)
+        character["hp"] = 85 if character["hp"] == 100 else 100
+        publish()
+finally:
+    db.close()
+    fixture.doCleanups()
