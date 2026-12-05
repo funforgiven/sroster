@@ -1054,9 +1054,38 @@ body:has(.stream-page) {
   overflow-y: auto;
 }
 .roster-summary-card:not(:has(dl)) .roster-summary-header { padding-block-end: .8rem; }
-.roster-summary-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); overflow: auto; }
+.pin-dialog.roster-summary-dialog { width: min(32rem, calc(100vw - 2rem)); }
 .roster-summary-dialog fieldset { margin: 0; min-width: 0; }
-.summary-drop-options { display: grid; gap: .4rem; max-block-size: 12rem; overflow-y: auto; }
+.roster-summary-dialog legend { margin-inline-start: -.35rem; }
+.preference-options { display: grid; gap: 0 .875rem; min-width: 0; }
+.summary-metric-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.preference-options > label.checkbox-option {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0 .625rem;
+  min-width: 0;
+  margin: 0;
+  padding-block: .5rem;
+  font-size: .875rem;
+  font-weight: 400;
+  line-height: 1.25rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.preference-options > label.checkbox-option > input {
+  /* Center the native control on the first line, including when the label wraps. */
+  margin-block-start: .125rem;
+}
+.pickup-filter-details { margin-inline-start: 1.625rem; }
+.pickup-filter-details p {
+  padding-inline-start: 1.625rem;
+  margin-block-end: .5rem;
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+.summary-drop-options { max-block-size: 12rem; overflow-y: auto; }
 .summary-drop-options small { display: block; color: var(--soft); }
 .roster-summary-metrics > div:last-child { padding-block-end: .65rem; }
 .roster-summary-metrics dt {
@@ -3707,14 +3736,19 @@ body:has(.stream-page) {
 .console-card-head h2 {
   margin: 0;
 }
+.console-popover-popup {
+  width: min(21rem, calc(100vw - 2rem), var(--available-width));
+  max-height: var(--available-height);
+  overflow: auto;
+}
 .console-popover-popup fieldset {
   border: 0;
   padding: 0;
   margin: 0;
-  display: grid;
-  gap: .3rem;
+  min-width: 0;
 }
 .console-popover-popup legend {
+  padding: 0;
   font-size: .72rem;
   font-weight: 650;
   letter-spacing: .06em;
