@@ -25,7 +25,7 @@ impl Config {
         let reviewers: HashSet<_> = reviewers.split(',').map(str::trim).filter(|value| !value.is_empty())
             .map(str::to_owned).collect();
         anyhow::ensure!(reviewers.iter().all(|s| s.len() <= 255 && !s.chars().any(char::is_control)),
-            "SROSTER_FEEDBACK_REVIEWERS must contain ZITADEL subjects.");
+            "SROSTER_FEEDBACK_REVIEWERS must contain OIDC subjects.");
         let relay = optional_env("SROSTER_FEEDBACK_WEBHOOK")?
             .map(|endpoint| {
                 let language = optional_env("SROSTER_FEEDBACK_LOCALE")?;
@@ -48,7 +48,7 @@ impl Config {
             return Ok(false);
         }
         let subject: Option<String> = db.query_row("SELECT subject FROM sroster_player WHERE id=?1 AND issuer=?2",
-            params![player, auth::ISSUER], |row| row.get(0)).optional()?;
+            params![player, auth::issuer()], |row| row.get(0)).optional()?;
         Ok(subject.is_some_and(|subject| self.reviewers.contains(&subject)))
     }
 }

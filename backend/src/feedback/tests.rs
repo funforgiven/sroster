@@ -11,7 +11,7 @@ async fn receipts_are_idempotent_and_only_unlocked_reviewers_see_feedback() {
     let hash = auth::digest(&reviewer);
     app.feedback.reviewers = Arc::new(HashSet::from(["owner".into(), "friend".into()]));
     app.db(move |db| {
-        db.execute("UPDATE sroster_player SET issuer=?1 WHERE id=1", [auth::ISSUER])?;
+        db.execute("UPDATE sroster_player SET issuer=?1 WHERE id=1", [auth::issuer()])?;
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [hash])?;
         Ok(())
     }).await.unwrap();

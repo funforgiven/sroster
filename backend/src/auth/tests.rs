@@ -52,7 +52,7 @@ async fn a_notification_destination_is_consumed_only_with_its_own_current_login_
 }
 
 #[test]
-fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organization() {
+fn signed_tokens_require_the_issuer_client_nonce_expiry_and_required_group() {
     let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
     let public:CoreJsonWebKey=serde_json::from_value(json!({
         "kty":"RSA", "alg":"RS256", "use":"sig", "kid":"fixture",
@@ -61,12 +61,13 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
     let signing_key = SigningKey::<Sha256>::new(key);
     let verifier = CoreIdTokenVerifier::new_public_client(
         ClientId::new("local".into()),
-        IssuerUrl::new(ISSUER.into()).unwrap(),
+        IssuerUrl::new(DEFAULT_ISSUER.into()).unwrap(),
         CoreJsonWebKeySet::new(vec![public]),
     );
     let now = chrono::Utc::now().timestamp();
-    let claims = json!({"iss":ISSUER,"aud":["local","project"],"azp":"local","sub":"player","name":"Blade",
-        "exp":now+300,"iat":now,"nonce":"attempt","urn:zitadel:iam:user:resourceowner:id":"players"});
+    let claims = json!({"iss":DEFAULT_ISSUER,"aud":["local"],"azp":"local","sub":"player","name":"Blade",
+        "exp":now+300,"iat":now,"nonce":"attempt","groups":["sroster-players"]});
+    let allowed = vec!["sroster-players".to_owned(), "infra-admin".to_owned()];
     let verify = |claims: Value, bad_signature: bool| {
         let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","kid":"fixture"}"#);
         let input = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims.to_string()));
@@ -84,8 +85,7 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
             verifier.clone(),
             &ClientId::new("local".into()),
             "attempt".into(),
-            Some("project"),
-            "players",
+            &allowed,
         )
     };
     let profile = verify(claims.clone(), false).unwrap();
@@ -93,6 +93,9 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
     assert_eq!(profile.name, "Blade");
     assert_eq!(profile.authentication_time, None);
     assert_eq!(profile.email, None);
+    let mut admin = claims.clone();
+    admin["groups"] = json!(["infra-admin"]);
+    assert_eq!(verify(admin, false).unwrap().subject, "player");
     let mut fresh = claims.clone();
     fresh["auth_time"] = json!(now - 12);
     assert_eq!(verify(fresh, false).unwrap().authentication_time, Some(now - 12));
@@ -108,16 +111,14 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
     assert!(verify(claims.clone(), true).is_err());
     for (field, value) in [
         ("iss", json!("https://unrelated.example")),
-        ("aud", json!(["project"])),
+        ("aud", json!(["other-client"])),
         ("aud", json!(["local", "unrelated"])),
         ("azp", json!("some-other-client")),
-        ("azp", Value::Null),
         ("nonce", json!("other")),
         ("exp", json!(now - 300)),
-        (
-            "urn:zitadel:iam:user:resourceowner:id",
-            json!("another-org"),
-        ),
+        ("groups", json!(["unrelated-group"])),
+        ("groups", json!([])),
+        ("groups", Value::Null),
         ("sub", json!("")),
     ] {
         let mut invalid = claims.clone();
@@ -129,8 +130,8 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
 #[test]
 fn authorization_uses_exact_callback_state_nonce_and_s256() {
     let metadata: CoreProviderMetadata = serde_json::from_value(json!({
-        "issuer":ISSUER,"authorization_endpoint":format!("{ISSUER}/authorize"),
-        "token_endpoint":format!("{ISSUER}/token"),"jwks_uri":format!("{ISSUER}/keys"),
+        "issuer":DEFAULT_ISSUER,"authorization_endpoint":format!("{DEFAULT_ISSUER}/authorize"),
+        "token_endpoint":format!("{DEFAULT_ISSUER}/api/oidc/token"),"jwks_uri":format!("{DEFAULT_ISSUER}/.well-known/jwks.json"),
         "response_types_supported":["code"],"subject_types_supported":["public"],
         "id_token_signing_alg_values_supported":["RS256"]
     }))
@@ -156,6 +157,7 @@ fn authorization_uses_exact_callback_state_nonce_and_s256() {
         assert_eq!(pairs["nonce"].as_ref(), nonce.secret());
         assert_eq!(pairs["code_challenge_method"], "S256");
         assert!(pairs["scope"].split_ascii_whitespace().any(|scope| scope == "email"));
+        assert!(pairs["scope"].split_ascii_whitespace().any(|scope| scope == "groups"));
         assert_eq!(
             pairs["code_challenge"],
             URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.secret()))

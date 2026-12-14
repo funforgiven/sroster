@@ -1,5 +1,5 @@
 use super::{
-    ISSUER, Prompt, User, authorization_url, client, cookie, digest, random, read_cookie,
+    Prompt, User, authorization_url, client, cookie, digest, issuer, random, read_cookie,
     unauthenticated, user, writer,
 };
 use crate::db::{ApiError, App, Result};
@@ -114,10 +114,11 @@ pub(super) async fn finish_verification(
     }
     let token = random();
     let hash = digest(&token);
+    let current_issuer = issuer();
     let verified = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match live_unlocked(&tx, &session) {
-            Ok((_, issuer, candidate)) if issuer == ISSUER && candidate == subject => {}
+            Ok((_, stored_issuer, candidate)) if stored_issuer == current_issuer && candidate == subject => {}
             Ok(_) | Err(ApiError(StatusCode::UNAUTHORIZED | StatusCode::LOCKED, _)) => return Ok(false),
             Err(error) => return Err(error),
         }
@@ -171,7 +172,7 @@ pub(crate) fn require_proof(db: &Connection, viewer: &User, proof: Option<&str>)
     {
         return Ok(());
     }
-    Err(ApiError(StatusCode::PRECONDITION_REQUIRED, "Verify your identity with ZITADEL first."))
+    Err(ApiError(StatusCode::PRECONDITION_REQUIRED, "Verify your identity with Pocket ID first."))
 }
 
 pub(crate) fn deleted(app: &App) -> Response {

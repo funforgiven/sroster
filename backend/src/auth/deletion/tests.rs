@@ -17,7 +17,7 @@ async fn verified_subject_and_original_browser_are_required_for_a_deletion_proof
     let session = digest(&session_token);
     let match_session = session.clone();
     app.db(move |db| {
-        db.execute("UPDATE sroster_player SET issuer=?1 WHERE id=2", [ISSUER])?;
+        db.execute("UPDATE sroster_player SET issuer=?1 WHERE id=2", [issuer()])?;
         db.execute(
             "INSERT INTO oidc_deletion_attempts VALUES('binding','state','nonce','verifier',?1,unixepoch(),unixepoch()+60)",
             [&match_session],

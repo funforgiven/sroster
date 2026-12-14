@@ -27,7 +27,32 @@ pub mod dashboard_lock;
 pub mod deletion;
 pub mod sessions;
 
-pub(crate) const ISSUER: &str = "https://auth.cloud.fahrican.com";
+pub(crate) const DEFAULT_ISSUER: &str = "https://id.fahrican.com";
+const DEFAULT_REQUIRED_GROUPS: &[&str] = &["sroster-players", "infra-admin"];
+
+pub(crate) fn issuer() -> String {
+    std::env::var("SROSTER_OIDC_ISSUER")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_ISSUER.to_owned())
+}
+
+fn required_groups() -> Vec<String> {
+    match std::env::var("SROSTER_OIDC_REQUIRED_GROUPS") {
+        Ok(value) => value
+            .split(',')
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Err(_) => DEFAULT_REQUIRED_GROUPS
+            .iter()
+            .map(|group| (*group).to_owned())
+            .collect(),
+    }
+}
+
 type Client = CoreClient<
     EndpointSet,
     EndpointNotSet,
@@ -63,7 +88,7 @@ async fn client(app: &App) -> Result<(Client, reqwest::Client)> {
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|_| unavailable())?;
-    let issuer = IssuerUrl::new(ISSUER.to_owned()).map_err(|_| unavailable())?;
+    let issuer = IssuerUrl::new(issuer()).map_err(|_| unavailable())?;
     let metadata = CoreProviderMetadata::discover_async(issuer, &http)
         .await
         .map_err(|_| unavailable())?;
@@ -130,7 +155,7 @@ fn authorization_url(
         )
         .add_scope(Scope::new("profile".into()))
         .add_scope(Scope::new("email".into()))
-        .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
+        .add_scope(Scope::new("groups".into()))
         .set_pkce_challenge(challenge);
     match prompt {
         Prompt::Default => {}
@@ -222,15 +247,13 @@ pub async fn callback(
             denied()
         })?;
     let id_token = tokens.extra_fields().id_token().ok_or_else(denied)?;
-    let project = std::env::var("SROSTER_OIDC_PROJECT_ID").ok();
-    let org = std::env::var("SROSTER_OIDC_ORG_ID").map_err(|_| unavailable())?;
+    let allowed_groups = required_groups();
     let profile = verified_profile(
         id_token,
         c.id_token_verifier(),
         c.client_id(),
         nonce,
-        project.as_deref(),
-        &org,
+        &allowed_groups,
     );
     if let Some((session, started)) = deletion_attempt {
         let Ok(profile) = profile else {
@@ -247,11 +270,12 @@ pub async fn callback(
     let session_hash = digest(&session);
     let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
     let push_browser = crate::alerts::push::browser_digest(&headers);
+    let current_issuer = issuer();
     let forget_push = app.db(move |db| {
         let tx=db.transaction()?;
         let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
             ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
-            params![ISSUER,profile.subject,profile.name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
+            params![current_issuer,profile.subject,profile.name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
         recipients::save_verified_email(&tx, id, email.as_deref())?;
         tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
         tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
@@ -320,13 +344,8 @@ fn verified_profile<'a>(
     verifier: CoreIdTokenVerifier<'a>,
     client_id: &ClientId,
     nonce: String,
-    project: Option<&'a str>,
-    org: &str,
+    allowed_groups: &[String],
 ) -> Result<VerifiedProfile> {
-    // ZITADEL includes its owning project alongside the client ID. Trust only
-    // the configured project as an additional audience. The client ID remains required.
-    let verifier =
-        verifier.set_other_audience_verifier_fn(move |aud| project == Some(aud.as_str()));
     let claims = id_token
         .claims(&verifier, &Nonce::new(nonce))
         .map_err(|error| {
@@ -349,7 +368,7 @@ fn verified_profile<'a>(
         _ => {}
     }
     // The core claims verifier checks issuer, audience, signature, expiry and nonce.
-    // Read the issuer-specific organization claim from this same verified ID token.
+    // Enforce group membership from this same verified ID token.
     let compact = id_token.to_string();
     let payload = compact
         .split('.')
@@ -357,7 +376,16 @@ fn verified_profile<'a>(
         .and_then(|s| URL_SAFE_NO_PAD.decode(s).ok())
         .ok_or_else(denied)?;
     let values: Value = serde_json::from_slice(&payload).map_err(|_| denied())?;
-    if org.is_empty() || values["urn:zitadel:iam:user:resourceowner:id"].as_str() != Some(org) {
+    let authorized_group = !allowed_groups.is_empty()
+        && values["groups"]
+            .as_array()
+            .is_some_and(|groups| {
+                groups
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|group| allowed_groups.iter().any(|allowed| allowed == group))
+            });
+    if !authorized_group {
         return Err(denied());
     }
     let sub = claims.subject().to_string();

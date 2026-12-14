@@ -91,7 +91,7 @@ export const shellCopy = {
     "Inicia sesión para ver tus personajes, seguir su progreso y conectar tus instalaciones de phBot.",
     "Entre para ver seus personagens, acompanhar o progresso e conectar suas instalações do phBot.",
   ],
-  signIn: ["Sign in with ZITADEL", "ZITADEL ile oturum aç", "Mit ZITADEL anmelden", "Iniciar sesión con ZITADEL", "Entrar com o ZITADEL"],
+  signIn: ["Sign in with Pocket ID", "Pocket ID ile oturum aç", "Mit Pocket ID anmelden", "Iniciar sesión con Pocket ID", "Entrar com o Pocket ID"],
   theme: ["Theme", "Tema", "Design", "Tema", "Tema"],
   light: ["Light", "Açık", "Hell", "Claro", "Claro"],
   dark: ["Dark", "Koyu", "Dunkel", "Oscuro", "Escuro"],
